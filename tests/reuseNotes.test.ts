@@ -133,6 +133,15 @@ describe('reuse notes stay accurate', () => {
     expect(notes.some((note) => note.startsWith('REUSE: 6 blocks'))).toBe(true)
   })
 
+  it('filters one-element wrappers before they can fill both reuse notes', async () => {
+    const canvasId = canvasWithTokens()
+    await componentOn(canvasId, 'Badge', '<span>New</span>')
+    const cells = (name: string) => `<li class="${name}"><doop-use component="Badge"></doop-use></li>`.repeat(8)
+    const rows = '<li class="menu-row"><strong>Files</strong></li>'.repeat(3)
+    const notes = write(canvasId, page(`<ul>${cells('first')}${cells('second')}${rows}</ul>`))
+    expect(notes.filter((note) => note.startsWith('REUSE:'))).toEqual([expect.stringContaining('“Menu Row”')])
+  })
+
   it('does not suggest a token whose value changes under another theme', () => {
     const canvasId = store.createCanvas('themed', 'kevin').id
     actions.setTokenThemes(canvasId, ['dark'], human)
@@ -195,6 +204,24 @@ describe('reuse inside components', () => {
       css: '.rail{display:flex}',
     })
     expect(nested.note).not.toContain('REUSE')
+
+    await run('create_component', { name: 'Badge', html: '<span data-doop-slot="label"></span>' })
+    const badges = ['New', 'Draft', 'Done']
+      .map(
+        (label) =>
+          `<li class="badge-cell"><doop-use component="Badge"><span slot="label">${label}</span></doop-use></li>`,
+      )
+      .join('')
+    const panels = ['Badge', 'Sidebar', 'Badge']
+      .map((component) => `<section><h2>Panel</h2><doop-use component="${component}"></doop-use></section>`)
+      .join('')
+    const updated = await run('update_component', {
+      component: 'Rail',
+      html: `<aside class="rail"><ul>${badges}</ul>${panels}${row('Overview', '12')}${row('Files', '9')}${row('Trash', '3')}</aside>`,
+      css: '.rail{display:flex}',
+    })
+    const reuse = updated.note?.split('\n').filter((line) => line.startsWith('REUSE:'))
+    expect(reuse).toEqual([expect.stringContaining('“Nav Item”')])
   })
 })
 

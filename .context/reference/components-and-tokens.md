@@ -200,6 +200,9 @@ page: [INDEX.md](INDEX.md).
   hardcoding four or more colors. Doop's own blocks (tokens, fonts, component CSS) are not counted;
   `edit_frame_html` stays quiet. `create_component` / `update_component` name rows a main repeats by
   hand (make one a component, `<doop-use>` it in the main) and what `auto_props=false` costs.
+  The scanner matches nested `<doop-use>` tags and expanded instances by component ID. Each counts
+  once toward the 200-element scan limit. Only hand-written elements count when ranking repeats,
+  and a repeat needs at least two of them to qualify for one of the two notes.
   `get_canvas` and the resident kickoff say a canvas has no tokens yet (`NO_TOKENS_BRIEF`).
   `upload_asset` states its per-minute limit and its refusal says when to retry. Tests:
   `reuseNotes.test.ts`.
