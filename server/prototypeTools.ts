@@ -38,6 +38,7 @@ export function prototypeReport(canvas: Canvas) {
       ...(targetsFrame(link.interaction) ? { targetName: names.get(link.interaction.target) ?? null } : {}),
       transition: link.interaction.transition,
       duration: link.interaction.duration,
+      ...(link.interaction.overlayPosition ? { overlayPosition: link.interaction.overlayPosition } : {}),
       ...(link.problem ? { problem: link.problem } : {}),
     })),
   }

@@ -69,8 +69,17 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
   }, [canvas, frame.id])
 
   function save(next: Interaction[]) {
-    const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame
-    if (!saveInteractions(live, selector, next)) useStore.getState().pushNotice(t('inspector.layerNotEditable'))
+    const store = useStore.getState()
+    const live = store.canvas?.frames.find((f) => f.id === frame.id)
+    if (
+      live &&
+      live.html !== frame.html &&
+      JSON.stringify(elementInteractions(live.html, selector)) !== JSON.stringify(list)
+    ) {
+      store.pushNotice(t('inspector.interactionChanged'))
+      return
+    }
+    if (!live || !saveInteractions(live, selector, next)) store.pushNotice(t('inspector.layerNotEditable'))
   }
 
   const firstTarget = targets[0]?.value
@@ -160,6 +169,7 @@ function InteractionRow({
 }) {
   const t = useT()
   const i = interaction
+  const position = i.overlayPosition
   const n = index + 1
   const triggers = TRIGGERS.map(({ value, label }) => ({ value, label: t(label) }))
   const actions = ACTIONS.map(({ value, label }) => ({ value, label: t(label) }))
@@ -177,7 +187,7 @@ function InteractionRow({
   }
 
   function setAction(action: ProtoAction) {
-    const { target: _target, ...rest } = i
+    const { target: _target, overlayPosition: _position, ...rest } = i
     const target =
       action === 'navigate' || action === 'overlay'
         ? i.action === 'navigate' || i.action === 'overlay'
@@ -223,6 +233,8 @@ function InteractionRow({
             value={i.delay ?? 0}
             unit="ms"
             max={MAX_PROTO_DELAY}
+            disabled={disabled}
+            commitScrubOnRelease
             onCommit={(delay) => onChange({ ...i, delay: Math.round(delay) })}
           />
         </PropertyRow>
@@ -253,6 +265,45 @@ function InteractionRow({
             <span className="text-caption text-ink-faint">{t('inspector.addAnotherFrame')}</span>
           )}
         </PropertyRow>
+      )}
+      {i.action === 'overlay' && (
+        <>
+          <PropertyRow label={t('inspector.overlayPosition')}>
+            <SelectField
+              label={t('inspector.overlayPositionN', { n })}
+              value={position ? 'custom' : 'center'}
+              options={[
+                { value: 'center', label: t('inspector.overlayCenter') },
+                { value: 'custom', label: t('inspector.overlayCustom') },
+              ]}
+              onChange={(mode) => onChange({ ...i, overlayPosition: mode === 'custom' ? { x: 0, y: 0 } : undefined })}
+            />
+          </PropertyRow>
+          {position && (
+            <PropertyRow label={t('inspector.overlayOffsets')}>
+              <NumberField
+                label={t('inspector.overlayXN', { n })}
+                prefix="X"
+                value={position.x}
+                unit="px"
+                min={-Infinity}
+                disabled={disabled}
+                commitScrubOnRelease
+                onCommit={(x) => onChange({ ...i, overlayPosition: { ...position, x } })}
+              />
+              <NumberField
+                label={t('inspector.overlayYN', { n })}
+                prefix="Y"
+                value={position.y}
+                unit="px"
+                min={-Infinity}
+                disabled={disabled}
+                commitScrubOnRelease
+                onCommit={(y) => onChange({ ...i, overlayPosition: { ...position, y } })}
+              />
+            </PropertyRow>
+          )}
+        </>
       )}
       {i.action === 'scroll-to' && (
         <PropertyRow label={t('inspector.rowElement')}>
@@ -290,6 +341,8 @@ function InteractionRow({
               value={i.duration}
               unit="ms"
               max={MAX_PROTO_DURATION}
+              disabled={disabled}
+              commitScrubOnRelease
               onCommit={(duration) => onChange({ ...i, duration: Math.round(duration) })}
             />
           )}

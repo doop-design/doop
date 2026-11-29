@@ -43,7 +43,11 @@ beforeEach(async () => {
     ],
     frames: [
       frame('home', 'one', '<button data-doop-on="click" data-doop-action="navigate:detail">Open</button>'),
-      frame('detail', 'one', '<a data-doop-on="click" data-doop-action="overlay:ghost">Help</a>'),
+      frame(
+        'detail',
+        'one',
+        '<a data-doop-on="click" data-doop-action="overlay:ghost" data-doop-overlay-x="12" data-doop-overlay-y="48">Help</a>',
+      ),
       frame('other', 'two', '<p>elsewhere</p>'),
     ],
     createdAt: 0,
@@ -80,10 +84,30 @@ it('lists interactions and flags targets that are not on the canvas', async () =
   expect(data.pages.map((p) => p.startFrameId)).toEqual(['home', 'other'])
   expect(data.interactions).toEqual([
     expect.objectContaining({ frameId: 'home', action: 'navigate:detail', targetName: 'DETAIL' }),
-    expect.objectContaining({ frameId: 'detail', action: 'overlay:ghost', targetName: null }),
+    expect.objectContaining({
+      frameId: 'detail',
+      action: 'overlay:ghost',
+      targetName: null,
+      overlayPosition: { x: 12, y: 48 },
+    }),
   ])
   expect(data.interactions[0]!.problem).toBeUndefined()
   expect(data.interactions[1]!.problem).toContain('ghost')
+})
+
+it('flags invalid overlay coordinates in either HTML form while ordinary centered overlays remain valid', async () => {
+  canvas.frames[0]!.html = `
+    <button data-doop-on="click" data-doop-action="overlay:detail" data-doop-overlay-x="12">Incomplete</button>
+    <button data-doop-interactions='[{"on":"click","action":"overlay:ghost","overlayX":0,"overlayY":"24px"}]'>Invalid</button>
+    <button data-doop-on="click" data-doop-action="overlay:detail">Center</button>
+    <button data-doop-interactions='[{"on":"click","action":"overlay:detail","overlayX":null,"overlayY":null}]'>Null pair</button>`
+  const result = await client.callTool({ name: 'get_prototype', arguments: { canvas_id: canvas.id, agent_name: 'A' } })
+  const { interactions } = payload(result) as { interactions: { problem?: string }[] }
+  expect(interactions[0]?.problem).toMatch(/overlay.*coordinates/i)
+  expect(interactions[1]?.problem).toMatch(/overlay.*coordinates/i)
+  expect(interactions[1]?.problem).toContain('ghost')
+  expect(interactions[2]?.problem).toBeUndefined()
+  expect(interactions[3]?.problem).toMatch(/overlay.*coordinates/i)
 })
 
 it('sets the flow start, validating the frame and its page', async () => {

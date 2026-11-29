@@ -13,18 +13,19 @@ Interactions live in the frame HTML as data attributes on the element that trigg
 persist, sync, version and export with the frame, and agents author them with the ordinary HTML
 tools; there is no interaction table or protocol message.
 
-| attribute              | values                                                                                                                           |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `data-doop-on`         | `click`, `hover` (pointer enters), `press` (pointer down; release reverts), `delay:<ms>` (after the frame is shown), `key:<Key>` |
-| `data-doop-action`     | `navigate:<frameId>`, `back`, `overlay:<frameId>`, `close-overlay`, `scroll-to:<css selector>`, `url:<http(s) url>` (new tab)    |
-| `data-doop-transition` | `instant` (default), `dissolve`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `push-left`, `push-right`                |
-| `data-doop-duration`   | milliseconds, default 300, capped at 5000                                                                                        |
+| attribute                                    | values                                                                                                                           |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `data-doop-on`                               | `click`, `hover` (pointer enters), `press` (pointer down; release reverts), `delay:<ms>` (after the frame is shown), `key:<Key>` |
+| `data-doop-action`                           | `navigate:<frameId>`, `back`, `overlay:<frameId>`, `close-overlay`, `scroll-to:<css selector>`, `url:<http(s) url>` (new tab)    |
+| `data-doop-transition`                       | `instant` (default), `dissolve`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `push-left`, `push-right`                |
+| `data-doop-overlay-x`, `data-doop-overlay-y` | pair of finite decimal coordinates in design pixels, without CSS units, from the opening frame’s top-left                        |
+| `data-doop-duration`                         | milliseconds, default 300, capped at 5000                                                                                        |
 
 `key:` takes a `KeyboardEvent.key` (`ArrowRight`, `Escape`, `Enter`; `Space` means the space bar).
 Several interactions on one element use the JSON form,
 `data-doop-interactions='[{"on":"click","action":"navigate:abc","transition":"dissolve"}]'`
-(`on`, `action`, optional `transition` and `duration`). An element may carry both forms; the
-single form is read first. `parseInteractions` drops every invalid entry rather than repairing it:
+(`on`, `action`, optional `transition`, `duration`, and the numeric pair `overlayX`, `overlayY`
+for overlays). An element may carry both forms; the single form is read first. `parseInteractions` drops every invalid entry rather than repairing it:
 an unknown trigger, action or frame-id shape, a `url:` that is not http or https. Unknown
 transitions and bad durations fall back to the defaults.
 
@@ -61,7 +62,10 @@ shrunk to fit but never enlarged past its design size, and stays live (each scre
   target beside the current screen, waits for it to render, then animates the two wrappers with
   the Web Animations API (`transitionFrames`). `back` plays the arriving transition in reverse.
   A navigation during a running animation snaps it to its end.
-- Overlays open centered over a scrim at the base screen's scale (fit to 94% of the viewport).
+- Overlays open over a scrim and fit within 94% of the stage. A centered overlay uses the base
+  screen's scale. A custom overlay uses the opening screen's scale and takes its X and Y from
+  that screen's top-left corner. The player keeps the whole overlay within the stage. An omitted
+  or invalid coordinate pair opens the overlay centered. `get_prototype` flags a malformed pair.
   The scrim or a `close-overlay` closes the top one; navigating closes them all. Only the top
   screen is in prototype mode: a covered screen or overlay is switched off (its `delay:` timers
   stop, and restart when it is uncovered), the player drops any action it still sends, and a
@@ -94,7 +98,10 @@ have room for Comment only in the strip; Prototype mode toggles from the Canvas 
 
 - **Interactions** (Prototype tab): the picked element's interactions, each with trigger, action,
   target (a frame picker over every frame on the canvas, a selector or a URL), transition and
-  duration. Each change rewrites the element's attributes through `saveFrameHtml`, one undo step.
+  duration. Open overlay also offers Center and Custom placement. Dragging an overlay coordinate,
+  delay or duration previews the value in the field and saves once on release. Escape cancels the drag. A concurrent edit to
+  the same element's interactions takes precedence over the pending gesture. Each saved change
+  rewrites the element's attributes through `saveFrameHtml` as one undo step.
   Locked layers and frames are read-only; script-created elements, which have no markup, say so.
   The Flow row makes the frame its page's start.
 - **Connectors** (`PrototypeOverlay`, world space): every live frame on the page reports its

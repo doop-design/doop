@@ -41,6 +41,8 @@ export const PROTO_ATTRS = {
   action: 'data-doop-action',
   transition: 'data-doop-transition',
   duration: 'data-doop-duration',
+  overlayX: 'data-doop-overlay-x',
+  overlayY: 'data-doop-overlay-y',
   interactions: 'data-doop-interactions',
 } as const
 
@@ -56,6 +58,8 @@ export interface Interaction {
   action: ProtoAction
   /** a frame id (navigate, overlay), a CSS selector (scroll-to) or an http(s) URL (url) */
   target?: string
+  /** Top-left in design pixels. Omitted for center; null for an invalid pair that plays centered. */
+  overlayPosition?: { x: number; y: number } | null
   transition: ProtoTransition
   duration: number
 }
@@ -65,8 +69,23 @@ export interface InteractionAttrs {
   on?: string | null
   action?: string | null
   transition?: string | null
+  overlayX?: string | number | null
+  overlayY?: string | number | null
   duration?: string | null
   interactions?: string | null
+}
+
+/** DOM readers and the server's HTML scanner use the same attribute names. */
+export function interactionsFromAttributes(get: (name: string) => string | null | undefined): Interaction[] {
+  return parseInteractions({
+    on: get(PROTO_ATTRS.on),
+    action: get(PROTO_ATTRS.action),
+    transition: get(PROTO_ATTRS.transition),
+    duration: get(PROTO_ATTRS.duration),
+    overlayX: get(PROTO_ATTRS.overlayX) ?? undefined,
+    overlayY: get(PROTO_ATTRS.overlayY) ?? undefined,
+    interactions: get(PROTO_ATTRS.interactions),
+  })
 }
 
 /**
@@ -90,7 +109,13 @@ export function parseInteractions(attrs: InteractionAttrs): Interaction[] {
   function str(v: unknown): string | null {
     return typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : null
   }
-  function one(on: unknown, action: unknown, transition: unknown, duration: unknown): Interaction | null {
+  function coordinate(value: unknown): number {
+    if (typeof value === 'number') return value
+    if (typeof value !== 'string' || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return NaN
+    return Number(value)
+  }
+  function one(entry: Partial<Record<keyof InteractionAttrs, unknown>>): Interaction | null {
+    const { on, action, transition, duration, overlayX, overlayY } = entry
     const trigger = str(on)
     const act = str(action)
     if (!trigger || !act) return null
@@ -125,6 +150,12 @@ export function parseInteractions(attrs: InteractionAttrs): Interaction[] {
       out.target = url.href
     } else return null
 
+    if (out.action === 'overlay' && (overlayX !== undefined || overlayY !== undefined)) {
+      const x = coordinate(overlayX)
+      const y = coordinate(overlayY)
+      out.overlayPosition = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null
+    }
+
     const t = str(transition)
     if (t && transitions.indexOf(t) !== -1) out.transition = t as ProtoTransition
     const d = str(duration)
@@ -134,7 +165,7 @@ export function parseInteractions(attrs: InteractionAttrs): Interaction[] {
 
   const list: Interaction[] = []
   if (attrs.on != null || attrs.action != null) {
-    const single = one(attrs.on, attrs.action, attrs.transition, attrs.duration)
+    const single = one(attrs)
     if (single) list.push(single)
   }
   if (attrs.interactions) {
@@ -149,7 +180,7 @@ export function parseInteractions(attrs: InteractionAttrs): Interaction[] {
       if (list.length >= maxEntries) break
       if (!entry || typeof entry !== 'object') continue
       const e = entry as Record<string, unknown>
-      const parsedEntry = one(e.on, e.action, e.transition, e.duration)
+      const parsedEntry = one(e)
       if (parsedEntry) list.push(parsedEntry)
     }
   }
@@ -181,15 +212,20 @@ export function interactionAttributes(list: Interaction[]): Record<string, strin
     [PROTO_ATTRS.action]: null,
     [PROTO_ATTRS.transition]: null,
     [PROTO_ATTRS.duration]: null,
+    [PROTO_ATTRS.overlayX]: null,
+    [PROTO_ATTRS.overlayY]: null,
     [PROTO_ATTRS.interactions]: null,
   }
   const [only] = list
   if (!only) return none
   if (list.length === 1) {
+    const position = only.action === 'overlay' ? only.overlayPosition : undefined
     return {
       ...none,
       [PROTO_ATTRS.on]: triggerString(only),
       [PROTO_ATTRS.action]: actionString(only),
+      [PROTO_ATTRS.overlayX]: position ? String(position.x) : null,
+      [PROTO_ATTRS.overlayY]: position ? String(position.y) : null,
       [PROTO_ATTRS.transition]: only.transition === 'instant' ? null : only.transition,
       [PROTO_ATTRS.duration]: only.duration === DEFAULT_PROTO_DURATION ? null : String(only.duration),
     }
@@ -197,6 +233,9 @@ export function interactionAttributes(list: Interaction[]): Record<string, strin
   const entries = list.map((i) => ({
     on: triggerString(i),
     action: actionString(i),
+    ...(i.action === 'overlay' && i.overlayPosition
+      ? { overlayX: i.overlayPosition.x, overlayY: i.overlayPosition.y }
+      : {}),
     ...(i.transition === 'instant' ? {} : { transition: i.transition }),
     ...(i.duration === DEFAULT_PROTO_DURATION ? {} : { duration: i.duration }),
   }))
@@ -304,13 +343,7 @@ export function scanInteractions(html: string): ScannedInteractive[] {
 
   function collect(tag: string, attrs: Map<string, string>, text: string) {
     if (!attrs.has(PROTO_ATTRS.on) && !attrs.has(PROTO_ATTRS.interactions) && !attrs.has(PROTO_ATTRS.action)) return
-    const interactions = parseInteractions({
-      on: attrs.get(PROTO_ATTRS.on),
-      action: attrs.get(PROTO_ATTRS.action),
-      transition: attrs.get(PROTO_ATTRS.transition),
-      duration: attrs.get(PROTO_ATTRS.duration),
-      interactions: attrs.get(PROTO_ATTRS.interactions),
-    })
+    const interactions = interactionsFromAttributes((name) => attrs.get(name))
     const id = attrs.get('id') || undefined
     const cls = attrs.get('class')?.trim().split(/\s+/)[0]
     const label = id ? `#${id}` : text ? `"${text}"` : cls ? `.${cls}` : tag
@@ -339,7 +372,7 @@ export interface PrototypeLink {
   fromFrameId: string
   element: string
   interaction: Interaction
-  /** set when the target frame does not exist on this canvas */
+  /** Authoring problems with the target frame or overlay coordinates. */
   problem?: string
 }
 
@@ -350,12 +383,18 @@ export function prototypeLinks(canvas: Canvas): PrototypeLink[] {
   for (const frame of canvas.frames) {
     for (const el of scanInteractions(frame.html)) {
       for (const interaction of el.interactions) {
-        const missing = targetsFrame(interaction) && !ids.has(interaction.target)
+        const problems = []
+        if (targetsFrame(interaction) && !ids.has(interaction.target))
+          problems.push(`target frame ${interaction.target} does not exist on this canvas`)
+        if (interaction.overlayPosition === null)
+          problems.push(
+            'invalid overlay coordinates: supply both X and Y as numbers without CSS units, or omit both to center',
+          )
         links.push({
           fromFrameId: frame.id,
           element: el.label,
           interaction,
-          ...(missing ? { problem: `target frame ${interaction.target} does not exist on this canvas` } : {}),
+          ...(problems.length ? { problem: problems.join('. ') } : {}),
         })
       }
     }

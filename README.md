@@ -289,6 +289,11 @@ action (go to a frame, open one as an overlay, go back, close the overlay, scrol
 with an optional transition: dissolve, slide or push. Connectors on the canvas show where every
 element leads, and a **Start** flag marks the frame each page's flow begins on.
 
+For a dropdown, make a frame the size of the menu. On the button that opens it, choose **Open
+overlay**, pick the menu frame, and set **Position** to **Custom**. Enter X and Y in pixels from
+the opening frame's top-left corner. For example, a button at X 24 and Y 16 with a height of 40
+takes a menu at X 24 and Y 56. **Center** is the default for dialogs.
+
 <p align="center">
   <img src=".github/assets/prototype-canvas.jpg" alt="A travel app prototype in Prototype mode: four iPhone screens with liquid-glass panels over photos, blue connectors from a trending card to the destination screen, from Book stay to the booking sheet overlay and from Confirm and pay to the confirmation, and a Start flag on the first screen" width="100%">
 </p>
@@ -308,7 +313,7 @@ export with the frame, and agents write them with the same tools they design wit
 <button data-doop-on="click" data-doop-action="navigate:<frameId>" data-doop-transition="push-left">Book stay</button>
 ```
 
-Agents check their wiring with `get_prototype`, which flags links to missing frames, and set
+Agents check their wiring with `get_prototype`, which flags missing frames and invalid overlay coordinates, and set
 the start with `set_prototype_start`. Both the MCP server and the built-in Doop Agent have them.
 The full attribute reference is in [`.context/specs/prototyping.md`](.context/specs/prototyping.md).
 

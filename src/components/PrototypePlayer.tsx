@@ -67,6 +67,10 @@ interface Entry {
   depth: number
 }
 
+interface OverlayEntry extends Entry {
+  position?: Interaction['overlayPosition']
+}
+
 /* a navigation in flight: both screens are mounted until it settles */
 interface Move {
   from: Entry
@@ -115,7 +119,7 @@ export function PrototypePlayer({
   const seq = useRef(0)
   const nextKey = () => ++seq.current
   const [stack, setStackState] = useState<Entry[]>(() => [entryFor(startFrameId, 0)])
-  const [overlays, setOverlaysState] = useState<Entry[]>([])
+  const [overlays, setOverlaysState] = useState<OverlayEntry[]>([])
   const [move, setMoveState] = useState<Move | null>(null)
   const [readyOverlays, setReadyOverlays] = useState<ReadonlySet<number>>(() => new Set())
   const [notice, setNotice] = useState<string | null>(null)
@@ -131,7 +135,7 @@ export function PrototypePlayer({
   /* closing an overlay that holds the focus drops it on the page: the
      screen it uncovers takes it back (see ProtoScreen) */
   const focusHandoff = useRef(false)
-  const setOverlays = (next: Entry[]) => {
+  const setOverlays = (next: OverlayEntry[]) => {
     if (next.length < overlaysRef.current.length && screenHasFocus()) focusHandoff.current = true
     overlaysRef.current = next
     setOverlaysState(next)
@@ -256,9 +260,14 @@ export function PrototypePlayer({
     setMove({ from, to, transition: from.transition, duration: from.duration, back: true, ready: false })
   }
 
-  function openOverlay(frameId: string, transition: ProtoTransition, duration: number) {
+  function openOverlay(
+    frameId: string,
+    transition: ProtoTransition,
+    duration: number,
+    position: Interaction['overlayPosition'],
+  ) {
     if (!frameById(frameId)) return flash(translate('panels.protoOverlayGone'))
-    setOverlays([...overlaysRef.current, entryFor(frameId, nextKey(), transition, duration)])
+    setOverlays([...overlaysRef.current, { ...entryFor(frameId, nextKey(), transition, duration), position }])
   }
 
   function closeOverlay() {
@@ -291,7 +300,7 @@ export function PrototypePlayer({
       case 'navigate':
         return navigate(i.target!, i.transition, i.duration)
       case 'overlay':
-        return openOverlay(i.target!, i.transition, i.duration)
+        return openOverlay(i.target!, i.transition, i.duration, i.overlayPosition)
       case 'back':
         return back()
       case 'close-overlay':
@@ -461,6 +470,52 @@ export function PrototypePlayer({
   const baseFrame = frameById(current.frameId)
   const stage = viewport ?? { w: 0, h: 0 }
   const baseScale = baseFrame ? screenLayout(baseFrame, stage, scaling).scale : 1
+  const overlayScreens = useMemo(() => {
+    let openerScale = baseScale
+    return overlays.map((entry) => {
+      const frame = frameById(entry.frameId)
+      const scale =
+        frame && viewport
+          ? Math.min(
+              entry.position ? openerScale : baseScale,
+              fitScale(frame, { w: viewport.w * OVERLAY_FIT, h: viewport.h * OVERLAY_FIT }),
+            )
+          : 1
+      const screen = { entry, frame, scale, openerScale }
+      openerScale = scale
+      return screen
+    })
+  }, [overlays, frameById, viewport, baseScale])
+
+  useLayoutEffect(() => {
+    const base = wrappers.current.get(current.key)
+    const screen = base?.firstElementChild
+    if (!base || !screen || !viewport || !overlayScreens.some(({ entry }) => entry.position)) return
+    const place = () => {
+      // Both rectangles move together during a slide. Their difference preserves
+      // the screen's fractional layout origin and includes the wrapper's scroll.
+      const wrapper = base.getBoundingClientRect()
+      const content = screen.getBoundingClientRect()
+      let left = content.left - wrapper.left
+      let top = content.top - wrapper.top
+      for (const { entry, openerScale } of overlayScreens) {
+        const box = wrappers.current.get(entry.key)
+        if (!box) break
+        if (entry.position) {
+          left = Math.max(0, Math.min(viewport.w - box.offsetWidth, left + entry.position.x * openerScale))
+          top = Math.max(0, Math.min(viewport.h - box.offsetHeight, top + entry.position.y * openerScale))
+          box.style.left = `${left}px`
+          box.style.top = `${top}px`
+        } else {
+          left = (viewport.w - box.offsetWidth) / 2
+          top = (viewport.h - box.offsetHeight) / 2
+        }
+      }
+    }
+    place()
+    base.addEventListener('scroll', place)
+    return () => base.removeEventListener('scroll', place)
+  }, [current.key, overlayScreens, scaling, viewport])
   /* a screen larger than the player scrolls from its top-left corner, except
      under Fill, which crops it around its centre (clipped, so nothing
      can scroll it, not even focus) */
@@ -624,11 +679,7 @@ export function PrototypePlayer({
             )
           })}
 
-          {(viewport ? overlays : []).map((entry, index) => {
-            const frame = frameById(entry.frameId)
-            const scale = frame
-              ? Math.min(baseScale, fitScale(frame, { w: stage.w * OVERLAY_FIT, h: stage.h * OVERLAY_FIT }))
-              : 1
+          {(viewport ? overlayScreens : []).map(({ entry, frame, scale }, index) => {
             return (
               <div key={entry.key} className="absolute inset-0 z-[5] grid place-items-center">
                 <div className="absolute inset-0 bg-black/45" data-proto-scrim="" onClick={closeOverlay} />
@@ -637,7 +688,7 @@ export function PrototypePlayer({
                     if (el) wrappers.current.set(entry.key, el)
                     else wrappers.current.delete(entry.key)
                   }}
-                  className="relative shadow-pop"
+                  className={cn(entry.position ? 'absolute' : 'relative', 'shadow-pop')}
                   data-proto-overlay={entry.frameId}
                   style={{ opacity: readyOverlays.has(entry.key) ? 1 : 0 }}
                 >

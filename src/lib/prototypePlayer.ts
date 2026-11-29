@@ -61,6 +61,8 @@ export function sanitizeInteraction(raw: unknown): Interaction | null {
       on: triggerString({ trigger: i.trigger ?? 'click', delay: i.delay, key: i.key }),
       action: actionString({ action: i.action ?? 'back', target: i.target }),
       transition: typeof i.transition === 'string' ? i.transition : null,
+      overlayX: i.overlayPosition?.x,
+      overlayY: i.overlayPosition?.y,
       duration: typeof i.duration === 'number' ? String(i.duration) : null,
     })
     return parsed ?? null

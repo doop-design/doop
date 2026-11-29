@@ -1,4 +1,4 @@
-import { parseInteractions, PROTO_SELECTOR, type Interaction, type ProtoTrigger } from '../../shared/prototype'
+import { interactionsFromAttributes, PROTO_SELECTOR, type Interaction, type ProtoTrigger } from '../../shared/prototype'
 import type { ScannedHotspot } from '../lib/frameBridge'
 import { cssPath, designRect } from './geometry'
 import { editing } from './edit'
@@ -37,13 +37,7 @@ export let protoSheet: CSSStyleSheet | null = null
 let protoPressing = false
 
 function protoList(el: Element): Interaction[] {
-  return parseInteractions({
-    on: el.getAttribute('data-doop-on'),
-    action: el.getAttribute('data-doop-action'),
-    transition: el.getAttribute('data-doop-transition'),
-    duration: el.getAttribute('data-doop-duration'),
-    interactions: el.getAttribute('data-doop-interactions'),
-  })
+  return interactionsFromAttributes((name) => el.getAttribute(name))
 }
 
 /* the nearest element at or above start with an interaction for this trigger */

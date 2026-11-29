@@ -163,6 +163,116 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await page.waitForFunction(() => !document.querySelector('[data-proto-overlay]'))
   })
 
+  it('places a dropdown at its authored coordinates on the opening frame', async () => {
+    await page.setViewport({ width: 1000, height: 701 })
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        frame(
+          'home',
+          '<button id="menu" style="margin-left:28px" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="28" data-doop-overlay-y="60">Menu</button>',
+        ),
+        { ...frame('menu', '<button>Item</button>'), width: 160, height: 80 },
+      ],
+    }
+    await page.evaluate((seed) => {
+      const fixture = window as unknown as Fixture
+      fixture.seed(seed)
+      fixture.play('home')
+    }, canvas)
+    const home = await screen('home')
+    await clickUntil(home, '#menu', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    const placement = () =>
+      page.evaluate(() => {
+        const opener = document.querySelector('iframe[data-doop-proto-frame="home"]')!.getBoundingClientRect()
+        const menu = document.querySelector('[data-proto-overlay="menu"]')!.getBoundingClientRect()
+        return [menu.left - opener.left, menu.top - opener.top, menu.width]
+      })
+    expect(await placement()).toEqual([28, 60, 160])
+    await page.setViewport({ width: 200, height: 600 })
+    await expect.poll(placement).toEqual([14, 30, 80])
+  })
+
+  it('uses the origin and scale of a centered overlay for its submenu', async () => {
+    await page.setViewport({ width: 1000, height: 701 })
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        frame('home', '<button id="open" data-doop-on="click" data-doop-action="overlay:dialog">Open</button>'),
+        {
+          ...frame(
+            'dialog',
+            '<button id="more" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="100" data-doop-overlay-y="200">More</button>',
+          ),
+          width: 1880,
+          height: 600,
+        },
+        { ...frame('menu', '<button>Item</button>'), width: 160, height: 80 },
+      ],
+    }
+    await page.evaluate((seed) => {
+      const fixture = window as unknown as Fixture
+      fixture.seed(seed)
+      fixture.play('home')
+    }, canvas)
+    await clickUntil(await screen('home'), '#open', async () => !!(await page.$('[data-proto-overlay="dialog"]')))
+    await clickUntil(await screen('dialog'), '#more', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    const geometry = await page.evaluate(() => {
+      const stage = document.querySelector('[data-proto-stage]')!.getBoundingClientRect()
+      const dialog = document.querySelector('[data-proto-overlay="dialog"]')!.getBoundingClientRect()
+      const menu = document.querySelector('[data-proto-overlay="menu"]')!.getBoundingClientRect()
+      return {
+        dialogCenter: [dialog.left + dialog.width / 2, dialog.top + dialog.height / 2],
+        stageCenter: [stage.left + stage.width / 2, stage.top + stage.height / 2],
+        menu: [menu.left - dialog.left, menu.top - dialog.top, menu.width],
+      }
+    })
+    expect(geometry.dialogCenter).toEqual(geometry.stageCenter)
+    // The 1880px dialog fits the stage at half scale. Its 160px submenu shares that scale.
+    expect(geometry.menu).toEqual([50, 100, 80])
+  })
+
+  it('follows a scrolled opening screen and keeps the whole menu reachable at the stage edge', async () => {
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        {
+          ...frame(
+            'home',
+            '<button id="open" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="580" data-doop-overlay-y="680">Open</button>',
+          ),
+          width: 1400,
+          height: 1200,
+        },
+        { ...frame('menu', '<button>Item</button>'), width: 160, height: 80 },
+      ],
+    }
+    try {
+      await page.evaluate((seed) => {
+        localStorage.setItem('doop:proto-scaling', 'actual')
+        const fixture = window as unknown as Fixture
+        fixture.seed(seed)
+        fixture.play('home')
+      }, canvas)
+      const home = await screen('home')
+      const scroll = (y: number) => page.$eval('[data-proto-screen="home"]', (el, top) => el.scrollTo(100, top), y)
+      const offset = () =>
+        page.evaluate(() => {
+          const stage = document.querySelector('[data-proto-stage]')!.getBoundingClientRect()
+          const menu = document.querySelector('[data-proto-overlay="menu"]')!.getBoundingClientRect()
+          return [menu.left - stage.left, menu.top - stage.top, stage.bottom - menu.bottom]
+        })
+      await scroll(400)
+      await clickUntil(home, '#open', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+      await expect.poll(offset).toEqual([480, 280, 244])
+      await scroll(100)
+      await expect.poll(offset).toEqual([480, 524, 0])
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
   it('re-renders a frame edited live and flashes hotspots on a miss', async () => {
     await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
     await page.evaluate(() => (window as unknown as Fixture).play('home'))
