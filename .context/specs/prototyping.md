@@ -64,7 +64,8 @@ shrunk to fit but never enlarged past its design size, and stays live (each scre
   A navigation during a running animation snaps it to its end.
 - Overlays open over a scrim and fit within 94% of the stage. A centered overlay uses the base
   screen's scale. A custom overlay uses the opening screen's scale and takes its X and Y from
-  that screen's top-left corner. The player keeps the whole overlay within the stage. An omitted
+  the top-left of the opening screen’s unscrolled document. The player follows the trigger's movement during scroll,
+  including fixed and sticky headers, overflow panels and nested submenus. It keeps the whole overlay within the stage. An omitted
   or invalid coordinate pair opens the overlay centered. `get_prototype` flags a malformed pair.
   The scrim or a `close-overlay` closes the top one; navigating closes them all. Only the top
   screen is in prototype mode: a covered screen or overlay is switched off (its `delay:` timers

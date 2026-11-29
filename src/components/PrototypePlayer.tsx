@@ -14,12 +14,14 @@ import {
   jumpTargets,
   pagerPlace,
   protoHistoryState,
+  readOverlayAnchor,
   readProtoHistory,
   readProtoScaling,
   sanitizeInteraction,
   saveProtoScaling,
   screenLayout,
   transitionFrames,
+  type OverlayAnchor,
   type PagerPlace,
   type ProtoScaling,
   type ScreenLayout,
@@ -67,8 +69,16 @@ interface Entry {
   depth: number
 }
 
+interface ScreenMessage {
+  type?: string
+  interaction?: unknown
+  press?: boolean
+  anchor?: unknown
+}
+
 interface OverlayEntry extends Entry {
   position?: Interaction['overlayPosition']
+  anchor?: OverlayAnchor
 }
 
 /* a navigation in flight: both screens are mounted until it settles */
@@ -147,6 +157,8 @@ export function PrototypePlayer({
   const running = useRef<Animation[]>([])
   const wrappers = useRef(new Map<number, HTMLDivElement>())
   const windows = useRef(new Map<number, Window>())
+  const movedAnchors = useRef(new Map<number, OverlayAnchor>())
+  const placeOverlays = useRef<(() => void) | null>(null)
   /* what letting go of a press undoes: the overlay or the navigation it
      opened, by the key of the entry it made — once the flow has moved past
      that entry there is nothing left to undo */
@@ -265,9 +277,10 @@ export function PrototypePlayer({
     transition: ProtoTransition,
     duration: number,
     position: Interaction['overlayPosition'],
+    anchor: OverlayAnchor | undefined,
   ) {
     if (!frameById(frameId)) return flash(translate('panels.protoOverlayGone'))
-    setOverlays([...overlaysRef.current, { ...entryFor(frameId, nextKey(), transition, duration), position }])
+    setOverlays([...overlaysRef.current, { ...entryFor(frameId, nextKey(), transition, duration), position, anchor }])
   }
 
   function closeOverlay() {
@@ -284,23 +297,23 @@ export function PrototypePlayer({
     if (syncUrl) history.replaceState(protoHistoryState(startFrameId, depth), '', prototypeUrl(startFrameId))
   }
 
-  function run(raw: unknown, press: boolean) {
+  function run(raw: unknown, press: boolean, anchor: OverlayAnchor | undefined) {
     const interaction = sanitizeInteraction(raw)
     if (!interaction) return
     /* any other interaction leaves a held press pending: release checks the
        entry it opened is still on top, so it cannot undo a different screen */
-    perform(interaction)
+    perform(interaction, anchor)
     if (!press || (interaction.action !== 'overlay' && interaction.action !== 'navigate')) return
     const opened = interaction.action === 'overlay' ? overlaysRef.current.at(-1) : stackRef.current.at(-1)
     if (opened) pressRevert.current = { action: interaction.action, key: opened.key }
   }
 
-  function perform(i: Interaction) {
+  function perform(i: Interaction, anchor: OverlayAnchor | undefined) {
     switch (i.action) {
       case 'navigate':
         return navigate(i.target!, i.transition, i.duration)
       case 'overlay':
-        return openOverlay(i.target!, i.transition, i.duration, i.overlayPosition)
+        return openOverlay(i.target!, i.transition, i.duration, i.overlayPosition, anchor)
       case 'back':
         return back()
       case 'close-overlay':
@@ -502,8 +515,11 @@ export function PrototypePlayer({
         const box = wrappers.current.get(entry.key)
         if (!box) break
         if (entry.position) {
-          left = Math.max(0, Math.min(viewport.w - box.offsetWidth, left + entry.position.x * openerScale))
-          top = Math.max(0, Math.min(viewport.h - box.offsetHeight, top + entry.position.y * openerScale))
+          const anchor = movedAnchors.current.get(entry.key) ?? entry.anchor
+          const x = entry.position.x + (anchor?.x ?? 0)
+          const y = entry.position.y + (anchor?.y ?? 0)
+          left = Math.max(0, Math.min(viewport.w - box.offsetWidth, left + x * openerScale))
+          top = Math.max(0, Math.min(viewport.h - box.offsetHeight, top + y * openerScale))
           box.style.left = `${left}px`
           box.style.top = `${top}px`
         } else {
@@ -512,9 +528,13 @@ export function PrototypePlayer({
         }
       }
     }
+    placeOverlays.current = place
     place()
     base.addEventListener('scroll', place)
-    return () => base.removeEventListener('scroll', place)
+    return () => {
+      placeOverlays.current = null
+      base.removeEventListener('scroll', place)
+    }
   }, [current.key, overlayScreens, scaling, viewport])
   /* a screen larger than the player scrolls from its top-left corner, except
      under Fill, which crops it around its centre (clipped, so nothing
@@ -524,8 +544,9 @@ export function PrototypePlayer({
       ? 'place-content-center overflow-clip'
       : 'place-items-center-safe overflow-auto'
 
-  const screenProps = (entry: Entry) => ({
+  const screenProps = (entry: Entry, child?: OverlayEntry) => ({
     entry,
+    trackAnchor: child?.anchor?.id,
     frame: frameById(entry.frameId),
     takeFocus: () => {
       const handoff = focusHandoff.current
@@ -534,13 +555,24 @@ export function PrototypePlayer({
     },
     register: (key: number, win: Window | null) => {
       if (win) windows.current.set(key, win)
-      else windows.current.delete(key)
+      else {
+        windows.current.delete(key)
+        movedAnchors.current.delete(key)
+      }
     },
-    onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => {
+    onMessage: (data: ScreenMessage) => {
+      if (data.type === 'doop:proto-anchor') {
+        const anchor = readOverlayAnchor(data.anchor)
+        if (anchor && child?.anchor?.id === anchor.id) {
+          movedAnchors.current.set(child.key, anchor)
+          placeOverlays.current?.()
+        }
+        return
+      }
       /* a covered screen is switched off, but an action it sent before the
          switch reached it must not act over the screen on top */
       if (data.type === 'doop:proto-action') {
-        if (topEntry()?.key === entry.key) run(data.interaction, !!data.press)
+        if (topEntry()?.key === entry.key) run(data.interaction, !!data.press, readOverlayAnchor(data.anchor))
       } else if (data.type === 'doop:proto-release') release()
       /* Escape with the focus in a screen: the same overlay-first path as a
          key pressed on the player itself */
@@ -669,7 +701,7 @@ export function PrototypePlayer({
                 }}
               >
                 <ProtoScreen
-                  {...screenProps(entry)}
+                  {...screenProps(entry, role === 'from' ? undefined : overlays[0])}
                   layout={frame ? screenLayout(frame, stage, scaling) : undefined}
                   interactive={role !== 'from' && !overlays.length}
                   commenting={commentsOn && role === 'still' && !overlays.length}
@@ -693,7 +725,7 @@ export function PrototypePlayer({
                   style={{ opacity: readyOverlays.has(entry.key) ? 1 : 0 }}
                 >
                   <ProtoScreen
-                    {...screenProps(entry)}
+                    {...screenProps(entry, overlays[index + 1])}
                     layout={frame ? { width: frame.width, height: frame.height, scale } : undefined}
                     interactive={index === overlays.length - 1}
                     commenting={commentsOn && index === overlays.length - 1}
@@ -953,6 +985,7 @@ function ProtoScreen({
   frame,
   layout,
   interactive,
+  trackAnchor,
   takeFocus,
   register,
   onReady,
@@ -964,11 +997,13 @@ function ProtoScreen({
   /** the document's size and draw scale; undefined while the frame is gone */
   layout: ScreenLayout | undefined
   interactive: boolean
+  /** A custom overlay takes its coordinates from this document, even while covered. */
+  trackAnchor?: number
   /** true once when the overlay closed over this screen held the focus */
   takeFocus: () => boolean
   register: (key: number, win: Window | null) => void
   onReady: (key: number) => void
-  onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => void
+  onMessage: (data: ScreenMessage) => void
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
 }) {
@@ -1042,8 +1077,8 @@ function ProtoScreen({
     const focused = document.activeElement
     const takesFocus = interactive && ((screenHasFocus() && focused !== iframe) || latest.current.takeFocus())
     focusOnSwitch.current = takesFocus ? reqId : null
-    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
-  }, [shown, interactive])
+    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, trackAnchor, reqId }, '*')
+  }, [shown, interactive, trackAnchor])
 
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 

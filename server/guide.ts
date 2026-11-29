@@ -153,7 +153,8 @@ only run in the player):
   over a scrim) | close-overlay | scroll-to:<css selector> | url:<https url> (new tab).
 - For a dropdown, size its frame to the menu and set both data-doop-overlay-x and
   data-doop-overlay-y on the trigger. They place the menu's top-left in design pixels from
-  the opening frame's top-left (e.g. x 24, y 60). Use plain numbers without CSS units. Omit both for a centered modal.
+  the opening document's top-left before scrolling (e.g. x 24, y 60). The menu follows its trigger as the frame or an overflow panel scrolls.
+  Use plain numbers without CSS units. Omit both for a centered modal.
   In the JSON form, use numeric overlayX and overlayY on the overlay interaction.
 - data-doop-transition: instant (default) | dissolve | slide-left | slide-right | slide-up |
   slide-down | push-left | push-right; data-doop-duration in ms (default 300).
