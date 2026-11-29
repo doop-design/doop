@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { env } from './env.ts'
 import { ModelAuthError, ModelUnavailableError, type AgentModel } from './agentModel.ts'
 import type { TurnBlock } from './openaiAgent.ts'
@@ -276,6 +277,7 @@ export async function extractDesignSystem(conn: GithubConnection, paths: string[
       /* missing seed — the tree round below can recover it */
     }
   }
+  const sessionId = randomUUID()
   const messages: Parameters<typeof model.run>[0]['messages'] = [
     {
       role: 'user',
@@ -287,6 +289,7 @@ export async function extractDesignSystem(conn: GithubConnection, paths: string[
   const pathSet = new Set(paths)
   let requestedBudget = MAX_REQUESTED_BYTES
   let result = await model.run({
+    sessionId,
     system: [{ text: DESIGN_SYSTEM_PROMPT, cache: true }],
     tools: [REQUEST_FILES_TOOL],
     messages,
@@ -325,6 +328,7 @@ export async function extractDesignSystem(conn: GithubConnection, paths: string[
     }
     messages.push({ role: 'user', content: results })
     result = await model.run({
+      sessionId,
       system: [{ text: DESIGN_SYSTEM_PROMPT, cache: true }],
       tools: [],
       messages,
@@ -600,6 +604,7 @@ async function sketchScreen(
   const systemContext = designSystemMd
     ? `The product's design system, distilled from this repo (follow it exactly):\n${designSystemMd}\n\n`
     : ''
+  const sessionId = randomUUID()
   const messages: Parameters<AgentModel['run']>[0]['messages'] = [
     {
       role: 'user',
@@ -617,6 +622,7 @@ async function sketchScreen(
   let result: Awaited<ReturnType<AgentModel['run']>> | null = null
   for (let round = 0; round <= MAX_REQUEST_ROUNDS; round++) {
     result = await model.run({
+      sessionId,
       system: [{ text: SYSTEM_PROMPT, cache: true }],
       tools: round < MAX_REQUEST_ROUNDS ? [REQUEST_FILES_TOOL] : [],
       messages,
@@ -695,6 +701,7 @@ async function sketchScreen(
         ],
       })
       const fixed = await model.run({
+        sessionId,
         system: [{ text: SYSTEM_PROMPT, cache: true }],
         tools: [],
         messages,

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type Anthropic from '@anthropic-ai/sdk'
@@ -188,6 +188,52 @@ const toolCall = {
   ],
 }
 
+function replyWithMessagesTool(_req: Seen, res: http.ServerResponse) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  const events: [string, unknown][] = [
+    [
+      'message_start',
+      {
+        type: 'message_start',
+        message: {
+          id: 'msg_1',
+          type: 'message',
+          role: 'assistant',
+          model: 'glm-5',
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 0 },
+        },
+      },
+    ],
+    [
+      'content_block_start',
+      {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'toolu_1', name: 'report_ready', input: {} },
+      },
+    ],
+    [
+      'content_block_delta',
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{}' } },
+    ],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    [
+      'message_delta',
+      {
+        type: 'message_delta',
+        delta: { stop_reason: 'tool_use', stop_sequence: null },
+        usage: { output_tokens: 3 },
+      },
+    ],
+    ['message_stop', { type: 'message_stop' }],
+  ]
+  for (const [event, data] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  res.end()
+}
+
 const TOOL: Anthropic.Tool = { name: 'report_ready', input_schema: { type: 'object', properties: {} } }
 
 const screenshot: Anthropic.MessageParam = {
@@ -203,6 +249,97 @@ describe('a custom provider’s turns', () => {
   afterAll(unstubAllEnvs)
   afterEach(() => {
     seen.length = 0
+  })
+
+  describe('OpenCode Go', () => {
+    const model = { id: 'deepseek-v4.1-flash', vision: true }
+    const target = {
+      config: {
+        name: 'Opencode',
+        apiType: 'openai-chat' as const,
+        baseUrl: 'https://opencode.ai/zen/go/v1',
+        models: [model],
+      },
+      apiKey: 'fixture-key',
+    }
+    const turn = { system: [], messages: [screenshot], tools: [TOOL], maxTokens: 1000 }
+
+    beforeEach(() => {
+      // Keep the configured provider URL in Doop and send its HTTP request to the fixture.
+      const send = globalThis.fetch
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
+        send(base + new URL(input instanceof Request ? input.url : input).pathname, init),
+      )
+      reply = (req, res) => {
+        if (!req.headers['x-opencode-session']) {
+          return json(res, 400, {
+            error: { type: 'MissingSessionID', message: 'Request is missing x-opencode-session' },
+          })
+        }
+        json(res, 200, toolCall)
+      }
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    it('passes the Settings connection test with a fresh session for each probe', async () => {
+      await testCustomProvider(target, model)
+      await testCustomProvider(target, model)
+      expect(seen[0]?.headers).toMatchObject({
+        'x-opencode-session': expect.stringMatching(/\S/),
+        'user-agent': expect.stringMatching(/^Doop\//),
+        authorization: 'Bearer fixture-key',
+      })
+      expect(seen[1]?.headers['x-opencode-session']).not.toBe(seen[0]?.headers['x-opencode-session'])
+    })
+
+    it.each([target.config.baseUrl, 'https://opencode.ai/inference/go/openai/v1'])(
+      'routes interleaved design turns by conversation at %s',
+      async (baseUrl) => {
+        const run = customTurn({ ...target, config: { ...target.config, baseUrl } }, model)
+        for (const sessionId of ['design-one', 'design-two', 'design-one']) await run({ ...turn, sessionId })
+        expect(seen.map((r) => r.headers['x-opencode-session'])).toEqual(['design-one', 'design-two', 'design-one'])
+      },
+    )
+
+    it('attaches the same routing headers to the Anthropic Messages stream', async () => {
+      reply = replyWithMessagesTool
+      const run = customTurn(
+        {
+          ...target,
+          config: { ...target.config, apiType: 'anthropic', baseUrl: 'https://opencode.ai/inference/go/anthropic' },
+        },
+        model,
+      )
+      const result = await run({ ...turn, sessionId: 'messages-session' })
+      expect(result.stop_reason).toBe('tool_use')
+      expect(seen[0]).toMatchObject({
+        url: '/inference/go/anthropic/v1/messages',
+        headers: {
+          'x-opencode-session': 'messages-session',
+          'user-agent': expect.stringMatching(/^Doop\//),
+          'x-api-key': 'fixture-key',
+        },
+      })
+    })
+
+    it('preserves explicitly configured headers regardless of casing', async () => {
+      const headers = { 'X-OpenCode-Session': 'manual-session', 'USER-agent': 'ConfiguredClient/1' }
+      await testCustomProvider({ ...target, headers }, model)
+      expect(seen[0]?.headers).toMatchObject({
+        'x-opencode-session': 'manual-session',
+        'user-agent': 'ConfiguredClient/1',
+      })
+    })
+
+    it.each(['https://opencode.ai/zen/v1', 'https://opencode.ai/inference/gopher/v1', 'https://example.org/zen/go/v1'])(
+      'keeps OpenCode Go headers off %s',
+      async (baseUrl) => {
+        reply = (_req, res) => json(res, 200, toolCall)
+        await testCustomProvider({ ...target, config: { ...target.config, baseUrl } }, model)
+        expect(seen[0]?.headers['x-opencode-session']).toBeUndefined()
+        expect(seen[0]?.headers['user-agent']).not.toMatch(/^Doop\//)
+      },
+    )
   })
 
   it('sends Chat Completions with its headers, its output field and the model’s cap', async () => {
@@ -246,51 +383,7 @@ describe('a custom provider’s turns', () => {
   })
 
   it('speaks the Messages API to an Anthropic-compatible endpoint, keyless', async () => {
-    reply = (_req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      const events: [string, unknown][] = [
-        [
-          'message_start',
-          {
-            type: 'message_start',
-            message: {
-              id: 'msg_1',
-              type: 'message',
-              role: 'assistant',
-              model: 'glm-5',
-              content: [],
-              stop_reason: null,
-              stop_sequence: null,
-              usage: { input_tokens: 1, output_tokens: 0 },
-            },
-          },
-        ],
-        [
-          'content_block_start',
-          {
-            type: 'content_block_start',
-            index: 0,
-            content_block: { type: 'tool_use', id: 'toolu_1', name: 'report_ready', input: {} },
-          },
-        ],
-        [
-          'content_block_delta',
-          { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{}' } },
-        ],
-        ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-        [
-          'message_delta',
-          {
-            type: 'message_delta',
-            delta: { stop_reason: 'tool_use', stop_sequence: null },
-            usage: { output_tokens: 3 },
-          },
-        ],
-        ['message_stop', { type: 'message_stop' }],
-      ]
-      for (const [event, data] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
-      res.end()
-    }
+    reply = replyWithMessagesTool
     const run = customTurn(
       {
         config: { name: 'Gateway', apiType: 'anthropic', baseUrl: `${base}/anthropic`, models: [] },
