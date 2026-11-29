@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { scopeTargets } from '../shared/cardScope.ts'
 import { env } from './env.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
@@ -793,6 +794,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     /* a review pass legitimately ends without touching a frame; an
        originating pass that changed nothing has not delivered its card */
     const requireMutation = cards.length > 0 && !role.reviewer
+    const sessionId = randomUUID()
     const messages: Anthropic.MessageParam[] = [{ role: 'user', content: kickoff }]
     const runState = newRunState({
       vision: model.vision !== false,
@@ -989,6 +991,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
           const res = await retryModelTurn(
             () =>
               runModel({
+                sessionId,
                 maxTokens: 16000,
                 system: [
                   { text: systemFor(role, roster), cache: true },

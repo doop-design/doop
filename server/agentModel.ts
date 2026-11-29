@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import packageJson from '../package.json' with { type: 'json' }
 import { env } from './env.ts'
 import { DESCRIBER_ANTHROPIC_MODEL, DESCRIBER_MISTRAL_MODEL, DESCRIBER_MODELS } from '../shared/modelMenu.ts'
 import { localProviderOn, readConnections, usableAccount, type Connections } from './agentDefaults.ts'
@@ -76,6 +78,8 @@ export type ServerProvider = 'anthropic' | 'azure' | 'mistral'
 type Provider = ServerProvider | AccountKind | 'claude-local' | CliAgentProvider | 'gemini-cloud'
 
 export interface AgentTurnRequest {
+  /** Shared by turns and retries in one conversation. One-shot callers can omit it. */
+  sessionId?: string
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
   system: { text: string; cache?: boolean }[]
   tools: Anthropic.Tool[]
@@ -145,6 +149,7 @@ export async function runAnthropicTurn(
   client: Anthropic,
   model: string,
   req: AgentTurnRequest,
+  headers?: Record<string, string>,
 ): Promise<AgentTurnResult> {
   const res = await client.messages
     .stream(
@@ -159,7 +164,7 @@ export async function runAnthropicTurn(
         tools: req.tools,
         messages: req.messages,
       },
-      { signal: req.signal },
+      { signal: req.signal, headers },
     )
     .finalMessage()
   const stop: StopReason =
@@ -325,6 +330,18 @@ export interface CustomTarget {
  *  to in, whatever version the SDK has moved on to for Anthropic's own API. */
 export const CUSTOM_ANTHROPIC_VERSION = '2023-06-01'
 
+/** OpenCode Go routes a conversation by session and asks clients to identify themselves.
+ *  Older saved connections use /zen/go and current ones use /inference/go. */
+function openCodeGoHeaders(target: CustomTarget, sessionId?: string): Record<string, string> {
+  const url = new URL(target.config.baseUrl)
+  if (url.origin !== 'https://opencode.ai' || !/^\/(?:zen|inference)\/go(?:\/|$)/.test(url.pathname)) return {}
+  const configured = new Headers(target.headers)
+  return {
+    ...(!configured.has('x-opencode-session') && { 'x-opencode-session': sessionId ?? randomUUID() }),
+    ...(!configured.has('user-agent') && { 'User-Agent': `Doop/${packageJson.version}` }),
+  }
+}
+
 /**
  * One turn on a custom provider's model, over the API type its person
  * picked. Every request goes through customProviderFetch (public addresses
@@ -355,11 +372,16 @@ export function customTurn(target: CustomTarget, model: CustomModel): AgentModel
     })
     return async (req) => {
       try {
-        return await runAnthropicTurn(client, model.id, {
-          ...req,
-          messages: model.vision ? req.messages : withoutImages(req.messages),
-          maxTokens: budget(req),
-        })
+        return await runAnthropicTurn(
+          client,
+          model.id,
+          {
+            ...req,
+            messages: model.vision ? req.messages : withoutImages(req.messages),
+            maxTokens: budget(req),
+          },
+          openCodeGoHeaders(target, req.sessionId),
+        )
       } catch (error) {
         if (error instanceof Anthropic.APIError && (error.status === 401 || error.status === 403)) {
           throw new ModelAuthError(`${config.name} rejected the API key. Update it in Settings.`)
@@ -378,14 +400,17 @@ export function customTurn(target: CustomTarget, model: CustomModel): AgentModel
     ...(config.tokenParam ? { tokenParam: config.tokenParam } : {}),
     fetch: customProviderFetch,
   }
-  return (req) =>
-    runChatCompletionsTurn(chat, {
-      system: joinSystem(req),
-      tools: req.tools,
-      messages: req.messages,
-      maxTokens: budget(req),
-      signal: req.signal,
-    })
+  return async (req) =>
+    runChatCompletionsTurn(
+      { ...chat, headers: { ...chat.headers, ...openCodeGoHeaders(target, req.sessionId) } },
+      {
+        system: joinSystem(req),
+        tools: req.tools,
+        messages: req.messages,
+        maxTokens: budget(req),
+        signal: req.signal,
+      },
+    )
 }
 
 /**

@@ -500,6 +500,9 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   A Messages endpoint gets the key as `X-Api-Key` under `anthropic-version: 2023-06-01`
   (`CUSTOM_ANTHROPIC_VERSION`), not the SDK's own `Authorization: Bearer` and newer version, which are for
   Anthropic's API.
+  OpenCode Go connections at `https://opencode.ai/zen/go` and `https://opencode.ai/inference/go`
+  send a `Doop/<version>` User-Agent and an opaque `x-opencode-session` on model calls. Each
+  conversation keeps its ID across tool calls and retries. Explicit custom headers take precedence.
   Advanced: extra headers (routing and framing headers refused), `max_tokens` vs
   `max_completion_tokens`, and echoing `reasoning_content`. Tests: `customProvider.test.ts`,
   `customProvidersHttp.test.ts`, `customProviderForm.test.tsx`.
