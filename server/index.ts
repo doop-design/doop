@@ -776,8 +776,7 @@ app.get('/i/:id.:ext', async (req, res) => {
       ext,
       scale,
       quality: Math.min(100, Math.max(1, Number(req.query.quality) || 90)),
-      /* ?preview — the dashboard-card variant; see previews.ts */
-      preview,
+      preview: preview && req.query.preview === 'frame' ? 'frame' : preview,
       layer: layer ? layerSelector(layer) : undefined,
       ip: req.ip ?? 'unknown',
       /* the render limit targets anonymous hotlink abuse — a logged-in user
@@ -4070,7 +4069,14 @@ const wss = new WebSocketServer({
  *  staying open with no `init` and the person looking at an empty canvas. */
 async function loadForJoin(ws: WebSocket, canvasId: string, pageId: string, onDemand: boolean): Promise<boolean> {
   try {
-    await (onDemand ? store.loadPages(canvasId, [pageId]) : store.load(canvasId))
+    if (onDemand) {
+      await Promise.all([
+        store.loadPages(canvasId, [pageId]),
+        store
+          .loadFrameKinds(canvasId)
+          .catch((error) => console.warn('[room] legacy frame classification failed', canvasId, error)),
+      ])
+    } else await store.load(canvasId)
     return true
   } catch (error) {
     console.error('[room] could not load canvas for a join', canvasId, error)

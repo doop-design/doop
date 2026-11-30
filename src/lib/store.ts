@@ -119,7 +119,7 @@ export interface State {
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
   /** which face the Layers panel shows: the layer tree, or the design tokens */
-  layersTab: 'layers' | 'components' | 'tokens'
+  layersTab: 'layers' | 'frames' | 'components' | 'tokens'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
    *  A plain overlay flag: the panels' own open/closed state is untouched
    *  underneath, so toggling back shows exactly what was open before */
@@ -167,7 +167,7 @@ export interface State {
   allowanceVersion: number
   /** a request for the Stage to glide the camera to a frame — the prompt bar
    *  raises it so a first deliverable streams in on-screen, never off-canvas */
-  flyTo: { frameId: string; at: number } | { point: { x: number; y: number }; at: number } | null
+  flyTo: { frameId: string; at: number; instant?: boolean } | { point: { x: number; y: number }; at: number } | null
   /** a request for the frame holding this comment thread to open its pin —
    *  the Comments panel raises it; the FrameView that owns the root consumes it */
   threadRequest: { id: string; at: number } | null
@@ -263,7 +263,7 @@ export interface State {
   pushNotice(text: string, options?: { busy?: boolean }): void
   setLimitWall(v: boolean): void
   allowanceChanged(): void
-  requestFlyTo(frameId: string): void
+  requestFlyTo(frameId: string, behavior?: 'instant' | 'smooth'): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
   requestFlyToPoint(x: number, y: number): void
   /** open the pin of this comment thread on its frame (the Comments panel) */
@@ -311,7 +311,7 @@ export interface State {
   /** the person opened the element panel again: picks open it once more */
   openElementPanel(): void
   setLayersOpen(v: boolean): void
-  setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
+  setLayersTab(tab: 'layers' | 'frames' | 'components' | 'tokens'): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
   setViewport(v: Viewport): void
@@ -766,11 +766,11 @@ export const useStore = create<State>((set, get) => ({
   },
   setLimitWall: (limitWall) => set({ limitWall }),
   allowanceChanged: () => set((s) => ({ allowanceVersion: s.allowanceVersion + 1 })),
-  requestFlyTo: (frameId) => {
+  requestFlyTo: (frameId, behavior) => {
     const s = get()
     const frame = s.canvas?.frames.find((f) => f.id === frameId)
     if (frame && s.canvas) s.setActivePage(framePageId(s.canvas, frame))
-    set({ flyTo: { frameId, at: Date.now() } })
+    set({ flyTo: { frameId, at: Date.now(), instant: behavior === 'instant' } })
   },
   requestFlyToPoint: (x, y) => set({ flyTo: { point: { x, y }, at: Date.now() } }),
   requestOpenThread: (id) => set({ threadRequest: { id, at: Date.now() } }),

@@ -1,3 +1,5 @@
+import { PGlite } from '@electric-sql/pglite'
+import { join } from 'node:path'
 import WebSocket from 'ws'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import type { Canvas, CanvasPageInfo, Frame, ServerMessage, WireFrame } from '../shared/types.ts'
@@ -30,7 +32,10 @@ beforeAll(async () => {
   })
   expect(saved.status).toBe(200)
   onHome = await (
-    await owner.post(`/api/canvases/${canvas.id}/frames`, { name: 'Home card', html: '<p>home</p>' })
+    await owner.post(`/api/canvases/${canvas.id}/frames`, {
+      name: 'Home card',
+      html: '<body data-doop-canvas-element="text">home</body>',
+    })
   ).json()
   onOther = await (
     await owner.post(`/api/canvases/${canvas.id}/frames`, {
@@ -41,6 +46,13 @@ beforeAll(async () => {
   ).json()
   first.stop({ keepData: true })
   await first.stopped
+  // Legacy frames have no stored classification until their canvas is first opened.
+  const db = new PGlite(join(first.dataDir, 'data', 'pg'))
+  try {
+    await db.query('UPDATE frames SET canvas_element = NULL WHERE canvas_id = $1', [canvas.id])
+  } finally {
+    await db.close()
+  }
   server = await startServer(env, first.dataDir)
   owner = new Client(server)
   const signIn = await owner.post('/api/auth/sign-in/email', {
@@ -120,14 +132,18 @@ it('sends the HTML of the opening page only, then reads another page on page:loa
     expect(init.loadedPageIds).toEqual([other.id])
     expect(framesOf(init.canvas.frames)).toEqual({ 'Home card': undefined, 'Other card': '<p>other</p>' })
     /* every frame's metadata comes along, the unloaded page's too */
-    expect(init.canvas.frames.find((frame) => frame.id === onHome.id)).toMatchObject({ pageId: home.id, x: onHome.x })
+    expect(init.canvas.frames.find((frame) => frame.id === onHome.id)).toMatchObject({
+      pageId: home.id,
+      x: onHome.x,
+      canvasElement: true,
+    })
     expect(init.canvas.frames.find((frame) => frame.id === onOther.id)?.pageId).toBe(other.id)
     expect(await pagesInMemory()).toBe(1)
 
     room.send({ type: 'page:load', pageId: home.id })
     const page = await room.next('page:frames')
     expect(page.pageId).toBe(home.id)
-    expect(framesOf(page.frames)).toEqual({ 'Home card': '<p>home</p>' })
+    expect(framesOf(page.frames)).toEqual({ 'Home card': '<body data-doop-canvas-element="text">home</body>' })
     expect(await pagesInMemory()).toBe(2)
   } finally {
     room.close()
@@ -139,7 +155,10 @@ it('opens on the page of the frame a link names', async () => {
   try {
     const init = await room.next('init')
     expect(init.loadedPageIds).toEqual([home.id])
-    expect(framesOf(init.canvas.frames)).toEqual({ 'Home card': '<p>home</p>', 'Other card': undefined })
+    expect(framesOf(init.canvas.frames)).toEqual({
+      'Home card': '<body data-doop-canvas-element="text">home</body>',
+      'Other card': undefined,
+    })
   } finally {
     room.close()
   }
@@ -160,6 +179,7 @@ it('sends a frame without its HTML to a browser that has not loaded its page', a
     expect(toBoth.frame.html).toBe('<p>home, edited</p>')
     const toOther = await onlyOther.next('frame:updated', (message) => message.frame.id === onHome.id)
     expect(toOther.frame.html).toBeUndefined()
+    expect(toOther.frame.canvasElement).toBe(false)
     expect(toOther.frame.name).toBe('Home card')
 
     /* loading the page later reads the frame as it is now */

@@ -7,7 +7,7 @@ import {
 } from '../../shared/prototype'
 import type { Canvas, CanvasPageInfo, Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
-import { isCanvasElement as isCanvasElementHtml } from './drawing'
+import { isCanvasElement as isCanvasElementHtml } from '../../shared/frameKind'
 import { readingOrder } from '../../shared/frameOrder'
 
 /** How the two screens of a navigation move: keyframes for the screen coming
@@ -174,7 +174,7 @@ export function historyStep(stack: readonly ProtoPlace[], target: ProtoPlace): '
 
 /** A frame a viewer can go to: not hidden, and not a standalone shape on the canvas. */
 function steppable(frame: Frame): boolean {
-  return !frame.hidden && !(frame.html && isCanvasElementHtml(frame.html))
+  return !frame.hidden && !(frame.canvasElement ?? isCanvasElementHtml(frame.html ?? ''))
 }
 
 /** The frames a viewer can jump to, page by page in reading order: every

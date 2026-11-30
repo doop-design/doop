@@ -314,6 +314,7 @@ function PanelSearch({
           inputSize="auto"
           className="h-full placeholder:text-ink-ghost md:text-[12px]"
           placeholder={placeholder}
+          aria-label={placeholder}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />

@@ -191,6 +191,11 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     /// Reconcile layers with the model. Called by SwiftUI on every change.
     func sync() {
         let current = model.pageFrames
+        if model.mode != .edit, drag != nil {
+            for case let pan as UIPanGestureRecognizer in gestureRecognizers ?? [] { pan.setTranslation(.zero, in: self) }
+            drag = nil
+            snapGuides = []
+        }
         if displayedPageID != model.activePageID {
             displayedPageID = model.activePageID
             // A page change can arrive while dragging or while a render is queued.
@@ -587,8 +592,9 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     /// at the top for a title and an agent chip row stacked above it.
     private var unobscuredViewport: CGRect {
         let top = 24 + FrameWorkBadge.rowHeight
+        let bottom = model.mode == .edit ? model.composerHeight + 76 : (model.selectedID == nil ? 24 : 76)
         return CGRect(x: 24, y: top, width: max(1, bounds.width - 100),
-                      height: max(1, bounds.height - safeAreaInsets.bottom - model.composerHeight - 76 - top))
+                      height: max(1, bounds.height - safeAreaInsets.bottom - bottom - top))
     }
 
     /// After a zoom change settles, re-render visible frames at the new density.
@@ -726,7 +732,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
+        guard gesture.state == .began, model.canComment else { return }
         let point = gesture.location(in: self)
         model.focusedCommentID = nil
         let world = toWorld(point)
@@ -776,12 +782,13 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
             let id = frame.id
             model.select(id)
             drawChrome()
+            guard model.mode != .view else { return }
             let local = toWorld(point)
             let inFrame = CGPoint(x: local.x - frame.rect.minX, y: local.y - frame.rect.minY)
             frame.pickElement(at: inFrame) { [weak self] info, htmlHash in
                 // The HTML moved on while the hit test ran: this result describes an element
                 // that may no longer exist, so it is not selected.
-                guard let self, self.model.selectedID == id, let info, let rect = info.frameRect,
+                guard let self, self.model.mode != .view, self.model.selectedID == id, let info, let rect = info.frameRect,
                       htmlHash == frame.htmlHash else { return }
                 self.model.selectedElement = SelectedElement(frameID: id, nodeID: info.id, selector: info.selector, label: info.label, text: info.text, rect: rect, htmlHash: htmlHash)
                 self.drawChrome()
@@ -854,7 +861,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     private func glide(toFrame id: String) {
         guard let frame = frames[id] else { return }
         let target = camera(fitting: frame.rect)
-        model.select(id)
+        if model.selectedID != id || model.selectedElement != nil { model.select(id) }
         let viewport = unobscuredViewport
         animateCamera(zoom: target.zoom, offset: target.offset, pivot: CGPoint(x: viewport.midX, y: viewport.midY))
     }
@@ -918,6 +925,11 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     /// linearly, so a zoom about the finger keeps that point under it all the way.
     private func animateCamera(zoom newZoom: CGFloat, offset newOffset: CGPoint, pivot: CGPoint) {
         stopCameraAnimation()
+        if UIAccessibility.isReduceMotionEnabled {
+            setCamera(zoom: newZoom, offset: newOffset)
+            settle()
+            return
+        }
         cameraAnimation = CameraAnimation(from: (zoom, offset), to: (newZoom, newOffset), pivot: pivot, start: CACurrentMediaTime())
         gestureActive = true
         let link = CADisplayLink(target: self, selector: #selector(cameraTick))
@@ -959,7 +971,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
             monitor.begin("pan")
             #endif
             let start = gesture.location(in: self)
-            if model.canEdit, let id = label(at: CGPoint(x: start.x - translation.x, y: start.y - translation.y)), let frame = frames[id] {
+            if model.canEdit, let id = label(at: CGPoint(x: start.x - translation.x, y: start.y - translation.y)), let frame = frames[id], model.pageFrames.first(where: { $0.id == id })?.locked != true {
                 drag = (id, frame.rect.origin, frame.rect.origin)
                 model.select(id)
             } else {

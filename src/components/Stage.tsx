@@ -1,3 +1,4 @@
+import { rotatedBounds } from '../../shared/frameRotation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
@@ -503,7 +504,7 @@ export function Stage({
     /* the frame's box, even while its page's HTML is on its way */
     const f = useStore.getState().canvas?.frames.find((x) => x.id === req.frameId)
     if (!f) return undefined
-    return fitView(el, f, 1)
+    return fitView(el, rotatedBounds(f, f.rotation ?? 0), 1)
   }
 
   /* a fly-to request (prompt bar): glide the camera to the frame instead of
@@ -520,6 +521,10 @@ export function Stage({
     /* the page it flies to is focused on the frame: fitting the whole page when
        it arrives would take the camera off it */
     if ('frameId' in flyTo) cameraPage.current = useStore.getState().activePageId
+    if (('instant' in flyTo && flyTo.instant) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setViewport(target)
+      return
+    }
     const start = performance.now()
     const DURATION = 700
     const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)

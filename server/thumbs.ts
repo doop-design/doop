@@ -45,9 +45,12 @@ const waiting: Array<() => void> = []
 let screenshot: Promise<typeof import('./screenshot.ts')> | undefined
 const loadScreenshot = () => (screenshot ??= import('./screenshot.ts'))
 
-/** The preview render: card-sized, clipped, cheap — matches what /i/?preview
- *  serves, because this IS what /i/?preview serves. */
-async function render(frame: Frame, stamp: RenderStamp): Promise<Buffer> {
+/** Fit the entire artboard into the navigator’s 76 × 48 thumbnail at up to 3× density. */
+export function renderOverview(frame: Frame, stamp: RenderStamp): Promise<Buffer> {
+  return render(frame, stamp, true)
+}
+
+async function render(frame: Frame, stamp: RenderStamp, overview = false): Promise<Buffer> {
   if (active >= MAX_CONCURRENT_RENDERS) await new Promise<void>((r) => waiting.push(r))
   active++
   try {
@@ -55,10 +58,11 @@ async function render(frame: Frame, stamp: RenderStamp): Promise<Buffer> {
     /* the html is read when the render starts, not when it was queued */
     const source = await store.renderSource(frame)
     stampRender(stamp, source)
-    return await renderFrame(source, Math.min(1, 640 / frame.width), {
+    const scale = overview ? Math.min(1, 228 / frame.width, 144 / frame.height) : Math.min(1, 640 / frame.width)
+    return await renderFrame(source, scale, {
       type: 'jpeg',
       quality: 70,
-      maxHeight: PREVIEW_MAX_HEIGHT,
+      maxHeight: overview ? undefined : PREVIEW_MAX_HEIGHT,
       /* a dashboard tile can wait; an agent's screenshot should not */
       priority: 'background',
     })

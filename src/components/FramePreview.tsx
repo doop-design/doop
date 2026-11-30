@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 /**
@@ -12,28 +12,54 @@ import { cn } from '@/lib/utils'
 export function FramePreview({
   frameId,
   empty = 'empty canvas',
+  unavailable = 'preview unavailable',
+  contain = false,
+  revision,
   className,
 }: {
   frameId?: string | null
+  unavailable?: ReactNode
+  contain?: boolean
+  revision?: string
   /** what an empty box says; `null` for a plain blank (a tiny thumb) */
   empty?: ReactNode
   /** the fallback text's size and colour; the image itself always fills the box */
   className?: string
 }) {
-  const [failedId, setFailedId] = useState<string | null>(null)
+  const [shownRevision, setShownRevision] = useState(revision)
+  useEffect(() => {
+    if (revision === shownRevision) return
+    const timer = window.setTimeout(() => setShownRevision(revision), 900)
+    return () => window.clearTimeout(timer)
+  }, [revision, shownRevision])
+  const variant = contain ? 'preview=frame' : 'preview'
+  const src = frameId
+    ? `/i/${frameId}.jpg?${variant}${shownRevision ? `&v=${encodeURIComponent(shownRevision)}` : ''}`
+    : null
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const retried = useRef<string | null>(null)
+  useEffect(() => {
+    if (!contain || !src || failedSrc !== src || retried.current === src) return
+    // Cold previews on a public link share the server's one-minute anonymous render budget.
+    const timer = window.setTimeout(() => {
+      retried.current = src
+      setFailedSrc(null)
+    }, 61_000)
+    return () => window.clearTimeout(timer)
+  }, [contain, src, failedSrc])
   const fallback = (text: ReactNode) =>
     text === null ? null : (
       <span className={cn('grid h-full w-full place-items-center text-label text-ink-faint', className)}>{text}</span>
     )
-  if (!frameId) return fallback(empty)
-  if (failedId === frameId) return fallback('preview unavailable')
+  if (!src) return fallback(empty)
+  if (failedSrc === src) return fallback(unavailable)
   return (
     <img
-      src={`/i/${frameId}.jpg?preview`}
+      src={src}
       alt=""
       loading="lazy"
-      className="h-full w-full object-cover object-top"
-      onError={() => setFailedId(frameId)}
+      className={cn('h-full w-full', contain ? 'object-contain' : 'object-cover object-top')}
+      onError={() => setFailedSrc(src)}
     />
   )
 }

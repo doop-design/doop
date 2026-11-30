@@ -126,6 +126,10 @@ struct ConnectionChecks {
         let model = CanvasModel(id: "edits", client: client)
         model.canvas = try JSONDecoder().decode(CanvasDocument.self, from: Data(#"{"id":"edits","name":"Edits","frames":[],"pages":[{"id":"first-page","name":"First"},{"id":"design-page","name":"Design"}]}"#.utf8))
         model.connected = true
+        precondition(model.mode == .view && !model.canEdit && !model.canComment)
+        await model.addFrame()
+        precondition(model.canvas?.frames.isEmpty == true && model.error == nil)
+        model.setMode(.edit)
         var frames: [String: [String: Any]] = [:]
         var pages = model.canvas!.pages!
         var sequence = 0
@@ -423,7 +427,30 @@ struct ConnectionChecks {
             } else if method == "DELETE" { savedFrames.removeValue(forKey: id) }
             return try JSONSerialization.data(withJSONObject: result)
         }
-        model.selectPage("b")
+        var legacyShape = frame("shape", page: "a")
+        legacyShape["html"] = "<body data-doop-canvas-element='rect'></body>"
+        try apply(["type": "frame:created", "frame": legacyShape], to: model)
+        precondition(model.canvas?.frames.first(where: { $0.id == "shape" })?.canvasElement == true)
+        // Navigation never needs edit access, including a legacy frame on another page.
+        model.navigateToFrame("b1")
+        precondition(model.activePageID == "b" && model.selectedID == "b1" && model.flyToFrameID == "b1")
+        precondition(model.canvas!.frameGroups(matching: "").first?.frames.map(\.id) == ["legacy", "a1"])
+        precondition(model.canvas!.frameGroups(matching: "LEGAC").first?.frames.map(\.id) == ["legacy"])
+        await model.moveFrame("b1", x: 999, y: 999)
+        do { try await model.queue("Do not send"); preconditionFailure("Viewing queued an agent edit") } catch {}
+        precondition(savedFrames["b1"]?["x"] as? Double == 0 && requests.isEmpty)
+        try apply(["type": "role", "role": "view"], to: model)
+        model.setMode(.edit)
+        precondition(!model.canEdit && !model.canComment)
+        try apply(["type": "role", "role": "comment"], to: model)
+        model.setMode(.comment)
+        precondition(model.canComment && !model.canEdit)
+        try apply(["type": "role", "role": "edit"], to: model)
+        model.setMode(.edit)
+        try apply(["type": "role", "role": "view"], to: model)
+        precondition(model.mode == .view && !model.canEdit)
+        try apply(["type": "role", "role": "edit"], to: model)
+        model.setMode(.edit)
         await model.addFrame()
         precondition(requests.last?["pageId"] as? String == "b" && requests.last?["x"] as? Double == 180)
         precondition(model.selected?.pageId == "b" && model.pageFrames.count == 2)

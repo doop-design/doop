@@ -42,10 +42,8 @@ export interface ImageRequest {
   /** output density, already parsed and fitted (shared/exportScale.ts) */
   scale: number
   quality: number
-  /** dashboard-card variant: small, clipped, jpeg, persisted. Only
-   *  meaningful for jpg — a png?preview would serve jpeg bytes under an
-   *  image/png content-type, so the flag is ignored there. */
-  preview: boolean
+  /** JPEG thumbnail. True requests the persisted dashboard crop, and "frame" fits the whole artboard. */
+  preview: boolean | 'frame'
   /** a layer export: the CSS selector of the element to cut the render to */
   layer?: string
   ip: string
@@ -57,10 +55,13 @@ export type ImageResult = { status: 'ok'; buf: Buffer } | { status: 'rate-limite
 
 /** May reject when the render itself fails — the caller owns the 500. */
 export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageResult> {
-  const preview = req.preview && req.ext === 'jpg'
-  const key = imageKey(frame.id, req.ext, req.scale, req.ext === 'jpg' ? req.quality : '', preview, req.layer)
-  const cached = imgCache.get(key)
-  let pending = cached && stampCurrent(frame, cached.stamp) && Date.now() - cached.at < IMG_CACHE_MS ? cached.buf : null
+  const overview = req.preview === 'frame' && req.ext === 'jpg'
+  const preview = req.preview === true && req.ext === 'jpg'
+  const key = overview
+    ? `overview:${frame.id}`
+    : imageKey(frame.id, req.ext, req.scale, req.ext === 'jpg' ? req.quality : '', preview, req.layer)
+  const maxAge = overview ? 30 * 60_000 : IMG_CACHE_MS
+  let pending = cachedImage(key, frame, maxAge)
 
   /* previews first try the persisted thumbnail: survives redeploys, serves
      instantly even when stale (thumbs revalidates in the background), and
@@ -79,22 +80,33 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
     /* what the render is supplied is known once it reads the frame's HTML: until then the
        stamp is the frame's version alone */
     const stamp = renderStamp(frame)
-    pending = preview
-      ? /* renders AND persists — the next cold start serves from storage */
-        thumbs.create(frame, stamp)
-      : loadScreenshot().then(async ({ renderFrame }) => {
-          const source = await store.renderSource(frame)
-          stampRender(stamp, source)
-          return renderFrame(source, req.scale, {
-            type: req.ext === 'jpg' ? 'jpeg' : 'png',
-            quality: req.quality,
-            layer: req.layer,
-          })
+    if (overview) {
+      // A navigator thumbnail covers the whole design at its current revision, including tall artboards.
+      const queued = cachedImage(key, frame, maxAge)
+      if (queued) return { status: 'ok', buf: await queued }
+      pending = thumbs.renderOverview(frame, stamp)
+    } else if (preview) {
+      pending = thumbs.create(frame, stamp)
+    } else {
+      pending = loadScreenshot().then(async ({ renderFrame }) => {
+        const source = await store.renderSource(frame)
+        stampRender(stamp, source)
+        return renderFrame(source, req.scale, {
+          type: req.ext === 'jpg' ? 'jpeg' : 'png',
+          quality: req.quality,
+          layer: req.layer,
         })
+      })
+    }
     remember(key, pending, stamp)
   }
 
   return { status: 'ok', buf: await pending }
+}
+
+function cachedImage(key: string, frame: Frame, maxAge: number) {
+  const cached = imgCache.get(key)
+  return cached && stampCurrent(frame, cached.stamp) && Date.now() - cached.at < maxAge ? cached.buf : null
 }
 
 function imageKey(
