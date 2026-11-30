@@ -17,7 +17,6 @@ export interface Frame {
   width: number
   height: number
   html: string
-  /** Standalone drawing on the canvas. Also available when the page HTML is unloaded. */
   canvasElement?: boolean
   createdAt: number
   updatedAt: number

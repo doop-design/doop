@@ -20,16 +20,25 @@ const canvasPages = [
 describe.skipIf(!findBrowserPath())('Frames navigator', () => {
   const browser = pagePerTest()
 
-  it.each(['edit', 'view'] as const)('browses and fits a locked frame across pages with %s access', async (role) => {
+  it('browses and fits a locked frame across pages without deleting the previous selection', async () => {
     const page = await browser.open()
     await page.setViewport({ width: 1440, height: 900 })
-    await openCanvasPage(page, frames, '', { pages: canvasPages, role })
+    await openCanvasPage(page, frames, '', { pages: canvasPages, role: 'edit' })
     await page.click('[role="tab"][title="Frames"]')
     const nav = '[role="navigation"][aria-label="Frames"]'
     expect(await page.$$eval(nav + ' button', (buttons) => buttons.map((b) => b.getAttribute('title')))).toEqual([
       'Cover',
       'Detail',
     ])
+    const deletions: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'DELETE') deletions.push(request.url())
+    })
+    await page.click(nav + ' button[title="Cover"]')
+    await page.focus(nav + ' button[title="Detail"]')
+    await page.keyboard.down('Alt')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.up('Alt')
     await page.type('input[placeholder="Search frames"]', 'dEt')
     const target = nav + ' button[title="Detail"]'
     expect(await page.$$(nav + ' button')).toHaveLength(1)
@@ -43,6 +52,7 @@ describe.skipIf(!findBrowserPath())('Frames navigator', () => {
       const right = document.querySelector('[aria-label="Account"]')!.getBoundingClientRect().left
       return { left: frame.left - left, right: right - frame.right }
     })
+    expect(deletions).toEqual([])
     expect(bounds.left).toBeGreaterThan(0)
     expect(bounds.right).toBeGreaterThan(0)
     expect(Math.abs(bounds.left - bounds.right)).toBeLessThan(85)
@@ -53,7 +63,7 @@ describe.skipIf(!findBrowserPath())('Frames navigator', () => {
   it('dismisses the phone sheet after a frame jump', async () => {
     const page = await browser.open()
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
-    await openCanvasPage(page, frames, '', { pages: canvasPages })
+    await openCanvasPage(page, frames, '', { pages: canvasPages, role: 'view' })
     await page.click('button[aria-label="Canvas actions"]')
     await page.locator('[role="dialog"] button::-p-text(Frames)').click()
     await page.click('button[title="Detail"]')

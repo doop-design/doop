@@ -45,12 +45,7 @@ const waiting: Array<() => void> = []
 let screenshot: Promise<typeof import('./screenshot.ts')> | undefined
 const loadScreenshot = () => (screenshot ??= import('./screenshot.ts'))
 
-/** Fit the entire artboard into the navigator’s 76 × 48 thumbnail at up to 3× density. */
-export function renderOverview(frame: Frame, stamp: RenderStamp): Promise<Buffer> {
-  return render(frame, stamp, true)
-}
-
-async function render(frame: Frame, stamp: RenderStamp, overview = false): Promise<Buffer> {
+export async function renderThumbnail(frame: Frame, stamp: RenderStamp, kind: 'card' | 'overview'): Promise<Buffer> {
   if (active >= MAX_CONCURRENT_RENDERS) await new Promise<void>((r) => waiting.push(r))
   active++
   try {
@@ -58,11 +53,12 @@ async function render(frame: Frame, stamp: RenderStamp, overview = false): Promi
     /* the html is read when the render starts, not when it was queued */
     const source = await store.renderSource(frame)
     stampRender(stamp, source)
-    const scale = overview ? Math.min(1, 228 / frame.width, 144 / frame.height) : Math.min(1, 640 / frame.width)
+    const scale =
+      kind === 'overview' ? Math.min(1, 228 / frame.width, 144 / frame.height) : Math.min(1, 640 / frame.width)
     return await renderFrame(source, scale, {
       type: 'jpeg',
       quality: 70,
-      maxHeight: overview ? undefined : PREVIEW_MAX_HEIGHT,
+      maxHeight: kind === 'overview' ? undefined : PREVIEW_MAX_HEIGHT,
       /* a dashboard tile can wait; an agent's screenshot should not */
       priority: 'background',
     })
@@ -80,7 +76,7 @@ export function create(frame: Frame, stamp = renderStamp(frame)): Promise<Buffer
   lastAttempt.set(frame.id, Date.now())
   /* the frame's version is read before the render, what it is supplied as the render reads
      its HTML: a change landing while it runs leaves the thumb stale */
-  const p = render(frame, stamp).then(async (buf) => {
+  const p = renderThumbnail(frame, stamp, 'card').then(async (buf) => {
     /* persist is best-effort: a bucket hiccup must not fail the response
        that only needed the bytes */
     try {

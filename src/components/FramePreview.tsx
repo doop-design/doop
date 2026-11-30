@@ -13,43 +13,78 @@ export function FramePreview({
   frameId,
   empty = 'empty canvas',
   unavailable = 'preview unavailable',
-  contain = false,
-  revision,
+  overviewRevision,
   className,
 }: {
   frameId?: string | null
   unavailable?: ReactNode
-  contain?: boolean
-  revision?: string
+  overviewRevision?: string
   /** what an empty box says; `null` for a plain blank (a tiny thumb) */
   empty?: ReactNode
   /** the fallback text's size and colour; the image itself always fills the box */
   className?: string
 }) {
-  const [shownRevision, setShownRevision] = useState(revision)
+  const [shownRevision, setShownRevision] = useState(overviewRevision)
   useEffect(() => {
-    if (revision === shownRevision) return
-    const timer = window.setTimeout(() => setShownRevision(revision), 900)
+    if (overviewRevision === shownRevision) return
+    const timer = window.setTimeout(() => setShownRevision(overviewRevision), 900)
     return () => window.clearTimeout(timer)
-  }, [revision, shownRevision])
-  const variant = contain ? 'preview=frame' : 'preview'
+  }, [overviewRevision, shownRevision])
+  const overview = overviewRevision !== undefined
+  const variant = overview ? 'preview=frame' : 'preview'
   const src = frameId
     ? `/i/${frameId}.jpg?${variant}${shownRevision ? `&v=${encodeURIComponent(shownRevision)}` : ''}`
     : null
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
-  const retried = useRef<string | null>(null)
+  const fallbackRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    if (!contain || !src || failedSrc !== src || retried.current === src) return
-    // Cold previews on a public link share the server's one-minute anonymous render budget.
-    const timer = window.setTimeout(() => {
-      retried.current = src
-      setFailedSrc(null)
-    }, 61_000)
-    return () => window.clearTimeout(timer)
-  }, [contain, src, failedSrc])
+    const well = fallbackRef.current
+    if (!overview || !src || src !== failedSrc || !well) return
+    const url = src
+    let request: AbortController | undefined
+    let timer: number | undefined
+
+    async function recover(signal: AbortSignal) {
+      try {
+        const response = await fetch(url, { signal })
+        if (response.ok) {
+          const image = await createImageBitmap(await response.blob())
+          image.close()
+          if (!signal.aborted) setFailedSrc(null)
+        } else if (response.status === 429 || response.status === 503) {
+          const seconds = Number(response.headers.get('Retry-After')) || 60
+          if (!signal.aborted) timer = window.setTimeout(() => void recover(signal), Math.max(1, seconds) * 1000)
+        }
+      } catch {
+        return
+      }
+    }
+
+    function cancel() {
+      request?.abort()
+      window.clearTimeout(timer)
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      cancel()
+      if (entry?.isIntersecting) {
+        request = new AbortController()
+        void recover(request.signal)
+      }
+    })
+    observer.observe(well)
+    return () => {
+      cancel()
+      observer.disconnect()
+    }
+  }, [overview, src, failedSrc])
   const fallback = (text: ReactNode) =>
     text === null ? null : (
-      <span className={cn('grid h-full w-full place-items-center text-label text-ink-faint', className)}>{text}</span>
+      <span
+        ref={fallbackRef}
+        className={cn('grid h-full w-full place-items-center text-label text-ink-faint', className)}
+      >
+        {text}
+      </span>
     )
   if (!src) return fallback(empty)
   if (failedSrc === src) return fallback(unavailable)
@@ -58,7 +93,7 @@ export function FramePreview({
       src={src}
       alt=""
       loading="lazy"
-      className={cn('h-full w-full', contain ? 'object-contain' : 'object-cover object-top')}
+      className={cn('h-full w-full', overview ? 'object-contain' : 'object-cover object-top')}
       onError={() => setFailedSrc(src)}
     />
   )
@@ -89,9 +124,13 @@ export function FrameThumb({
   frameId,
   size = 'sm',
   empty = THUMB_EMPTY[size],
+  overviewRevision,
+  unavailable,
   className,
 }: {
   frameId?: string | null
+  overviewRevision?: string
+  unavailable?: ReactNode
   size?: FrameThumbSize
   /** what an empty well says; defaults per size, `null` for a plain blank */
   empty?: ReactNode
@@ -101,13 +140,19 @@ export function FrameThumb({
   return (
     <span
       className={cn(
-        'grid flex-none place-items-center overflow-hidden rounded-row bg-paper-deep shadow-ring',
+        'grid flex-none grid-cols-1 grid-rows-1 place-items-center overflow-hidden rounded-row bg-paper-deep shadow-ring',
         THUMB_SIZE[size],
         className,
       )}
       aria-hidden
     >
-      <FramePreview frameId={frameId} empty={empty} className="text-micro" />
+      <FramePreview
+        frameId={frameId}
+        empty={empty}
+        overviewRevision={overviewRevision}
+        unavailable={unavailable}
+        className="text-micro"
+      />
     </span>
   )
 }

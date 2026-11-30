@@ -26,7 +26,9 @@ import { renderStamp, stampCurrent, type RenderStamp } from './styleVersion.ts'
 /* `stamp`: the frame's own version and what its canvas supplied to the render
    (styleVersion.ts), so a change to a token it names or to a component it uses, which
    writes no frame, still retires the image, and a change to anything else does not */
-const imgCache = new Map<string, { buf: Promise<Buffer>; stamp: RenderStamp; at: number }>()
+type ImageCache = Map<string, { buf: Promise<Buffer>; stamp: RenderStamp; at: number }>
+const imgCache: ImageCache = new Map()
+const overviewCache: ImageCache = new Map()
 const IMG_CACHE_MS = 5 * 60_000
 const IMG_CACHE_MAX = 200
 
@@ -42,7 +44,6 @@ export interface ImageRequest {
   /** output density, already parsed and fitted (shared/exportScale.ts) */
   scale: number
   quality: number
-  /** JPEG thumbnail. True requests the persisted dashboard crop, and "frame" fits the whole artboard. */
   preview: boolean | 'frame'
   /** a layer export: the CSS selector of the element to cut the render to */
   layer?: string
@@ -61,7 +62,8 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
     ? `overview:${frame.id}`
     : imageKey(frame.id, req.ext, req.scale, req.ext === 'jpg' ? req.quality : '', preview, req.layer)
   const maxAge = overview ? 30 * 60_000 : IMG_CACHE_MS
-  let pending = cachedImage(key, frame, maxAge)
+  const cache = overview ? overviewCache : imgCache
+  let pending = cachedImage(cache, key, frame, maxAge)
 
   /* previews first try the persisted thumbnail: survives redeploys, serves
      instantly even when stale (thumbs revalidates in the background), and
@@ -81,10 +83,9 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
        stamp is the frame's version alone */
     const stamp = renderStamp(frame)
     if (overview) {
-      // A navigator thumbnail covers the whole design at its current revision, including tall artboards.
-      const queued = cachedImage(key, frame, maxAge)
+      const queued = cachedImage(cache, key, frame, maxAge)
       if (queued) return { status: 'ok', buf: await queued }
-      pending = thumbs.renderOverview(frame, stamp)
+      pending = thumbs.renderThumbnail(frame, stamp, 'overview')
     } else if (preview) {
       pending = thumbs.create(frame, stamp)
     } else {
@@ -98,14 +99,14 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
         })
       })
     }
-    remember(key, pending, stamp)
+    remember(key, pending, stamp, cache)
   }
 
   return { status: 'ok', buf: await pending }
 }
 
-function cachedImage(key: string, frame: Frame, maxAge: number) {
-  const cached = imgCache.get(key)
+function cachedImage(cache: ImageCache, key: string, frame: Frame, maxAge: number) {
+  const cached = cache.get(key)
   return cached && stampCurrent(frame, cached.stamp) && Date.now() - cached.at < maxAge ? cached.buf : null
 }
 
@@ -129,16 +130,15 @@ export function primeImage(frame: Frame, scale: number, png: Buffer, stamp: Rend
   remember(imageKey(frame.id, 'png', scale, '', false), Promise.resolve(png), stamp)
 }
 
-function remember(key: string, pending: Promise<Buffer>, stamp: RenderStamp) {
-  imgCache.set(key, { buf: pending, stamp, at: Date.now() })
-  /* a failed render must not be served for IMG_CACHE_MS — drop it so the
-     next request retries */
+function remember(key: string, pending: Promise<Buffer>, stamp: RenderStamp, cache = imgCache) {
+  cache.delete(key)
+  cache.set(key, { buf: pending, stamp, at: Date.now() })
   pending.catch(() => {
-    if (imgCache.get(key)?.buf === pending) imgCache.delete(key)
+    if (cache.get(key)?.buf === pending) cache.delete(key)
   })
-  if (imgCache.size > IMG_CACHE_MAX) {
-    const oldest = [...imgCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]
-    if (oldest) imgCache.delete(oldest[0])
+  if (cache.size > (cache === overviewCache ? 512 : IMG_CACHE_MAX)) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
   }
 }
 

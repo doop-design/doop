@@ -252,7 +252,6 @@ export function LayersPanel({
 }) {
   /* a row's pointerleave never fires if the panel goes away under it */
   useEffect(() => () => useStore.getState().setHoveredLayer(null), [])
-  /* The collapsed rail can open directly onto any tab. */
   const tab = useStore((s) => s.layersTab)
   const setTab = useStore((s) => s.setLayersTab)
   /* view and comment links browse the tree; nothing in it moves or changes */
@@ -818,7 +817,7 @@ export function LayersPanel({
           )}
         </PanelHeader>
         <PanelTabPanel value="frames">
-          <FrameNavigator onNavigate={onClose} />
+          <FrameNavigator onCloseSheet={onClose} />
         </PanelTabPanel>
       </PanelTabsRoot>
       {tab === 'components' && <ComponentsPanel />}

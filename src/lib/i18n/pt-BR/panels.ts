@@ -12,6 +12,7 @@ export const panels: Catalog['panels'] = {
   layersRailAria: 'Painel de camadas',
   layersTabsAria: 'Navegação da tela',
   framesTitle: 'Frames',
+  frameDimensions: '{width} por {height}',
   framesSearch: 'Buscar frames',
   framesEmpty: 'Nenhum frame visível ainda.',
   layersTabTokens: 'Tokens',

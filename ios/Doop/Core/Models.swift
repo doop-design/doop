@@ -63,18 +63,17 @@ extension DesignFrame {
         return title.isEmpty ? "Untitled frame" : title
     }
 
-    func previewURL(origin: URL) -> URL? {
+    func previewURL(origin: URL, styleRevision: Int) -> URL? {
         var url = URLComponents(url: origin.appendingPathComponent("i/\(id).jpg"), resolvingAgainstBaseURL: false)
         url?.queryItems = [
             URLQueryItem(name: "preview", value: "frame"),
-            URLQueryItem(name: "v", value: "\(updatedAt ?? 0)-\(rendered ?? 0)")
+            URLQueryItem(name: "v", value: "\(updatedAt ?? 0)-\(rendered ?? 0)-\(styleRevision)")
         ]
         return url?.url
     }
 }
 
 extension CanvasDocument {
-    /// Match the web navigator's page and reading order. Nearby top edges share a row.
     func frameGroups(matching query: String) -> [(page: CanvasPage, frames: [DesignFrame])] {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = frames.filter { $0.hidden != true && $0.canvasElement != true }

@@ -167,16 +167,22 @@ struct NativeCanvasView: View {
                 if sideRailWidth > 0 {
                     // The agent gets a line of its own: beside a long canvas name its status had no room.
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { openPagePicker() } label: {
-                            Text(model.canvas?.name ?? initialName).font(.headline).lineLimit(1)
-                                .padding(.horizontal, 22).frame(height: 40)
+                        HStack(spacing: 8) {
+                            Button { openPagePicker() } label: {
+                                Text(model.canvas?.name ?? initialName).font(.headline).lineLimit(1)
+                                    .padding(.horizontal, 22).frame(height: 40)
+                                    .modifier(ComposerGlass(cornerRadius: 20))
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .layoutPriority(1)
+                            .accessibilityLabel("Canvas \(model.canvas?.name ?? initialName), pages")
+                            .accessibilityIdentifier("canvas.name")
+                            canvasModePicker
+                                .fixedSize()
+                                .padding(.horizontal, 12).frame(height: 40)
                                 .modifier(ComposerGlass(cornerRadius: 20))
-                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
-                        .layoutPriority(1)
-                        .accessibilityLabel("Canvas \(model.canvas?.name ?? initialName), pages")
-                        .accessibilityIdentifier("canvas.name")
                         if let agent = model.workingAgents.first {
                             // At most 420 pt wide, and as narrow as its status: the spacer takes
                             // the rest of the cap, so the glass never stretches past the words.
@@ -208,26 +214,8 @@ struct NativeCanvasView: View {
         .navigationTitle(sideRailWidth > 0 ? "" : model.canvas?.name ?? initialName).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(sideRailWidth > 0 ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                if model.allowedMode == .view {
-                    Label("View only", systemImage: "eye").font(.subheadline).foregroundStyle(.secondary)
-                } else {
-                    Menu {
-                        Picker("Canvas mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
-                            Text("Viewing").tag(CanvasMode.view)
-                            Text("Commenting").tag(CanvasMode.comment)
-                            if model.allowedMode == .edit { Text("Editing").tag(CanvasMode.edit) }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(model.mode.rawValue).font(.subheadline.weight(.medium))
-                            Image(systemName: "chevron.down").font(.caption2)
-                        }
-                    }
-                    .accessibilityLabel("Canvas mode")
-                    .accessibilityValue(model.mode.rawValue)
-                    .accessibilityIdentifier("canvas.mode")
-                }
+            ToolbarItem(placement: .navigationBarLeading) {
+                if sideRailWidth == 0 { canvasModePicker }
             }
             ToolbarItem(placement: .primaryAction) {
                 if !model.presences.isEmpty {
@@ -829,9 +817,31 @@ struct NativeCanvasView: View {
             sending = false
         }
     }
+    @ViewBuilder private var canvasModePicker: some View {
+        if model.allowedMode == .view {
+            Label("View only", systemImage: "eye").font(.subheadline).foregroundStyle(.secondary)
+        } else {
+            Menu {
+                Picker("Canvas mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
+                    Text("Viewing").tag(CanvasMode.view)
+                    Text("Commenting").tag(CanvasMode.comment)
+                    if model.allowedMode == .edit { Text("Editing").tag(CanvasMode.edit) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(model.mode.rawValue).font(.subheadline.weight(.medium))
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+            }
+            .accessibilityLabel("Canvas mode")
+            .accessibilityValue(model.mode.rawValue)
+            .accessibilityIdentifier("canvas.mode")
+        }
+    }
+
     private var framesPanel: some View {
         PanelNavigation("Frames") {
-            NativeFrameNavigator(canvas: model.canvas, selectedID: model.selectedID, origin: model.client.server.origin) { id in
+            NativeFrameNavigator(canvas: model.canvas, selectedID: model.selectedID, styleRevision: model.previewStyleRevision, origin: model.client.server.origin) { id in
                 model.navigateToFrame(id)
                 sheet = nil
             }
@@ -907,56 +917,70 @@ struct NativeCanvasView: View {
 private struct NativeFrameNavigator: View {
     let canvas: CanvasDocument?
     let selectedID: String?
+    let styleRevision: Int
     let origin: URL
     let onNavigate: (String) -> Void
     @State private var query = ""
+    private let secondaryText = Color.primary.opacity(0.72)
 
     var body: some View {
         let groups = canvas?.frameGroups(matching: query) ?? []
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search frames", text: $query).autocorrectionDisabled()
+                TextField("Search frames", text: $query, prompt: Text("Search frames").foregroundColor(secondaryText))
+                    .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .foregroundStyle(.secondary).accessibilityLabel("Clear search")
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(secondaryText).accessibilityLabel("Clear search")
                 }
             }
-            .padding(.horizontal, 12).frame(minHeight: 44)
+            .padding(.leading, 12).frame(minHeight: 44)
             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
             .padding(.horizontal, 16).padding(.vertical, 8)
-            List {
-                if groups.isEmpty {
-                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "No visible frames yet." : "No matching frames.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(groups, id: \.page.id) { group in
-                    Section(group.page.name) {
-                        ForEach(group.frames) { frame in
-                            Button { onNavigate(frame.id) } label: {
-                                HStack(spacing: 12) {
-                                    NavigatorThumbnail(url: frame.previewURL(origin: origin))
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(frame.displayName).font(.body.weight(.medium)).lineLimit(2)
-                                        Text("\(Int(frame.width)) × \(Int(frame.height))")
-                                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            ScrollViewReader { scroll in
+                List {
+                    if groups.isEmpty {
+                        Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "No visible frames yet." : "No matching frames.")
+                            .foregroundStyle(secondaryText)
+                    }
+                    ForEach(groups, id: \.page.id) { group in
+                        Section {
+                            ForEach(group.frames) { frame in
+                                Button { onNavigate(frame.id) } label: {
+                                    HStack(spacing: 12) {
+                                        NavigatorThumbnail(url: frame.previewURL(origin: origin, styleRevision: styleRevision))
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(frame.displayName).font(.body.weight(.medium)).lineLimit(2)
+                                            Text("\(frame.width.formatted(.number.precision(.fractionLength(0)))) × \(frame.height.formatted(.number.precision(.fractionLength(0))))")
+                                                .font(.caption.monospacedDigit()).foregroundStyle(secondaryText)
+                                        }
+                                        Spacer(minLength: 0)
+                                        if selectedID == frame.id {
+                                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        }
                                     }
-                                    Spacer(minLength: 0)
-                                    if selectedID == frame.id {
-                                        Image(systemName: "checkmark").foregroundStyle(.tint)
-                                    }
+                                    .padding(.vertical, 2).contentShape(Rectangle())
                                 }
-                                .padding(.vertical, 2).contentShape(Rectangle())
+                                .id(frame.id)
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(frame.displayName)
+                                .accessibilityValue(Text("\(frame.width, format: .number.precision(.fractionLength(0))) by \(frame.height, format: .number.precision(.fractionLength(0)))"))
+                                .accessibilityAddTraits(selectedID == frame.id ? [.isSelected] : [])
+                                .accessibilityIdentifier("canvas.frame.\(frame.id)")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selectedID == frame.id ? [.isSelected] : [])
-                            .accessibilityIdentifier("canvas.frame.\(frame.id)")
-                        }
-                    }.textCase(nil)
+                        } header: {
+                            Text(group.page.name).foregroundStyle(secondaryText)
+                        }.textCase(nil)
+                    }
                 }
+                .listStyle(.plain)
+                .onAppear { if let selectedID { scroll.scrollTo(selectedID, anchor: .center) } }
             }
-            .listStyle(.plain)
         }
     }
 }
@@ -981,15 +1005,19 @@ private struct NavigatorThumbnail: View {
             guard let url else { return }
             do {
                 if image != nil { try await Task.sleep(nanoseconds: 900_000_000) }
-                var (bytes, response) = try await URLSession.shared.data(from: url)
-                if (response as? HTTPURLResponse)?.statusCode == 429 {
-                    try await Task.sleep(nanoseconds: 61_000_000_000)
-                    (bytes, response) = try await URLSession.shared.data(from: url)
+                while !Task.isCancelled {
+                    let (bytes, response) = try await URLSession.shared.data(from: url)
+                    try Task.checkCancellation()
+                    guard let http = response as? HTTPURLResponse else { return }
+                    if http.statusCode == 200 {
+                        if let next = UIImage(data: bytes) { image = next }
+                        return
+                    }
+                    guard http.statusCode == 429 || http.statusCode == 503 else { return }
+                    let seconds = Int(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
+                    try await Task.sleep(for: .seconds(max(1, min(seconds, 3600))))
                 }
-                try Task.checkCancellation()
-                if (response as? HTTPURLResponse)?.statusCode == 200, let next = UIImage(data: bytes) { image = next }
             } catch {
-                // Keep the last good thumbnail while offline or when the row leaves the list.
             }
         }
     }

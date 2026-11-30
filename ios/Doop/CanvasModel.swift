@@ -17,7 +17,6 @@ final class CanvasModel: ObservableObject {
             // pre-drop position. Overlay pending moves at every model entry.
             if var document = canvas {
                 var changed = pendingMoves.apply(to: &document.frames)
-                // Older servers only carry the drawing marker in HTML. Classify it once on receipt.
                 for index in document.frames.indices where document.frames[index].canvasElement == nil {
                     document.frames[index].canvasElement = document.frames[index].html.range(
                         of: #"<body\b[^>]*\bdata-doop-canvas-element="#, options: [.caseInsensitive, .regularExpression]
@@ -151,6 +150,7 @@ final class CanvasModel: ObservableObject {
         return true
     }
 
+    @Published private(set) var previewStyleRevision = Int(Date().timeIntervalSince1970 * 1000)
     @Published private(set) var mode = CanvasMode.view
     var allowedMode: CanvasMode {
         guard let canvas else { return .view }
@@ -296,7 +296,10 @@ final class CanvasModel: ObservableObject {
 
     func apply(_ event: CanvasEvent) {
         switch event.type {
+        case "tokens", "component":
+            previewStyleRevision += 1
         case "init":
+            previewStyleRevision += 1
             canvas = event.canvas
             tasks = event.tasks ?? []
             comments = event.comments ?? []

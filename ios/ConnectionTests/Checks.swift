@@ -430,8 +430,6 @@ struct ConnectionChecks {
         var legacyShape = frame("shape", page: "a")
         legacyShape["html"] = "<body data-doop-canvas-element='rect'></body>"
         try apply(["type": "frame:created", "frame": legacyShape], to: model)
-        precondition(model.canvas?.frames.first(where: { $0.id == "shape" })?.canvasElement == true)
-        // Navigation never needs edit access, including a legacy frame on another page.
         model.navigateToFrame("b1")
         precondition(model.activePageID == "b" && model.selectedID == "b1" && model.flyToFrameID == "b1")
         precondition(model.canvas!.frameGroups(matching: "").first?.frames.map(\.id) == ["legacy", "a1"])

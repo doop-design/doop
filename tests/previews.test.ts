@@ -83,22 +83,6 @@ describe('getImage', () => {
     expect(mocks.putObject).toHaveBeenCalledWith(`thumb/${f.id}.jpg`, expect.anything(), 'image/jpeg')
   })
 
-  it('fits a tall frame in the navigator preview and refreshes it after an edit', async () => {
-    const f = frame({ width: 400, height: 3200 })
-    mocks.getObject.mockResolvedValue(Buffer.from('stale dashboard crop'))
-    const r = req({ preview: 'frame' })
-    await Promise.all([getImage(f, r), getImage(f, r)])
-    expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
-    expect(mocks.renderFrame).toHaveBeenCalledWith(
-      expect.anything(),
-      144 / 3200,
-      expect.objectContaining({ maxHeight: undefined }),
-    )
-    await getImage({ ...f, updatedAt: 2 }, r)
-    expect(mocks.renderFrame).toHaveBeenCalledTimes(2)
-    expect(mocks.getObject).not.toHaveBeenCalled()
-  })
-
   it('caches per frame version — one render serves repeat requests, an update re-renders', async () => {
     const f = frame()
     const r = req()

@@ -836,8 +836,6 @@ export async function loadOneFrameHtml(frameId: string): Promise<string | undefi
   return row?.html
 }
 
-/** Only an older canvas opened with unloaded pages needs this backfill. Return the
- *  classification to the room without fetching its other pages' HTML into memory. */
 export function classifyLegacyFrames(canvasId: string) {
   const marker = String.raw`<body\y[^>]*\ydata-doop-canvas-element=`
   return db

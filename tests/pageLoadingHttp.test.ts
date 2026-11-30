@@ -46,7 +46,6 @@ beforeAll(async () => {
   ).json()
   first.stop({ keepData: true })
   await first.stopped
-  // Legacy frames have no stored classification until their canvas is first opened.
   const db = new PGlite(join(first.dataDir, 'data', 'pg'))
   try {
     await db.query('UPDATE frames SET canvas_element = NULL WHERE canvas_id = $1', [canvas.id])

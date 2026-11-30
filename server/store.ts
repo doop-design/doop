@@ -211,7 +211,6 @@ class Store {
     return this.loadPages(canvasId, 'all')
   }
 
-  /** Before a paged room join, fill missing frame metadata from pre-navigator databases. */
   async loadFrameKinds(canvasId: string): Promise<void> {
     if (!this.canvases.get(canvasId)?.frames.some((frame) => frame.canvasElement == null)) return
     const pending = this.classifying.get(canvasId)

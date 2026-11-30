@@ -197,6 +197,7 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
             snapGuides = []
         }
         if displayedPageID != model.activePageID {
+            stopCameraAnimation()
             displayedPageID = model.activePageID
             // A page change can arrive while dragging or while a render is queued.
             // End the old interaction before fitting or hit-testing the new page.
@@ -897,7 +898,11 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.model.flyToFrameID == id else { return }
             self.model.flyToFrameID = nil
-            self.glide(toFrame: id)
+            guard let frame = self.frames[id] else { return }
+            self.stopCameraAnimation()
+            let target = self.camera(fitting: frame.rect)
+            self.setCamera(zoom: target.zoom, offset: target.offset)
+            self.settle()
         }
     }
 

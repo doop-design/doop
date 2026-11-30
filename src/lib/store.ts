@@ -119,6 +119,7 @@ export interface State {
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
   /** which face the Layers panel shows: the layer tree, or the design tokens */
+  previewStyleRevision: number
   layersTab: 'layers' | 'frames' | 'components' | 'tokens'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
    *  A plain overlay flag: the panels' own open/closed state is untouched
@@ -416,6 +417,7 @@ export const useStore = create<State>((set, get) => ({
   elementPanelOpen: false,
   elementPanelClosed: readFlag(ELEMENT_PANEL_CLOSED_KEY, false),
   layersOpen: readFlag(LAYERS_OPEN_KEY, true),
+  previewStyleRevision: Date.now(),
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
@@ -443,6 +445,7 @@ export const useStore = create<State>((set, get) => ({
       return {
         /* the stage paints frames in array order: back to front */
         canvas: canvas && { ...canvas, frames: sortByStack(canvas.frames) },
+        previewStyleRevision: s.previewStyleRevision + 1,
         stalePages: !canvas
           ? {}
           : loadedPageIds
@@ -703,7 +706,10 @@ export const useStore = create<State>((set, get) => ({
     set((s) => {
       if (!s.canvas) return {}
       const others = (s.canvas.components ?? []).filter((def) => def.id !== id)
-      return { canvas: { ...s.canvas, components: component ? [...others, component] : others } }
+      return {
+        canvas: { ...s.canvas, components: component ? [...others, component] : others },
+        previewStyleRevision: s.previewStyleRevision + 1,
+      }
     }),
   libraryTick: 0,
   bumpLibrary: () => set((s) => ({ libraryTick: s.libraryTick + 1 })),
@@ -718,7 +724,11 @@ export const useStore = create<State>((set, get) => ({
       return { canvas: { ...s.canvas, guidelines: docs } }
     }),
   setTokensLocal: (tokens, themes) =>
-    set((s) => (s.canvas ? { canvas: { ...s.canvas, tokens, tokenThemes: themes } } : {})),
+    set((s) =>
+      s.canvas
+        ? { canvas: { ...s.canvas, tokens, tokenThemes: themes }, previewStyleRevision: s.previewStyleRevision + 1 }
+        : {},
+    ),
   setTeamLocal: (team) => set((s) => (s.canvas ? { canvas: { ...s.canvas, team } } : {})),
   setReferenceLocal: (id, reference) =>
     set((s) => {

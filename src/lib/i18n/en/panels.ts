@@ -12,6 +12,7 @@ export const panels = {
   layersRailAria: 'Layers panel',
   layersTabsAria: 'Canvas navigation',
   framesTitle: 'Frames',
+  frameDimensions: '{width} by {height}',
   framesSearch: 'Search frames',
   framesEmpty: 'No visible frames yet.',
   layersTabTokens: 'Tokens',
