@@ -861,8 +861,8 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
     /// Select a frame and glide until it fills the open part of the screen.
     private func glide(toFrame id: String) {
         guard let frame = frames[id] else { return }
-        let target = camera(fitting: frame.rect)
         if model.selectedID != id || model.selectedElement != nil { model.select(id) }
+        let target = camera(fitting: frame.rect)
         let viewport = unobscuredViewport
         animateCamera(zoom: target.zoom, offset: target.offset, pivot: CGPoint(x: viewport.midX, y: viewport.midY))
     }
