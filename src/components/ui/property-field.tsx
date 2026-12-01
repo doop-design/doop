@@ -146,6 +146,7 @@ export function NumberField({
   placeholder,
   className,
   onCommit,
+  commitScrubOnRelease = false,
   min = 0,
   max = Infinity,
   slider,
@@ -161,6 +162,8 @@ export function NumberField({
   placeholder?: string
   className?: string
   onCommit: (v: number) => void
+  /** Keep drag previews in the field when each commit saves a document. */
+  commitScrubOnRelease?: boolean
   min?: number
   max?: number
   /** the field doubles as a slider over this range: press and drag across it
@@ -185,8 +188,9 @@ export function NumberField({
     onChange: (v) => {
       setTyped(false)
       setDraft(v)
-      onCommit(Number(v))
+      if (!commitScrubOnRelease) onCommit(Number(v))
     },
+    onRelease: commitScrubOnRelease ? (v) => onCommit(Number(v)) : undefined,
   })
   const slide = useValueSlide({
     ...scrubLifecycle,

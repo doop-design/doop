@@ -163,6 +163,351 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await page.waitForFunction(() => !document.querySelector('[data-proto-overlay]'))
   })
 
+  it('places a dropdown at its authored coordinates on the opening frame', async () => {
+    await page.setViewport({ width: 1000, height: 701 })
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        frame(
+          'home',
+          '<button id="menu" style="margin-left:28px" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="28" data-doop-overlay-y="60">Menu</button>',
+        ),
+        { ...frame('menu', '<button>Item</button>'), width: 160, height: 80 },
+      ],
+    }
+    await page.evaluate((seed) => {
+      const fixture = window as unknown as Fixture
+      fixture.seed(seed)
+      fixture.play('home')
+    }, canvas)
+    const home = await screen('home')
+    await clickUntil(home, '#menu', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    const placement = () =>
+      page.evaluate(() => {
+        const opener = document.querySelector('iframe[data-doop-proto-frame="home"]')!.getBoundingClientRect()
+        const menu = document.querySelector('[data-proto-overlay="menu"]')!.getBoundingClientRect()
+        return [menu.left - opener.left, menu.top - opener.top, menu.width]
+      })
+    expect(await placement()).toEqual([28, 60, 160])
+    await page.setViewport({ width: 200, height: 600 })
+    await expect.poll(placement).toEqual([14, 30, 80])
+  })
+
+  it('uses the origin and scale of a centered overlay for its submenu', async () => {
+    await page.setViewport({ width: 1000, height: 701 })
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        frame('home', '<button id="open" data-doop-on="click" data-doop-action="overlay:dialog">Open</button>'),
+        {
+          ...frame(
+            'dialog',
+            '<button id="more" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="100" data-doop-overlay-y="200">More</button>',
+          ),
+          width: 1880,
+          height: 600,
+        },
+        { ...frame('menu', '<button>Item</button>'), width: 160, height: 80 },
+      ],
+    }
+    await page.evaluate((seed) => {
+      const fixture = window as unknown as Fixture
+      fixture.seed(seed)
+      fixture.play('home')
+    }, canvas)
+    await clickUntil(await screen('home'), '#open', async () => !!(await page.$('[data-proto-overlay="dialog"]')))
+    await clickUntil(await screen('dialog'), '#more', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    const geometry = await page.evaluate(() => {
+      const stage = document.querySelector('[data-proto-stage]')!.getBoundingClientRect()
+      const dialog = document.querySelector('[data-proto-overlay="dialog"]')!.getBoundingClientRect()
+      const menu = document.querySelector('[data-proto-overlay="menu"]')!.getBoundingClientRect()
+      return {
+        dialogCenter: [dialog.left + dialog.width / 2, dialog.top + dialog.height / 2],
+        stageCenter: [stage.left + stage.width / 2, stage.top + stage.height / 2],
+        menu: [menu.left - dialog.left, menu.top - dialog.top, menu.width],
+      }
+    })
+    expect(geometry.dialogCenter).toEqual(geometry.stageCenter)
+    // The 1880px dialog fits the stage at half scale. Its 160px submenu shares that scale.
+    expect(geometry.menu).toEqual([50, 100, 80])
+  })
+
+  // Compare the button's bottom-left inside the sandbox to the menu's top-left on the stage.
+  async function dropdownGap(opener: PuppeteerFrame, frameId: string, overlayId: string) {
+    const button = await opener.$eval('#open', (el) => {
+      const { left, bottom } = el.getBoundingClientRect()
+      return { left, bottom }
+    })
+    return page.evaluate(
+      ({ frameId, overlayId, button }) => {
+        const iframe = document.querySelector<HTMLIFrameElement>(`iframe[data-doop-proto-frame="${frameId}"]`)!
+        const rect = iframe.getBoundingClientRect()
+        const scale = rect.width / iframe.offsetWidth
+        const menu = document.querySelector(`[data-proto-overlay="${overlayId}"]`)!.getBoundingClientRect()
+        return [menu.left - (rect.left + button.left * scale), menu.top - (rect.top + button.bottom * scale)]
+      },
+      { frameId, overlayId, button },
+    )
+  }
+
+  it('keeps each dropdown aligned with its button as the opening documents scroll', async () => {
+    const opener = (id: string, target: string) =>
+      frame(
+        id,
+        `<div style="width:1200px;height:1200px">
+           <button id="open" style="position:absolute;left:180px;top:240px"
+             data-doop-on="click" data-doop-action="overlay:${target}"
+             data-doop-overlay-x="180" data-doop-overlay-y="300">Open</button>
+         </div>`,
+      )
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        opener('home', 'menu'),
+        { ...opener('menu', 'submenu'), width: 220 },
+        { ...frame('submenu', '<button>Item</button>'), width: 80, height: 40 },
+      ],
+    }
+    // Half scale makes a scroll subtracted in stage pixels fail too.
+    await page.setViewport({ width: 200, height: 700 })
+    await page.evaluate((seed) => {
+      const fixture = window as unknown as Fixture
+      fixture.seed(seed)
+      fixture.play('home')
+    }, canvas)
+
+    const home = await screen('home')
+    await home.evaluate(() => scrollTo(180, 180))
+    await clickUntil(home, '#open', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    const menu = await screen('menu')
+    await expect.poll(() => dropdownGap(home, 'home', 'menu')).toEqual([0, 0])
+    await menu.evaluate(() => scrollTo(160, 220))
+    await clickUntil(menu, '#open', async () => !!(await page.$('[data-proto-overlay="submenu"]')))
+    await screen('submenu')
+    await expect.poll(() => dropdownGap(menu, 'menu', 'submenu')).toEqual([0, 0])
+
+    await home.evaluate(() => scrollTo(176, 212))
+    await menu.evaluate(() => scrollTo(144, 196))
+    await expect.poll(() => dropdownGap(home, 'home', 'menu')).toEqual([0, 0])
+    await expect.poll(() => dropdownGap(menu, 'menu', 'submenu')).toEqual([0, 0])
+  })
+
+  it.each(['fixed', 'sticky', 'overflow'] as const)('follows a button in a %s header or panel', async (layout) => {
+    const button =
+      '<button id="open" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="0" data-doop-overlay-y="100">Open</button>'
+    const content =
+      layout === 'overflow'
+        ? `<div id="panel" style="height:220px;overflow:auto"><div style="height:40px"></div>${button}<div style="height:900px"></div></div>`
+        : `<div style="height:40px"></div><header style="position:${layout};top:${layout === 'fixed' ? '40px' : '0'}">${button}</header><div style="height:900px"></div>`
+    await page.evaluate(
+      (seed) => {
+        const fixture = window as unknown as Fixture
+        fixture.seed(seed)
+        fixture.play('home')
+      },
+      {
+        ...CANVAS,
+        frames: [frame('home', content), { ...frame('menu', '<button>Item</button>'), width: 120, height: 40 }],
+      },
+    )
+    const home = await screen('home')
+    const scroll = (top: number) =>
+      home.evaluate((y) => (document.querySelector('#panel') ?? window).scrollTo(0, y), top)
+    await scroll(layout === 'overflow' ? 20 : 90)
+    await clickUntil(home, '#open', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    expect(await home.evaluate(() => document.querySelector('#panel')?.scrollTop ?? window.scrollY)).toBe(
+      layout === 'overflow' ? 20 : 90,
+    )
+    await expect.poll(() => dropdownGap(home, 'home', 'menu')).toEqual([0, 0])
+    await scroll(10)
+    await expect.poll(() => dropdownGap(home, 'home', 'menu')).toEqual([0, 0])
+  })
+
+  it.each(['static', 'sticky'])(
+    'opens at the authored point after content loads above a %s button',
+    async (position) => {
+      const body = `<div id="banner" style="height:20px"></div>
+      <button id="open" style="position:${position};top:0" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="0" data-doop-overlay-y="160">Open</button>
+      <div style="height:900px"></div>`
+      await page.evaluate(
+        (seed) => {
+          const fixture = window as unknown as Fixture
+          fixture.seed(seed)
+          fixture.play('home')
+        },
+        {
+          ...CANVAS,
+          frames: [frame('home', body), { ...frame('menu', '<button>Item</button>'), width: 120, height: 40 }],
+        },
+      )
+      const home = await screen('home')
+      await home.evaluate(() => {
+        document.getElementById('banner')!.style.height = '100px'
+        window.scrollTo(0, 80)
+      })
+      await clickUntil(home, '#open', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+      await screen('menu')
+      await expect.poll(() => dropdownGap(home, 'home', 'menu')).toEqual([0, 0])
+    },
+  )
+
+  it('keeps a sticky dropdown attached without stopping a smooth scroll', async () => {
+    const body = `<div style="height:100px"></div>
+      <style>#open { position:sticky; top:0!important }</style>
+      <button id="open" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="0" data-doop-overlay-y="160">Open</button>
+      <div style="height:2400px"></div>`
+    await page.evaluate(
+      (seed) => {
+        const fixture = window as unknown as Fixture
+        fixture.seed(seed)
+        fixture.play('home')
+      },
+      {
+        ...CANVAS,
+        frames: [frame('home', body), { ...frame('menu', '<button>Item</button>'), width: 120, height: 40 }],
+      },
+    )
+    const home = await screen('home')
+    await page.waitForFunction(() =>
+      (window as unknown as Fixture).messages.some((m) => m.type === 'doop:proto-result'),
+    )
+    await home.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          document.body.style.overflowX = 'hidden'
+          window.addEventListener('scroll', function openWhileScrolling() {
+            if (window.scrollY < 120) return
+            window.removeEventListener('scroll', openWhileScrolling)
+            document.getElementById('open')!.click()
+            resolve()
+          })
+          window.scrollTo({ top: 1500, behavior: 'smooth' })
+        }),
+    )
+    await screen('menu')
+    await expect.poll(() => home.evaluate(() => window.scrollY)).toBe(1500)
+    expect(await home.$eval('#open', (el) => el.hasAttribute('style'))).toBe(false)
+    await expect.poll(() => dropdownGap(home, 'home', 'menu')).toEqual([0, 0])
+  })
+
+  it('projects scroll through a transformed panel in the frame', async () => {
+    const body = `<div id="panel" style="width:360px;height:220px;overflow:auto;transform:scale(.75)!important;transform-origin:0 0;perspective:400px">
+      <div style="padding:100px 0 0 80px;width:700px;height:900px">
+        <button id="open" style="transform:translateZ(40px)" data-doop-on="click" data-doop-action="overlay:menu">Open</button>
+      </div></div>`
+    await page.evaluate(
+      (seed) => {
+        const fixture = window as unknown as Fixture
+        fixture.seed(seed)
+        fixture.play('home')
+      },
+      {
+        ...CANVAS,
+        frames: [frame('home', body), { ...frame('menu', '<button>Item</button>'), width: 120, height: 40 }],
+      },
+    )
+    const home = await screen('home')
+    await home.$eval('#open', (el) => {
+      const button = el.getBoundingClientRect()
+      el.setAttribute('data-doop-overlay-x', String(button.left))
+      el.setAttribute('data-doop-overlay-y', String(button.bottom))
+      document.getElementById('panel')!.scrollTo(40, 70)
+    })
+    await clickUntil(home, '#open', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    await expect
+      .poll(async () => Math.max(...(await dropdownGap(home, 'home', 'menu')).map(Math.abs)))
+      .toBeLessThan(0.05)
+  })
+
+  it('keeps an open dropdown on its original button when another button is inserted before it', async () => {
+    const body =
+      '<button data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="0" data-doop-overlay-y="60">Open</button>'
+    await page.evaluate(
+      (seed) => {
+        const fixture = window as unknown as Fixture
+        fixture.seed(seed)
+        fixture.play('home')
+      },
+      {
+        ...CANVAS,
+        frames: [frame('home', body), { ...frame('menu', '<button>Item</button>'), width: 120, height: 40 }],
+      },
+    )
+    const home = await screen('home')
+    await clickUntil(home, 'button', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    await home.$eval('button', (el) => {
+      el.before(document.createElement('button'))
+      el.id = 'open'
+    })
+    await expect.poll(() => dropdownGap(home, 'home', 'menu')).toEqual([0, 0])
+  })
+
+  it('uses the updated authored point after a live edit moves the trigger', async () => {
+    const button = (top: number) =>
+      `<button id="open" style="margin-top:${top}px" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="0" data-doop-overlay-y="${top + 60}">Open</button>`
+    await page.evaluate(
+      (seed) => {
+        const fixture = window as unknown as Fixture
+        fixture.seed(seed)
+        fixture.play('home')
+      },
+      {
+        ...CANVAS,
+        frames: [frame('home', button(10)), { ...frame('menu', '<button>Item</button>'), width: 120, height: 40 }],
+      },
+    )
+    const home = await screen('home')
+    await page.evaluate((html) => (window as unknown as Fixture).editFrame('home', html), doc(button(80)))
+    await home.waitForFunction(() => document.querySelector('#open')?.getAttribute('data-doop-overlay-y') === '140')
+    await clickUntil(home, '#open', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    await expect.poll(() => dropdownGap(home, 'home', 'menu')).toEqual([0, 0])
+  })
+
+  it('follows a scrolled opening screen and keeps the whole menu reachable at the stage edge', async () => {
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        {
+          ...frame(
+            'home',
+            '<button id="open" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-x="580" data-doop-overlay-y="680">Open</button>',
+          ),
+          width: 1400,
+          height: 1200,
+        },
+        { ...frame('menu', '<button>Item</button>'), width: 160, height: 80 },
+      ],
+    }
+    try {
+      await page.evaluate((seed) => {
+        localStorage.setItem('doop:proto-scaling', 'actual')
+        const fixture = window as unknown as Fixture
+        fixture.seed(seed)
+        fixture.play('home')
+      }, canvas)
+      const home = await screen('home')
+      const scroll = (y: number) => page.$eval('[data-proto-screen="home"]', (el, top) => el.scrollTo(100, top), y)
+      const offset = () =>
+        page.evaluate(() => {
+          const stage = document.querySelector('[data-proto-stage]')!.getBoundingClientRect()
+          const menu = document.querySelector('[data-proto-overlay="menu"]')!.getBoundingClientRect()
+          return [menu.left - stage.left, menu.top - stage.top, stage.bottom - menu.bottom]
+        })
+      await scroll(400)
+      await clickUntil(home, '#open', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+      await expect.poll(offset).toEqual([480, 280, 244])
+      await scroll(100)
+      await expect.poll(offset).toEqual([480, 524, 0])
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
   it('re-renders a frame edited live and flashes hotspots on a miss', async () => {
     await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
     await page.evaluate(() => (window as unknown as Fixture).play('home'))

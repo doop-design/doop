@@ -1,6 +1,6 @@
 import type { Frame } from '../../shared/types'
 import { canvasPages } from '../../shared/pages'
-import { interactionAttributes, parseInteractions, PROTO_ATTRS, type Interaction } from '../../shared/prototype'
+import { interactionAttributes, interactionsFromAttributes, type Interaction } from '../../shared/prototype'
 import { api, errorMessage } from './api'
 import { saveFrameHtml, isLayerLocked } from './layerEdits'
 import { useStore } from './store'
@@ -18,13 +18,7 @@ function findElement(doc: Document, selector: string): Element | null {
 }
 
 export function readInteractions(el: Element): Interaction[] {
-  return parseInteractions({
-    on: el.getAttribute(PROTO_ATTRS.on),
-    action: el.getAttribute(PROTO_ATTRS.action),
-    transition: el.getAttribute(PROTO_ATTRS.transition),
-    duration: el.getAttribute(PROTO_ATTRS.duration),
-    interactions: el.getAttribute(PROTO_ATTRS.interactions),
-  })
+  return interactionsFromAttributes((name) => el.getAttribute(name))
 }
 
 /** The element's interactions; null when the selector no longer resolves. */

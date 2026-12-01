@@ -51,6 +51,28 @@ export function transitionFrames(kind: ProtoTransition, back: boolean): Transiti
     : { incoming: [offset(dir), AT_REST], outgoing: [AT_REST, offset(dir, -1)], outgoingOnTop: false }
 }
 
+/** The live trigger's top-left in its iframe viewport, in design pixels. */
+export interface OverlayAnchor {
+  id: number
+  x: number
+  y: number
+}
+
+export function readOverlayAnchor(raw: unknown): OverlayAnchor | undefined {
+  if (!raw || typeof raw !== 'object') return
+  const { id, x, y } = raw as Partial<OverlayAnchor>
+  if (
+    typeof id === 'number' &&
+    Number.isSafeInteger(id) &&
+    id > 0 &&
+    typeof x === 'number' &&
+    Number.isFinite(x) &&
+    typeof y === 'number' &&
+    Number.isFinite(y)
+  )
+    return { id, x, y }
+}
+
 /** Re-validate an interaction that crossed the sandbox: a script in the frame
  *  can post anything, so the player trusts only what the parser accepts. */
 export function sanitizeInteraction(raw: unknown): Interaction | null {
@@ -61,6 +83,8 @@ export function sanitizeInteraction(raw: unknown): Interaction | null {
       on: triggerString({ trigger: i.trigger ?? 'click', delay: i.delay, key: i.key }),
       action: actionString({ action: i.action ?? 'back', target: i.target }),
       transition: typeof i.transition === 'string' ? i.transition : null,
+      overlayX: i.overlayPosition?.x,
+      overlayY: i.overlayPosition?.y,
       duration: typeof i.duration === 'number' ? String(i.duration) : null,
     })
     return parsed ?? null

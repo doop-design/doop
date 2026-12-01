@@ -151,6 +151,11 @@ only run in the player):
   element, e.g. <body>) | key:<Key> (KeyboardEvent.key: ArrowRight, Escape, Enter, Space).
 - data-doop-action: navigate:<frameId> | back | overlay:<frameId> (opens that frame as a modal
   over a scrim) | close-overlay | scroll-to:<css selector> | url:<https url> (new tab).
+- For a dropdown, size its frame to the menu and set both data-doop-overlay-x and
+  data-doop-overlay-y on the trigger. They place the menu's top-left in design pixels from
+  the opening document's top-left before scrolling (e.g. x 24, y 60). The menu follows its trigger as the frame or an overflow panel scrolls.
+  Use plain numbers without CSS units. Omit both for a centered modal.
+  In the JSON form, use numeric overlayX and overlayY on the overlay interaction.
 - data-doop-transition: instant (default) | dissolve | slide-left | slide-right | slide-up |
   slide-down | push-left | push-right; data-doop-duration in ms (default 300).
 - Several interactions on one element: data-doop-interactions='[{"on":"click","action":
@@ -159,7 +164,7 @@ only run in the player):
   handlers between frames.
 - Use real frame ids from the canvas, never invented ones. Size overlay frames to the modal itself, not the page.
 - set_prototype_start picks the frame the flow starts on; get_prototype lists every interaction
-  and flags targets that do not exist — call it after wiring and fix what it flags. The player
+  and flags missing targets or invalid overlay coordinates — call it after wiring and fix what it flags. The player
   lives at /c/<canvasId>/proto (append ?frame=<id> to open on a specific screen).`
 
 /** How to use components — shared by the MCP guide and the resident agents' system prompt. */

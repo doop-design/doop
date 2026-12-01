@@ -1,6 +1,7 @@
-import { parseInteractions, PROTO_SELECTOR, type Interaction, type ProtoTrigger } from '../../shared/prototype'
+import { interactionsFromAttributes, PROTO_SELECTOR, type Interaction, type ProtoTrigger } from '../../shared/prototype'
 import type { ScannedHotspot } from '../lib/frameBridge'
 import { cssPath, designRect } from './geometry'
+import { openOverlayAnchor, watchOverlayAnchor } from './protoAnchor'
 import { editing } from './edit'
 import { clearTimeout, setTimeout } from './timers'
 
@@ -17,6 +18,7 @@ interface ProtoCommand {
   reqId?: unknown
   on?: unknown
   hints?: unknown
+  trackAnchor?: unknown
   key?: unknown
 }
 
@@ -37,13 +39,7 @@ export let protoSheet: CSSStyleSheet | null = null
 let protoPressing = false
 
 function protoList(el: Element): Interaction[] {
-  return parseInteractions({
-    on: el.getAttribute('data-doop-on'),
-    action: el.getAttribute('data-doop-action'),
-    transition: el.getAttribute('data-doop-transition'),
-    duration: el.getAttribute('data-doop-duration'),
-    interactions: el.getAttribute('data-doop-interactions'),
-  })
+  return interactionsFromAttributes((name) => el.getAttribute(name))
 }
 
 /* the nearest element at or above start with an interaction for this trigger */
@@ -61,7 +57,7 @@ function protoFind(start: EventTarget | null, trigger: ProtoTrigger): ProtoHit |
 
 /* press: the player reverts what this opened on release; a scroll has
    nothing to revert and runs here either way */
-function protoFire(interaction: Interaction, press?: boolean): void {
+function protoFire(el: Element, interaction: Interaction, press?: boolean): void {
   if (interaction.action === 'scroll-to') {
     let target: Element | null = null
     try {
@@ -73,8 +69,17 @@ function protoFire(interaction: Interaction, press?: boolean): void {
       target.scrollIntoView({ behavior: interaction.transition === 'instant' ? 'auto' : 'smooth', block: 'start' })
     return
   }
+  const placement = interaction.overlayPosition ? openOverlayAnchor(el, interaction.overlayPosition) : undefined
   if (press) protoPressing = true
-  parent.postMessage({ type: 'doop:proto-action', interaction, press: !!press }, '*')
+  parent.postMessage(
+    {
+      type: 'doop:proto-action',
+      interaction: placement ? { ...interaction, overlayPosition: placement.position } : interaction,
+      press: !!press,
+      anchor: placement?.anchor,
+    },
+    '*',
+  )
 }
 
 function protoActive(): boolean {
@@ -118,7 +123,7 @@ function protoKey(key: unknown): boolean {
   for (const el of document.querySelectorAll(PROTO_SELECTOR)) {
     for (const interaction of protoList(el)) {
       if (interaction.trigger === 'key' && interaction.key === key) {
-        protoFire(interaction)
+        protoFire(el, interaction)
         return true
       }
     }
@@ -137,7 +142,7 @@ function protoStartDelays(): void {
       if (interaction.trigger !== 'delay') continue
       protoTimers.push(
         setTimeout(() => {
-          if (protoActive() && el.isConnected) protoFire(interaction)
+          if (protoActive() && el.isConnected) protoFire(el, interaction)
         }, interaction.delay!),
       )
     }
@@ -195,7 +200,7 @@ export function installProto(): void {
       const hit = protoFind(ev.target, 'click')
       if (hit) {
         ev.preventDefault()
-        protoFire(hit.interaction)
+        protoFire(hit.el, hit.interaction)
       } else if (protoHints && !protoNative(ev.target)) protoFlash()
     },
     true,
@@ -208,7 +213,7 @@ export function installProto(): void {
       const hit = protoFind(ev.target, 'press')
       if (!hit) return
       ev.preventDefault()
-      protoFire(hit.interaction, true)
+      protoFire(hit.el, hit.interaction, true)
     },
     true,
   )
@@ -227,7 +232,7 @@ export function installProto(): void {
       }
       if (hit.el === protoHoverEl) return
       protoHoverEl = hit.el
-      protoFire(hit.interaction)
+      protoFire(hit.el, hit.interaction)
     },
     true,
   )
@@ -250,6 +255,7 @@ export function installProto(): void {
     const d = ev.data as ProtoCommand | null
     if (!d) return
     if (d.type === 'doop:proto') {
+      watchOverlayAnchor(d.trackAnchor)
       setProto(!!d.on, d.hints !== false)
       /* answered once the switch has taken: a key the player lets through
          after this reply meets a runtime that is listening */

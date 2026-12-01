@@ -102,6 +102,8 @@ describe('interactionAttributes', () => {
       'data-doop-action': 'navigate:abc',
       'data-doop-transition': 'dissolve',
       'data-doop-duration': null,
+      'data-doop-overlay-x': null,
+      'data-doop-overlay-y': null,
       'data-doop-interactions': null,
     })
   })
@@ -113,8 +115,37 @@ describe('interactionAttributes', () => {
     expect(parseInteractions({ interactions: attrs['data-doop-interactions'] })).toEqual(list)
   })
 
+  it('preserves overlay coordinates in either HTML form and across the player boundary', () => {
+    const overlay = click('overlay:menu', { overlayPosition: { x: 0, y: 50.5 } })
+    for (const list of [[overlay], [click('back'), overlay]]) {
+      const html = withElementInteractions('<button id="menu">Menu</button>', '#menu', list)!
+      expect(elementInteractions(html, '#menu')).toEqual(list)
+      expect(scanInteractions(html)[0]?.interactions).toEqual(list)
+      expect(sanitizeInteraction(list.at(-1))).toEqual(overlay)
+    }
+  })
+
+  it('defaults incomplete or invalid overlay coordinates to center and ignores them on other actions', () => {
+    for (const overlayPosition of [
+      { x: 1 },
+      { x: '', y: 0 },
+      { x: '0x10', y: 4 },
+      { x: '4px', y: 0 },
+      { x: 0, y: Infinity },
+      { x: {}, y: 1 },
+    ]) {
+      expect(sanitizeInteraction({ ...click('overlay:menu'), overlayPosition })).toEqual({
+        ...click('overlay:menu'),
+        overlayPosition: null,
+      })
+    }
+    expect(sanitizeInteraction({ ...click('navigate:home'), overlayPosition: { x: 12, y: 34 } })).toEqual(
+      click('navigate:home'),
+    )
+  })
+
   it('clears every attribute for no interactions', () => {
-    expect(Object.values(interactionAttributes([]))).toEqual([null, null, null, null, null])
+    expect(Object.values(interactionAttributes([])).every((value) => value === null)).toBe(true)
   })
 })
 

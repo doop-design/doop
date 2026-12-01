@@ -15,6 +15,7 @@ function parse(value: string) {
 export function useValueScrub({
   value,
   onChange,
+  onRelease,
   min = -Infinity,
   max = Infinity,
   enabled = true,
@@ -23,6 +24,8 @@ export function useValueScrub({
 }: {
   value: string
   onChange: (value: string) => void
+  /** A deferred edit persists the final value only on an actual pointer release. */
+  onRelease?: (value: string) => void
   min?: number
   max?: number
   enabled?: boolean
@@ -96,7 +99,9 @@ export function useValueScrub({
       setScrubbing(false)
     }
     function end(e: PointerEvent) {
-      if (e.pointerId === pointerId) finish()
+      if (e.pointerId !== pointerId) return
+      if (e.type === 'pointerup' && lastValue !== value) onRelease?.(lastValue)
+      finish()
     }
     function keydown(e: KeyboardEvent) {
       if (e.key !== 'Escape') return
