@@ -380,6 +380,9 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `customProviderFetch`: https to public addresses only, DNS pinned per request, no redirects, 32 MB
   response cap; `DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS` admits private hosts and http for a self-hosted
   instance, `DOOP_CUSTOM_PROVIDERS=false` turns the feature off (existing ones read as disconnected).
+  OpenCode Go connections at `https://opencode.ai/zen/go` and `https://opencode.ai/inference/go`
+  send a `Doop/<version>` User-Agent and an opaque `x-opencode-session` on model calls. Each
+  conversation keeps its ID across tool calls and retries. Explicit custom headers take precedence.
   Advanced: extra headers (routing and framing headers refused), `max_tokens` vs
   `max_completion_tokens`, and echoing `reasoning_content`. Tests: `customProvider.test.ts`,
   `customProvidersHttp.test.ts`, `customProviderForm.test.tsx`.

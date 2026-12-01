@@ -456,9 +456,14 @@ flags are what the run relies on. DeepSeek and Kimi return their reasoning as `r
 and refuse a tool-calling conversation that leaves it out, so the transport keeps it in the run's
 history and sends it back on every turn.
 
-Azure OpenAI is deliberately _not_ a connectable account kind, and the OpenRouter/Gemini/DeepSeek/Kimi
-endpoints are fixed constants: a user-supplied endpoint would be a URL the server fetches with the run's full
-context — an SSRF vector — so custom endpoints stay server-level configuration only.
+Azure OpenAI is configured by the server operator. The built-in OpenRouter, Gemini, DeepSeek and
+Kimi connections use fixed endpoints. To connect
+**OpenCode Go**, open **Settings → Doop Agent → Custom provider**, select **OpenAI Chat Completions**,
+and enter `https://opencode.ai/inference/go/openai/v1` and your Go API key. Select **Fetch models**
+and add the model you want. For DeepSeek models, turn on **Advanced → Send reasoning back** so the
+model can continue after a tool call. Doop supplies the session header for each conversation,
+including on connections already saved with `https://opencode.ai/zen/go/v1`. See the
+[OpenCode Go client requirements](https://opencode.ai/docs/console/go/#where-can-i-use-it).
 
 Either way the user picks their **model tier** in Settings from that provider's curated menu — on
 OpenAI, `gpt-6.2-astra` (the flagship, priciest; on a ChatGPT subscription it runs on supported

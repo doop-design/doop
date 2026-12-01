@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentModel } from '../server/agentModel.ts'
+import * as github from '../server/github.ts'
+import * as screenshot from '../server/screenshot.ts'
+import { runRepoCards } from '../server/githubRecon.ts'
 import type { RepoScreenRef } from '../shared/types.ts'
 
 /* Same stubs as residentQueue.test.ts: the queue mirrors into Postgres and
@@ -11,6 +15,12 @@ vi.mock('../server/db/persist.ts', () => ({
   saveDecision: () => {},
   saveProposal: () => {},
   saveCanvas: () => {},
+  saveFrame: () => {},
+  saveFrameNow: async () => {},
+  saveFrameVersion: () => {},
+  saveGuideline: () => {},
+  saveGuidelineVersion: () => {},
+  refreshAssetRefs: () => {},
 }))
 
 const actions = await import('../server/actions.ts')
@@ -117,6 +127,65 @@ describe('addRepoCards', () => {
     expect(claimed[0]!.kind).toBe('sketch')
     expect(claimed[0]!.payload?.screen?.sourcePath).toBe('src/ui/Button.tsx')
     expect(actions.takeQueuedCardsFor(canvasId, AGENT, 'user-1')).toHaveLength(0)
+  })
+})
+
+describe('repository model sessions', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('keeps the design guide and each parallel sketch in separate multi-turn conversations', async () => {
+    const repo = 'acme/app'
+    const connectionId = 'conn-1'
+    vi.spyOn(github, 'getConnection').mockResolvedValue({
+      id: connectionId,
+      repo,
+      canvasId,
+      branch: 'main',
+      token: null,
+      installationId: null,
+      deployUrl: null,
+      createdBy: 'user-1',
+      createdAt: 0,
+      lastSyncedAt: null,
+    })
+    vi.spyOn(github, 'fetchTreePaths').mockResolvedValue([button.sourcePath, pricing.sourcePath])
+    vi.spyOn(github, 'fetchRepoFile').mockResolvedValue('export default () => <main>Hello</main>')
+    vi.spyOn(github, 'markSynced').mockImplementation(() => {})
+    vi.spyOn(screenshot, 'renderFrame').mockResolvedValue(Buffer.from('preview'))
+
+    const conversations = new Map<string, (string | undefined)[]>()
+    const model: AgentModel = {
+      provider: 'custom:01234567',
+      label: 'OpenCode Go',
+      async run({ messages, sessionId }) {
+        const kickoff = JSON.stringify(messages[0]?.content)
+        const sessions = conversations.get(kickoff) ?? []
+        sessions.push(sessionId)
+        conversations.set(kickoff, sessions)
+        if (messages.length === 1)
+          return {
+            content: [{ type: 'tool_use', id: 'read', name: 'request_files', input: { paths: [button.sourcePath] } }],
+            stop_reason: 'tool_use',
+          }
+        return { content: [{ type: 'text', text: '<main>Sketch</main>' }], stop_reason: 'end_turn' }
+      },
+    }
+    actions.addRepoCards(
+      canvasId,
+      { connectionId, repo, screens: [button, pricing], designSystem: true },
+      'Ann',
+      'user-1',
+    )
+    const cards = actions.takeQueuedCardsFor(canvasId, AGENT, 'user-1')
+    await runRepoCards(canvasId, cards, model, actions.resolveActor({ name: AGENT, kind: 'agent' }))
+    const sessions = [...conversations.values()]
+    // The guide reads a file. Each sketch also reviews its rendered frame.
+    expect(sessions.map((ids) => ids.length).sort()).toEqual([2, 3, 3])
+    for (const ids of sessions) {
+      expect(ids[0]).toEqual(expect.any(String))
+      expect(new Set(ids).size).toBe(1)
+    }
+    expect(new Set(sessions.flat()).size).toBe(3)
   })
 })
 
