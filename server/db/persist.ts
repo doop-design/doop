@@ -1,9 +1,10 @@
+import { isCanvasElement } from '../../shared/frameKind.ts'
 import { parseCardScope } from '../../shared/cardScope.ts'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { nanoid } from 'nanoid'
-import { and, desc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, inArray, isNull, lt, sql } from 'drizzle-orm'
 import { db } from './index.ts'
 import * as t from './schema.ts'
 import { extractAssetIds } from '../assets.ts'
@@ -149,6 +150,7 @@ export async function saveCanvasCopy(c: Canvas): Promise<void> {
           width: frame.width,
           height: frame.height,
           html: frame.html,
+          canvasElement: frame.canvasElement ?? isCanvasElement(frame.html),
           createdAt: frame.createdAt,
           updatedAt: frame.updatedAt,
           updatedBy: frame.updatedBy,
@@ -673,6 +675,7 @@ export async function savePageCopy(c: Canvas, frames: Frame[]): Promise<void> {
         width: frame.width,
         height: frame.height,
         html: frame.html,
+        canvasElement: frame.canvasElement ?? isCanvasElement(frame.html),
         createdAt: frame.createdAt,
         updatedAt: frame.updatedAt,
         updatedBy: frame.updatedBy,
@@ -774,6 +777,7 @@ function frameRowOf(f: Frame) {
     width: f.width,
     height: f.height,
     html: f.html,
+    canvasElement: f.canvasElement ?? isCanvasElement(f.html),
     createdAt: f.createdAt,
     updatedAt: f.updatedAt,
     updatedBy: f.updatedBy,
@@ -832,6 +836,15 @@ export async function loadOneFrameHtml(frameId: string): Promise<string | undefi
   return row?.html
 }
 
+export function classifyLegacyFrames(canvasId: string) {
+  const marker = String.raw`<body\y[^>]*\ydata-doop-canvas-element=`
+  return db
+    .update(t.frames)
+    .set({ canvasElement: sql`${t.frames.html} ~* ${marker}` })
+    .where(and(eq(t.frames.canvasId, canvasId), isNull(t.frames.canvasElement)))
+    .returning({ id: t.frames.id, canvasElement: t.frames.canvasElement })
+}
+
 const frameMetaColumns = {
   id: t.frames.id,
   canvasId: t.frames.canvasId,
@@ -847,6 +860,7 @@ const frameMetaColumns = {
   demo: t.frames.demo,
   hidden: t.frames.hidden,
   locked: t.frames.locked,
+  canvasElement: t.frames.canvasElement,
   z: t.frames.z,
   rotation: t.frames.rotation,
   approval: t.frames.approval,
@@ -1421,6 +1435,7 @@ export async function hydrate(): Promise<Hydrated> {
     const frame = {
       ...f,
       pageId: f.pageId ?? undefined,
+      canvasElement: f.canvasElement ?? undefined,
       demo: f.demo ?? undefined,
       hidden: f.hidden ?? undefined,
       locked: f.locked ?? undefined,

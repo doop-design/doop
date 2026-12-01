@@ -70,18 +70,18 @@ struct NativeCanvasView: View {
                     } else if model.commentDraft != nil {
                         NewCommentCard(model: model)
                     } else {
-                    if peoplePickerOpen {
-                        peoplePicker
-                    } else if pagePickerOpen {
-                        pagePicker
-                    } else if modelPickerOpen {
-                        modelPicker
-                    } else if showContextPicker {
-                        contextPicker
-                    } else if model.selected != nil || clipboardAvailable {
-                        selectionActions
-                    }
-                    composer
+                        if peoplePickerOpen {
+                            peoplePicker
+                        } else if pagePickerOpen {
+                            pagePicker
+                        } else if model.mode == .edit && modelPickerOpen {
+                            modelPicker
+                        } else if model.mode == .edit && showContextPicker {
+                            contextPicker
+                        } else if model.selected != nil || (model.mode == .edit && clipboardAvailable) {
+                            selectionActions
+                        }
+                        if model.mode == .edit { composer }
                     }
                 }.frame(maxWidth: 620).padding(12)
             }
@@ -167,16 +167,22 @@ struct NativeCanvasView: View {
                 if sideRailWidth > 0 {
                     // The agent gets a line of its own: beside a long canvas name its status had no room.
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { openPagePicker() } label: {
-                            Text(model.canvas?.name ?? initialName).font(.headline).lineLimit(1)
-                                .padding(.horizontal, 22).frame(height: 40)
+                        HStack(spacing: 8) {
+                            Button { openPagePicker() } label: {
+                                Text(model.canvas?.name ?? initialName).font(.headline).lineLimit(1)
+                                    .padding(.horizontal, 22).frame(height: 40)
+                                    .modifier(ComposerGlass(cornerRadius: 20))
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .layoutPriority(1)
+                            .accessibilityLabel("Canvas \(model.canvas?.name ?? initialName), pages")
+                            .accessibilityIdentifier("canvas.name")
+                            canvasModePicker
+                                .fixedSize()
+                                .padding(.horizontal, 12).frame(height: 40)
                                 .modifier(ComposerGlass(cornerRadius: 20))
-                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
-                        .layoutPriority(1)
-                        .accessibilityLabel("Canvas \(model.canvas?.name ?? initialName), pages")
-                        .accessibilityIdentifier("canvas.name")
                         if let agent = model.workingAgents.first {
                             // At most 420 pt wide, and as narrow as its status: the spacer takes
                             // the rest of the cap, so the glass never stretches past the words.
@@ -208,6 +214,9 @@ struct NativeCanvasView: View {
         .navigationTitle(sideRailWidth > 0 ? "" : model.canvas?.name ?? initialName).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(sideRailWidth > 0 ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                if sideRailWidth == 0 { canvasModePicker }
+            }
             ToolbarItem(placement: .primaryAction) {
                 if !model.presences.isEmpty {
                     Button { openPeoplePicker() } label: { Image(systemName: "person.2") }
@@ -235,7 +244,14 @@ struct NativeCanvasView: View {
         .sheet(item: Binding(get: { sideRailWidth > 0 ? nil : sheet }, set: { sheet = $0 })) { panel in
             panelContent(panel)
         }
-        .task { await loadModels() }
+        .task(id: model.mode) { if model.mode == .edit { await loadModels() } }
+        .onChange(of: model.mode) { mode in
+            guard mode != .edit else { return }
+            promptFocused = false
+            modelPickerOpen = false
+            contextPickerOpen = false
+            if sheet?.id == "inspector" { sheet = nil }
+        }
         .onAppear {
             clipboardAvailable = CanvasClipboard.isAvailable; if scenePhase == .active { model.start() }
             #if DEBUG
@@ -265,7 +281,7 @@ struct NativeCanvasView: View {
     }
 
     private var canSend: Bool {
-        !sending && model.connected && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && model.canEdit && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var hasComposerContext: Bool {
@@ -714,7 +730,7 @@ struct NativeCanvasView: View {
         case .inspector:
             // Beside the canvas the panel outlives a change of selection; a new identity per frame
             // reloads the draft instead of saving one frame's edits onto the next.
-            if let frame = model.selected { FrameInspector(model: model, original: frame).id(frame.id) }
+            if model.mode == .edit, let frame = model.selected { FrameInspector(model: model, original: frame).id(frame.id) }
         case .tasks: TasksPanel(model: model)
         case .comments: CommentsPanel(model: model)
         case .pages:
@@ -742,16 +758,20 @@ struct NativeCanvasView: View {
 
     private var canvasTools: some View {
         VStack(spacing: 2) {
-            GlassDockButton(label: "Undo", symbol: "arrow.uturn.backward") { Task { await model.undo() } }
-                .disabled(!model.canUndo).accessibilityIdentifier("canvas.undo")
-                .keyboardShortcut("z", modifiers: .command)
-            Divider().frame(width: 24).padding(.vertical, 2)
-            GlassDockButton(label: "Add frame", symbol: "plus") { Task { await model.addFrame() } }
-                .disabled(!model.canEdit)
+            if model.mode == .edit {
+                GlassDockButton(label: "Undo", symbol: "arrow.uturn.backward") { Task { await model.undo() } }
+                    .disabled(!model.canUndo).accessibilityIdentifier("canvas.undo")
+                    .keyboardShortcut("z", modifiers: .command)
+                Divider().frame(width: 24).padding(.vertical, 2)
+                GlassDockButton(label: "Add frame", symbol: "plus") { Task { await model.addFrame() } }
+                    .disabled(!model.canEdit)
+            }
             GlassDockButton(label: "Fit canvas", symbol: "arrow.up.left.and.arrow.down.right") { model.viewportCommand += 1 }
             GlassDockButton(label: "Frames", symbol: "square.3.layers.3d") { sheet = .frames }
-            GlassDockButton(label: "Frame properties", symbol: "slider.horizontal.3") { sheet = .inspector }
-                .disabled(model.selected == nil || !model.canEdit)
+            if model.mode == .edit {
+                GlassDockButton(label: "Frame properties", symbol: "slider.horizontal.3") { sheet = .inspector }
+                    .disabled(model.selected == nil || !model.canEdit)
+            }
         }.padding(.horizontal, 1).padding(.vertical, 4).modifier(FloatingGlass())
     }
 
@@ -797,23 +817,33 @@ struct NativeCanvasView: View {
             sending = false
         }
     }
-    private var framesPanel: some View {
-        PanelNavigation(model.activePage.name) {
-            List {
-                if model.pageFrames.isEmpty { Text("No frames on this page.").foregroundStyle(.secondary) }
-                ForEach(model.pageFrames) { frame in
-                    Button {
-                        model.select(frame.id)
-                        sheet = nil
-                    } label: {
-                        HStack {
-                            Image(systemName: "rectangle")
-                            VStack(alignment: .leading) { Text(frame.name); Text("\(Int(frame.width)) × \(Int(frame.height))").font(.caption).foregroundStyle(.secondary) }
-                            Spacer()
-                            if model.selectedID == frame.id { Image(systemName: "checkmark") }
-                        }.padding(.vertical, 5)
-                    }
+    @ViewBuilder private var canvasModePicker: some View {
+        if model.allowedMode == .view {
+            Label("View only", systemImage: "eye").font(.subheadline).foregroundStyle(.secondary)
+        } else {
+            Menu {
+                Picker("Canvas mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
+                    Text("Viewing").tag(CanvasMode.view)
+                    Text("Commenting").tag(CanvasMode.comment)
+                    if model.allowedMode == .edit { Text("Editing").tag(CanvasMode.edit) }
                 }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(model.mode.rawValue).font(.subheadline.weight(.medium))
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+            }
+            .accessibilityLabel("Canvas mode")
+            .accessibilityValue(model.mode.rawValue)
+            .accessibilityIdentifier("canvas.mode")
+        }
+    }
+
+    private var framesPanel: some View {
+        PanelNavigation("Frames") {
+            NativeFrameNavigator(canvas: model.canvas, selectedID: model.selectedID, styleRevision: model.previewStyleRevision, origin: model.client.server.origin) { id in
+                model.navigateToFrame(id)
+                sheet = nil
             }
         }
     }
@@ -835,19 +865,23 @@ struct NativeCanvasView: View {
                 guard let selection = model.selection else { return }
                 runSelectionAction { try await model.copySelection(selection); clipboardAvailable = true; copiedSelection = true }
             }
-            selectionAction("Paste", symbol: "doc.on.clipboard", id: "paste", disabled: !clipboardAvailable || !model.canEdit) {
-                let selection = model.selection
-                runSelectionAction { try await model.pasteSelection(selection) }
+            if model.mode == .edit {
+                selectionAction("Paste", symbol: "doc.on.clipboard", id: "paste", disabled: !clipboardAvailable || !model.canEdit) {
+                    let selection = model.selection
+                    runSelectionAction { try await model.pasteSelection(selection) }
+                }
+                selectionAction("Duplicate", symbol: "plus.square.on.square", id: "duplicate", disabled: !canEditSelection) {
+                    guard let selection = model.selection else { return }
+                    runSelectionAction { try await model.duplicateSelection(selection) }
+                }
+                selectionAction("Delete", symbol: "trash", id: "delete", disabled: !canEditSelection) {
+                    guard let selection = model.selection else { return }
+                    runSelectionAction { try await model.deleteSelection(selection) }
+                }
             }
-            selectionAction("Duplicate", symbol: "plus.square.on.square", id: "duplicate", disabled: !canEditSelection) {
-                guard let selection = model.selection else { return }
-                runSelectionAction { try await model.duplicateSelection(selection) }
+            if model.canComment {
+                selectionAction("Comment", symbol: "bubble.left", id: "comment", disabled: model.selected == nil) { model.startCommentOnSelection() }
             }
-            selectionAction("Delete", symbol: "trash", id: "delete", disabled: !canEditSelection) {
-                guard let selection = model.selection else { return }
-                runSelectionAction { try await model.deleteSelection(selection) }
-            }
-            selectionAction("Comment", symbol: "bubble.left", id: "comment", disabled: model.selected == nil) { model.startCommentOnSelection() }
             selectionAction("Export", symbol: "square.and.arrow.up", id: "export", disabled: model.selection == nil) { openExport() }
         }.padding(.horizontal, 4).padding(.vertical, 1)
     }
@@ -877,6 +911,115 @@ struct NativeCanvasView: View {
 
     private func openExport() {
         if let selection = model.selection { sheet = .export(selection) }
+    }
+}
+
+private struct NativeFrameNavigator: View {
+    let canvas: CanvasDocument?
+    let selectedID: String?
+    let styleRevision: Int
+    let origin: URL
+    let onNavigate: (String) -> Void
+    @State private var query = ""
+    private let secondaryText = Color.primary.opacity(0.72)
+
+    var body: some View {
+        let groups = canvas?.frameGroups(matching: query) ?? []
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search frames", text: $query, prompt: Text("Search frames").foregroundColor(secondaryText))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(secondaryText).accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.leading, 12).frame(minHeight: 44)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            ScrollViewReader { scroll in
+                List {
+                    if groups.isEmpty {
+                        Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "No visible frames yet." : "No matching frames.")
+                            .foregroundStyle(secondaryText)
+                    }
+                    ForEach(groups, id: \.page.id) { group in
+                        Section {
+                            ForEach(group.frames) { frame in
+                                Button { onNavigate(frame.id) } label: {
+                                    HStack(spacing: 12) {
+                                        NavigatorThumbnail(url: frame.previewURL(origin: origin, styleRevision: styleRevision))
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(frame.displayName).font(.body.weight(.medium)).lineLimit(2)
+                                            Text("\(frame.width.formatted(.number.precision(.fractionLength(0)))) × \(frame.height.formatted(.number.precision(.fractionLength(0))))")
+                                                .font(.caption.monospacedDigit()).foregroundStyle(secondaryText)
+                                        }
+                                        Spacer(minLength: 0)
+                                        if selectedID == frame.id {
+                                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        }
+                                    }
+                                    .padding(.vertical, 2).contentShape(Rectangle())
+                                }
+                                .id(frame.id)
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(frame.displayName)
+                                .accessibilityValue(Text("\(frame.width, format: .number.precision(.fractionLength(0))) by \(frame.height, format: .number.precision(.fractionLength(0)))"))
+                                .accessibilityAddTraits(selectedID == frame.id ? [.isSelected] : [])
+                                .accessibilityIdentifier("canvas.frame.\(frame.id)")
+                            }
+                        } header: {
+                            Text(group.page.name).foregroundStyle(secondaryText)
+                        }.textCase(nil)
+                    }
+                }
+                .listStyle(.plain)
+                .onAppear { if let selectedID { scroll.scrollTo(selectedID, anchor: .center) } }
+            }
+        }
+    }
+}
+
+private struct NavigatorThumbnail: View {
+    let url: URL?
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else {
+                Image(systemName: "rectangle").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 76, height: 48)
+        .background(Color(uiColor: .secondarySystemFill))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .accessibilityHidden(true)
+        .task(id: url) {
+            guard let url else { return }
+            do {
+                if image != nil { try await Task.sleep(nanoseconds: 900_000_000) }
+                while !Task.isCancelled {
+                    let (bytes, response) = try await URLSession.shared.data(from: url)
+                    try Task.checkCancellation()
+                    guard let http = response as? HTTPURLResponse else { return }
+                    if http.statusCode == 200 {
+                        if let next = UIImage(data: bytes) { image = next }
+                        return
+                    }
+                    guard http.statusCode == 429 || http.statusCode == 503 else { return }
+                    let seconds = Int(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
+                    try await Task.sleep(for: .seconds(max(1, min(seconds, 3600))))
+                }
+            } catch {
+            }
+        }
     }
 }
 
@@ -1494,12 +1637,14 @@ private struct PinnedThreadCard: View {
                     .frame(width: 28, height: 28).contentShape(Rectangle())
                     .accessibilityLabel("Close thread")
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Reply…", text: $text, axis: .vertical)
-                    .lineLimit(1...5)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                CommentSendButton(enabled: canPost, sending: sending, label: "Post reply", action: post)
+            if model.canComment {
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("Reply…", text: $text, axis: .vertical)
+                        .lineLimit(1...5)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                    CommentSendButton(enabled: canPost, sending: sending, label: "Post reply", action: post)
+                }
             }
             if let error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 6) }
         }

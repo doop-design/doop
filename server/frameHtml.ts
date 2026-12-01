@@ -1,3 +1,4 @@
+import { isCanvasElement } from '../shared/frameKind.ts'
 import type { Frame, WireFrame } from '../shared/types.ts'
 
 /**
@@ -34,6 +35,7 @@ export function setHtmlMissHandler(handler: (canvasId: string, frameId: string) 
 }
 
 export function setHtml(frame: Frame, html: string) {
+  frame.canvasElement = isCanvasElement(html)
   Object.defineProperty(frame, 'html', { value: html, writable: true, enumerable: true, configurable: true })
 }
 

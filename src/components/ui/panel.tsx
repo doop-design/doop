@@ -306,19 +306,20 @@ function PanelSearch({
   onChange: (value: string) => void
 }) {
   return (
-    <footer data-slot="panel-search" className="flex-none px-2.5 pt-1 pb-2.5">
+    <div data-slot="panel-search" className="flex-none px-2.5 pt-1 pb-2.5">
       <label className="flex h-[30px] items-center gap-2 rounded-[8px] px-2.5 text-ink-faint shadow-ring focus-within:shadow-elevation-1-focus">
         <SearchIcon className="size-3.5 flex-none" />
         <Input
           variant="bare"
           inputSize="auto"
-          className="h-full placeholder:text-ink-ghost md:text-[12px]"
+          className="h-full text-ink placeholder:text-ink-soft md:text-[12px]"
           placeholder={placeholder}
+          aria-label={placeholder}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
       </label>
-    </footer>
+    </div>
   )
 }
 

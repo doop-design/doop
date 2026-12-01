@@ -105,6 +105,7 @@ import {
   GearIcon,
   GithubIcon,
   ImportIcon,
+  FrameIcon,
   LayersIcon,
   LinkIcon,
   MoreHorizontalIcon,
@@ -1223,7 +1224,7 @@ export function CanvasPage({
           <Sheet open={showMobileActions} onOpenChange={setShowMobileActions}>
             <SheetContent
               side="bottom"
-              className="gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 pb-[env(safe-area-inset-bottom)] shadow-pop"
+              className="max-h-[100svh] gap-0 overflow-y-auto rounded-t-panel border-line bg-surface p-0 pb-[env(safe-area-inset-bottom)] shadow-pop"
             >
               <div className="border-b border-line-soft px-5 py-4 pr-14">
                 <SheetTitle className="text-heading font-semibold">{t('canvas.canvasActions')}</SheetTitle>
@@ -1234,16 +1235,25 @@ export function CanvasPage({
               {/* the same glyphs as the desktop bar and islands; pages live
                   in the Layers sheet, as on desktop */}
               <div className="grid gap-2 p-4 [&_svg]:size-3.5 [&_svg]:text-ink-soft">
-                <Button
-                  variant="ghost"
-                  className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
-                  onClick={() => {
-                    setShowMobileActions(false)
-                    setShowMobileLayers(true)
-                  }}
-                >
-                  <LayersIcon /> {t('canvas.layers')}
-                </Button>
+                {(
+                  [
+                    { tab: 'layers', label: t('canvas.layers'), Icon: LayersIcon },
+                    { tab: 'frames', label: t('panels.framesTitle'), Icon: FrameIcon },
+                  ] as const
+                ).map(({ tab, label, Icon }) => (
+                  <Button
+                    key={tab}
+                    variant="ghost"
+                    className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
+                    onClick={() => {
+                      useStore.getState().setLayersTab(tab)
+                      setShowMobileActions(false)
+                      setShowMobileLayers(true)
+                    }}
+                  >
+                    <Icon /> {label}
+                  </Button>
+                ))}
                 {!readOnly && (
                   <Button
                     variant="ghost"
@@ -1315,7 +1325,7 @@ export function CanvasPage({
               onOpenAutoFocus={(e) => e.preventDefault()}
               className="max-h-[calc(100svh-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
-              <SheetTitle className="sr-only">{t('canvas.layers')}</SheetTitle>
+              <SheetTitle className="sr-only">{t('panels.layersTabsAria')}</SheetTitle>
               <LayersPanel onAddFrame={addFrame} surface="inline" onClose={() => setShowMobileLayers(false)} />
             </SheetContent>
           </Sheet>

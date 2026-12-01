@@ -14,6 +14,7 @@ import {
   tokenDependency,
 } from './styleVersion.ts'
 import { byStack, frontOf, stackOf } from '../shared/frameStack.ts'
+import { isCanvasElement } from '../shared/frameKind.ts'
 import { htmlLoaded, setHtml, setHtmlMissHandler, unloadHtml, withHtml } from './frameHtml.ts'
 import { afterCommit, inTransaction, recordUndo, requireBoundary } from './journal.ts'
 import { needsWaking, placeheldHtml, wakingHtml, type WakeReport } from './frameRest.ts'
@@ -119,6 +120,7 @@ class Store {
   private pagesUsed = new Map<string, Map<string, number>>()
   /** frames whose HTML is being read -> that read, so a second load waits for it */
   private reading = new Map<string, Promise<void>>()
+  private classifying = new Map<string, Promise<void>>()
   /** loads in flight per canvas: a canvas being read is never dropped meanwhile */
   private loads = new Map<string, number>()
   /** what agent runs, jobs and requests are working on, per canvas */
@@ -207,6 +209,24 @@ class Store {
    *  not exist. */
   load(canvasId: string): Promise<Canvas | undefined> {
     return this.loadPages(canvasId, 'all')
+  }
+
+  async loadFrameKinds(canvasId: string): Promise<void> {
+    if (!this.canvases.get(canvasId)?.frames.some((frame) => frame.canvasElement == null)) return
+    const pending = this.classifying.get(canvasId)
+    if (pending) return pending
+    const work = persist
+      .classifyLegacyFrames(canvasId)
+      .then((rows) => {
+        const kinds = new Map(rows.map(({ id, canvasElement }) => [id, canvasElement]))
+        for (const frame of this.canvases.get(canvasId)?.frames ?? []) {
+          const kind = kinds.get(frame.id)
+          if (frame.canvasElement == null && kind != null) frame.canvasElement = kind
+        }
+      })
+      .finally(() => this.classifying.delete(canvasId))
+    this.classifying.set(canvasId, work)
+    return work
   }
 
   /** The canvas with the HTML of every frame on these pages, and of
@@ -1487,6 +1507,7 @@ class Store {
       width: input.width ?? 640,
       height: input.height ?? 480,
       html: input.html ?? '',
+      canvasElement: isCanvasElement(input.html ?? ''),
       createdAt: now,
       updatedAt: now,
       updatedBy: by,
@@ -1554,6 +1575,7 @@ class Store {
     if (patch.pageId !== undefined && patch.pageId !== frame.pageId && patch.z === undefined)
       patch = { ...patch, z: frontOf(pageFrames(c, patch.pageId)) ?? frame.z }
     Object.assign(frame, patch)
+    if (patch.html !== undefined) frame.canvasElement = isCanvasElement(patch.html)
     if (patch.z !== undefined) c.frames.sort(byStack)
     // All writers (including streams, sync and restores) invalidate sign-off.
     if (designChanged && frame.approval?.status === 'ready_for_dev') {
@@ -1599,13 +1621,13 @@ class Store {
     const before = { html: frame.html, rendered: frame.rendered }
     const stamp = frame.updatedAt
     const mark = Math.max(Date.now(), (frame.rendered ?? 0) + 1)
-    frame.html = html
+    setHtml(frame, html)
     frame.rendered = mark
     recordUndo(() => {
       /* written or rendered again since, dropped from memory, or gone: that state stands */
       if (this.getFrame(frame.id) !== frame || !htmlLoaded(frame)) return
       if (frame.updatedAt !== stamp || frame.rendered !== mark) return
-      frame.html = before.html
+      setHtml(frame, before.html)
       if (before.rendered === undefined) delete frame.rendered
       else frame.rendered = before.rendered
     })

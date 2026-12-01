@@ -17,6 +17,7 @@ export interface Frame {
   width: number
   height: number
   html: string
+  canvasElement?: boolean
   createdAt: number
   updatedAt: number
   updatedBy: string

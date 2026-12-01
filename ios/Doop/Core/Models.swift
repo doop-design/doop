@@ -22,6 +22,7 @@ public struct CanvasDocument: Codable, Identifiable {
     public var id: String
     public var name: String
     public var ownerId: String?
+    public var role: String?
     public var frames: [DesignFrame]
     public var pages: [CanvasPage]?
 
@@ -48,9 +49,49 @@ public struct DesignFrame: Codable, Identifiable, Equatable, Sendable {
     public var width: Double
     public var height: Double
     public var html: String
+    public var updatedAt: Double?
+    public var rendered: Double?
     public var pageId: String?
     public var hidden: Bool?
     public var locked: Bool?
+    public var canvasElement: Bool?
+}
+
+extension DesignFrame {
+    var displayName: String {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Untitled frame" : title
+    }
+
+    func previewURL(origin: URL, styleRevision: Int) -> URL? {
+        var url = URLComponents(url: origin.appendingPathComponent("i/\(id).jpg"), resolvingAgainstBaseURL: false)
+        url?.queryItems = [
+            URLQueryItem(name: "preview", value: "frame"),
+            URLQueryItem(name: "v", value: "\(updatedAt ?? 0)-\(rendered ?? 0)-\(styleRevision)")
+        ]
+        return url?.url
+    }
+}
+
+extension CanvasDocument {
+    func frameGroups(matching query: String) -> [(page: CanvasPage, frames: [DesignFrame])] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = frames.filter { $0.hidden != true && $0.canvasElement != true }
+        let groups = Dictionary(grouping: visible, by: pageID(for:))
+        return effectivePages.compactMap { page in
+            guard let group = groups[page.id] else { return nil }
+            var rows: [[DesignFrame]] = []
+            for frame in group.sorted(by: { $0.y < $1.y }) {
+                if let lead = rows.last?.first, frame.y < lead.y + lead.height / 2 {
+                    rows[rows.count - 1].append(frame)
+                } else { rows.append([frame]) }
+            }
+            let matches = rows.flatMap { $0.sorted { $0.x < $1.x } }.filter {
+                search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search)
+            }
+            return matches.isEmpty ? nil : (page, matches)
+        }
+    }
 }
 
 /// What a prompt is about: the frame the person had selected when they asked, and
@@ -365,6 +406,7 @@ public struct CanvasEvent: Decodable {
     public var canvas: CanvasDocument?
     public var frame: DesignFrame?
     public var frameId: String?
+    public var role: String?
     public var name: String?
     public var pages: [CanvasPage]?
     public var task: CanvasTask?

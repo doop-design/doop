@@ -54,6 +54,7 @@ import {
 import { cn } from '@/lib/utils'
 import { AgentIcon } from './AgentIcon'
 import { LayerKindIcon } from './LayerKindIcon'
+import { FrameNavigator } from './FrameNavigator'
 import { ComponentsPanel } from './ComponentsPanel'
 import { FrameContextMenu } from './FrameContextMenu'
 import { FrameApprovalBadge } from './FrameApproval'
@@ -64,6 +65,7 @@ import {
   PanelHeader,
   PanelIconTab,
   PanelSearch,
+  PanelTabPanel,
   PanelTabs,
   PanelTabsRoot,
   type PanelResize,
@@ -250,8 +252,6 @@ export function LayersPanel({
 }) {
   /* a row's pointerleave never fires if the panel goes away under it */
   useEffect(() => () => useStore.getState().setHoveredLayer(null), [])
-  /* which of the panel's two faces shows: the layer tree, or the design
-     tokens; in the store so the collapsed rail can open straight onto one */
   const tab = useStore((s) => s.layersTab)
   const setTab = useStore((s) => s.setLayersTab)
   /* view and comment links browse the tree; nothing in it moves or changes */
@@ -335,7 +335,7 @@ export function LayersPanel({
   }
 
   const q = query.trim().toLowerCase()
-  const rows = useMemo(() => visibleRows(frames, q, expanded), [frames, q, expanded])
+  const rows = useMemo(() => (tab === 'layers' ? visibleRows(frames, q, expanded) : []), [tab, frames, q, expanded])
   useEffect(() => {
     rowsRef.current = rows
   }, [rows])
@@ -768,12 +768,21 @@ export function LayersPanel({
         surface === 'docked' && 'left-0 w-[264px] border-r',
       )}
     >
-      {/* the panel's two faces as icon tabs, the collapse control at the far end */}
-      <PanelTabsRoot value={tab} onValueChange={(next) => setTab(next as typeof tab)} className="flex-none">
-        <PanelHeader className="h-10 pl-2">
-          <PanelTabs aria-label={t('panels.layersTabsAria')}>
+      <PanelTabsRoot
+        value={tab}
+        onValueChange={(next) => setTab(next as typeof tab)}
+        className={tab === 'frames' ? undefined : 'flex-none'}
+      >
+        <PanelHeader className="@container h-10 gap-1 px-1.5">
+          <PanelTabs
+            className="gap-0 [&_[role=tab]]:px-1.5 @max-[225px]:[&_[role=tab]]:px-1"
+            aria-label={t('panels.layersTabsAria')}
+          >
             <PanelIconTab value="layers" icon={<LayersIcon />} title={t('panels.layersTitle')}>
               {t('panels.layersTitle')}
+            </PanelIconTab>
+            <PanelIconTab value="frames" icon={<FrameIcon />} title={t('panels.framesTitle')}>
+              {t('panels.framesTitle')}
             </PanelIconTab>
             <PanelIconTab
               value="components"
@@ -807,6 +816,9 @@ export function LayersPanel({
             </Tooltip>
           )}
         </PanelHeader>
+        <PanelTabPanel value="frames">
+          <FrameNavigator onCloseSheet={onClose} />
+        </PanelTabPanel>
       </PanelTabsRoot>
       {tab === 'components' && <ComponentsPanel />}
       {tab === 'tokens' && (
@@ -940,6 +952,16 @@ export function LayersRailToggle({ docked = false }: { docked?: boolean }) {
         }}
       >
         <LayersIcon />
+      </ToolbarControl>
+      <ToolbarControl
+        label={t('panels.framesTitle')}
+        side="right"
+        onClick={() => {
+          useStore.getState().setLayersTab('frames')
+          setLayersOpen(true)
+        }}
+      >
+        <FrameIcon />
       </ToolbarControl>
       <ToolbarControl
         label={t('components.title')}

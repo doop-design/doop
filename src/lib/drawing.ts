@@ -1,3 +1,4 @@
+import { isCanvasElement } from '../../shared/frameKind'
 import type { Frame } from '../../shared/types'
 import { api, errorMessage } from './api'
 import { recordCreate, recordFrameAround, recordUpdates, trackSave } from './history'
@@ -74,11 +75,7 @@ const names: Record<DrawingTool, string> = {
 }
 let pendingDrawing: Promise<void> = Promise.resolve()
 
-/** Standalone elements use the same persistence, layers and export as frames,
- *  with transparent chrome. The marker stays in HTML through undo and copying. */
-export function isCanvasElement(html: string): boolean {
-  return /<body\b[^>]*\bdata-doop-canvas-element=/i.test(html)
-}
+export { isCanvasElement }
 
 export function drawingTarget(point: Point, tool: DrawingTool): DrawingTarget | null {
   const canvas = currentPageCanvas()

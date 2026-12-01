@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot.ts'
 import type { Canvas, Frame } from '../shared/types'
@@ -12,10 +13,11 @@ const HTML = `<!doctype html><html><body style="margin:0">
 
 let server: Server
 let frame: Frame
+let owner: Client
 
 beforeAll(async () => {
   server = await startServer()
-  const owner = new Client(server)
+  owner = new Client(server)
   await owner.signUp('layers@test.dev', 'Layer Owner')
   const canvas: Canvas = await (await owner.post('/api/canvases', { name: 'Layers' })).json()
   frame = await (
@@ -33,6 +35,24 @@ it('refuses a malformed layer name before rendering', async () => {
 })
 
 describe.skipIf(!findBrowserPath())('with a renderer', () => {
+  it('returns a thumbnail of the entire current artboard after a resize', async () => {
+    const tall = (await (
+      await owner.post(`/api/canvases/${frame.canvasId}/frames`, {
+        name: 'Tall',
+        width: 400,
+        height: 3200,
+        html: HTML,
+      })
+    ).json()) as Frame
+    const size = async () => {
+      const response = await owner.get(`/i/${tall.id}.jpg?preview=frame`)
+      const { width, height } = await sharp(Buffer.from(await response.arrayBuffer())).metadata()
+      return width / height
+    }
+    expect(await size()).toBeCloseTo(1 / 8, 2)
+    await owner.patch(`/api/frames/${tall.id}`, { width: 400, height: 400 })
+    expect(await size()).toBeCloseTo(1, 2)
+  })
   it('serves the layer cut from the frame, by id or by selector', async () => {
     const byId = await image('scale=2&element=logo01')
     expect(byId.status).toBe(200)

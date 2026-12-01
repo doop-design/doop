@@ -195,6 +195,7 @@ export const frames = pgTable(
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
     updatedBy: text('updated_by').notNull(),
+    canvasElement: boolean('canvas_element'),
     /** product-made onboarding/example content; null = a real user frame */
     demo: boolean('demo'),
     /** hidden from the stage via the Layers panel; null = shown */

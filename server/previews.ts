@@ -26,7 +26,9 @@ import { renderStamp, stampCurrent, type RenderStamp } from './styleVersion.ts'
 /* `stamp`: the frame's own version and what its canvas supplied to the render
    (styleVersion.ts), so a change to a token it names or to a component it uses, which
    writes no frame, still retires the image, and a change to anything else does not */
-const imgCache = new Map<string, { buf: Promise<Buffer>; stamp: RenderStamp; at: number }>()
+type ImageCache = Map<string, { buf: Promise<Buffer>; stamp: RenderStamp; at: number }>
+const imgCache: ImageCache = new Map()
+const overviewCache: ImageCache = new Map()
 const IMG_CACHE_MS = 5 * 60_000
 const IMG_CACHE_MAX = 200
 
@@ -42,10 +44,7 @@ export interface ImageRequest {
   /** output density, already parsed and fitted (shared/exportScale.ts) */
   scale: number
   quality: number
-  /** dashboard-card variant: small, clipped, jpeg, persisted. Only
-   *  meaningful for jpg — a png?preview would serve jpeg bytes under an
-   *  image/png content-type, so the flag is ignored there. */
-  preview: boolean
+  preview: boolean | 'frame'
   /** a layer export: the CSS selector of the element to cut the render to */
   layer?: string
   ip: string
@@ -57,10 +56,14 @@ export type ImageResult = { status: 'ok'; buf: Buffer } | { status: 'rate-limite
 
 /** May reject when the render itself fails — the caller owns the 500. */
 export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageResult> {
-  const preview = req.preview && req.ext === 'jpg'
-  const key = imageKey(frame.id, req.ext, req.scale, req.ext === 'jpg' ? req.quality : '', preview, req.layer)
-  const cached = imgCache.get(key)
-  let pending = cached && stampCurrent(frame, cached.stamp) && Date.now() - cached.at < IMG_CACHE_MS ? cached.buf : null
+  const overview = req.preview === 'frame' && req.ext === 'jpg'
+  const preview = req.preview === true && req.ext === 'jpg'
+  const key = overview
+    ? `overview:${frame.id}`
+    : imageKey(frame.id, req.ext, req.scale, req.ext === 'jpg' ? req.quality : '', preview, req.layer)
+  const maxAge = overview ? 30 * 60_000 : IMG_CACHE_MS
+  const cache = overview ? overviewCache : imgCache
+  let pending = cachedImage(cache, key, frame, maxAge)
 
   /* previews first try the persisted thumbnail: survives redeploys, serves
      instantly even when stale (thumbs revalidates in the background), and
@@ -79,22 +82,32 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
     /* what the render is supplied is known once it reads the frame's HTML: until then the
        stamp is the frame's version alone */
     const stamp = renderStamp(frame)
-    pending = preview
-      ? /* renders AND persists — the next cold start serves from storage */
-        thumbs.create(frame, stamp)
-      : loadScreenshot().then(async ({ renderFrame }) => {
-          const source = await store.renderSource(frame)
-          stampRender(stamp, source)
-          return renderFrame(source, req.scale, {
-            type: req.ext === 'jpg' ? 'jpeg' : 'png',
-            quality: req.quality,
-            layer: req.layer,
-          })
+    if (overview) {
+      const queued = cachedImage(cache, key, frame, maxAge)
+      if (queued) return { status: 'ok', buf: await queued }
+      pending = thumbs.renderThumbnail(frame, stamp, 'overview')
+    } else if (preview) {
+      pending = thumbs.create(frame, stamp)
+    } else {
+      pending = loadScreenshot().then(async ({ renderFrame }) => {
+        const source = await store.renderSource(frame)
+        stampRender(stamp, source)
+        return renderFrame(source, req.scale, {
+          type: req.ext === 'jpg' ? 'jpeg' : 'png',
+          quality: req.quality,
+          layer: req.layer,
         })
-    remember(key, pending, stamp)
+      })
+    }
+    remember(key, pending, stamp, cache)
   }
 
   return { status: 'ok', buf: await pending }
+}
+
+function cachedImage(cache: ImageCache, key: string, frame: Frame, maxAge: number) {
+  const cached = cache.get(key)
+  return cached && stampCurrent(frame, cached.stamp) && Date.now() - cached.at < maxAge ? cached.buf : null
 }
 
 function imageKey(
@@ -117,16 +130,15 @@ export function primeImage(frame: Frame, scale: number, png: Buffer, stamp: Rend
   remember(imageKey(frame.id, 'png', scale, '', false), Promise.resolve(png), stamp)
 }
 
-function remember(key: string, pending: Promise<Buffer>, stamp: RenderStamp) {
-  imgCache.set(key, { buf: pending, stamp, at: Date.now() })
-  /* a failed render must not be served for IMG_CACHE_MS — drop it so the
-     next request retries */
+function remember(key: string, pending: Promise<Buffer>, stamp: RenderStamp, cache = imgCache) {
+  cache.delete(key)
+  cache.set(key, { buf: pending, stamp, at: Date.now() })
   pending.catch(() => {
-    if (imgCache.get(key)?.buf === pending) imgCache.delete(key)
+    if (cache.get(key)?.buf === pending) cache.delete(key)
   })
-  if (imgCache.size > IMG_CACHE_MAX) {
-    const oldest = [...imgCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]
-    if (oldest) imgCache.delete(oldest[0])
+  if (cache.size > (cache === overviewCache ? 512 : IMG_CACHE_MAX)) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
   }
 }
 
