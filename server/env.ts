@@ -6,6 +6,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_KIMI_CODE_MODEL,
   DEFAULT_KIMI_MODEL,
+  DEFAULT_MISTRAL_MODEL,
   DEFAULT_OPENROUTER_MODEL,
 } from '../shared/modelMenu.ts'
 import { FALLBACK_LOCALE, LOCALES } from '../shared/locales.ts'
@@ -160,8 +161,10 @@ const schema = {
   WEBHOOK_ALLOW_PRIVATE_URLS: bool({ default: false }),
 
   /* ------------------------------------------------ resident agents */
-  DOOP_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure'], default: 'anthropic' }),
+  DOOP_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure', 'mistral'], default: 'anthropic' }),
   ANTHROPIC_API_KEY: str({ default: undefined }),
+  /* Mistral La Plateforme key for the free tier when DOOP_AGENT_PROVIDER=mistral */
+  MISTRAL_API_KEY: str({ default: undefined }),
   AZURE_OPENAI_ENDPOINT: str({ default: undefined }),
   AZURE_OPENAI_API_KEY: str({ default: undefined }),
   AZURE_OPENAI_DEPLOYMENT: str({ default: undefined }),
@@ -216,6 +219,7 @@ const schema = {
   DOOP_AGENT_DEEPSEEK_MODEL: str({ default: DEFAULT_DEEPSEEK_MODEL }),
   DOOP_AGENT_KIMI_MODEL: str({ default: DEFAULT_KIMI_MODEL }),
   DOOP_AGENT_KIMI_CODE_MODEL: str({ default: DEFAULT_KIMI_CODE_MODEL }),
+  DOOP_AGENT_MISTRAL_MODEL: str({ default: DEFAULT_MISTRAL_MODEL }),
   /* JSON; parsed and shape-checked where it is used so a parse error never
      echoes the worker secrets it contains */
   DOOP_GEMINI_CLOUD_WORKERS: str({ default: undefined }),
@@ -246,6 +250,7 @@ const schema = {
   /* Kimi Code, a membership's coding quota; China's is
      https://api.kimi.com/coding/v1/chat/completions */
   KIMI_CODE_CHAT_URL: str({ default: 'https://api.kimi.ai/coding/v1/chat/completions' }),
+  MISTRAL_CHAT_URL: str({ default: 'https://api.mistral.ai/v1/chat/completions' }),
   /* custom providers (Settings → Doop Agent → Custom provider): any OpenAI-
      or Anthropic-compatible endpoint a person names. Off switches the feature
      off and takes existing ones out of use. Their URLs are user input, so they

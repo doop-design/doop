@@ -23,6 +23,7 @@ export const models = {
   geminiKeyShort: 'Gemini, plus Nano Banana images',
   deepseekKeyShort: 'DeepSeek V4, with your own key',
   kimiKeyShort: 'Kimi K3, with your own key',
+  mistralKeyShort: 'Mistral Large 4, with your own key',
   kimiCodeShort: 'Your Kimi membership, through a Kimi Code key',
   claudeKeyShort: 'Pay per token, runs on Doop’s server',
   claudePlanShort: 'Your Claude subscription, on this computer',
@@ -92,6 +93,8 @@ export const models = {
   kimiKeyTitle: 'Kimi API key',
   kimiCodeTitle: 'Kimi Code plan',
   kimiCodePlaceholder: 'Key from the Kimi Code console',
+  mistralKeyTitle: 'Mistral API key',
+  mistralKeyPlaceholder: 'Key from the Mistral console (La Plateforme)',
   claudeKeyTitle: 'Claude API key',
 
   /* LocalClaude */

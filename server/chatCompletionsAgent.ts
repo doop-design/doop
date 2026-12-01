@@ -22,7 +22,8 @@ import type { CustomTokenParam } from '../shared/customProvider.ts'
  *  - Google Gemini (a user's AI Studio key), through Google's own
  *    OpenAI-compatibility endpoint;
  *  - DeepSeek and Kimi (Moonshot), whose own APIs speak Chat Completions,
- *    and Kimi Code, a Kimi membership's coding quota.
+ *    and Kimi Code, a Kimi membership's coding quota;
+ *  - Mistral (La Plateforme), whose API is Chat Completions as well.
  *
  * The built-in providers' URLs are fixed constants: a configurable base URL
  * would be a server-side fetch target, i.e. an SSRF into whatever network
@@ -56,6 +57,7 @@ const GEMINI_OPENAI_URL = env.GEMINI_OPENAI_CHAT_URL
 const DEEPSEEK_URL = env.DEEPSEEK_CHAT_URL
 const KIMI_URL = env.KIMI_CHAT_URL
 const KIMI_CODE_URL = env.KIMI_CODE_CHAT_URL
+const MISTRAL_URL = env.MISTRAL_CHAT_URL
 
 export const IMAGE_OMITTED_NOTE = '[image omitted — the selected model cannot view images]'
 
@@ -132,6 +134,16 @@ export function kimiCodeConfig(apiKey: string, model: string, vision: boolean): 
     label: 'Kimi Code',
     vision,
     echoReasoning: true,
+  }
+}
+
+export function mistralConfig(apiKey: string, model: string, vision: boolean): ChatCompletionsConfig {
+  return {
+    url: MISTRAL_URL,
+    headers: { Authorization: `Bearer ${apiKey}` },
+    model,
+    label: 'Mistral',
+    vision,
   }
 }
 

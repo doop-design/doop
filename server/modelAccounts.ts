@@ -11,6 +11,7 @@ import {
   GEMINI_MODELS,
   KIMI_CODE_MODELS,
   KIMI_MODELS,
+  MISTRAL_MODELS,
   OPENROUTER_MODELS,
   isReasoningEffort,
   type ModelOption,
@@ -83,6 +84,7 @@ export type BuiltinAccountKind =
   | 'deepseek-key'
   | 'kimi-key'
   | 'kimi-code'
+  | 'mistral-key'
 
 /** A built-in provider, or one a person connected by URL (`custom:<id>`). */
 export type AccountKind = BuiltinAccountKind | CustomProviderKind
@@ -96,6 +98,7 @@ const ACCOUNT_KINDS: readonly string[] = [
   'deepseek-key',
   'kimi-key',
   'kimi-code',
+  'mistral-key',
 ] satisfies BuiltinAccountKind[]
 
 export interface ModelAccount {
@@ -276,6 +279,7 @@ const DEFAULT_GEMINI = env.DOOP_AGENT_GEMINI_MODEL
 const DEFAULT_DEEPSEEK = env.DOOP_AGENT_DEEPSEEK_MODEL
 const DEFAULT_KIMI = env.DOOP_AGENT_KIMI_MODEL
 const DEFAULT_KIMI_CODE = env.DOOP_AGENT_KIMI_CODE_MODEL
+const DEFAULT_MISTRAL = env.DOOP_AGENT_MISTRAL_MODEL
 
 /* the kinds whose menu is a hand-checked roster and nothing else: the roster's
    vision flags are all the run-time check knows about their models */
@@ -284,6 +288,7 @@ const ROSTERS: Partial<Record<BuiltinAccountKind, ModelOption[]>> = {
   'deepseek-key': DEEPSEEK_MODELS,
   'kimi-key': KIMI_MODELS,
   'kimi-code': KIMI_CODE_MODELS,
+  'mistral-key': MISTRAL_MODELS,
 }
 
 function rosterPolicy(roster: ModelOption[], fallback: string) {
@@ -324,6 +329,9 @@ const MODEL_POLICY: Record<BuiltinAccountKind, ModelPolicy> = {
   'deepseek-key': rosterPolicy(DEEPSEEK_MODELS, DEFAULT_DEEPSEEK),
   'kimi-key': rosterPolicy(KIMI_MODELS, DEFAULT_KIMI),
   'kimi-code': rosterPolicy(KIMI_CODE_MODELS, DEFAULT_KIMI_CODE),
+  /* Mistral too: its catalog lists embeddings, audio and OCR models alongside
+     the chat ones, so the curated roster stays the whole menu */
+  'mistral-key': rosterPolicy(MISTRAL_MODELS, DEFAULT_MISTRAL),
 }
 
 /* a custom provider runs the models its person listed, and only those: an
@@ -1023,6 +1031,11 @@ const KEY_SHAPES: Partial<Record<BuiltinAccountKind, { test(key: string): boolea
     test: (key) => key.length >= 20 && !/\s/.test(key),
     hint: 'That does not look like a Kimi Code key (copy it from the Kimi Code console)',
   },
+  'mistral-key': {
+    /* La Plateforme issues keys with no documented prefix: one long token */
+    test: (key) => key.length >= 20 && !/\s/.test(key),
+    hint: 'That does not look like a Mistral API key (copy it from the Mistral console, La Plateforme)',
+  },
 }
 
 async function connectKey(userId: string, kind: BuiltinAccountKind, apiKey: string): Promise<void> {
@@ -1066,6 +1079,10 @@ export function connectKimiKey(userId: string, apiKey: string): Promise<void> {
 
 export function connectKimiCodeKey(userId: string, apiKey: string): Promise<void> {
   return connectKey(userId, 'kimi-code', apiKey)
+}
+
+export function connectMistralKey(userId: string, apiKey: string): Promise<void> {
+  return connectKey(userId, 'mistral-key', apiKey)
 }
 
 /* ---------------------------------------------------------------- */

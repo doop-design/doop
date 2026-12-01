@@ -142,6 +142,7 @@ const KEY_CONNECTS = {
   'deepseek-key': modelAccounts.connectDeepSeekKey,
   'kimi-key': modelAccounts.connectKimiKey,
   'kimi-code': modelAccounts.connectKimiCodeKey,
+  'mistral-key': modelAccounts.connectMistralKey,
 } as const
 for (const [kind, connect] of Object.entries(KEY_CONNECTS)) {
   modelAccountsRouter.post(`/${kind}`, async (req, res) => {

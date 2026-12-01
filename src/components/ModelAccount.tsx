@@ -133,6 +133,7 @@ const KEY_CONNECTS: Partial<Record<ModelAccountKind, (apiKey: string) => Promise
   'deepseek-key': api.connectDeepSeekKey,
   'kimi-key': api.connectKimiKey,
   'kimi-code': api.connectKimiCodeKey,
+  'mistral-key': api.connectMistralKey,
 }
 
 const PLAN_NAMES: Record<string, string> = {
@@ -843,6 +844,13 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       short: t('models.kimiCodeShort'),
       mark: <AppIcon brand="kimi" />,
       placeholder: t('models.kimiCodePlaceholder'),
+    }),
+    keyRow({
+      kind: 'mistral-key',
+      title: t('models.mistralKeyTitle'),
+      short: t('models.mistralKeyShort'),
+      mark: <AppIcon brand="mistral" />,
+      placeholder: t('models.mistralKeyPlaceholder'),
     }),
     /* the Plan's row decides for itself whether it is a row or a card; the
        pane only needs to know which part it belongs in */

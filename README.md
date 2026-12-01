@@ -402,6 +402,16 @@ AZURE_OPENAI_API_KEY=...
 AZURE_OPENAI_DEPLOYMENT=my-deployment
 ```
 
+…or on **Mistral** (La Plateforme), through the same Chat Completions transport a connected
+Mistral key uses:
+
+```bash
+DOOP_AGENT_PROVIDER=mistral
+MISTRAL_API_KEY=...
+# optional, default mistral-large-4:
+#DOOP_AGENT_MISTRAL_MODEL=mistral-small-4
+```
+
 The distiller stays on `ANTHROPIC_API_KEY` either way and quietly turns off without it.
 
 ### Past the free tasks: connect your own ChatGPT
@@ -505,8 +515,10 @@ own agent over MCP.
 
 | Variable                        | Default                    | What it does                                                                         |
 | ------------------------------- | -------------------------- | ------------------------------------------------------------------------------------ |
-| `DOOP_AGENT_PROVIDER`           | `anthropic`                | What the free tier runs on: `anthropic` \| `azure`                                   |
+| `DOOP_AGENT_PROVIDER`           | `anthropic`                | What the free tier runs on: `anthropic` \| `azure` \| `mistral`                      |
 | `ANTHROPIC_API_KEY`             | _unset_                    | Pays for the free Doop Agent tier (default provider) and the distiller               |
+| `MISTRAL_API_KEY`               | _unset_                    | Pays for the free tier when `DOOP_AGENT_PROVIDER=mistral` (La Plateforme key)        |
+| `DOOP_AGENT_MISTRAL_MODEL`      | `mistral-large-4`          | The free tier's Mistral model, and the default for connected Mistral keys            |
 | `AZURE_OPENAI_ENDPOINT`         | _unset_                    | The free tier's Azure OpenAI resource, when `DOOP_AGENT_PROVIDER=azure`              |
 | `AZURE_OPENAI_API_KEY`          | _unset_                    | A key of that resource                                                               |
 | `AZURE_OPENAI_DEPLOYMENT`       | _unset_                    | The deployment the free tier runs on                                                 |

@@ -24,6 +24,7 @@ export const models: Catalog['models'] = {
   deepseekKeyShort: 'DeepSeek V4, com a sua própria chave',
   kimiKeyShort: 'Kimi K3, com a sua própria chave',
   kimiCodeShort: 'Sua assinatura do Kimi, com uma chave do Kimi Code',
+  mistralKeyShort: 'Mistral Large 4, com a sua própria chave',
   claudeKeyShort: 'Pague por token, roda no servidor do Doop',
   claudePlanShort: 'Sua assinatura do Claude, neste computador',
   /* de um app de desktop que também roda na chave de API ou no provedor do Claude Code */
@@ -94,6 +95,8 @@ export const models: Catalog['models'] = {
   kimiKeyTitle: 'Chave de API do Kimi',
   kimiCodeTitle: 'Plano Kimi Code',
   kimiCodePlaceholder: 'Chave do console do Kimi Code',
+  mistralKeyTitle: 'Chave de API da Mistral',
+  mistralKeyPlaceholder: 'Chave do console da Mistral (La Plateforme)',
   claudeKeyTitle: 'Chave de API do Claude',
 
   /* LocalClaude */

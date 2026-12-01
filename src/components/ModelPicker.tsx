@@ -32,6 +32,7 @@ const PROVIDER_MARK: Partial<Record<RunnerProvider, Brand>> = {
   'deepseek-key': 'deepseek',
   'kimi-key': 'kimi',
   'kimi-code': 'kimi',
+  'mistral-key': 'mistral',
 }
 
 /* the effort ids stay as sent to the server; only their names are translated */

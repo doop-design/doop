@@ -4281,10 +4281,20 @@ server.listen({ port: PORT, host: HOST }, () => {
      a self-hoster cannot debug from the UI — board cards and @mentions just
      sit there. Say so at boot, not only when the first card is queued. */
   const tier = serverTierInfo()
+  const tierNames: Record<string, string> = {
+    anthropic: 'Anthropic key',
+    azure: 'Azure OpenAI deployment',
+    mistral: 'Mistral key',
+  }
+  const tierHints: Record<string, string> = {
+    anthropic: 'set ANTHROPIC_API_KEY',
+    azure: 'set the AZURE_OPENAI_* vars',
+    mistral: 'set MISTRAL_API_KEY',
+  }
   console.log(
     tier.ready
-      ? `⟡ doop agent        on — free tier on this server’s ${tier.provider === 'azure' ? 'Azure OpenAI deployment' : 'Anthropic key'}, then each user’s own model account`
-      : `⟡ doop agent        no server ${tier.provider === 'azure' ? 'Azure config' : 'key'} — runs only for users who connect their own ChatGPT subscription or OpenAI key (${tier.provider === 'azure' ? 'set the AZURE_OPENAI_* vars' : 'set ANTHROPIC_API_KEY'} for a free tier; agents connected over MCP work regardless)`,
+      ? `⟡ doop agent        on — free tier on this server’s ${tierNames[tier.provider] ?? tier.provider}, then each user’s own model account`
+      : `⟡ doop agent        no server key — runs only for users who connect their own model account (${tierHints[tier.provider] ?? 'set the provider key'} for a free tier; agents connected over MCP work regardless)`,
   )
   console.log(
     serverImageGenEnabled()

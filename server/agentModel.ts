@@ -1,5 +1,5 @@
 import { env } from './env.ts'
-import { DESCRIBER_ANTHROPIC_MODEL, DESCRIBER_MODELS } from '../shared/modelMenu.ts'
+import { DESCRIBER_ANTHROPIC_MODEL, DESCRIBER_MISTRAL_MODEL, DESCRIBER_MODELS } from '../shared/modelMenu.ts'
 import { readConnections, usableAccount, type Connections } from './agentDefaults.ts'
 import { geminiCloudRuns, geminiCloudWorkerFor } from './geminiCloudRuns.ts'
 import { localAgentRuns, type LocalHarnessRequest } from './localAgentRuns.ts'
@@ -25,10 +25,13 @@ import {
   geminiConfig,
   kimiCodeConfig,
   kimiConfig,
+  mistralConfig,
   openrouterConfig,
   runChatCompletionsTurn,
   type ChatCompletionsConfig,
 } from './chatCompletionsAgent.ts'
+/* the server tier's Mistral run is the same Chat Completions transport the
+   mistral-key account uses, on the server's own key */
 
 /**
  * Which model runs a Doop Agent turn, and on whose bill.
@@ -40,7 +43,8 @@ import {
  *    the free-task meter stops applying to them;
  *  - the server tier, which pays for the free tasks every account starts
  *    with. DOOP_AGENT_PROVIDER picks what it runs on: 'anthropic' (the
- *    default, on ANTHROPIC_API_KEY) or 'azure' (the AZURE_OPENAI_* vars).
+ *    default, on ANTHROPIC_API_KEY), 'azure' (the AZURE_OPENAI_* vars, GPT on
+ *    Azure) or 'mistral' (MISTRAL_API_KEY on La Plateforme).
  *
  * A run bills exactly ONE person: the requester behind the work it claims. The
  * queue is worked one requester at a time rather than sweeping several people's
@@ -48,7 +52,7 @@ import {
  * else's request.
  */
 
-export type ServerProvider = 'anthropic' | 'azure'
+export type ServerProvider = 'anthropic' | 'azure' | 'mistral'
 type Provider = ServerProvider | AccountKind | 'claude-local' | 'gemini-cloud'
 
 export interface AgentTurnRequest {
@@ -187,9 +191,49 @@ function azureTier(): AgentModel | null {
   }
 }
 
+/**
+ * The Mistral free tier: a La Plateforme key on MISTRAL_API_KEY, running
+ * DOOP_AGENT_MISTRAL_MODEL over the Chat Completions transport (Mistral's API
+ * speaks it natively). The URL stays a server constant — a configurable one
+ * would be an SSRF target, same reason the Azure endpoint is fixed-shape.
+ */
+function mistralTier(model: string = env.DOOP_AGENT_MISTRAL_MODEL): AgentModel | null {
+  if (!env.MISTRAL_API_KEY) {
+    warnOnce(
+      '[doop-agent] DOOP_AGENT_PROVIDER=mistral needs MISTRAL_API_KEY — the free Doop Agent tier is off. Users who connect a model account of their own still get the agent. See README → "The Doop Agent".',
+    )
+    return null
+  }
+  const apiKey = env.MISTRAL_API_KEY
+  return {
+    provider: 'mistral',
+    label: `Doop (${model})`,
+    vision: true,
+    async run(req) {
+      try {
+        return await runChatCompletionsTurn(mistralConfig(apiKey, model, true), {
+          system: joinSystem(req),
+          tools: req.tools,
+          messages: req.messages,
+          maxTokens: req.maxTokens,
+          signal: req.signal,
+        })
+      } catch (err) {
+        /* these are the SERVER's credentials — "reconnect your account" would
+           send users chasing a connection they don't have */
+        if (err instanceof ModelAuthError) {
+          throw new Error('Mistral rejected this server’s credentials — check MISTRAL_API_KEY', { cause: err })
+        }
+        throw err
+      }
+    },
+  }
+}
+
 const serverTiers: Record<ServerProvider, () => AgentModel | null> = {
   anthropic: anthropicTier,
   azure: azureTier,
+  mistral: mistralTier,
 }
 
 /* an unknown DOOP_AGENT_PROVIDER fails at boot (server/env.ts) */
@@ -224,6 +268,7 @@ const BYO_LABELS: Record<BuiltinAccountKind, string> = {
   'deepseek-key': 'DeepSeek',
   'kimi-key': 'Kimi',
   'kimi-code': 'Kimi Code',
+  'mistral-key': 'Mistral',
 }
 
 /* the account kinds that run on the Chat Completions transport */
@@ -235,6 +280,7 @@ const CHAT_COMPLETIONS_CONFIGS: Partial<
   'deepseek-key': deepseekConfig,
   'kimi-key': kimiConfig,
   'kimi-code': kimiCodeConfig,
+  'mistral-key': mistralConfig,
 }
 
 /* the OpenAI-shaped transports take one system string; cache breakpoints are
@@ -522,7 +568,10 @@ export function accountDescriber(account: ModelAccount): AgentModel | null {
 }
 
 /** The server tier's describer: Haiku on the Anthropic key, the one
- *  deployment on Azure. Null when the free tier is off. */
+ *  deployment on Azure, Mistral Small on a La Plateforme key. Null when the
+ *  free tier is off. */
 export function serverDescriber(provider: ServerProvider = serverProvider()): AgentModel | null {
-  return provider === 'anthropic' ? anthropicTier(DESCRIBER_ANTHROPIC_MODEL) : azureTier()
+  if (provider === 'anthropic') return anthropicTier(DESCRIBER_ANTHROPIC_MODEL)
+  if (provider === 'mistral') return mistralTier(DESCRIBER_MISTRAL_MODEL)
+  return azureTier()
 }

@@ -29,6 +29,7 @@ import {
   GEMINI_MODELS,
   KIMI_CODE_MODELS,
   KIMI_MODELS,
+  MISTRAL_MODELS,
   OPENROUTER_MODELS,
   reasoningEffortOptions,
 } from '../shared/modelMenu.ts'
@@ -45,6 +46,7 @@ const MODEL_MENUS: Record<BuiltinAccountKind, ModelOption[]> = {
   'deepseek-key': DEEPSEEK_MODELS,
   'kimi-key': KIMI_MODELS,
   'kimi-code': KIMI_CODE_MODELS,
+  'mistral-key': MISTRAL_MODELS,
 }
 
 /** The menu one connected account's picker opens with: the curated one, or

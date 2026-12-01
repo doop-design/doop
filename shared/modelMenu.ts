@@ -220,6 +220,34 @@ export const KIMI_CODE_MODELS: ModelOption[] = [
 
 export const DEFAULT_KIMI_CODE_MODEL = 'k3.1-pro'
 
+/** Mistral direct (a La Plateforme / console.mistral.ai key). Checked against
+ *  docs.mistral.ai: Large 4, Small 4 and the Ministral 3 family all take image
+ *  input, so every entry here has vision. Mistral's catalog also lists
+ *  embeddings, audio and OCR models, which is why this stays a curated roster
+ *  like DeepSeek's rather than a live merge. */
+export const MISTRAL_MODELS: ModelOption[] = [
+  {
+    id: 'mistral-large-4',
+    name: 'Mistral Large 4',
+    blurb: 'Mistral’s flagship — vision, reasoning and a 1M context. A good default.',
+    vision: true,
+  },
+  {
+    id: 'mistral-small-4',
+    name: 'Mistral Small 4',
+    blurb: 'One model for reasoning, vision and coding — fast and cheap per token.',
+    vision: true,
+  },
+  {
+    id: 'ministral-14b-2512',
+    name: 'Ministral 14B',
+    blurb: 'The largest of Mistral’s open-weight edge line, with vision.',
+    vision: true,
+  },
+]
+
+export const DEFAULT_MISTRAL_MODEL = 'mistral-large-4'
+
 /**
  * The image-model registry. `provider` names the credential family that can
  * run it — imageGen resolves a generator per provider (user account first,
@@ -374,10 +402,14 @@ export const DESCRIBER_MODELS: Readonly<Record<string, string>> = {
   'anthropic-key': 'claude-haiku-5-5',
   'gemini-key': 'gemini-3.8-flash',
   'openrouter-key': 'google/gemini-3.8-flash',
+  'mistral-key': 'mistral-small-4',
 }
 
 /** The server tier's describer when DOOP_AGENT_PROVIDER is anthropic. */
 export const DESCRIBER_ANTHROPIC_MODEL = 'claude-haiku-5-5'
+
+/** The server tier's describer when DOOP_AGENT_PROVIDER is mistral. */
+export const DESCRIBER_MISTRAL_MODEL = 'mistral-small-4'
 
 /**
  * How hard an OpenAI model thinks per turn, on a ChatGPT subscription or an
@@ -415,6 +447,7 @@ export const ACCOUNT_KIND_LABELS = {
   'deepseek-key': 'DeepSeek',
   'kimi-key': 'Kimi',
   'kimi-code': 'Kimi Code',
+  'mistral-key': 'Mistral',
 } as const
 
 export type AccountKindName = keyof typeof ACCOUNT_KIND_LABELS
