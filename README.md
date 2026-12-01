@@ -18,8 +18,8 @@ live. Everyone sees everything as it happens: cursors, presence, frame edits, ag
 activity feed.
 
 Think of it as Claude Design for whichever agent you already use: **Claude Code, Codex, ChatGPT,
-Cursor, OpenCode** or any other MCP client designs on the same canvas, and the built-in Doop Agent
-runs on **GPT, Claude, Gemini, DeepSeek, Kimi or Qwen** models
+Cursor, Mistral Vibe, OpenCode** or any other MCP client designs on the same canvas, and the built-in
+Doop Agent runs on **GPT, Claude, Gemini, DeepSeek, Kimi, Mistral or Qwen** models
 ([every agent and model](#works-with-any-agent)).
 
 <p align="center">
@@ -74,6 +74,7 @@ tasks. **Connect AI** in the top bar walks you through each one.
 | Claude Code                                  | `claude mcp add`, OAuth in the browser ([setup](#hook-up-claude-code))          |
 | Claude (web and desktop)                     | **Add to Claude** in Connect AI ([setup](#connect-claude))                      |
 | Codex (CLI and desktop)                      | `codex mcp add`, OAuth in the browser ([setup](#connect-an-ai-agent))           |
+| Mistral Vibe (CLI and desktop)               | `vibe mcp add`, OAuth in the browser ([setup](#connect-an-ai-agent))            |
 | ChatGPT                                      | A custom MCP server in ChatGPT, guided by **Connect AI → ChatGPT**              |
 | Cursor                                       | **Add to Cursor** in Connect AI                                                 |
 | OpenCode, VS Code Copilot, OpenClaw and more | Any MCP client, over OAuth or with an agent key ([setup](#connect-an-ai-agent)) |
@@ -81,7 +82,7 @@ tasks. **Connect AI** in the top bar walks you through each one.
 | Any agent with a shell (the `doop` CLI)      | An agent key; frames as local files ([setup](#from-a-shell-the-doop-cli))       |
 
 No agent of your own? The built-in [Doop Agent](#the-doop-agent) runs on the model account you
-connect: a ChatGPT subscription, or an OpenAI, Claude, Gemini, DeepSeek, Kimi or OpenRouter key.
+connect: a ChatGPT subscription, or an OpenAI, Claude, Gemini, DeepSeek, Kimi, Mistral or OpenRouter key.
 OpenRouter brings Qwen, GLM, MiniMax and more ([details](#past-the-free-tasks-connect-your-own-chatgpt)).
 
 ## Quickstart
@@ -422,7 +423,7 @@ from the very next task: the free tier is a trial that gets people here, not a b
 first, and connecting stops costing the server anything from that moment. The connection is
 account-level, so it lives at **/settings** (Home → Settings); the free-tier wall links there rather
 than carrying its own copy, and "Connect an AI agent" on a canvas stays about MCP clients only. A
-user can connect eight kinds of account; the Gemini cloud pilot and Claude Plan appear only where
+user can connect nine kinds of account; the Gemini cloud pilot and Claude Plan appear only where
 the operator or the desktop app provides them:
 
 - **ChatGPT subscription** — OAuth against `auth.openai.com`, then inference through the Codex
@@ -445,6 +446,10 @@ the operator or the desktop app provides them:
   billed to the membership rather than per token. Its own endpoint (`KIMI_CODE_CHAT_URL`,
   `api.kimi.ai/coding/v1` overseas) and ids (`k3.1-pro`, `k3.1-pro-highspeed`, `k3`); requests
   name Doop in their `User-Agent`, as Kimi Code's terms ask of every third-party tool.
+- **Mistral API key** — a La Plateforme (console.mistral.ai) key running Mistral Large 4,
+  Small 4 and the Ministral 3 family (all with vision) through `MISTRAL_CHAT_URL`
+  (`api.mistral.ai/v1/chat/completions`); the menu lives in
+  [`shared/modelMenu.ts`](shared/modelMenu.ts).
 - **Gemini cloud pilot** — an operator-managed prototype running the official Gemini CLI in an
   isolated worker using Google sign-in. Disabled by default; see the
   [pilot setup and verification guide](docs/gemini-cloud-pilot.md).
