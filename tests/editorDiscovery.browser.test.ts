@@ -39,14 +39,32 @@ describe.skipIf(!findBrowserPath())('discovering canvas tools', () => {
     expect(gap).toBeGreaterThanOrEqual(0)
   })
 
-  it('enters placement mode from the comment list', async () => {
+  it('places and posts a growing draft near the bottom of the canvas from the comment list', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 1280, height: 800 })
-    await openCanvasPage(page, [frame])
+    await openCanvasPage(page, [], '', { pages: [{ id: 'first', name: 'Main' }] })
     await page.locator('[role="tab"][title^="Comments"]').click()
     await page.locator('::-p-aria(Add comment[role="button"])').click()
     expect(
       await page.$eval('[role="radio"][aria-label="Comment mode (C)"]', (el) => el.getAttribute('aria-checked')),
     ).toBe('true')
+
+    await page.mouse.click(650, 590)
+    const field = 'textarea[placeholder="Leave a comment here…"]'
+    await page.waitForSelector(field)
+    const draft = Array.from({ length: 12 }, (_, i) => `Draft line ${i + 1}`).join('\n')
+    await page.type(field, draft)
+    const post = await page.waitForSelector('::-p-aria(Post[role="button"])')
+    await expect
+      .poll(() =>
+        post!.evaluate((button) => {
+          const box = button.getBoundingClientRect()
+          return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+        }),
+      )
+      .toBe(true)
+    const submitted = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/comments'))
+    await post!.click()
+    expect((await submitted).postData()).toContain('Draft line 12')
   })
 })

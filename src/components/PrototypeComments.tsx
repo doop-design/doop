@@ -272,7 +272,7 @@ function composerSpot(layer: HTMLElement | null, client: { x: number; y: number 
   const box = layer?.getBoundingClientRect()
   if (!box) return { left: client.x, top: client.y }
   const left = Math.min(Math.max(client.x - box.left + 14, 8), Math.max(8, box.width - COMPOSER_WIDTH - 8))
-  const top = Math.min(Math.max(client.y - box.top, 8), Math.max(8, box.height - 200))
+  const top = client.y - box.top
   return { left, top }
 }
 

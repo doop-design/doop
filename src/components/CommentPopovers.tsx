@@ -289,6 +289,59 @@ function useAutosizeCommentField(ref: RefObject<HTMLTextAreaElement | null>, val
   }, [ref, value])
 }
 
+function useComposerPlacement() {
+  const cardRef = useRef<HTMLDivElement>(null)
+  const layer = useContext(CommentThreadLayer)
+  useLayoutEffect(() => {
+    const card = cardRef.current
+    const anchor = card?.parentElement
+    if (!card || !anchor) return
+    const viewport = window.visualViewport
+    const fit = () => {
+      // The parent stays at the clicked point while the card moves inside the visible layer.
+      const bounds = layer?.getBoundingClientRect()
+      const viewportTop = viewport?.offsetTop ?? 0
+      const visibleTop = Math.max(bounds?.top ?? 0, viewportTop)
+      const visibleBottom = Math.min(bounds?.bottom ?? Infinity, viewportTop + (viewport?.height ?? window.innerHeight))
+      const top = visibleTop + 8
+      const bottom = visibleBottom - 8
+      const scale = anchor.offsetHeight ? anchor.getBoundingClientRect().height / anchor.offsetHeight : 1
+      if (scale <= 0) return
+      const available = Math.max(0, (bottom - top) / scale)
+      card.style.maxHeight = `${available}px`
+      card.style.overflowY = card.offsetHeight >= Math.floor(available) ? 'auto' : ''
+      const box = anchor.getBoundingClientRect()
+      if (box.bottom < visibleTop - 8 || box.top > visibleBottom + 8) {
+        card.style.top = ''
+        return
+      }
+      const preferred = box.bottom > bottom ? box.top - box.height : box.top
+      const fitted = Math.max(top, Math.min(preferred, bottom - box.height))
+      card.style.top = `${(fitted - box.top) / scale}px`
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(card)
+    if (layer) observer.observe(layer)
+    viewport?.addEventListener('resize', fit)
+    viewport?.addEventListener('scroll', fit)
+    let raf = 0
+    const unsubscribe = useStore.subscribe((state, prev) => {
+      if (state.viewport === prev.viewport && state.canvas === prev.canvas) return
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(fit)
+    })
+    return () => {
+      observer.disconnect()
+      viewport?.removeEventListener('resize', fit)
+      viewport?.removeEventListener('scroll', fit)
+      unsubscribe()
+      cancelAnimationFrame(raf)
+    }
+  }, [layer])
+  return cardRef
+}
+
 export function CommentComposer({
   onSubmit,
   onCancel,
@@ -303,6 +356,7 @@ export function CommentComposer({
 }) {
   const t = useT()
   const [text, setText] = useState(initialText)
+  const cardRef = useComposerPlacement()
   const taRef = useRef<HTMLTextAreaElement>(null)
   useAutosizeCommentField(taRef, text)
   useEffect(() => taRef.current?.focus(), [])
@@ -316,7 +370,10 @@ export function CommentComposer({
   const canAskAgents = useStore(canEditOpenCanvas)
   const mentioned = useAgentMention(text, mentions.picked(text))
   return (
-    <div className="w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
+    <div
+      ref={cardRef}
+      className="relative w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]"
+    >
       <div className="relative">
         {skillMenu.menu}
         <Textarea
