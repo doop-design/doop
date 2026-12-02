@@ -35,7 +35,7 @@ jobs:
           shared-key: android
       - name: Install Android build dependencies
         run: |
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+          sdkmanager 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;30.0.16248370'
           cargo install cargo-ndk --version 4.1.2 --locked
       - uses: gradle/actions/setup-gradle@v6
       - name: Build, test and lint
