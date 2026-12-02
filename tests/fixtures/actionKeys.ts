@@ -14,6 +14,7 @@ export function installActionKeys() {
     hideUiActive: true,
     agentsOpen: false,
     openPalette: noop,
+    openDesignTokens: noop,
     openAgent: noop,
     openShortcuts: noop,
     goToFiles: noop,

@@ -60,6 +60,7 @@ export const actions = {
   outlines: 'Outlines',
   showUi: 'Show/Hide UI',
   cursors: 'Multiplayer cursors',
+  designTokens: 'Design tokens',
   layersPanel: 'Layers panel',
   agentsPanel: 'Agents panel',
   zoomIn: 'Zoom in',

@@ -170,6 +170,8 @@ export const panels = {
   activityFor: 'for {name}',
   activityStopTitle: 'Stop this task',
   activityStop: 'Stop',
+  taskActionFailed: 'Could not update this task.',
+  taskFailed: 'Failed',
   activityRetry: 'Retry',
   activityEmpty: 'No activity yet. Add a frame, or connect an agent.',
 

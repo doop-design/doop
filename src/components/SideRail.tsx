@@ -10,6 +10,7 @@ import { currentMe } from '../lib/me'
 import {
   BookOpenIcon,
   CommentIcon,
+  ThreadsIcon,
   GearIcon,
   HelpIcon,
   MegaphoneIcon,
@@ -172,7 +173,7 @@ function PanelTabButtons({
       label={openThreads ? t('canvas.commentsOpen', { open: openThreads }) : t('canvas.comments')}
       onClick={() => onOpen('comments')}
     >
-      <CommentIcon />
+      <ThreadsIcon />
       {openThreads > 0 && <ToolbarDot className="bg-brand" />}
     </ToolbarControl>
   )

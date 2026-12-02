@@ -87,6 +87,8 @@ import {
   Minus,
   MousePointer2,
   MessageCircle,
+  MessageCirclePlus,
+  MessagesSquare,
   MessageSquare,
   Monitor,
   Moon,
@@ -356,7 +358,8 @@ export const HandIcon = icon(Hand)
 export const ZoomInIcon = icon(ZoomIn)
 /** the select tool's arrow — the same glyph as PointerIcon */
 export const CursorIcon = icon(MousePointer2)
-/** comments: the round bubble, as on the side panel's Comments tab in the design */
+export const AddCommentIcon = icon(MessageCirclePlus)
+export const ThreadsIcon = icon(MessagesSquare)
 export const CommentIcon = icon(MessageCircle)
 export const CodeIcon = icon(CodeXml)
 export const EditIcon = icon(Pencil)

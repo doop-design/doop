@@ -396,3 +396,8 @@ export async function editingFrame(page: Page, title?: string): Promise<Frame> {
   if (!(await frame.$('style[data-v-edit]'))) throw new Error('editingFrame: the outlined frame is not in text editing')
   return frame
 }
+
+export async function chooseFieldOption(page: Page, field: string, option: string) {
+  await page.locator(`::-p-aria(${field}[role="combobox"])`).click()
+  await page.locator(`::-p-aria(${option}[role="option"])`).click()
+}

@@ -60,6 +60,7 @@ export const actions: Catalog['actions'] = {
   outlines: 'Contornos',
   showUi: 'Mostrar/ocultar interface',
   cursors: 'Cursores dos participantes',
+  designTokens: 'Tokens de design',
   layersPanel: 'Painel de camadas',
   agentsPanel: 'Painel de agentes',
   zoomIn: 'Aumentar zoom',

@@ -16,6 +16,7 @@ import { CheckIcon, ChevronDownIcon } from './icons'
    choice maps it to a sentinel of its own. */
 
 const Select = SelectPrimitive.Root
+const SelectLabel = SelectPrimitive.Label
 const SelectGroup = SelectPrimitive.Group
 
 function SelectValue(props: React.ComponentProps<typeof SelectPrimitive.Value>) {
@@ -129,6 +130,7 @@ export {
   SelectContent,
   SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,

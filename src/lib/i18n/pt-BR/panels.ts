@@ -170,6 +170,8 @@ export const panels: Catalog['panels'] = {
   activityFor: 'para {name}',
   activityStopTitle: 'Parar esta tarefa',
   activityStop: 'Parar',
+  taskActionFailed: 'Não foi possível atualizar esta tarefa.',
+  taskFailed: 'Falhou',
   activityRetry: 'Tentar de novo',
   activityEmpty: 'Nenhuma atividade ainda. Adicione um frame ou conecte um agente.',
 

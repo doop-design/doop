@@ -208,10 +208,11 @@ const PanelIconTab = React.forwardRef<
   HTMLButtonElement,
   React.ComponentProps<typeof TabsPrimitive.Trigger> & {
     icon: React.ReactNode
+    showLabel?: boolean
     /** a count pinned to the tab's corner, outside the folding label */
     badge?: React.ReactNode
   }
->(function PanelIconTab({ className, icon, badge, children, ...props }, ref) {
+>(function PanelIconTab({ className, icon, badge, showLabel, children, ...props }, ref) {
   return (
     <TabsPrimitive.Trigger
       ref={ref}
@@ -225,7 +226,12 @@ const PanelIconTab = React.forwardRef<
       <span className="grid size-3.5 shrink-0 place-items-center [&>svg]:size-3.5">{icon}</span>
       {/* a 0fr → 1fr grid track is the one width animation CSS can run without
           knowing the label's width */}
-      <span className="grid grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-200 ease-out group-data-[state=active]:grid-cols-[1fr] group-data-[state=active]:opacity-100 motion-reduce:transition-none">
+      <span
+        className={cn(
+          'grid min-w-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-200 ease-out group-data-[state=active]:grid-cols-[1fr] group-data-[state=active]:opacity-100 motion-reduce:transition-none',
+          showLabel && 'grid-cols-[1fr] opacity-100',
+        )}
+      >
         <span className="min-w-0 overflow-hidden">
           <span className="block whitespace-nowrap pl-[7px]">{children}</span>
         </span>

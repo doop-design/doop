@@ -2,10 +2,11 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { FontPicker } from '@/components/FontPicker'
 import { Field } from '@/components/ui/field'
 import { Checkbox, CheckboxCard } from '@/components/ui/checkbox'
 import { Progress } from '@/components/ui/progress'
-import { NumberField, ColorField } from '@/components/ui/property-field'
+import { NumberField, ColorField, SelectField } from '@/components/ui/property-field'
 import { RotationIcon } from '@/components/ui/icons'
 import { SearchField } from '@/components/ui/search-field'
 
@@ -106,6 +107,7 @@ export const ProgressBar: Story = {
 
 export const InspectorFields: Story = {
   render: function InspectorFields() {
+    const [sizing, setSizing] = useState<string | null>(null)
     const [x, setX] = useState(24)
     const [rotation, setRotation] = useState(0)
     const [opacity, setOpacity] = useState(100)
@@ -113,6 +115,17 @@ export const InspectorFields: Story = {
     const [color, setColor] = useState<string | null>('#0177d3')
     return (
       <div className="flex w-[220px] flex-col gap-2">
+        <SelectField
+          label="Sizing"
+          value={sizing}
+          placeholder="Mixed"
+          options={[
+            { value: 'cover', label: 'Fill', group: 'Image' },
+            { value: 'contain', label: 'Fit', group: 'Image' },
+            { value: 'auto', label: 'Original size' },
+          ]}
+          onChange={setSizing}
+        />
         <NumberField label="X position" prefix="X" value={x} unit="" onCommit={setX} />
         <NumberField
           label="Rotation"
@@ -142,6 +155,28 @@ export const InspectorFields: Story = {
         </div>
         <NumberField label="Disabled position" prefix="Y" value={0} unit="" disabled onCommit={() => {}} />
         <ColorField label="Fill color" value={color} onCommit={setColor} />
+      </div>
+    )
+  },
+}
+
+export const FontFamily: Story = {
+  render: function FontFamily() {
+    const [value, setValue] = useState('Inter')
+    return (
+      <div className="flex w-[220px]">
+        <FontPicker
+          frameId="story"
+          label="Font family"
+          value={value}
+          placeholder="Mixed"
+          onChange={setValue}
+          options={[
+            { value: 'Inter', label: 'Inter', group: 'Web fonts' },
+            { value: 'Lora', label: 'Lora', group: 'Web fonts' },
+            { value: 'serif', label: 'Serif', group: 'System fonts' },
+          ]}
+        />
       </div>
     )
   },

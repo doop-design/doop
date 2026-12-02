@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment } from '../../shared/types'
 import { colorFor } from '../../shared/types'
@@ -81,6 +81,34 @@ export function CommentPin({
     const pin = pinRef.current
     const anchor = anchorRef.current
     if (!showThread || !threadLayer || !pin || !anchor) return
+    const card = anchor.querySelector<HTMLElement>('[data-comment-popover]')
+    const fit = () => {
+      if (!card) return
+      const x = anchor.offsetLeft
+      const y = anchor.offsetTop
+      if (
+        x + anchor.offsetWidth < 0 ||
+        x > threadLayer.clientWidth ||
+        y + anchor.offsetHeight < 0 ||
+        y > threadLayer.clientHeight
+      ) {
+        anchor.style.removeProperty('--thread-center')
+        anchor.style.removeProperty('--thread-top')
+        return
+      }
+      const gap = 8
+      const width = card.offsetWidth
+      const height = card.offsetHeight
+      const clamp = (n: number, max: number) => Math.max(gap, Math.min(n, max - gap))
+      const left = clamp(x + anchor.offsetWidth / 2 - width / 2, threadLayer.clientWidth - width)
+      const below = y + anchor.offsetHeight + gap
+      const top = clamp(
+        below + height + gap <= threadLayer.clientHeight ? below : y - gap - height,
+        threadLayer.clientHeight - height,
+      )
+      anchor.style.setProperty('--thread-center', `${left + width / 2 - x}px`)
+      anchor.style.setProperty('--thread-top', `${top - y}px`)
+    }
     /* the anchor is the pin's box in the layer, the thread hangs under it */
     const place = () => {
       const p = pin.getBoundingClientRect()
@@ -89,8 +117,12 @@ export function CommentPin({
       anchor.style.top = `${p.top - l.top}px`
       anchor.style.width = `${p.width}px`
       anchor.style.height = `${p.height}px`
+      fit()
     }
     place()
+    const observer = new ResizeObserver(place)
+    observer.observe(threadLayer)
+    if (card) observer.observe(card)
     /* the pin's pop-in animates its transform, which drops its centring
        while it runs: a thread opened mid-pop is placed again once it ends */
     let live = true
@@ -115,9 +147,11 @@ export function CommentPin({
       const cy = parseFloat(anchor.style.top) + anchor.offsetHeight / 2
       anchor.style.left = `${parseFloat(anchor.style.left) + ((cx - u.x) / u.zoom) * v.zoom + v.x - cx}px`
       anchor.style.top = `${parseFloat(anchor.style.top) + ((cy - u.y) / u.zoom) * v.zoom + v.y - cy}px`
+      fit()
     })
     return () => {
       live = false
+      observer.disconnect()
       unsub()
       cancelAnimationFrame(raf)
     }
@@ -243,6 +277,71 @@ export function CommentPin({
   )
 }
 
+const COMMENT_FIELD_CLASS =
+  'block max-h-[min(42dvh,calc(10lh_+_1.5rem))] field-sizing-content [scrollbar-width:thin] md:text-body'
+
+function useAutosizeCommentField(ref: RefObject<HTMLTextAreaElement | null>, value: string) {
+  useLayoutEffect(() => {
+    const field = ref.current
+    if (!field || CSS.supports('field-sizing', 'content')) return
+    field.style.height = '0px'
+    field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`
+  }, [ref, value])
+}
+
+function useComposerPlacement() {
+  const cardRef = useRef<HTMLDivElement>(null)
+  const layer = useContext(CommentThreadLayer)
+  useLayoutEffect(() => {
+    const card = cardRef.current
+    const anchor = card?.parentElement
+    if (!card || !anchor) return
+    const viewport = window.visualViewport
+    const fit = () => {
+      // The parent stays at the clicked point while the card moves inside the visible layer.
+      const bounds = layer?.getBoundingClientRect()
+      const viewportTop = viewport?.offsetTop ?? 0
+      const visibleTop = Math.max(bounds?.top ?? 0, viewportTop)
+      const visibleBottom = Math.min(bounds?.bottom ?? Infinity, viewportTop + (viewport?.height ?? window.innerHeight))
+      const top = visibleTop + 8
+      const bottom = visibleBottom - 8
+      const scale = anchor.offsetHeight ? anchor.getBoundingClientRect().height / anchor.offsetHeight : 1
+      if (scale <= 0) return
+      const available = Math.max(0, (bottom - top) / scale)
+      card.style.maxHeight = `${available}px`
+      card.style.overflowY = card.offsetHeight >= Math.floor(available) ? 'auto' : ''
+      const box = anchor.getBoundingClientRect()
+      if (box.bottom < visibleTop - 8 || box.top > visibleBottom + 8) {
+        card.style.top = ''
+        return
+      }
+      const preferred = box.bottom > bottom ? box.top - box.height : box.top
+      const fitted = Math.max(top, Math.min(preferred, bottom - box.height))
+      card.style.top = `${(fitted - box.top) / scale}px`
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(card)
+    if (layer) observer.observe(layer)
+    viewport?.addEventListener('resize', fit)
+    viewport?.addEventListener('scroll', fit)
+    let raf = 0
+    const unsubscribe = useStore.subscribe((state, prev) => {
+      if (state.viewport === prev.viewport && state.canvas === prev.canvas) return
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(fit)
+    })
+    return () => {
+      observer.disconnect()
+      viewport?.removeEventListener('resize', fit)
+      viewport?.removeEventListener('scroll', fit)
+      unsubscribe()
+      cancelAnimationFrame(raf)
+    }
+  }, [layer])
+  return cardRef
+}
+
 export function CommentComposer({
   onSubmit,
   onCancel,
@@ -257,7 +356,9 @@ export function CommentComposer({
 }) {
   const t = useT()
   const [text, setText] = useState(initialText)
+  const cardRef = useComposerPlacement()
   const taRef = useRef<HTMLTextAreaElement>(null)
+  useAutosizeCommentField(taRef, text)
   useEffect(() => taRef.current?.focus(), [])
   const mentions = useMentionPicker({ value: text, onChange: setText, fieldRef: taRef })
   const send = () => text.trim() && onSubmit(text, mentions.picked(text))
@@ -269,13 +370,17 @@ export function CommentComposer({
   const canAskAgents = useStore(canEditOpenCanvas)
   const mentioned = useAgentMention(text, mentions.picked(text))
   return (
-    <div className="w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
+    <div
+      ref={cardRef}
+      className="relative w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]"
+    >
       <div className="relative">
         {skillMenu.menu}
         <Textarea
           ref={taRef}
-          variant="bare"
-          className="min-h-[58px] md:text-body"
+          variant="well"
+          rows={2}
+          className={cn(COMMENT_FIELD_CLASS, 'min-h-[58px]')}
           value={text}
           placeholder={placeholder ?? t('stage.commentOnElement')}
           {...skillMenu.inputProps}
@@ -403,7 +508,7 @@ export function CommentThread({
   return (
     <div
       data-comment-popover
-      className="absolute top-[calc(100%_+_8px)] left-1/2 w-[250px] -translate-x-1/2 cursor-default rounded-pill border border-line bg-surface p-2.5 text-left shadow-pop animate-[chip-in_0.18s_ease]"
+      className="absolute top-[var(--thread-top,calc(100%_+_8px))] left-[var(--thread-center,50%)] flex max-h-[min(68dvh,540px)] w-[min(320px,calc(100vw-24px))] flex-col -translate-x-1/2 cursor-default rounded-pill border border-line bg-surface p-2.5 text-left shadow-pop animate-[chip-in_0.18s_ease]"
       onClick={(e) => e.stopPropagation()}
       /* inside the thread the browser's own menu (copy, paste) stays */
       onContextMenu={(e) => e.stopPropagation()}
@@ -411,7 +516,7 @@ export function CommentThread({
          thread's parent in React, portal or not */
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div ref={listRef} className="-mx-1 max-h-[240px] overflow-y-auto px-1">
+      <div ref={listRef} className="-mx-1 min-h-0 max-h-[320px] overflow-y-auto [scrollbar-width:thin] px-1">
         {thread.map((c, i) => {
           const status = agentStatus(c, t)
           return (
@@ -495,6 +600,7 @@ function ThreadReply({
 }) {
   const t = useT()
   const fieldRef = useRef<HTMLTextAreaElement>(null)
+  useAutosizeCommentField(fieldRef, reply)
   const mentions = useMentionPicker({ value: reply, onChange, fieldRef })
   const mentioned = useAgentMention(reply, mentions.picked(reply))
   const canvasId = useStore((s) => s.canvas?.id)
@@ -506,12 +612,13 @@ function ThreadReply({
   })
   return (
     <>
-      <div className="relative mt-2">
+      <div className="relative mt-2 shrink-0">
         {skillMenu.menu}
         <Textarea
           ref={fieldRef}
-          variant="bare"
-          className="min-h-[38px] md:text-body"
+          variant="well"
+          rows={2}
+          className={cn(COMMENT_FIELD_CLASS, 'min-h-[38px]')}
           value={reply}
           placeholder={placeholder}
           {...skillMenu.inputProps}
