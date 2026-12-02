@@ -360,8 +360,7 @@ export function ElementPanel({
                 />
               </PropertyScrubContext.Provider>
             ) : standIn ? (
-              /* React 18 does not know `inert`, so it goes on by hand */
-              <div aria-busy="true" ref={(el) => el?.setAttribute('inert', '')}>
+              <div aria-busy="true" inert>
                 <DesignTab
                   key={`${standIn.frameId}:${standIn.selector}`}
                   frame={frame}

@@ -19,7 +19,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
 
 - Express 5.3 - HTTP server framework in `server/`: a rejected async handler reaches the error handlers, and route
   paths use path-to-regexp 8 syntax (a named wildcard, `/{*splat}`; no `?`, `(` or regex in a path string).
-- React 18.3.1 - UI framework in `src/`.
+- React 19.3.1 - UI framework in `src/`.
 - Zustand 4.5.4 - client-side state management.
 - Element ids (`shared/elementId.ts`): anything outside a frame that points at an element
   inside it uses the element's `data-doop-id` attribute, stamped into the frame HTML the first
@@ -1903,7 +1903,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 ## 10. Frontend Stack
 
-- React 18.3.1 + Vite 8 - SPA, entry at `index.html`.
+- React 19.3.1 + Vite 8 - SPA, entry at `index.html`.
 - Tailwind CSS 4.3.3 (`@tailwindcss/vite` 4.3.3) - styling; `tw-animate-css` 1.4.0 for animation
   utilities. Design tokens in `src/styles.css` (see `.context/DESIGN.md`).
 - Tauri 2.11 (`tauri` crate, `desktop/src-tauri`) with `@tauri-apps/cli` 2.12.6 - desktop app wrapper around the
