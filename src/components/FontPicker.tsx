@@ -45,6 +45,7 @@ export function FontPicker({
 }) {
   const [open, setOpen] = useState(false)
   const t = useT()
+  const searchLabel = t('inspector.searchFonts')
   useEffect(() => {
     if (open) for (const choice of options) if (choice.face) loadPreview(choice.face)
   }, [open, options])
@@ -80,18 +81,18 @@ export function FontPicker({
       <PopoverContent aria-label={label} align="start" onEscapeKeyDown={(e) => e.stopPropagation()}>
         <link rel="stylesheet" href={previewUrl} />
         <Command
-          label={label}
+          label={searchLabel}
           loop
           defaultValue={value ?? undefined}
           filter={(_value, query, keywords) =>
             keywords?.[0]?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) ? 1 : 0
           }
         >
-          <CommandInput placeholder={t('inspector.searchFonts')} aria-label={t('inspector.searchFonts')} />
+          <CommandInput placeholder={searchLabel} aria-label={searchLabel} className="placeholder:text-ink-soft" />
           <CommandList>
-            <CommandEmpty>{t('inspector.noMatchingFonts')}</CommandEmpty>
+            <CommandEmpty className="text-ink-soft">{t('inspector.noMatchingFonts')}</CommandEmpty>
             {[...groups].map(([group, choices]) => (
-              <CommandGroup key={group} heading={group}>
+              <CommandGroup key={group} heading={group} className="[&_[cmdk-group-heading]]:text-ink-soft">
                 {choices.map((choice) => {
                   const family = choice.preview ?? choice.value
                   const source = previewByFamily.get(fontName(family).toLowerCase())
