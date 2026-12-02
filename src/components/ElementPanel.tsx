@@ -647,7 +647,7 @@ function TokenMenu({
           <PaletteIcon size={placement === 'beside' ? 12 : 11} />
         </Pressable>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[220px] p-1.5">
+      <PopoverContent align="end" onEscapeKeyDown={(e) => e.stopPropagation()} className="w-[220px] p-1.5">
         <div className="flex h-6 items-center justify-between pr-0.5 pl-2">
           <span className="text-caption text-ink-faint">{t('inspector.tokenHeading')}</span>
           {literal !== null && (
@@ -665,7 +665,13 @@ function TokenMenu({
               </PopoverTrigger>
               {/* beside the list, Figma's "create variable" sheet; a nested
                   popover so it stays inside the viewport like the list does */}
-              <PopoverContent side="left" align="start" sideOffset={14} className="w-[220px] p-2.5">
+              <PopoverContent
+                side="left"
+                align="start"
+                sideOffset={14}
+                onEscapeKeyDown={(e) => e.stopPropagation()}
+                className="w-[220px] p-2.5"
+              >
                 <form
                   className="flex flex-col gap-2"
                   onSubmit={(e) => {

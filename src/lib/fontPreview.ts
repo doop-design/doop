@@ -1,7 +1,6 @@
 import type { CustomFont } from '../../shared/fonts'
 
-/* previews load under an alias of their own: an uploaded "Inter" must never
-   replace the Inter the app itself is set in */
+// FontFaceSet is shared with the editor, so uploaded faces need a private family name.
 export const previewFamily = (font: CustomFont) => `doop-preview-${font.id}`
 const loadedPreviews = new Set<string>()
 
@@ -20,7 +19,6 @@ export function loadPreview(font: CustomFont) {
   }
 }
 
-/** The face a family's preview line is set in: its regular, else the first. */
 export function previewFace(faces: CustomFont[]): CustomFont | undefined {
   return faces.find((f) => f.style === 'normal' && (f.weight === '400' || f.weight.includes(' '))) ?? faces[0]
 }

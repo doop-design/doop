@@ -4,7 +4,6 @@ import type { AgentTask, TaskFeedback } from '../../shared/types'
 export interface ChatTurn {
   id: string
   source: 'card' | 'feedback'
-  /** Older requests have no account ID. Canvas editors could manage these cards. */
   legacyCard?: true
   at: number
   /** who asked, and whether it was this account */

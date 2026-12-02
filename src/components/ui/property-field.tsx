@@ -457,7 +457,6 @@ export function SelectField<T extends string>({
   disabled?: boolean
   /** null shows `placeholder` (a mixed value) until an option is picked */
   value: T | null
-  /* consecutive options sharing a `group` render under one caption */
   options: { value: T; label: string; group?: string }[]
   label?: string
   placeholder?: string
@@ -470,11 +469,10 @@ export function SelectField<T extends string>({
     if (last && last.group === o.group) last.options.push(o)
     else runs.push({ group: o.group, options: [o] })
   }
-  // Component-defined choices can contain arbitrary strings. Prefixing them
-  // reserves Radix's empty value for the mixed placeholder.
+  // Radix reserves the empty value for its placeholder.
   const items = (list: typeof options) =>
     list.map((o) => (
-      <SelectItem key={o.value} value={`option:${o.value}`} data-value={o.value}>
+      <SelectItem key={o.value} value={`option:${o.value}`}>
         {o.label}
       </SelectItem>
     ))
@@ -487,10 +485,10 @@ export function SelectField<T extends string>({
         if (option) onChange(option.value)
       }}
     >
-      <SelectTrigger aria-label={label} size="field" value={value ?? ''} className={cn('flex-1', className)}>
+      <SelectTrigger aria-label={label} size="field" className={cn('flex-1', className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent onEscapeKeyDown={(e) => e.stopPropagation()}>
         {runs.map((run, i) =>
           run.group ? (
             <SelectGroup key={i}>

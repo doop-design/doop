@@ -123,7 +123,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     const iframe = (await (await page.waitForSelector('iframe'))!.contentFrame())!
     await iframe.waitForSelector('#text')
     await page.evaluate(() => window.elementPanelHarness.select('#text'))
-    await page.waitForSelector('button[aria-label="Font family"]')
+    await page.waitForSelector('[role="combobox"][aria-label="Font family"]')
   }, 60_000)
 
   afterAll(() => {
@@ -150,24 +150,28 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
   })
 
   it('edits fonts and alignment through the sandbox, persists them, and supports undo and RTL', async () => {
-    const selector = 'button[aria-label="Font family"]'
+    const selector = '[role="combobox"][aria-label="Font family"]'
     const frame = (await (await page.$('iframe'))!.contentFrame())!
-    const initial = await page.$eval(selector, (el) => (el as HTMLButtonElement).value)
+    const initial = await frame.$eval('#text', (el) => getComputedStyle(el).fontFamily)
     await page.evaluate(() => document.documentElement.classList.add('dark'))
-    // Open the actual popover; its options mount only while it is open.
-    await page.click(selector)
+    await page.focus(selector)
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search fonts')
     expect(initial).toBe('"Editorial Face", serif')
     expect(
-      await page.$$eval('[cmdk-item]', (options) => options.filter((o) => o.textContent === 'Editorial Face').length),
+      await page.$$eval(
+        '[role="option"]',
+        (options) => options.filter((o) => o.textContent === 'Editorial Face').length,
+      ),
     ).toBe(1)
     expect(await page.$eval('[aria-label="Align left"]', (el) => el.getAttribute('data-state'))).toBe('on')
 
     await page.waitForFunction(() =>
-      [...document.querySelectorAll('[cmdk-item]')].some(
+      [...document.querySelectorAll('[role="option"]')].some(
         (el) => el.textContent === 'Editorial Face' && el.querySelector('[style*="mask-image"]'),
       ),
     )
-    await page.type('[aria-label="Search fonts"]', 'Lora')
+    await page.keyboard.type('Lora')
     await page.keyboard.press('Enter')
     await frame.waitForFunction(() => getComputedStyle(document.querySelector('#text')!).fontFamily === 'Lora, serif')
     await expect.poll(() => saved.html).toContain('font-family: Lora, serif')
@@ -176,14 +180,14 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     expect(saved.html).toContain('family=Lora:')
     await page.evaluate(() => window.elementPanelHarness.undo())
     await page.waitForFunction(
-      (value) => document.querySelector<HTMLButtonElement>('button[aria-label="Font family"]')?.value === value,
-      {},
-      initial,
+      () => document.querySelector('[role="combobox"][aria-label="Font family"]')?.textContent === 'Editorial Face',
     )
     expect(await frame.$eval('#text', (el) => getComputedStyle(el).fontFamily)).toBe(initial)
 
-    await page.click(selector)
-    await page.type('[aria-label="Search fonts"]', 'Display Face')
+    await page.focus(selector)
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search fonts')
+    await page.keyboard.type('Display Face')
     await page.keyboard.press('Enter')
     await frame.waitForFunction(() =>
       getComputedStyle(document.querySelector('#text')!).fontFamily.includes('Display Face'),
@@ -205,7 +209,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await page.evaluate(() => window.elementPanelHarness.select('#rtl'))
     await page.waitForSelector('[aria-label="Align right"][data-state="on"]')
     await page.waitForFunction(() => !document.querySelector('[aria-busy]'))
-    expect(await page.$eval(selector, (el) => (el as HTMLButtonElement).value)).toBe(initial)
+    expect(await page.$eval(selector, (el) => el.textContent)).toBe('Editorial Face')
     await page.evaluate(() => window.elementPanelHarness.select('#rtl-end'))
     await page.waitForSelector('[aria-label="Align left"][data-state="on"]')
     await page.waitForFunction(() => !document.querySelector('[aria-busy]'))
@@ -231,11 +235,10 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await frame.waitForSelector('#late-text')
     await page.evaluate(() => window.elementPanelHarness.select('#late-text'))
     await page.waitForFunction(
-      () =>
-        document.querySelector<HTMLButtonElement>('button[aria-label="Font family"]')?.value === 'Arial, sans-serif',
+      () => document.querySelector('[role="combobox"][aria-label="Font family"]')?.textContent === 'Arial',
     )
-    await page.click('button[aria-label="Font family"]')
-    const options = '[cmdk-item]'
+    await page.click('[role="combobox"][aria-label="Font family"]')
+    const options = '[role="option"]'
     expect(await page.$$eval(options, (options) => options.map((o) => o.textContent))).not.toContain('Late Arrival')
 
     await page.type('[aria-label="Search fonts"]', 'Arial')
@@ -247,18 +250,16 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
       body: '@font-face { font-family: "Late Arrival"; src: local("Arial") }',
     })
     await frame.waitForFunction(() => Array.from(document.fonts).some((font) => font.family.includes('Late Arrival')))
-    // An unused face becomes available without a font load. Its sample
-    // fetches the font only after the search makes that row visible.
     expect(
       await frame.evaluate(
         () => Array.from(document.fonts).find((font) => font.family.includes('Late Arrival'))?.status,
       ),
     ).toBe('unloaded')
     await page.keyboard.press('Escape')
-    await page.click('button[aria-label="Font family"]')
+    await page.click('[role="combobox"][aria-label="Font family"]')
     await page.type('[aria-label="Search fonts"]', 'Late Arrival')
     await page.waitForFunction(() =>
-      [...document.querySelectorAll('[cmdk-item]')].some((el) => el.textContent === 'Late Arrival'),
+      [...document.querySelectorAll('[role="option"]')].some((el) => el.textContent === 'Late Arrival'),
     )
   }, 15_000)
   async function selectLayer(selector: string) {
@@ -353,6 +354,12 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     )
     await page.waitForSelector('[aria-label="Image fill"]')
     await page.click('[aria-label="Image fill"]')
+    await page.click('[role="combobox"][aria-label="Image sizing"]')
+    await page.waitForSelector('[role="listbox"]')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[role="listbox"]', { hidden: true })
+    expect(await page.evaluate(() => window.elementPanelHarness.picked())).toEqual(['#photo'])
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Image sizing')
     const before = saved.html
     await pasteUrl('javascript:alert(1)')
     await page.waitForSelector('[role="alert"]')
@@ -363,7 +370,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await pasteUrl(replacementUrl)
     await expect.poll(() => saved.html).toContain(replacementUrl)
     await page.waitForFunction(() => !document.querySelector('[aria-busy]'))
-    await chooseFieldOption(page, '[aria-label="Image sizing"]', 'contain')
+    await chooseFieldOption(page, 'Image sizing', 'Fit')
     await expect.poll(() => saved.html).toContain('object-fit: contain')
     expect(await frame.$eval('#photo', (el) => [getComputedStyle(el).width, getComputedStyle(el).height])).toEqual([
       '120px',
@@ -372,15 +379,20 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await page.evaluate(() => window.elementPanelHarness.undo())
     await frame.waitForFunction(() => getComputedStyle(document.querySelector('#photo')!).objectFit === 'cover')
     await page.waitForFunction(
-      () => document.querySelector<HTMLButtonElement>('[aria-label="Image sizing"]')?.value === 'cover',
+      () => document.querySelector('[role="combobox"][aria-label="Image sizing"]')?.textContent === 'Fill',
     )
     await page.evaluate(() => window.elementPanelHarness.redo())
     await frame.waitForFunction(() => getComputedStyle(document.querySelector('#photo')!).objectFit === 'contain')
     await page.waitForFunction(
-      () => document.querySelector<HTMLButtonElement>('[aria-label="Image sizing"]')?.value === 'contain',
+      () => document.querySelector('[role="combobox"][aria-label="Image sizing"]')?.textContent === 'Fit',
     )
-    for (const mode of ['fill', 'none', 'scale-down', 'cover']) {
-      await chooseFieldOption(page, '[aria-label="Image sizing"]', mode)
+    for (const [label, mode] of [
+      ['Stretch', 'fill'],
+      ['Original size', 'none'],
+      ['Scale down', 'scale-down'],
+      ['Fill', 'cover'],
+    ] as const) {
+      await chooseFieldOption(page, 'Image sizing', label)
       await frame.waitForFunction(
         (mode) => getComputedStyle(document.querySelector('#photo')!).objectFit === mode,
         {},
@@ -449,13 +461,13 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
         }
       }),
     ).toEqual({ image: `url("${replacementUrl}")`, size: 'cover', position: '50% 50%', color: 'rgb(18, 52, 86)' })
-    for (const [mode, size, repeat] of [
-      ['contain', 'contain', 'no-repeat'],
-      ['tile', 'auto', 'repeat'],
-      ['fill', '100% 100%', 'no-repeat'],
-      ['contain', 'contain', 'no-repeat'],
-    ]) {
-      await chooseFieldOption(page, '[aria-label="Image sizing"]', mode!)
+    for (const [label, size, repeat] of [
+      ['Fit', 'contain', 'no-repeat'],
+      ['Tile', 'auto', 'repeat'],
+      ['Stretch', '100% 100%', 'no-repeat'],
+      ['Fit', 'contain', 'no-repeat'],
+    ] as const) {
+      await chooseFieldOption(page, 'Image sizing', label)
       await frame.waitForFunction(
         (size, repeat) => {
           const cs = getComputedStyle(document.querySelector('#photo')!)
@@ -836,7 +848,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     expect(await frame.$eval('#sibling', (el) => el.getAttribute('style'))).toBeNull()
     await selectLayer('#inline')
     await page.waitForFunction(
-      () => document.querySelector<HTMLButtonElement>('[aria-label="Display"]')?.value === 'inline',
+      () => document.querySelector('[role="combobox"][aria-label="Display"]')?.textContent === 'inline',
     )
     expect(await page.$eval('[aria-label="Rotation"]', (el) => (el as HTMLInputElement).disabled)).toBe(true)
     await selectLayer('#canvas')
@@ -854,7 +866,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await page.waitForFunction(
       () => document.querySelector<HTMLInputElement>('[aria-label="Fill opacity"]')?.value === '35',
     )
-    expect(await page.$eval('[aria-label="Font weight"]', (el) => (el as HTMLButtonElement).value)).toBe('450')
+    expect(await page.$eval('[role="combobox"][aria-label="Font weight"]', (el) => el.textContent)).toBe('450')
     await number('Fill opacity', 80)
     await frame.waitForFunction(
       () => getComputedStyle(document.querySelector('#paint')!).backgroundColor === 'rgba(10, 20, 30, 0.8)',
@@ -901,21 +913,21 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     </style></head><body><div id="row"><div id="sized">Size</div><div id="other">Other</div></div></body></html>`,
       '#sized',
     )
-    expect(await page.$eval('[aria-label="Width sizing"]', (el) => (el as HTMLButtonElement).value)).toBe('fixed')
-    await chooseFieldOption(page, '[aria-label="Width sizing"]', 'fill')
+    expect(await page.$eval('[role="combobox"][aria-label="Width sizing"]', (el) => el.textContent)).toBe('Fixed')
+    await chooseFieldOption(page, 'Width sizing', 'Fill')
     await frame.waitForFunction(() => document.querySelector('#sized')!.getBoundingClientRect().width === 324)
-    await chooseFieldOption(page, '[aria-label="Height sizing"]', 'fill')
+    await chooseFieldOption(page, 'Height sizing', 'Fill')
     await frame.waitForFunction(() => document.querySelector('#sized')!.getBoundingClientRect().height === 240)
     await page.waitForFunction(
-      () => document.querySelector<HTMLButtonElement>('[aria-label="Height sizing"]')?.value === 'fill',
+      () => document.querySelector('[role="combobox"][aria-label="Height sizing"]')?.textContent === 'Fill',
     )
     await number('Width', 140)
     await frame.waitForFunction(() => getComputedStyle(document.querySelector('#sized')!).width === '140px')
     expect(await frame.$eval('#sized', (el) => getComputedStyle(el).flexGrow)).toBe('0')
-    await chooseFieldOption(page, '[aria-label="Width sizing"]', 'hug')
+    await chooseFieldOption(page, 'Width sizing', 'Hug')
     await frame.waitForFunction(() => document.querySelector<HTMLElement>('#sized')!.style.width === 'fit-content')
     expect(await frame.$eval('#sized', (el) => el.getBoundingClientRect().width)).toBeLessThan(120)
-    await chooseFieldOption(page, '[aria-label="Width sizing"]', 'auto')
+    await chooseFieldOption(page, 'Width sizing', 'Auto')
     await frame.waitForFunction(() => document.querySelector<HTMLElement>('#sized')!.style.width === 'auto')
     await expect.poll(() => saved.html).toContain('width: auto')
   }, 20_000)
@@ -991,7 +1003,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
       )
       const main = direction === 'row' ? 'Height' : 'Width'
       const cross = direction === 'row' ? 'Width' : 'Height'
-      await chooseFieldOption(page, `[aria-label="${cross} sizing"]`, 'fill')
+      await chooseFieldOption(page, `${cross} sizing`, 'Fill')
       await frame.waitForFunction(
         (direction) => {
           const r = document.querySelector('#vertical-child')!.getBoundingClientRect()
@@ -1001,7 +1013,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
         direction,
       )
       expect(await frame.$eval('#vertical-child', (el) => getComputedStyle(el).flexGrow)).toBe('0')
-      await chooseFieldOption(page, `[aria-label="${main} sizing"]`, 'fill')
+      await chooseFieldOption(page, `${main} sizing`, 'Fill')
       await frame.waitForFunction(
         (direction) => {
           const r = document.querySelector('#vertical-child')!.getBoundingClientRect()
@@ -1034,7 +1046,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     )
     expect(await frame.$eval('#fractional-child', (el) => getComputedStyle(el).borderLeftWidth)).toBe('1.5px')
     for (const axis of ['Width', 'Height']) {
-      await chooseFieldOption(page, `[aria-label="${axis} sizing"]`, 'fill')
+      await chooseFieldOption(page, `${axis} sizing`, 'Fill')
       await frame.waitForFunction(
         (axis) => {
           const parent = document.querySelector('#fractional')!.getBoundingClientRect()
@@ -1515,7 +1527,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
       css: '#scrub { height: 90px }',
     })
     await page.waitForSelector('[aria-label="Link width and height"][aria-pressed="true"]')
-    await chooseFieldOption(page, '[aria-label="Width sizing"]', 'fill')
+    await chooseFieldOption(page, 'Width sizing', 'Fill')
     await frame.waitForFunction(() => {
       const el = document.querySelector('#scrub') as HTMLElement
       const style = getComputedStyle(el)

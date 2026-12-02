@@ -83,8 +83,6 @@ export function ElementContextMenu({
   )
 }
 
-/** If another editor replaces the document while this menu is open, its
- * disabled status takes the same space as the actions it just invalidated. */
 function rememberMenuSize(node: HTMLDivElement | null) {
   if (!node) return
   node.style.setProperty('--menu-height', `${node.offsetHeight}px`)

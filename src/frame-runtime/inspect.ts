@@ -207,8 +207,6 @@ function coversFrame(el: Element): boolean {
   return w * h > 0 && seen / (w * h) >= 0.5
 }
 
-/** Render a label where its @font-face is declared. Only pixels cross the
- * sandbox; the editor never imports a frame's stylesheet. */
 export async function fontPreview(family: string, label: string) {
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')

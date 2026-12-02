@@ -86,7 +86,6 @@ export function CommentPin({
       if (!card) return
       const x = anchor.offsetLeft
       const y = anchor.offsetTop
-      // Once the pin leaves the stage, the card travels with it.
       if (
         x + anchor.offsetWidth < 0 ||
         x > threadLayer.clientWidth ||
@@ -278,8 +277,10 @@ export function CommentPin({
   )
 }
 
-/** Older desktop webviews do not size textareas to their draft in CSS. */
-function useCommentField(ref: RefObject<HTMLTextAreaElement | null>, value: string) {
+const COMMENT_FIELD_CLASS =
+  'block max-h-[min(42dvh,calc(10lh_+_1.5rem))] field-sizing-content [scrollbar-width:thin] md:text-body'
+
+function useAutosizeCommentField(ref: RefObject<HTMLTextAreaElement | null>, value: string) {
   useLayoutEffect(() => {
     const field = ref.current
     if (!field || CSS.supports('field-sizing', 'content')) return
@@ -303,7 +304,7 @@ export function CommentComposer({
   const t = useT()
   const [text, setText] = useState(initialText)
   const taRef = useRef<HTMLTextAreaElement>(null)
-  useCommentField(taRef, text)
+  useAutosizeCommentField(taRef, text)
   useEffect(() => taRef.current?.focus(), [])
   const mentions = useMentionPicker({ value: text, onChange: setText, fieldRef: taRef })
   const send = () => text.trim() && onSubmit(text, mentions.picked(text))
@@ -322,7 +323,7 @@ export function CommentComposer({
           ref={taRef}
           variant="well"
           rows={2}
-          className="block min-h-[58px] max-h-[min(42dvh,calc(10lh_+_1.5rem))] field-sizing-content [scrollbar-width:thin] md:text-body"
+          className={cn(COMMENT_FIELD_CLASS, 'min-h-[58px]')}
           value={text}
           placeholder={placeholder ?? t('stage.commentOnElement')}
           {...skillMenu.inputProps}
@@ -542,7 +543,7 @@ function ThreadReply({
 }) {
   const t = useT()
   const fieldRef = useRef<HTMLTextAreaElement>(null)
-  useCommentField(fieldRef, reply)
+  useAutosizeCommentField(fieldRef, reply)
   const mentions = useMentionPicker({ value: reply, onChange, fieldRef })
   const mentioned = useAgentMention(reply, mentions.picked(reply))
   const canvasId = useStore((s) => s.canvas?.id)
@@ -560,7 +561,7 @@ function ThreadReply({
           ref={fieldRef}
           variant="well"
           rows={2}
-          className="block min-h-[38px] max-h-[min(42dvh,calc(10lh_+_1.5rem))] field-sizing-content [scrollbar-width:thin] md:text-body"
+          className={cn(COMMENT_FIELD_CLASS, 'min-h-[38px]')}
           value={reply}
           placeholder={placeholder}
           {...skillMenu.inputProps}

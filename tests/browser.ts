@@ -397,8 +397,7 @@ export async function editingFrame(page: Page, title?: string): Promise<Frame> {
   return frame
 }
 
-/** Pick an inspector value through the portalled Radix list. */
-export async function chooseFieldOption(page: Page, trigger: string, value: string) {
-  await page.locator(trigger).click()
-  await page.locator(`[role="listbox"] [role="option"][data-value=${JSON.stringify(value)}]`).click()
+export async function chooseFieldOption(page: Page, field: string, option: string) {
+  await page.locator(`::-p-aria(${field}[role="combobox"])`).click()
+  await page.locator(`::-p-aria(${option}[role="option"])`).click()
 }

@@ -374,7 +374,6 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
   const running = !task.endedAt && !task.failedAt
   const waiting = isWaitingRepoCard(task)
   const userId = authClient.useSession().data?.user.id
-  // The sender's controls live in chat. Other editors keep the row controls.
   const rowActions = !inChat || (!!task.queuedByUserId && task.queuedByUserId !== userId)
   /* a waiting card has no agent yet: name who it waits for, whose it is */
   const agentLabel =

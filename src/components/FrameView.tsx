@@ -1363,8 +1363,6 @@ export const FrameView = memo(function FrameView({
     probedOver.current = useStore.getState().selectedElement
     setProbeState(hit)
   }
-  // A newly mounted iframe can fail before it acknowledges its document.
-  // Bound that wait too, and discard any answer arriving after dismissal.
   useEffect(() => {
     if (!menuProbe || frame.html !== menuProbe.html) return
     const timer = window.setTimeout(() => {
@@ -2917,8 +2915,6 @@ export const FrameView = memo(function FrameView({
           <ContextMenuItem disabled>{t('stage.frameChanged')}</ContextMenuItem>
         </ContextMenuContent>
       ) : menuTarget === 'loading' ? (
-        /* Radix keeps the pointer anchor and dismissal. A slow reply gets a
-           progress hint without painting a menu that jumps in size. */
         <ContextMenuContent
           aria-busy="true"
           className="pointer-events-none min-w-0 animate-[fade-in_1ms_step-end_180ms_backwards] bg-transparent p-0 shadow-none"

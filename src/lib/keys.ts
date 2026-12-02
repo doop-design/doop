@@ -40,7 +40,8 @@ export const CANVAS_MOD_CHORDS = [
 export function isTypingTarget(target: EventTarget | null): target is HTMLElement {
   return (
     target instanceof HTMLElement &&
-    (target.matches('input, textarea, select, [role="combobox"]') || target.isContentEditable)
+    (target.closest('input, textarea, select, [role="combobox"], [role="listbox"]') !== null ||
+      target.isContentEditable)
   )
 }
 

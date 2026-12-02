@@ -19,8 +19,6 @@ type FontChoice = {
   frameFace?: boolean
 }
 
-// The menu needs just the family names at regular weight. The app already
-// supplies Inter and Geist Mono, including its keyboard-symbol fallback.
 const previewFonts = WEB_FONTS.filter((font) => !['Inter', 'Geist Mono'].includes(font.family))
 const previewUrl =
   'https://fonts.googleapis.com/css2?' +
@@ -68,7 +66,11 @@ export function FontPicker({
         <Pressable
           role="combobox"
           aria-label={label}
-          value={value ?? ''}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            setOpen(true)
+          }}
           className={selectTriggerVariants({ size: 'field', className: 'flex-1' })}
         >
           <span className="truncate">{current?.label ?? value ?? placeholder}</span>
@@ -106,7 +108,10 @@ export function FontPicker({
                       {source?.frameFace ? (
                         <FrameFontLabel key={family} frameId={frameId} family={family} label={choice.label} />
                       ) : (
-                        <span className="truncate" style={{ fontFamily: source?.preview ?? family }}>
+                        <span
+                          className="truncate"
+                          style={{ fontFamily: source?.preview ? `${source.preview}, var(--font-ui)` : family }}
+                        >
                           {choice.label}
                         </span>
                       )}
@@ -134,7 +139,6 @@ function FrameFontLabel({ frameId, family, label }: { frameId: string; family: s
       if (!entry?.isIntersecting) return
       observer.disconnect()
       void requestFrame(frameId, 'doop:font-preview', { family, label }, 5000).then((reply) => {
-        // Only accept bounded PNG samples from the frame.
         if (
           live &&
           typeof reply?.image === 'string' &&

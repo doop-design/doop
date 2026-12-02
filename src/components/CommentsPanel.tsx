@@ -61,7 +61,6 @@ export function CommentsPanel({ onPlace }: { onPlace?: () => void }) {
         </div>
       ) : (
         <>
-          {/* the same quiet segmented switch as the panel's own tabs */}
           <div role="group" aria-label={t('stage.commentFilter')} className="flex gap-0.5 px-3 pt-2 pb-1">
             <FilterTab active={filter === 'open'} count={counts.open} onClick={() => setFilter('open')}>
               {t('stage.filterOpen')}
