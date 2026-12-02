@@ -307,6 +307,7 @@ type BuiltinModelAccountKind =
   | 'kimi-key'
   | 'kimi-code'
   | 'mistral-key'
+  | 'mistral-sub'
 
 /** An in-flight device sign-in: the user types `userCode` at `verificationUrl`
  *  and the server polls OpenAI until they approve. */
@@ -325,6 +326,9 @@ export interface AgentModelOption {
   vision?: boolean
   /** true on a curated entry the provider's live catalog confirmed */
   recommended?: boolean
+  /** the reasoning_effort wire values this model supports, when its catalog
+   *  entry lists them — the effort dial offers only these */
+  efforts?: string[]
 }
 
 /** The connected provider's live model list, or the curated menu when the
@@ -344,10 +348,10 @@ export interface ModelAccountStatus {
   plan?: string
   /** the model tier this account runs on right now */
   model?: string
-  /** the reasoning effort in effect; only the OpenAI kinds have one */
+  /** the reasoning effort in effect; the kinds that take one have one */
   effort?: string
   connectedAt: number
-  /** ChatGPT: OpenAI refused to refresh the sign-in; it runs nothing until reconnected */
+  /** The subscription sign-in was refused; it runs nothing until reconnected. */
   signedOut?: true
   /** a custom provider's description: never its key or header values */
   custom?: CustomProviderStatus
@@ -372,6 +376,8 @@ export interface ModelAccounts {
   default?: RunnerProvider
   /** false when the server has switched the ChatGPT flow off */
   chatgptEnabled: boolean
+  /** false when the server has no MISTRAL_OAUTH_CLIENT_ID configured */
+  mistralSubEnabled: boolean
   /** the menu each provider's picker offers: curated for the built-in
    *  kinds, as listed for each connected custom provider */
   menus: Partial<Record<ModelAccountKind, AgentModelOption[]>>
@@ -931,6 +937,12 @@ export const api = {
     req<ModelAccounts>('/api/model-account/kimi-code', { method: 'POST', body: JSON.stringify({ apiKey }) }),
   connectMistralKey: (apiKey: string) =>
     req<ModelAccounts>('/api/model-account/mistral-key', { method: 'POST', body: JSON.stringify({ apiKey }) }),
+  mistralSubAuthorize: () =>
+    req<{ url: string; state: string; catching: boolean }>('/api/model-account/mistral-sub/authorize', {
+      method: 'POST',
+    }),
+  connectMistralSub: (redirect: string) =>
+    req<ModelAccounts>('/api/model-account/mistral-sub', { method: 'POST', body: JSON.stringify({ redirect }) }),
   disconnectModelAccount: (kind: ModelAccountKind) =>
     req<ModelAccounts>(`/api/model-account/${encodeURIComponent(kind)}`, { method: 'DELETE' }),
   setAgentModel: (kind: ModelAccountKind, model: string) =>

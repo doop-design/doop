@@ -50,6 +50,9 @@ modelAccountsRouter.get('/models', async (req, res) => {
          must not hold the picker past the catalog's own budget */
       new Promise<typeof account>((resolve) => setTimeout(resolve, 8_000, account).unref()),
     ])
+    /* a Le Chat subscription's list is its live /model-catalog, not a
+       key-authenticated /v1/models call */
+    if (account.kind === 'mistral-sub') return res.json({ models: await modelAccounts.lechatMenu(live), live: true })
     res.json(await modelCatalogFor(live, menuFor(account)))
   } catch {
     res.status(500).json({ error: 'models unavailable' })
@@ -130,6 +133,35 @@ modelAccountsRouter.get('/chatgpt/device', (req, res) => {
 modelAccountsRouter.delete('/chatgpt/device', (req, res) => {
   modelAccounts.cancelDeviceAuth(req.user!.id)
   res.json({ ok: true })
+})
+
+/* Le Chat subscription: OIDC browser sign-in against Mistral's issuer. Like
+   the ChatGPT flow, the loopback catcher completes it by itself when the
+   browser is on this machine; otherwise the user pastes the redirect URL. */
+modelAccountsRouter.post('/mistral-sub/authorize', async (req, res) => {
+  if (!modelAccounts.mistralSubConnectEnabled()) {
+    return res.status(404).json({ error: 'Le Chat connections need MISTRAL_OAUTH_CLIENT_ID on this server' })
+  }
+  try {
+    const started = await modelAccounts.beginMistralSubAuth(req.user!.id)
+    const catching = isSameMachine(req) ? await modelAccounts.startMistralCallbackCatcher() : false
+    res.json({ ...started, catching })
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : 'could not start that sign-in' })
+  }
+})
+
+modelAccountsRouter.post('/mistral-sub', async (req, res) => {
+  if (!modelAccounts.mistralSubConnectEnabled()) {
+    return res.status(404).json({ error: 'Le Chat connections need MISTRAL_OAUTH_CLIENT_ID on this server' })
+  }
+  try {
+    await modelAccounts.completeMistralSubAuth(req.user!.id, String(req.body?.redirect ?? ''))
+    res.json(await accountsView(req.user!.id))
+    wakeUserWork(req.user!.id)
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : 'could not connect that Le Chat subscription' })
+  }
 })
 
 /* each key connects beside whatever else is connected: nothing is switched

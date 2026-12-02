@@ -6,7 +6,16 @@ import { localAgentRuns, type LocalHarnessRequest } from './localAgentRuns.ts'
 import { isClaudeEffort, isClaudeModel, type LocalAgentResult } from '../shared/localAgent.ts'
 import type { RunnerPick } from '../shared/agentRunner.ts'
 import Anthropic from '@anthropic-ai/sdk'
-import { withFreshToken, accountModelFor, accountVisionFor, accountWithPick, customModelFor } from './modelAccounts.ts'
+import {
+  withFreshToken,
+  accountModelFor,
+  accountVisionFor,
+  accountWithPick,
+  customModelFor,
+  lechatEffortFor,
+  lechatMenu,
+  lechatModelFor,
+} from './modelAccounts.ts'
 import type { AccountKind, BuiltinAccountKind, ModelAccount } from './modelAccounts.ts'
 import { customProviderFetch } from './customProviderFetch.ts'
 import { isCustomProviderKind, type CustomModel, type CustomProviderConfig } from '../shared/customProvider.ts'
@@ -25,6 +34,7 @@ import {
   geminiConfig,
   kimiCodeConfig,
   kimiConfig,
+  lechatConfig,
   mistralConfig,
   openrouterConfig,
   runChatCompletionsTurn,
@@ -269,6 +279,7 @@ const BYO_LABELS: Record<BuiltinAccountKind, string> = {
   'kimi-key': 'Kimi',
   'kimi-code': 'Kimi Code',
   'mistral-key': 'Mistral',
+  'mistral-sub': 'Le Chat',
 }
 
 /* the account kinds that run on the Chat Completions transport */
@@ -442,6 +453,39 @@ function byoModel(account: ModelAccount): AgentModel {
       },
     }
   }
+  if (kind === 'mistral-sub') {
+    /* a Le Chat subscription: the refreshed id token is the bearer and the
+       tenant headers come from the sign-in */
+    const model = accountModelFor(account)
+    const option = lechatModelFor(account)
+    const effort = lechatEffortFor(account)
+    return {
+      provider: account.kind,
+      label: `Le Chat (${model}${effort ? `, ${effort} effort` : ''})`,
+      userId: account.userId,
+      vision: option?.vision ?? false,
+      async run(req) {
+        const live = await withFreshToken(account)
+        /* Fail after the resident claims the task, where provider errors can
+           be surfaced on its card instead of aborting the queue sweep. */
+        if (!option)
+          throw new ModelUnavailableError(`Le Chat model ${model} is unavailable. Refresh the model list and retry.`)
+        if (!live.accessToken || !live.accountId || !live.plan) {
+          throw new ModelAuthError('Reconnect your Le Chat subscription in Settings.')
+        }
+        return runChatCompletionsTurn(
+          lechatConfig(live.accessToken, live.accountId, live.plan, model, option.vision, effort),
+          {
+            system: joinSystem(req),
+            tools: req.tools,
+            messages: req.messages,
+            maxTokens: req.maxTokens,
+            signal: req.signal,
+          },
+        )
+      },
+    }
+  }
   const chatCompletionsConfig = CHAT_COMPLETIONS_CONFIGS[kind]
   if (chatCompletionsConfig) {
     if (!account.apiKey) throw new ModelAuthError(`Reconnect your ${BYO_LABELS[kind]} key in Settings.`)
@@ -542,7 +586,10 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
     }
   }
   const account = usableAccount(connections, provider)
-  if (account) return byoModel(accountWithPick(account, own))
+  if (account) {
+    if (account.kind === 'mistral-sub') await lechatMenu(account)
+    return byoModel(accountWithPick(account, own))
+  }
   return serverTiers[serverProvider()]()
 }
 
