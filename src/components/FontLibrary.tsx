@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { ApiError, api, errorMessage } from '../lib/api'
+import { loadPreview, previewFace, previewFamily } from '../lib/fontPreview'
 import { useT } from '../lib/i18n'
 import { posthog } from '../lib/posthog'
 import {
@@ -22,31 +23,6 @@ import { DesktopIcon, RocketIcon, TrashIcon, UploadIcon } from './ui/icons'
 import { openUpgrade } from '../lib/upgrade'
 
 const ACCEPT = '.ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2'
-
-/* previews load under an alias of their own: an uploaded "Inter" must never
-   replace the Inter the app itself is set in */
-const previewFamily = (font: CustomFont) => `doop-preview-${font.id}`
-const loadedPreviews = new Set<string>()
-
-function loadPreview(font: CustomFont) {
-  if (loadedPreviews.has(font.id)) return
-  loadedPreviews.add(font.id)
-  try {
-    const face = new FontFace(previewFamily(font), `url(${JSON.stringify(font.url)})`, {
-      weight: font.weight,
-      style: font.style,
-    })
-    document.fonts.add(face)
-    face.load().catch(() => loadedPreviews.delete(font.id))
-  } catch {
-    loadedPreviews.delete(font.id)
-  }
-}
-
-/** The face a family's preview line is set in: its regular, else the first. */
-function previewFace(faces: CustomFont[]): CustomFont | undefined {
-  return faces.find((f) => f.style === 'normal' && (f.weight === '400' || f.weight.includes(' '))) ?? faces[0]
-}
 
 /**
  * A font library as a settings card: upload font files, see each family set

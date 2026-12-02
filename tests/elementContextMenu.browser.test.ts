@@ -539,6 +539,11 @@ describe.skipIf(!findBrowserPath())('frame and element context menus', () => {
     expect(await doc.$eval('main', (el) => el.textContent)).toBe('KeepTarget')
     await rightClick('main > div:nth-of-type(2)', false)
     await page.waitForFunction(() => document.querySelector('[role="menu"]')?.textContent === 'Finding element…')
+    expect(await page.$eval('[role="menu"]', (el) => getComputedStyle(el).opacity)).toBe('0')
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('[role="menu"][aria-busy="true"]')
+      return menu && getComputedStyle(menu).opacity === '1' && !!menu.querySelector('[role="status"]')
+    })
     expect(await page.evaluate(() => window.contextMenuHarness.selection())).toBeNull()
     await releaseFrameMessage()
     await page.waitForFunction(
@@ -552,12 +557,34 @@ describe.skipIf(!findBrowserPath())('frame and element context menus', () => {
     expect(saved.html).toContain('Keep')
   }, 20_000)
 
+  it('keeps Paste available when a frame cannot identify the target', async () => {
+    const doc = (await frameDoc())!
+    await rightClick('#text')
+    await choose('Copy')
+    await doc.evaluate(() => {
+      window.delayContextMessage = 'doop:context-hit'
+    })
+    await rightClick('#box', false)
+    await page.waitForFunction(() =>
+      document.querySelector('[role="menu"]')?.textContent?.includes('Frame did not respond'),
+    )
+    expect(await items()).not.toContain('Delete element')
+    expect(
+      await page.$$eval('[role="menuitem"]:not([aria-disabled="true"])', (items) =>
+        items.map((item) => item.firstChild?.textContent),
+      ),
+    ).toContain('Paste')
+  })
+
   it('disables a menu when a collaborator changes its document after it opens', async () => {
     await rightClick('#text')
+    const menuSize = () => page.$eval('[role="menu"]', (el) => [el.clientWidth, el.clientHeight])
+    const originalSize = await menuSize()
     await page.evaluate((html) => window.contextMenuHarness.updateHtml(html), HTML.replace('Second element', 'Changed'))
     await page.waitForFunction(
       () => document.querySelector('[role="menu"]')?.textContent === 'Frame changed. Right-click again.',
     )
+    expect(await menuSize()).toEqual(originalSize)
     expect(await items()).not.toContain('Delete element')
   })
 

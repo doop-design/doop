@@ -67,7 +67,9 @@ export async function prepareCanvasPage(page: Page): Promise<void> {
         ? { user: { id: 'u', name: 'Tester', email: 'tester@test.dev' }, session: { id: 's', userId: 'u' } }
         : path === '/api/canvases/c/fonts'
           ? []
-          : {}
+          : path === '/api/canvases/c/library'
+            ? { entitled: false, billing: false, canPublish: false, library: false, changes: [], updates: [] }
+            : {}
     void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
 }

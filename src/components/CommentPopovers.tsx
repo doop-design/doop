@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment } from '../../shared/types'
 import { colorFor } from '../../shared/types'
@@ -81,6 +81,35 @@ export function CommentPin({
     const pin = pinRef.current
     const anchor = anchorRef.current
     if (!showThread || !threadLayer || !pin || !anchor) return
+    const card = anchor.querySelector<HTMLElement>('[data-comment-popover]')
+    const fit = () => {
+      if (!card) return
+      const x = anchor.offsetLeft
+      const y = anchor.offsetTop
+      // Once the pin leaves the stage, the card travels with it.
+      if (
+        x + anchor.offsetWidth < 0 ||
+        x > threadLayer.clientWidth ||
+        y + anchor.offsetHeight < 0 ||
+        y > threadLayer.clientHeight
+      ) {
+        anchor.style.removeProperty('--thread-center')
+        anchor.style.removeProperty('--thread-top')
+        return
+      }
+      const gap = 8
+      const width = card.offsetWidth
+      const height = card.offsetHeight
+      const clamp = (n: number, max: number) => Math.max(gap, Math.min(n, max - gap))
+      const left = clamp(x + anchor.offsetWidth / 2 - width / 2, threadLayer.clientWidth - width)
+      const below = y + anchor.offsetHeight + gap
+      const top = clamp(
+        below + height + gap <= threadLayer.clientHeight ? below : y - gap - height,
+        threadLayer.clientHeight - height,
+      )
+      anchor.style.setProperty('--thread-center', `${left + width / 2 - x}px`)
+      anchor.style.setProperty('--thread-top', `${top - y}px`)
+    }
     /* the anchor is the pin's box in the layer, the thread hangs under it */
     const place = () => {
       const p = pin.getBoundingClientRect()
@@ -89,8 +118,12 @@ export function CommentPin({
       anchor.style.top = `${p.top - l.top}px`
       anchor.style.width = `${p.width}px`
       anchor.style.height = `${p.height}px`
+      fit()
     }
     place()
+    const observer = new ResizeObserver(place)
+    observer.observe(threadLayer)
+    if (card) observer.observe(card)
     /* the pin's pop-in animates its transform, which drops its centring
        while it runs: a thread opened mid-pop is placed again once it ends */
     let live = true
@@ -115,9 +148,11 @@ export function CommentPin({
       const cy = parseFloat(anchor.style.top) + anchor.offsetHeight / 2
       anchor.style.left = `${parseFloat(anchor.style.left) + ((cx - u.x) / u.zoom) * v.zoom + v.x - cx}px`
       anchor.style.top = `${parseFloat(anchor.style.top) + ((cy - u.y) / u.zoom) * v.zoom + v.y - cy}px`
+      fit()
     })
     return () => {
       live = false
+      observer.disconnect()
       unsub()
       cancelAnimationFrame(raf)
     }
@@ -243,6 +278,16 @@ export function CommentPin({
   )
 }
 
+/** Older desktop webviews do not size textareas to their draft in CSS. */
+function useCommentField(ref: RefObject<HTMLTextAreaElement | null>, value: string) {
+  useLayoutEffect(() => {
+    const field = ref.current
+    if (!field || CSS.supports('field-sizing', 'content')) return
+    field.style.height = '0px'
+    field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`
+  }, [ref, value])
+}
+
 export function CommentComposer({
   onSubmit,
   onCancel,
@@ -258,6 +303,7 @@ export function CommentComposer({
   const t = useT()
   const [text, setText] = useState(initialText)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  useCommentField(taRef, text)
   useEffect(() => taRef.current?.focus(), [])
   const mentions = useMentionPicker({ value: text, onChange: setText, fieldRef: taRef })
   const send = () => text.trim() && onSubmit(text, mentions.picked(text))
@@ -274,8 +320,9 @@ export function CommentComposer({
         {skillMenu.menu}
         <Textarea
           ref={taRef}
-          variant="bare"
-          className="min-h-[58px] md:text-body"
+          variant="well"
+          rows={2}
+          className="block min-h-[58px] max-h-[min(42dvh,calc(10lh_+_1.5rem))] field-sizing-content [scrollbar-width:thin] md:text-body"
           value={text}
           placeholder={placeholder ?? t('stage.commentOnElement')}
           {...skillMenu.inputProps}
@@ -403,7 +450,7 @@ export function CommentThread({
   return (
     <div
       data-comment-popover
-      className="absolute top-[calc(100%_+_8px)] left-1/2 w-[250px] -translate-x-1/2 cursor-default rounded-pill border border-line bg-surface p-2.5 text-left shadow-pop animate-[chip-in_0.18s_ease]"
+      className="absolute top-[var(--thread-top,calc(100%_+_8px))] left-[var(--thread-center,50%)] flex max-h-[min(68dvh,540px)] w-[min(320px,calc(100vw-24px))] flex-col -translate-x-1/2 cursor-default rounded-pill border border-line bg-surface p-2.5 text-left shadow-pop animate-[chip-in_0.18s_ease]"
       onClick={(e) => e.stopPropagation()}
       /* inside the thread the browser's own menu (copy, paste) stays */
       onContextMenu={(e) => e.stopPropagation()}
@@ -411,7 +458,7 @@ export function CommentThread({
          thread's parent in React, portal or not */
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div ref={listRef} className="-mx-1 max-h-[240px] overflow-y-auto px-1">
+      <div ref={listRef} className="-mx-1 min-h-0 max-h-[320px] overflow-y-auto [scrollbar-width:thin] px-1">
         {thread.map((c, i) => {
           const status = agentStatus(c, t)
           return (
@@ -495,6 +542,7 @@ function ThreadReply({
 }) {
   const t = useT()
   const fieldRef = useRef<HTMLTextAreaElement>(null)
+  useCommentField(fieldRef, reply)
   const mentions = useMentionPicker({ value: reply, onChange, fieldRef })
   const mentioned = useAgentMention(reply, mentions.picked(reply))
   const canvasId = useStore((s) => s.canvas?.id)
@@ -506,12 +554,13 @@ function ThreadReply({
   })
   return (
     <>
-      <div className="relative mt-2">
+      <div className="relative mt-2 shrink-0">
         {skillMenu.menu}
         <Textarea
           ref={fieldRef}
-          variant="bare"
-          className="min-h-[38px] md:text-body"
+          variant="well"
+          rows={2}
+          className="block min-h-[38px] max-h-[min(42dvh,calc(10lh_+_1.5rem))] field-sizing-content [scrollbar-width:thin] md:text-body"
           value={reply}
           placeholder={placeholder}
           {...skillMenu.inputProps}

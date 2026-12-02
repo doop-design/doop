@@ -41,6 +41,7 @@ function stubHost(): ActionHost {
     hideUiActive: true,
     agentsOpen: false,
     openPalette: vi.fn(),
+    openDesignTokens: vi.fn(),
     openAgent: vi.fn(),
     openShortcuts: vi.fn(),
     goToFiles: vi.fn(),

@@ -49,7 +49,7 @@ import { Pressable } from './ui/pressable'
 import {
   BoxIcon,
   CircleIcon,
-  CommentIcon,
+  AddCommentIcon,
   CursorIcon,
   EditModeIcon,
   FrameIcon,
@@ -177,7 +177,7 @@ const TOOL_ICONS: Record<Tool, React.ReactNode> = {
   select: <CursorIcon />,
   hand: <HandIcon />,
   zoom: <ZoomInIcon />,
-  comment: <CommentIcon />,
+  comment: <AddCommentIcon />,
   rectangle: <BoxIcon />,
   circle: <CircleIcon />,
   path: <VectorIcon />,
@@ -872,12 +872,17 @@ export function Stage({
   useEffect(() => {
     function isTyping(e: KeyboardEvent) {
       const t = e.target as HTMLElement
-      return t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable
+      return (
+        t.tagName === 'INPUT' ||
+        t.tagName === 'TEXTAREA' ||
+        t.isContentEditable ||
+        !!t.closest?.('[role="listbox"], [role="combobox"]')
+      )
     }
     /* WebKit hides the pointer after every key the page handles, held-space
        repeats included (spaceScroll.ts), so with nothing focused the key is
        cancelled only when it would scroll. Anything focused keeps it cancelled:
-       space is that element's own press (a <select> opens). */
+       space would activate that control. */
     function startPan(e: KeyboardEvent) {
       const focused = document.activeElement && document.activeElement !== document.body
       if (focused || spaceWouldScroll(lastPressed, e.shiftKey)) e.preventDefault()
@@ -1439,7 +1444,7 @@ type Mode = 'edit' | 'prototype' | 'comment'
 const MODES: { id: Mode; label: PlainMessageKey; icon: React.ReactNode }[] = [
   { id: 'edit', label: 'stage.modeEdit', icon: <EditModeIcon /> },
   { id: 'prototype', label: 'stage.modePrototype', icon: <PrototypeModeIcon /> },
-  { id: 'comment', label: 'stage.modeComment', icon: <CommentIcon /> },
+  { id: 'comment', label: 'stage.modeComment', icon: <AddCommentIcon /> },
 ]
 
 /** The rail's foot: Edit, Prototype or Comment mode. Comment mode is the

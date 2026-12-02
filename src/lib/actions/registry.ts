@@ -78,6 +78,7 @@ export interface ActionHost {
   hideUiActive: boolean
   agentsOpen: boolean
   openPalette(): void
+  openDesignTokens(): void
   openAgent(): void
   openShortcuts(): void
   /** leave the canvas for the list of canvases */
@@ -563,6 +564,13 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     checked: () => store().layersOpen,
     run: () => store().setLayersOpen(!store().layersOpen),
+  },
+  {
+    id: 'design-tokens',
+    label: 'actions.designTokens',
+    menu: 'view',
+    section: 1,
+    run: () => h()?.openDesignTokens(),
   },
   {
     id: 'agents-panel',

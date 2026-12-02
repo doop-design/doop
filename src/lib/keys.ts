@@ -38,7 +38,10 @@ export const CANVAS_MOD_CHORDS = [
 
 /** Canvas shortcuts must leave native fields and rich-text editors alone. */
 export function isTypingTarget(target: EventTarget | null): target is HTMLElement {
-  return target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)
+  return (
+    target instanceof HTMLElement &&
+    (target.matches('input, textarea, select, [role="combobox"]') || target.isContentEditable)
+  )
 }
 
 /** Focus is in an open menu (a context or dropdown menu). As in Figma, the
@@ -46,7 +49,7 @@ export function isTypingTarget(target: EventTarget | null): target is HTMLElemen
  *  typeahead, moving to the item that starts with it, ↩, Tab, Esc and the
  *  arrows walk and close it, and ⌘ chords and the clipboard do nothing. */
 export function isMenuTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[role="menu"]') !== null
+  return target instanceof Element && target.closest('[role="menu"], [role="listbox"]') !== null
 }
 
 /** ⌘. (Ctrl+. elsewhere): Figma's "hide UI" — only the bare chord, so

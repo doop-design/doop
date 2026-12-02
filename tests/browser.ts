@@ -396,3 +396,9 @@ export async function editingFrame(page: Page, title?: string): Promise<Frame> {
   if (!(await frame.$('style[data-v-edit]'))) throw new Error('editingFrame: the outlined frame is not in text editing')
   return frame
 }
+
+/** Pick an inspector value through the portalled Radix list. */
+export async function chooseFieldOption(page: Page, trigger: string, value: string) {
+  await page.locator(trigger).click()
+  await page.locator(`[role="listbox"] [role="option"][data-value=${JSON.stringify(value)}]`).click()
+}

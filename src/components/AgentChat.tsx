@@ -3,6 +3,7 @@ import { useStore } from '../lib/store'
 import { authClient } from '../lib/auth'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
+import { TaskAction } from './TaskAction'
 import { AgentIcon } from './AgentIcon'
 import { DotMatrix } from './ui/dot-matrix'
 import { Markdown } from './Markdown'
@@ -50,6 +51,7 @@ export function AgentChat({ className }: { className?: string }) {
 }
 
 function ChatExchange({ turn }: { turn: ChatTurn }) {
+  const canManage = turn.mine || turn.legacyCard
   const t = useT()
   return (
     <>
@@ -68,6 +70,16 @@ function ChatExchange({ turn }: { turn: ChatTurn }) {
             {turn.agentName}
           </span>
           <AgentAnswer turn={turn} />
+        </div>
+      )}
+      {canManage && turn.state === 'failed' && (
+        <div className="flex">
+          <TaskAction id={turn.id} action={turn.source === 'card' ? 'retry' : 'retry-feedback'} />
+        </div>
+      )}
+      {canManage && turn.source === 'card' && (turn.state === 'working' || turn.state === 'queued') && (
+        <div className="flex">
+          <TaskAction id={turn.id} action="stop" />
         </div>
       )}
     </>

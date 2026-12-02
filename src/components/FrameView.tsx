@@ -386,7 +386,7 @@ export const FrameView = memo(function FrameView({
 }) {
   const t = useT()
   const [menuTarget, setMenuTarget] = useState<
-    'frame' | 'loading' | { selector: string | null; html: string; hit?: LiveHit }
+    'frame' | 'loading' | { selector: string | null; html: string; hit?: LiveHit; unavailable?: boolean }
   >('frame')
   const [menuProbe, setMenuProbe] = useState<{ request: number; html: string; x: number; y: number } | null>(null)
   const menuKind = useRef<'frame' | 'element'>('frame')
@@ -1363,6 +1363,18 @@ export const FrameView = memo(function FrameView({
     probedOver.current = useStore.getState().selectedElement
     setProbeState(hit)
   }
+  // A newly mounted iframe can fail before it acknowledges its document.
+  // Bound that wait too, and discard any answer arriving after dismissal.
+  useEffect(() => {
+    if (!menuProbe || frame.html !== menuProbe.html) return
+    const timer = window.setTimeout(() => {
+      if (menuRequest.current !== menuProbe.request) return
+      menuRequest.current++
+      setMenuTarget({ selector: null, html: menuProbe.html, unavailable: true })
+      setMenuProbe(null)
+    }, 3000)
+    return () => window.clearTimeout(timer)
+  }, [menuProbe, frame.html])
   useEffect(() => {
     // The request also distinguishes a return to previously rendered HTML
     // while a newer document is still being delivered.
@@ -1384,7 +1396,12 @@ export const FrameView = memo(function FrameView({
       const store = useStore.getState()
       const live = store.canvas?.frames.find((f) => f.id === frame.id)
       if (cancelled || menuProbe.request !== menuRequest.current || store.ctxMenu?.frameId !== frame.id) return
-      const hit = live?.html === menuProbe.html ? (reply?.hit ?? null) : null
+      if (!reply) {
+        setMenuTarget({ selector: null, html: menuProbe.html, unavailable: true })
+        setMenuProbe(null)
+        return
+      }
+      const hit = live?.html === menuProbe.html ? reply.hit : null
       setMenuTarget({
         selector: hit?.selector ?? null,
         html: menuProbe.html,
@@ -2895,17 +2912,29 @@ export const FrameView = memo(function FrameView({
       </ContextMenuTrigger>
       {menuTarget === 'frame' ? (
         <FrameContextMenu frame={frame} at={menuAt} element={menuElement ?? undefined} />
-      ) : (menuProbe && menuProbe.html !== frame.html) ||
-        (typeof menuTarget === 'object' && menuTarget.html !== frame.html) ? (
+      ) : menuProbe && menuProbe.html !== frame.html ? (
         <ContextMenuContent>
           <ContextMenuItem disabled>{t('stage.frameChanged')}</ContextMenuItem>
         </ContextMenuContent>
       ) : menuTarget === 'loading' ? (
-        <ContextMenuContent>
-          <ContextMenuItem disabled>{t('stage.findingElement')}</ContextMenuItem>
+        /* Radix keeps the pointer anchor and dismissal. A slow reply gets a
+           progress hint without painting a menu that jumps in size. */
+        <ContextMenuContent
+          aria-busy="true"
+          className="pointer-events-none min-w-0 animate-[fade-in_1ms_step-end_180ms_backwards] bg-transparent p-0 shadow-none"
+        >
+          <span role="status" className="rounded-tag bg-ink px-2 py-1 text-caption text-paper">
+            {t('stage.findingElement')}
+          </span>
         </ContextMenuContent>
       ) : (
-        <ElementContextMenu frame={frame} selector={menuTarget.selector} hit={menuTarget.hit} />
+        <ElementContextMenu
+          frame={frame}
+          selector={menuTarget.selector}
+          hit={menuTarget.hit}
+          unavailable={menuTarget.unavailable}
+          stale={menuTarget.html !== frame.html}
+        />
       )}
     </ContextMenu>
   )

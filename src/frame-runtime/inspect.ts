@@ -206,3 +206,20 @@ function coversFrame(el: Element): boolean {
     Math.max(0, Math.min(r.right, w) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, h) - Math.max(r.top, 0))
   return w * h > 0 && seen / (w * h) >= 0.5
 }
+
+/** Render a label where its @font-face is declared. Only pixels cross the
+ * sandbox; the editor never imports a frame's stylesheet. */
+export async function fontPreview(family: string, label: string) {
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return { image: null, width: 0 }
+  const font = `26px ${family}`
+  await document.fonts.load(font, label)
+  ctx.font = font
+  const width = Math.min(240, Math.max(1, Math.ceil(ctx.measureText(label).width / 2) + 2))
+  canvas.width = width * 2
+  canvas.height = 40
+  ctx.font = font
+  ctx.fillText(label, 2, 29)
+  return { image: canvas.toDataURL('image/png'), width }
+}

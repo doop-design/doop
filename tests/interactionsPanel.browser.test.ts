@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { chooseFieldOption, fixtureUrl, pagePerTest } from './browser'
 import type { Frame } from '../shared/types'
 
 /* the part of tests/fixtures/elementPanel.html's harness this suite drives */
@@ -58,11 +58,11 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     const tab = await page.waitForSelector('[role="tab"]::-p-text(Prototype)')
     await tab!.click()
     await page.locator('button[aria-label="Add interaction"]').click()
-    await page.waitForFunction(() => !!document.querySelector('select[aria-label="Trigger 1"]'))
+    await page.waitForFunction(() => !!document.querySelector('button[aria-label="Trigger 1"]'))
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-on="click"'))
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-action="back"'))
 
-    await page.select('select[aria-label="Trigger 1"]', 'key')
+    await chooseFieldOption(page, 'button[aria-label="Trigger 1"]', 'key')
     await page.waitForFunction(() => !!document.querySelector('input[aria-label="Key 1"]'))
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-on="key:ArrowRight"'))
 
@@ -71,7 +71,7 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-on="click"'))
 
     await page.locator('button[aria-label="Remove interaction 1"]').click()
-    await page.waitForFunction(() => !document.querySelector('select[aria-label="Trigger 1"]'))
+    await page.waitForFunction(() => !document.querySelector('button[aria-label="Trigger 1"]'))
     await vi.waitFor(() => expect(saved.html).not.toContain('data-doop-'))
   })
   /* the canvas draws nothing for a hidden element's hotspot, so the panel is
@@ -91,9 +91,9 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     const tab = await page.waitForSelector('[role="tab"]::-p-text(Prototype)')
     await tab!.click()
     await page.waitForFunction(
-      () => (document.querySelector('select[aria-label="Trigger 1"]') as HTMLSelectElement | null)?.value === 'click',
+      () => (document.querySelector('button[aria-label="Trigger 1"]') as HTMLButtonElement | null)?.value === 'click',
     )
-    await page.select('select[aria-label="Trigger 1"]', 'key')
+    await chooseFieldOption(page, 'button[aria-label="Trigger 1"]', 'key')
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-on="key:ArrowRight"'))
   })
 
@@ -114,7 +114,7 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     await page.locator('button[aria-label="Add interaction"]').click()
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-action="navigate:menu"'))
 
-    await page.select('select[aria-label="Action 1"]', 'overlay')
+    await chooseFieldOption(page, 'button[aria-label="Action 1"]', 'overlay')
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-action="overlay:menu"'))
     /* a centred overlay at its defaults writes no settings */
     expect(saved.html).not.toContain('data-doop-overlay-')
@@ -123,7 +123,7 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     ).toBe(true)
 
     /* anchored: the backdrop follows the position's default, and the overlay opens below the button */
-    await page.select('select[aria-label="Overlay position 1"]', 'anchor')
+    await chooseFieldOption(page, 'button[aria-label="Overlay position 1"]', 'anchor')
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-overlay-position="anchor"'))
     await vi.waitFor(() => expect(saved.html).toMatch(/data-doop-overlay-offset="0,[1-9]\d*"/))
     expect(saved.html).not.toContain('data-doop-overlay-backdrop')
@@ -142,7 +142,7 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     expect(saved.html).toContain('data-doop-overlay-position="anchor"')
 
     /* swap keeps the settings */
-    await page.select('select[aria-label="Action 1"]', 'swap-overlay')
+    await chooseFieldOption(page, 'button[aria-label="Action 1"]', 'swap-overlay')
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-action="swap-overlay:menu"'))
     expect(saved.html).toContain('data-doop-overlay-position="anchor"')
   })

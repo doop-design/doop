@@ -660,6 +660,16 @@ export function CanvasPage({
       hideUiActive,
       agentsOpen: showActivity,
       openPalette: () => setPaletteOpen(true),
+      openDesignTokens: () => {
+        const state = useStore.getState()
+        if (state.uiHidden) state.toggleUiHidden()
+        state.setLayersTab('tokens')
+        if (isMobile) {
+          state.closeProperties()
+          setShowActivity(false)
+          setShowMobileLayers(true)
+        } else state.setLayersOpen(true)
+      },
       openAgent,
       openShortcuts: () => setShortcutsOpen(true),
       goToFiles: () => navigate('/'),

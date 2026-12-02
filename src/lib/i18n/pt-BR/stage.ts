@@ -54,6 +54,7 @@ export const stage: Catalog['stage'] = {
   textStrikethrough: 'Tachado',
   textBulletList: 'Lista com marcadores',
   textNumberedList: 'Lista numerada',
+  frameUnavailable: 'O frame não respondeu. Clique com o botão direito novamente.',
   frameChanged: 'O frame mudou. Clique com o botão direito de novo.',
   findingElement: 'Procurando elemento…',
 
@@ -122,8 +123,9 @@ export const stage: Catalog['stage'] = {
   resolve: 'Resolver',
   posting: 'Publicando…',
   reply: 'Responder',
-  noComments:
-    'Ainda não há comentários nesta página. Use a ferramenta de comentário ou clique com o botão direito em um elemento para deixar um.',
+  noComments: 'Ainda não há comentários nesta página.',
+  addComment: 'Adicionar comentário',
+  commentHint: 'Pressione C para comentar na tela.',
   commentFilter: 'Filtro de comentários',
   filterOpen: 'Abertos',
   filterResolved: 'Resolvidos',

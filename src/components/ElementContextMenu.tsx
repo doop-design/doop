@@ -47,7 +47,14 @@ type ElementMenuProps = { frame: Frame; selector: string | null; hit?: LiveHit }
 /** The items also ask for the export dialog, which outlives the menu. */
 type ElementItemsProps = ElementMenuProps & { onExport: (target: ElementTarget) => void }
 
-export function ElementContextMenu({ frame, selector, hit }: ElementMenuProps) {
+export function ElementContextMenu({
+  frame,
+  selector,
+  hit,
+  stale,
+  unavailable,
+}: ElementMenuProps & { stale?: boolean; unavailable?: boolean }) {
+  const t = useT()
   const [exporting, setExporting] = useState<ElementTarget | null>(null)
   return (
     <>
@@ -57,11 +64,31 @@ export function ElementContextMenu({ frame, selector, hit }: ElementMenuProps) {
           if (exporting) event.preventDefault()
         }}
       >
-        <ElementMenuItems frame={frame} selector={selector} hit={hit} onExport={setExporting} />
+        <div
+          ref={stale === undefined ? undefined : rememberMenuSize}
+          className={stale ? 'h-(--menu-height) w-(--menu-width)' : undefined}
+        >
+          {stale ? (
+            <ContextMenuItem disabled>{t('stage.frameChanged')}</ContextMenuItem>
+          ) : (
+            <>
+              {unavailable && <ContextMenuItem disabled>{t('stage.frameUnavailable')}</ContextMenuItem>}
+              <ElementMenuItems frame={frame} selector={selector} hit={hit} onExport={setExporting} />
+            </>
+          )}
+        </div>
       </ContextMenuContent>
       {exporting && <FrameExportModal frame={frame} element={exporting} onClose={() => setExporting(null)} />}
     </>
   )
+}
+
+/** If another editor replaces the document while this menu is open, its
+ * disabled status takes the same space as the actions it just invalidated. */
+function rememberMenuSize(node: HTMLDivElement | null) {
+  if (!node) return
+  node.style.setProperty('--menu-height', `${node.offsetHeight}px`)
+  node.style.setProperty('--menu-width', `${node.offsetWidth}px`)
 }
 
 /** Copy the elements, then remove them once the clipboard took the copy. The

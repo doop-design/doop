@@ -15,6 +15,7 @@ import { Tooltip, TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { ListItem, ListMeta, ListRow, ListSection, ListSummary, ListTitle } from '@/components/ui/list'
 import { DashNavItem, DashSectionLabel, DashSidebarBrand } from '@/components/ui/dash'
+import { PanelIconTab, PanelTabs, PanelTabsRoot } from '@/components/ui/panel'
 import { Dot } from '@/components/ui/dot'
 import {
   BuildingIcon,
@@ -22,6 +23,8 @@ import {
   CopyIcon,
   GridIcon,
   KeyIcon,
+  LayersIcon,
+  PaletteIcon,
   ListIcon,
   ShareIcon,
   SparkIcon,
@@ -228,5 +231,20 @@ export const Lists: Story = {
         <ListMeta>now</ListMeta>
       </ListRow>
     </ListSection>
+  ),
+}
+
+export const InspectorTabs: Story = {
+  render: () => (
+    <PanelTabsRoot defaultValue="layers">
+      <PanelTabs aria-label="Inspector">
+        <PanelIconTab value="layers" icon={<LayersIcon />}>
+          Layers
+        </PanelIconTab>
+        <PanelIconTab value="tokens" icon={<PaletteIcon />} showLabel>
+          Tokens
+        </PanelIconTab>
+      </PanelTabs>
+    </PanelTabsRoot>
   ),
 }

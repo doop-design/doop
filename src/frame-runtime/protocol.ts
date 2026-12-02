@@ -97,6 +97,7 @@ export interface FrameRequests {
   'doop:link-hit': { send: { x: number; y: number }; reply: { href: string | null } }
   /** a double-click: the layer one level into a picked group */
   'doop:enter-group': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
+  'doop:font-preview': { send: { family: string; label: string }; reply: { image: string | null; width: number } }
   'doop:context-hit': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
   'doop:drawing-hit': {
     send: { x: number; y: number; standalone?: boolean } & Picked

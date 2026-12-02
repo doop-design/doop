@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { AgentTask } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
-import { api } from '../lib/api'
 import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
 import { cn } from '@/lib/utils'
@@ -20,10 +19,10 @@ import {
   PanelTabsRoot,
 } from './ui/panel'
 import { Button } from './ui/button'
-import { BookOpenIcon, CheckIcon, ChevronDownIcon, CommentIcon, PulseIcon, SparkIcon } from './ui/icons'
+import { BookOpenIcon, CheckIcon, ChevronDownIcon, ThreadsIcon, PulseIcon, SparkIcon } from './ui/icons'
 import { DotMatrix } from './ui/dot-matrix'
 import { Dot } from './ui/dot'
-import { isResidentLimit } from './TeamAllowance'
+import { TaskAction } from './TaskAction'
 import { CommentsPanel } from './CommentsPanel'
 import { PromptBar, SCOPE_ROW_CLEARANCE } from './PromptBar'
 import { AgentChat } from './AgentChat'
@@ -38,13 +37,6 @@ const emptyNote = 'px-4 py-6 text-center text-label text-ink-faint'
 /* Radix mounts a tab's content on switch, so this plays once per switch */
 const tabEnter =
   'data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-right-1 data-[state=active]:duration-200 motion-reduce:animate-none'
-
-/* feedback and retries are metered like any other resident task — a 403
-   here means the free tier ran out, so raise the connect wall */
-function reportLimit(err: unknown) {
-  if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-  else console.error(err)
-}
 
 /** How far a job with countable steps has come, as a whole percent. */
 function jobPercent(task: AgentTask): number {
@@ -117,7 +109,7 @@ export function ActivityPanel({
             )}
             <PanelIconTab
               value="comments"
-              icon={<CommentIcon />}
+              icon={<ThreadsIcon />}
               title={
                 openThreads
                   ? t('panels.activityCommentsOpen', { count: openThreads })
@@ -164,7 +156,7 @@ export function ActivityPanel({
           {canEdit && <PromptBar canvasId={canvasId} />}
         </PanelTabPanel>
         <PanelTabPanel value="comments" className={tabEnter}>
-          <CommentsPanel />
+          <CommentsPanel onPlace={surface === 'inline' ? onClose : undefined} />
         </PanelTabPanel>
         <PanelTabPanel value="activity" className={tabEnter}>
           <ActivityList />
@@ -369,8 +361,7 @@ function taskTime(task: AgentTask): string {
  *  Clicking it selects the frame where the agent is (or was) working and flies
  *  the camera there, so the click shows even when the frame is already in view. */
 function RecentTaskRow({ task }: { task: AgentTask }) {
-  const canvasId = useStore((s) => s.canvas?.id)
-  const canEdit = useStore(canEditOpenCanvas)
+  const inChat = isChatCard(task)
   const frameId = useStore((s) => taskFrameId(task, s))
   const frameName = useStore((s) => s.canvas?.frames.find((f) => f.id === frameId)?.name)
   const goToFrame = () => {
@@ -383,6 +374,8 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
   const running = !task.endedAt && !task.failedAt
   const waiting = isWaitingRepoCard(task)
   const userId = authClient.useSession().data?.user.id
+  // The sender's controls live in chat. Other editors keep the row controls.
+  const rowActions = !inChat || (!!task.queuedByUserId && task.queuedByUserId !== userId)
   /* a waiting card has no agent yet: name who it waits for, whose it is */
   const agentLabel =
     task.agentName ||
@@ -434,41 +427,24 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
         >
           {task.status}
         </span>
-        {running && task.queuedBy && canvasId && canEdit && (
-          <Button
-            variant="ghost"
-            size="pill"
-            className="ml-auto flex-none"
-            title={t('panels.activityStopTitle')}
-            onClick={(e) => {
-              e.stopPropagation()
-              api.stopCard(canvasId, task.id).catch(console.error)
-            }}
-          >
-            {t('panels.activityStop')}
-          </Button>
+        {running && task.queuedBy && rowActions && <TaskAction id={task.id} action="stop" />}
+        {failed && inChat && (
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            <span title={reason} className="text-caption text-accent-ink">
+              {t('panels.taskFailed')}
+            </span>
+            {rowActions && <TaskAction id={task.id} action="retry" />}
+          </span>
         )}
       </span>
-      {failed && (
+      {failed && !inChat && (
         <span className="col-span-2 flex min-w-0 items-start gap-2 pl-[22px]">
           {separateReason && (
             <span title={reason} className="line-clamp-3 min-w-0 break-words text-accent-ink">
               {reason}
             </span>
           )}
-          {task.queuedBy && canvasId && canEdit && (
-            <Button
-              variant="danger-solid"
-              size="pill"
-              className="ml-auto flex-none"
-              onClick={(e) => {
-                e.stopPropagation()
-                api.retryCard(canvasId, task.id).catch(reportLimit)
-              }}
-            >
-              {t('panels.activityRetry')}
-            </Button>
-          )}
+          {task.queuedBy && <TaskAction id={task.id} action="retry" />}
         </span>
       )}
       {running && task.progress && (

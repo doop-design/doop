@@ -87,7 +87,7 @@ import {
   LayersIcon,
   ComponentIcon,
   InstanceIcon,
-  BracesIcon,
+  PaletteIcon,
   LockIcon,
   LockOpenIcon,
   PanelCollapseIcon,
@@ -773,10 +773,16 @@ export function LayersPanel({
       <PanelTabsRoot value={tab} onValueChange={(next) => setTab(next as typeof tab)} className="flex-none">
         <PanelHeader className="h-10 pl-2">
           <PanelTabs aria-label={t('panels.layersTabsAria')}>
-            <PanelIconTab value="layers" icon={<LayersIcon />} title={t('panels.layersTitle')}>
+            <PanelIconTab
+              className="min-w-0 shrink"
+              value="layers"
+              icon={<LayersIcon />}
+              title={t('panels.layersTitle')}
+            >
               {t('panels.layersTitle')}
             </PanelIconTab>
             <PanelIconTab
+              className="min-w-0 shrink"
               value="components"
               icon={<ComponentIcon />}
               title={libraryWaits ? t('components.libraryTabWaiting') : t('components.title')}
@@ -788,7 +794,7 @@ export function LayersPanel({
             >
               {t('components.title')}
             </PanelIconTab>
-            <PanelIconTab value="tokens" icon={<BracesIcon />} title={t('panels.layersTabTokens')}>
+            <PanelIconTab showLabel value="tokens" icon={<PaletteIcon />} title={t('panels.layersTabTokens')}>
               {t('panels.layersTabTokens')}
             </PanelIconTab>
           </PanelTabs>
@@ -960,7 +966,7 @@ export function LayersRailToggle({ docked = false }: { docked?: boolean }) {
           setLayersOpen(true)
         }}
       >
-        <BracesIcon />
+        <PaletteIcon />
       </ToolbarControl>
     </Toolbar>
   )

@@ -109,6 +109,38 @@ describe.skipIf(!findBrowserPath())('the Recent tasks toggle', () => {
     expect(await page.$eval('[data-test-scroller]', (list) => list.scrollTop)).toBe(0)
   }
 
+  it('puts failure details and owner actions beside the chat request', async () => {
+    const failed = { ...chatCard, failedAt: Date.now(), failureReason: 'Stopped by Tester.' }
+    const other = { ...failed, id: 'other', queuedBy: 'Ada', queuedByUserId: 'u2', failureReason: 'Stopped by Ada.' }
+    const running = { ...chatCard, id: 'running', endedAt: undefined }
+    await seed([failed, other, running, ...many])
+    const chat = 'section[aria-label="Chat with the agents"]'
+    await page.waitForSelector(`${chat} button`)
+    expect(await page.$$eval(`${chat} button`, (buttons) => buttons.map((b) => b.textContent).sort())).toEqual([
+      'Retry',
+      'Stop',
+    ])
+    expect(await page.$eval('section[aria-label="Recent tasks"]', (el) => el.textContent)).not.toContain('Stopped by')
+    expect(await page.$eval(chat, (el) => el.textContent)).toContain('Stopped by Tester.')
+    const retried = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/cards/card/retry'))
+    await page.locator(`${chat} ::-p-aria(Retry[role="button"])`).click()
+    await retried
+  })
+
+  it('preserves editor controls for other senders and old cards without an account ID', async () => {
+    const running = { ...chatCard, endedAt: undefined }
+    const other = { ...running, queuedBy: 'Ada', queuedByUserId: 'u2' }
+    const legacy = { ...running, id: 'legacy', queuedByUserId: undefined }
+    await seed([other, legacy, ...many])
+    const chat = 'section[aria-label="Chat with the agents"]'
+    const rows = 'section[aria-label="Recent tasks"]'
+    await page.waitForSelector(`${chat} button`)
+    expect(await page.$$eval(`${chat} button`, (buttons) => buttons.map((b) => b.textContent))).toEqual(['Stop'])
+    expect(
+      await page.$$eval(`${rows} button`, (buttons) => buttons.filter((b) => b.textContent === 'Stop').length),
+    ).toBe(1)
+  })
+
   it('stays in reach over a long history, then collapses it', { timeout: 20_000 }, async () => {
     await seed(many)
     await expandScrollAndCollapse()

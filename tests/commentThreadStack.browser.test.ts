@@ -125,10 +125,13 @@ describe.skipIf(!findBrowserPath())('comment thread stacking', { timeout: 30_000
     await (await page.waitForSelector('[title^="Tester:"]'))!.click()
     await page.waitForSelector('[data-comment-popover]')
     await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
+    // Keep the pin clear of the stage edges; there the card shifts to keep
+    // the reply field reachable (covered by commentThreadWheel).
+    await page.evaluate(() => window.rulersHarness.viewport({ x: 240, y: 40, zoom: 1 }))
     const before = await offsetFromPin()
     for (const viewport of [
       { x: 40, y: 40, zoom: 2.5 },
-      { x: -120, y: 10, zoom: 0.4 },
+      { x: 220, y: 10, zoom: 0.4 },
       { x: 100, y: 10, zoom: 1.3 },
     ]) {
       await page.evaluate((viewport) => window.rulersHarness.viewport(viewport), viewport)

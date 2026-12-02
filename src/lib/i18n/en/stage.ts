@@ -55,6 +55,7 @@ export const stage = {
   textStrikethrough: 'Strikethrough',
   textBulletList: 'Bulleted list',
   textNumberedList: 'Numbered list',
+  frameUnavailable: 'Frame did not respond. Right-click again.',
   frameChanged: 'Frame changed. Right-click again.',
   findingElement: 'Finding element…',
 
@@ -123,7 +124,9 @@ export const stage = {
   resolve: 'Resolve',
   posting: 'Posting…',
   reply: 'Reply',
-  noComments: 'No comments on this page yet. Use the comment tool or right-click an element to leave one.',
+  noComments: 'No comments on this page yet.',
+  addComment: 'Add comment',
+  commentHint: 'Press C to place a comment on the canvas.',
   commentFilter: 'Comment filter',
   filterOpen: 'Open',
   filterResolved: 'Resolved',

@@ -28,7 +28,7 @@ import {
   probeTarget,
 } from './hit'
 import { replaceImage } from './images'
-import { inspect, rootFill } from './inspect'
+import { fontPreview, inspect, rootFill } from './inspect'
 import { render } from './morph'
 import { editGeometry } from './move'
 import { pathInfo, setMovingDrawing, setPathEditing } from './paths'
@@ -338,6 +338,12 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     const shallow = probeTarget(d.x, d.y, true, d.selected, false)
     const inner = probeTarget(d.x, d.y, true, d.selected, true)
     answer('doop:enter-group-result', d.reqId, { hit: inner && inner !== shallow ? hitInfo(inner) : null })
+  },
+  'doop:font-preview': (d) => {
+    void fontPreview(d.family, d.label).then(
+      (result) => answer('doop:font-preview-result', d.reqId, result),
+      () => answer('doop:font-preview-result', d.reqId, { image: null, width: 0 }),
+    )
   },
   'doop:context-hit': (d) => answer('doop:context-hit-result', d.reqId, { hit: contextHit(d.x, d.y, d.selected) }),
   'doop:drawing-hit': (d) =>

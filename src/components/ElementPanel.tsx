@@ -1,3 +1,6 @@
+import { fontName, previewFace, previewFamily } from '../lib/fontPreview'
+import { actionById, runAction } from '../lib/actions/registry'
+import { FontPicker } from './FontPicker'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Frame } from '../../shared/types'
 import { pickedSelectors, useStore } from '../lib/store'
@@ -52,7 +55,7 @@ import { ImageFill } from './ImageFill'
 import { InteractionsPanel } from './InteractionsPanel'
 import { ComponentSection } from './ComponentSection'
 import { Tooltip } from './ui/tooltip'
-import { familyWeights, fontStack, libraryFamilies } from '../../shared/fonts'
+import { familyWeights, fontStack, libraryFamilies, type CustomFont } from '../../shared/fonts'
 import { WEB_FONTS, webFontStack } from '../../shared/webFonts'
 import { useCanvasFonts } from '../lib/customFonts'
 import { DEVICE_FONTS } from '../lib/deviceFonts'
@@ -72,7 +75,7 @@ import {
 import { TOKEN_TYPE_LABEL, TokenSwatch } from './TokensPanel'
 import { api } from '../lib/api'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
-import { BracesIcon, PlusIcon } from './ui/icons'
+import { PaletteIcon, PlusIcon } from './ui/icons'
 import type { FieldToken } from './ui/property-field'
 import {
   AlignCenterIcon,
@@ -459,37 +462,33 @@ const BORDER_SIDES: Record<string, PlainMessageKey> = {
   left: 'inspector.sideLeft',
 }
 
-function fontName(value: string) {
-  return (
-    value
-      .match(/^(?:"([^"]+)"|'([^']+)'|([^,]+))/)
-      ?.slice(1)
-      .find(Boolean)
-      ?.trim() ?? value
-  )
-}
-
 /** Keep the current stack intact, and offer fonts already supplied by the
  *  frame alongside system faces that need no additional font download. The
  *  canvas's custom fonts lead, in a group of their own; picking one is all it
  *  takes, since the save adds its @font-face to the frame. */
 function fontOptions(
   info: ElementInfo,
-  custom: readonly string[],
+  custom: readonly CustomFont[],
   groups: { custom: string; frame: string; web: string; device: string },
   deviceLabel: (key: PlainMessageKey) => string,
 ) {
   const current = fontName(info.fontFamily).toLowerCase()
-  const library = custom.map((family) => ({
-    /* the computed stack, when it is this family, so the select shows it */
-    value: family.toLowerCase() === current ? info.fontFamily : fontStack(family),
-    label: family,
-    group: groups.custom,
-  }))
+  const library = libraryFamilies(custom).map((family) => {
+    const face = previewFace(custom.filter((font) => font.family.toLowerCase() === family.toLowerCase()))
+    return {
+      value: family.toLowerCase() === current ? info.fontFamily : fontStack(family),
+      label: family,
+      group: groups.custom,
+      preview: face && previewFamily(face),
+      face,
+    }
+  })
+  const declared = new Set(info.fontFamilies.map((name) => fontName(name).toLowerCase()))
   const frame = [info.fontFamily, ...info.fontFamilies].map((value) => ({
     value,
     label: fontName(value),
     group: groups.frame,
+    frameFace: declared.has(fontName(value).toLowerCase()),
   }))
   const web = WEB_FONTS.map((font) => ({
     value: font.family.toLowerCase() === current ? info.fontFamily : webFontStack(font),
@@ -645,7 +644,7 @@ function TokenMenu({
               : 'grid size-5 flex-none place-items-center rounded-tag text-ink-faint opacity-0 transition-opacity hover:bg-paper-deep hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:bg-paper-deep data-[state=open]:text-ink data-[state=open]:opacity-100'
           }
         >
-          <BracesIcon size={placement === 'beside' ? 12 : 11} />
+          <PaletteIcon size={placement === 'beside' ? 12 : 11} />
         </Pressable>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[220px] p-1.5">
@@ -751,6 +750,15 @@ function TokenMenu({
             ))}
           </div>
         )}
+        <Pressable
+          className="mt-1 border-t border-line-soft px-2 py-1.5 text-label text-ink-soft hover:bg-sub"
+          onClick={() => {
+            close()
+            runAction(actionById('design-tokens'))
+          }}
+        >
+          {t('inspector.editTokens')}
+        </Pressable>
       </PopoverContent>
     </Popover>
   )
@@ -1065,7 +1073,6 @@ function DesignTab({
 }) {
   const selection = picked ?? [info]
   const library = useCanvasFonts((state) => state.fonts)
-  const customFamilies = libraryFamilies(library)
   const { tokens, bound, chip, menu } = useTokenFields(frame, selection, apply)
 
   /* a library family offers only the weights it was uploaded with; picking
@@ -1417,7 +1424,8 @@ function DesignTab({
         <PropertySection title={t('inspector.sectionText')}>
           <PropertyRow label={t('inspector.rowFont')}>
             <span className="group flex min-w-0 flex-1 items-center gap-1.5">
-              <SelectField
+              <FontPicker
+                frameId={frame.id}
                 label={t('inspector.fontFamily')}
                 value={
                   bound('font-family') ? info.inline['font-family']! : textMixed('fontFamily') ? null : info.fontFamily
@@ -1428,10 +1436,11 @@ function DesignTab({
                     value: `var(${token.name})`,
                     label: tokenLabel(token.name),
                     group: t('inspector.fontGroupTokens'),
+                    preview: resolveToken(tokens, token.name, frameTheme(frame.html) ?? undefined) ?? undefined,
                   })),
                   ...fontOptions(
                     info,
-                    customFamilies,
+                    library,
                     {
                       custom: t('inspector.fontGroupCustom'),
                       frame: t('inspector.fontGroupFrame'),

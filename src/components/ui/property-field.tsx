@@ -13,7 +13,8 @@ import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 import { useValueScrub } from '@/hooks/use-value-scrub'
 import { slidePosition, useValueSlide } from '@/hooks/use-value-slide'
-import { ChevronDownIcon, UnlinkIcon } from './icons'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from './select'
+import { UnlinkIcon } from './icons'
 
 /* The dense property controls of an inspector rail: a 26px row with a label
    column and one or more 26px fields, each carrying a faint unit at its
@@ -456,7 +457,7 @@ export function SelectField<T extends string>({
   disabled?: boolean
   /** null shows `placeholder` (a mixed value) until an option is picked */
   value: T | null
-  /* consecutive options sharing a `group` render under one <optgroup> */
+  /* consecutive options sharing a `group` render under one caption */
   options: { value: T; label: string; group?: string }[]
   label?: string
   placeholder?: string
@@ -469,39 +470,39 @@ export function SelectField<T extends string>({
     if (last && last.group === o.group) last.options.push(o)
     else runs.push({ group: o.group, options: [o] })
   }
+  // Component-defined choices can contain arbitrary strings. Prefixing them
+  // reserves Radix's empty value for the mixed placeholder.
   const items = (list: typeof options) =>
     list.map((o) => (
-      <option key={o.value} value={o.value}>
+      <SelectItem key={o.value} value={`option:${o.value}`} data-value={o.value}>
         {o.label}
-      </option>
+      </SelectItem>
     ))
   return (
-    <span className={cn(fieldCls, 'relative font-sans text-[11.5px]', className)}>
-      <select
-        aria-label={label}
-        className="w-full min-w-0 appearance-none bg-transparent pr-3 text-ink outline-none disabled:opacity-50"
-        value={value ?? ''}
-        disabled={disabled}
-        /* a native select only ever reports one of the options it was given */
-        onChange={(e) => e.target.value !== '' && onChange(e.target.value as T)}
-      >
-        {value === null && (
-          <option value="" disabled>
-            {placeholder}
-          </option>
-        )}
+    <Select
+      value={value === null ? '' : `option:${value}`}
+      disabled={disabled}
+      onValueChange={(next) => {
+        const option = options.find((o) => `option:${o.value}` === next)
+        if (option) onChange(option.value)
+      }}
+    >
+      <SelectTrigger aria-label={label} size="field" value={value ?? ''} className={cn('flex-1', className)}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
         {runs.map((run, i) =>
           run.group ? (
-            <optgroup key={`${run.group}-${i}`} label={run.group}>
+            <SelectGroup key={i}>
+              <SelectLabel className="px-2.5 py-1 text-caption text-ink-faint">{run.group}</SelectLabel>
               {items(run.options)}
-            </optgroup>
+            </SelectGroup>
           ) : (
             items(run.options)
           ),
         )}
-      </select>
-      <ChevronDownIcon width={10} height={10} className="pointer-events-none absolute right-[7px] text-ink-faint" />
-    </span>
+      </SelectContent>
+    </Select>
   )
 }
 

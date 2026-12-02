@@ -114,6 +114,33 @@ describe.skipIf(!findBrowserPath())('wheel over a comment thread', { timeout: 30
     await settle()
   }
 
+  it.each(['light', 'dark'])('keeps ten draft lines visible in the %s reply well', async (theme) => {
+    const list = await openThread()
+    await page.setViewport({ width: 375, height: 760 })
+    await page.evaluate((dark) => {
+      document.documentElement.classList.toggle('dark', dark)
+      window.rulersHarness.viewport({ x: 10, y: 670, zoom: 1 })
+    }, theme === 'dark')
+    const field = '[data-comment-popover] textarea'
+    const height = await page.$eval(field, (el) => el.clientHeight)
+    await page.type(field, Array.from({ length: 10 }, (_, i) => `Line ${i + 1}`).join('\n'))
+    const box = await page.$eval(field, (el) => ({
+      height: el.clientHeight,
+      content: el.scrollHeight,
+      top: el.getBoundingClientRect().top,
+      border: getComputedStyle(el).borderTopWidth,
+    }))
+    const bounds = await page.$eval('[data-comment-popover]', (el) => el.getBoundingClientRect().toJSON())
+    expect(bounds.left).toBeGreaterThanOrEqual(0)
+    expect(bounds.right).toBeLessThanOrEqual(375)
+    expect(bounds.bottom).toBeLessThanOrEqual(760)
+    expect(box.height).toBeGreaterThan(height)
+    expect(box.content).toBeLessThanOrEqual(box.height + 1)
+    expect(parseFloat(box.border)).toBeGreaterThan(0)
+    await list.evaluate((el) => el.scrollTo({ top: 0 }))
+    expect(await page.$eval(field, (el) => el.getBoundingClientRect().top)).toBe(box.top)
+  })
+
   it('scrolls the thread and leaves the canvas where it was', async () => {
     const list = await openThread()
     const before = await scrollTop(list)

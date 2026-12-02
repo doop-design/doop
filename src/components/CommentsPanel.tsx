@@ -12,7 +12,7 @@ import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
 import { PanelBody } from './ui/panel'
-import { CheckIcon, LinkIcon } from './ui/icons'
+import { AddCommentIcon, CheckIcon, LinkIcon } from './ui/icons'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { MentionText, useMentionPicker } from './MentionPicker'
 import { copyCommentLink } from '../lib/commentLink'
@@ -26,7 +26,8 @@ const emptyNote = 'px-4 py-6 text-center text-label text-ink-faint'
  *  canvas itself — open ones first. Clicking a thread flies to its pin and
  *  opens it; replying and resolving work from here too, so a review pass
  *  never has to hunt pins across the canvas. */
-export function CommentsPanel() {
+export function CommentsPanel({ onPlace }: { onPlace?: () => void }) {
+  const canComment = useStore(canCommentOpenCanvas)
   const comments = useStore((s) => s.comments)
   const canvas = useStore((s) => s.canvas)
   const activePageId = useStore((s) => s.activePageId)
@@ -38,29 +39,43 @@ export function CommentsPanel() {
   for (const thread of threads) counts[threadState(thread)] += 1
   const shown = threads.filter((thread) => threadState(thread) === filter)
 
-  if (threads.length === 0) {
-    return (
-      <PanelBody className="py-2">
-        <div className={emptyNote}>{t('stage.noComments')}</div>
-      </PanelBody>
-    )
-  }
-
   return (
     <PanelBody className="pb-2">
-      {/* the same quiet segmented switch as the panel's own tabs */}
-      <div role="group" aria-label={t('stage.commentFilter')} className="flex gap-0.5 px-3 pt-2 pb-1">
-        <FilterTab active={filter === 'open'} count={counts.open} onClick={() => setFilter('open')}>
-          {t('stage.filterOpen')}
-        </FilterTab>
-        <FilterTab active={filter === 'resolved'} count={counts.resolved} onClick={() => setFilter('resolved')}>
-          {t('stage.filterResolved')}
-        </FilterTab>
-      </div>
-      {shown.length === 0 ? (
-        <div className={emptyNote}>{t(filter === 'open' ? 'stage.noOpenThreads' : 'stage.noResolvedThreads')}</div>
+      {canComment && (
+        <Button
+          variant="ghost"
+          size="pill"
+          className="mx-3 mt-2 self-start"
+          onClick={() => {
+            useStore.getState().setTool('comment')
+            onPlace?.()
+          }}
+        >
+          <AddCommentIcon size="rail" /> {t('stage.addComment')}
+        </Button>
+      )}
+      {threads.length === 0 ? (
+        <div className={emptyNote}>
+          {t('stage.noComments')}
+          {canComment && <span className="pointer-coarse:hidden"> {t('stage.commentHint')}</span>}
+        </div>
       ) : (
-        shown.map((thread) => <ThreadRow key={thread.root.id} thread={thread} />)
+        <>
+          {/* the same quiet segmented switch as the panel's own tabs */}
+          <div role="group" aria-label={t('stage.commentFilter')} className="flex gap-0.5 px-3 pt-2 pb-1">
+            <FilterTab active={filter === 'open'} count={counts.open} onClick={() => setFilter('open')}>
+              {t('stage.filterOpen')}
+            </FilterTab>
+            <FilterTab active={filter === 'resolved'} count={counts.resolved} onClick={() => setFilter('resolved')}>
+              {t('stage.filterResolved')}
+            </FilterTab>
+          </div>
+          {shown.length === 0 ? (
+            <div className={emptyNote}>{t(filter === 'open' ? 'stage.noOpenThreads' : 'stage.noResolvedThreads')}</div>
+          ) : (
+            shown.map((thread) => <ThreadRow key={thread.root.id} thread={thread} />)
+          )}
+        </>
       )}
     </PanelBody>
   )

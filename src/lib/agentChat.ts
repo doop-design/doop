@@ -3,6 +3,9 @@ import type { AgentTask, TaskFeedback } from '../../shared/types'
 /** One exchange in the chat: what a person asked and how the agent answered. */
 export interface ChatTurn {
   id: string
+  source: 'card' | 'feedback'
+  /** Older requests have no account ID. Canvas editors could manage these cards. */
+  legacyCard?: true
   at: number
   /** who asked, and whether it was this account */
   from: string
@@ -31,6 +34,8 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
     cards.add(task.id)
     turns.push({
       id: task.id,
+      source: 'card',
+      ...(!task.queuedByUserId ? { legacyCard: true as const } : {}),
       at: task.startedAt,
       from: task.queuedBy ?? '',
       mine: !!userId && task.queuedByUserId === userId,
@@ -45,6 +50,7 @@ export function chatTurns(tasks: AgentTask[], feedback: TaskFeedback[], userId: 
     if (!cards.has(fb.taskId)) continue
     turns.push({
       id: fb.id,
+      source: 'feedback',
       at: fb.at,
       from: fb.from,
       mine: !!userId && fb.fromUserId === userId,
