@@ -26,6 +26,7 @@ import {
   askFrameWindow,
   finishFrameSettle,
   noteFrameDocument,
+  showFrameDocument,
   onFrameMessage,
   postToFrame,
   registerFrameWindow,
@@ -366,8 +367,9 @@ interface HoverHit {
 }
 
 /* Counter-scaled overlays (labels, pins, popovers) get their scale from the
-   `--zoom` CSS variable the Stage sets, so a viewport change never re-renders
-   this component — memo holds as long as the frame and layout zoom are unchanged. */
+   `--zoom` CSS variable the Stage sets, so camera changes don't re-render
+   frames whose document has already started. */
+
 /* the stand-ins an ⌥ drag shows at the originals' origins: local-only
    frames, which no write path may carry anywhere */
 const ephemeralFrames = new Set<string>()
@@ -377,12 +379,14 @@ export const FrameView = memo(function FrameView({
   stack,
   layoutZoom,
   onFollowLink,
+  onDocumentReady,
 }: {
   frame: Frame
   /** its place in the page's paint order (the Stage's z-index), front highest */
   stack?: number
   layoutZoom: number
   onFollowLink?: (source: Frame, href: string) => void
+  onDocumentReady?: (id: string) => void
 }) {
   const t = useT()
   const [menuTarget, setMenuTarget] = useState<
@@ -1273,10 +1277,10 @@ export const FrameView = memo(function FrameView({
         }),
       )
     }
-    const frameWindow = () => iframeRef.current?.contentWindow
-    const unsubscribe = onFrameMessage(frameWindow, (message) => {
-      const win = frameWindow()
-      if (message.type === 'doop:frame-ready' && win) {
+    const win = iframeRef.current?.contentWindow
+    if (!win) return
+    const unsubscribe = onFrameMessage(win, (message) => {
+      if (message.type === 'doop:frame-ready') {
         /* a fresh document wears no canvas cursor yet: forget what the last
            one was sent, and send it once the first render has settled (the
            effect below sends it too on the first boot; the second is a no-op) */
@@ -1327,23 +1331,21 @@ export const FrameView = memo(function FrameView({
     localHtml.current = null
     shownShared.current = shared
     const request = ++htmlRequest.current
-    noteFrameDocument(frame.id, null)
     let cancelled = false
-    void requestFrame(frame.id, 'doop:html', { html: composed, basis }).then((reply) => {
-      /* outdated: the runtime has edited since; that edit's save comes back instead */
-      if (!reply || reply.outdated) return
-      /* the runtime shows documents in the order they were posted: a crop
-         being dragged follows each one, even one a newer post overtakes */
-      setShownHtml(html)
-      if (request !== htmlRequest.current) return
-      /* the runtime shows it whether or not this effect is still current */
-      noteFrameDocument(frame.id, html)
-      if (!cancelled) setRuntimeDocument({ html, request })
-    })
+    showFrameDocument(
+      frame.id,
+      html,
+      () => {
+        if (request !== htmlRequest.current || cancelled) return
+        setRuntimeDocument({ html, request })
+        onDocumentReady?.(frame.id)
+      },
+      { html: composed, basis, onPainted: () => setShownHtml(html) },
+    )
     return () => {
       cancelled = true
     }
-  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost])
+  }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost, onDocumentReady])
 
   /* ---- element comments ---- */
   const frameComments = useStore((s) => s.comments).filter((c) => c.frameId === frame.id)
@@ -1869,30 +1871,29 @@ export const FrameView = memo(function FrameView({
   }, [runtimeReady, wantedSel, probeSel, frame.id, html, frame.html])
 
   useEffect(() => {
-    return onFrameMessage(
-      () => iframeRef.current?.contentWindow,
-      (message) => {
-        if (message.type === 'doop:text-state') setTextFormat(message.state ?? {})
-        if (message.type !== 'doop:active') return
-        const hit = message.hit ?? null
-        /* rect refreshes for the same element keep the composer open;
-           switching elements (or deselecting) closes it */
-        const moved = (hit?.selector ?? null) !== activeSelRef.current
-        if (moved) {
-          setComposing(false)
-          setTextFormat({})
-        }
-        activeSelRef.current = hit?.selector ?? null
-        setActiveHit(hit)
-        /* Editing retains an element selection for its Design/HTML panel.
-           Moving the caret to another text element updates that selection;
-           leaving edit mode keeps the last element selected. A refresh for
-           the same element (a save while editing) only updates its outline,
-           so it can't take back a pick made in Layers meanwhile. */
-        if (hit && moved) setProbe(hit)
-        else if (hit) setProbeState((p) => (p?.selector === hit.selector ? hit : p))
-      },
-    )
+    const win = iframeRef.current?.contentWindow
+    if (!win) return
+    return onFrameMessage(win, (message) => {
+      if (message.type === 'doop:text-state') setTextFormat(message.state ?? {})
+      if (message.type !== 'doop:active') return
+      const hit = message.hit ?? null
+      /* rect refreshes for the same element keep the composer open;
+         switching elements (or deselecting) closes it */
+      const moved = (hit?.selector ?? null) !== activeSelRef.current
+      if (moved) {
+        setComposing(false)
+        setTextFormat({})
+      }
+      activeSelRef.current = hit?.selector ?? null
+      setActiveHit(hit)
+      /* Editing retains an element selection for its Design/HTML panel.
+         Moving the caret to another text element updates that selection;
+         leaving edit mode keeps the last element selected. A refresh for
+         the same element (a save while editing) only updates its outline,
+         so it can't take back a pick made in Layers meanwhile. */
+      if (hit && moved) setProbe(hit)
+      else if (hit) setProbeState((p) => (p?.selector === hit.selector ? hit : p))
+    })
   }, [])
 
   /* Esc dismisses popovers (edit mode has its own Esc path inside the iframe) */
@@ -2046,40 +2047,39 @@ export const FrameView = memo(function FrameView({
       if (before !== undefined) recordUpdate(frame.id, { html: before }, { html }, discrete)
     }
     saveEditedRef.current = saveEdited
-    return onFrameMessage(
-      () => iframeRef.current?.contentWindow,
-      (message) => {
-        if (message.type === 'doop:edit-esc') {
-          setEditing(false)
-          /* the keyboard was in the frame's document while the text was being
-           edited; it stays there after Escape unless the frame lets go, and
-           the canvas's own shortcuts (⌫ on the still-selected element, a
-           tool letter) listen on this window */
-          reclaimFocus()
-          setSuspendPost(true)
-          window.setTimeout(() => setSuspendPost(false), 500)
-        }
-        if (message.type === 'doop:context-menu') {
-          const { x, y } = message
-          // Let the final text save and edit-mode exit render before opening.
-          window.requestAnimationFrame(() => {
-            const surface = surfaceRef.current
-            if (!surface) return
-            const rect = documentRect(iframeRef.current) ?? surface.getBoundingClientRect()
-            const zoom = useStore.getState().viewport.zoom
-            surface.dispatchEvent(
-              new MouseEvent('contextmenu', {
-                bubbles: true,
-                cancelable: true,
-                button: 2,
-                clientX: rect.left + x * zoom,
-                clientY: rect.top + y * zoom,
-              }),
-            )
-          })
-        }
-      },
-    )
+    const win = iframeRef.current?.contentWindow
+    if (!win) return
+    return onFrameMessage(win, (message) => {
+      if (message.type === 'doop:edit-esc') {
+        setEditing(false)
+        /* the keyboard was in the frame's document while the text was being
+         edited; it stays there after Escape unless the frame lets go, and
+         the canvas's own shortcuts (⌫ on the still-selected element, a
+         tool letter) listen on this window */
+        reclaimFocus()
+        setSuspendPost(true)
+        window.setTimeout(() => setSuspendPost(false), 500)
+      }
+      if (message.type === 'doop:context-menu') {
+        const { x, y } = message
+        // Let the final text save and edit-mode exit render before opening.
+        window.requestAnimationFrame(() => {
+          const surface = surfaceRef.current
+          if (!surface) return
+          const rect = documentRect(iframeRef.current) ?? surface.getBoundingClientRect()
+          const zoom = useStore.getState().viewport.zoom
+          surface.dispatchEvent(
+            new MouseEvent('contextmenu', {
+              bubbles: true,
+              cancelable: true,
+              button: 2,
+              clientX: rect.left + x * zoom,
+              clientY: rect.top + y * zoom,
+            }),
+          )
+        })
+      }
+    })
   }, [frame.id])
 
   /* deselecting the frame ends the edit session. Selection lives in the

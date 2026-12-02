@@ -279,6 +279,8 @@ export const panels: Catalog['panels'] = {
   copyPngFailed: 'Não foi possível copiar o PNG',
   copyPngTimedOut: 'A cópia do PNG demorou demais — tente de novo',
   copyPngDone: 'PNG copiado',
+  frameStillLoading: 'Este frame ainda está carregando. Tente novamente em instantes.',
+  layersLiftLayoutFailed: 'Não foi possível ler a posição e o tamanho da camada. Ela permaneceu no frame.',
   exportElementMissing: 'Não foi possível encontrar o elemento para exportar — o frame está na tela?',
 
   frameExportTitle: 'Exportar “{name}”',

@@ -4,6 +4,7 @@ import { editingFrame, frameBarrier, screenshotPath } from './browser'
 import {
   drag,
   drawingPage,
+  holdNextFramePatch,
   layerFrame,
   page,
   patchRequests,
@@ -47,6 +48,53 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(saved[0]!.html).toContain('data-doop-drawing="rectangle"')
     await page.evaluate(() => window.drawingHarness.redo())
     expect(saved[0]!.html).toContain('data-doop-drawing="circle"')
+  })
+
+  it('saves two drawings at their drawn positions after leaving the page during the first save', async () => {
+    const frame = layerFrame('<h1>Original</h1>')
+    await seedFrames([
+      {
+        ...frame,
+        html: frame.html.replace(
+          'body { margin: 0 }',
+          'body { position:relative; margin:11px 17px; border:3px solid }',
+        ),
+      },
+    ])
+    const selector = 'iframe[title="Layers"]'
+    await frameBarrier(page, selector)
+    const release = holdNextFramePatch()
+    try {
+      await page.keyboard.press('r')
+      await drag([240, 240], [360, 300])
+      await expect.poll(() => patchRequests).toBe(1)
+      await page.keyboard.press('o')
+      await drag([420, 260], [500, 340])
+      await frameBarrier(page, selector)
+      await page.evaluate(() => window.drawingHarness.page('second'))
+      await page.waitForFunction((selector) => !document.querySelector(selector), {}, selector)
+    } finally {
+      release()
+    }
+
+    await page.waitForFunction(() => {
+      const state = window.drawingHarness.state()
+      return state.frames[0]?.html.includes('data-doop-drawing="circle"') || state.notice
+    })
+    expect(saved[0]?.html).toContain('<h1>Original</h1>')
+    expect(saved[0]?.html).toContain('data-doop-drawing="rectangle"')
+    expect(saved[0]?.html).toContain('data-doop-drawing="circle"')
+    expect(await page.evaluate(() => window.drawingHarness.state())).toMatchObject({
+      selectedIds: [],
+      selectedElement: null,
+      notice: null,
+    })
+
+    await page.evaluate(() => window.drawingHarness.page('first'))
+    await frameBarrier(page, selector)
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 2 }))
+    expect(await visibleDrawing('Layers', '[data-doop-drawing="rectangle"]')).toMatchObject({ x: 240, y: 240 })
+    expect(await visibleDrawing('Layers', '[data-doop-drawing="circle"]')).toMatchObject({ x: 420, y: 260 })
   })
 
   it('creates standalone transparent circles, constrained rectangles and SVG paths', async () => {

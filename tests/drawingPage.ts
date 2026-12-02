@@ -36,6 +36,9 @@ declare global {
       /** several Layers rows picked, the last the primary */
       pickMany: (frameId: string, selectors: string[]) => void
       formatText: (command: TextFormatCommand) => boolean
+      nudge: (dx: number, dy: number) => boolean
+      detachLayer: (id: string, selector: string) => Promise<boolean>
+      exportSvg: (id: string, element?: { selector: string; name: string }) => Promise<void>
       /** an SVG file read the way a paste reads it, with the browser's computed styles */
       importSvg: (markup: string, name: string) => ImportedSvg | null
     }
@@ -62,6 +65,7 @@ export let page: Page
 export let saved: Frame[] = []
 let nextId = 0
 export let patchRequests = 0
+let heldFramePatch: Promise<void> | undefined
 /* the anchors sent by PATCH /api/comments/:id/anchor, in order */
 export let commentMoves: Record<string, unknown>[] = []
 const errors: string[] = []
@@ -110,6 +114,9 @@ async function openPage(pages: TestPages): Promise<Page> {
       await req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(frame) })
     } else if (path.startsWith('/api/frames/') && req.method() === 'PATCH') {
       patchRequests++
+      const held = heldFramePatch
+      heldFramePatch = undefined
+      await held
       const id = path.split('/').at(-1)
       const frame = { ...saved.find((f) => f.id === id), ...JSON.parse(req.postData()!) }
       saved = saved.map((f) => (f.id === id ? frame : f))
@@ -137,6 +144,7 @@ export function drawingPage(): void {
     saved = []
     nextId = 0
     patchRequests = 0
+    heldFramePatch = undefined
     commentMoves = []
     await page.setViewport({ width: 1200, height: 800 })
     await page.goto(fixtureUrl('drawing.html'))
@@ -170,6 +178,15 @@ export async function drag(from: [number, number], to: [number, number]) {
   await page.mouse.move(...to, { steps: 5 })
   await page.mouse.up()
 }
+
+export function holdNextFramePatch() {
+  let release!: () => void
+  heldFramePatch = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return release
+}
+
 /** From now on the app gets no `type` reply from a frame until
  *  `window.releaseReplies()` hands them over. */
 export async function holdReplies(type: `doop:${string}-result`) {

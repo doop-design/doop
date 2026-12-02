@@ -200,25 +200,31 @@ export function drawingDocument(drawing: Drawing, ink = DRAWING_INK): string {
   return '<!doctype html>\n' + doc.documentElement.outerHTML
 }
 
+async function drawingPlacement(frame: Frame): Promise<Point | null> {
+  const at = await bodyPlacementOrigin(frame.id, frame.html).catch(() => null)
+  return at && { x: frame.x + at.x, y: frame.y + at.y }
+}
+
 /** Read the current document when committing, so edits received during the
  *  gesture survive. Use the normal API for collaboration and tracked history.
  *  `wrap` (frames dragged out, not the click-placed one) takes in the
  *  standalone shapes the new frame encloses, where they showed. */
 export function saveDrawing(drawing: Drawing, target: DrawingTarget, options?: { wrap?: boolean }): Promise<void> {
-  // Read now, not when the queue reaches this save: the ink matches the paper the person drew on.
   const ink = drawingInk(target, currentPaper(target.pageId).tone)
+  const canvasAtFinish = useStore.getState().canvas
+  const frameAtFinish =
+    target.frameId && canvasAtFinish?.id === target.canvasId
+      ? canvasAtFinish.frames.find((f) => f.id === target.frameId)
+      : undefined
+  // Capture the position while the drawing's frame is still on the page.
+  const placement =
+    frameAtFinish && !frameAtFinish.locked && !frameAtFinish.hidden ? drawingPlacement(frameAtFinish) : null
   const save = async () => {
     const s = useStore.getState()
     // This gesture is complete. Navigation only cancels drafts; queued saves
     // still belong to their recorded canvas/page, not the current viewport.
     if (target.frameId) {
-      /* absolute from the corner the body places its layers from, which a
-         positioned body with a margin moves off the frame's own; asked
-         before the frame is read, so no edit lands between the two */
-      const asked = bodyPlacementOrigin(target.frameId)
-      const at = asked instanceof Promise ? await asked : asked
-      /* the store as it is after that wait: an edit made meanwhile is the
-         document this drawing goes into */
+      let at = await placement
       const live = useStore.getState().canvas
       const canvas = live?.id === target.canvasId ? live : await api.getCanvas(target.canvasId)
       const frame = canvas.frames.find((f) => f.id === target.frameId)
@@ -226,21 +232,32 @@ export function saveDrawing(drawing: Drawing, target: DrawingTarget, options?: {
         s.pushNotice('Couldn’t add the drawing: its frame was deleted, locked, or hidden.')
         return
       }
+      if (
+        !at &&
+        frameAtFinish &&
+        frame.html !== frameAtFinish.html &&
+        live?.id === target.canvasId &&
+        useStore.getState().activePageId === target.pageId
+      ) {
+        at = await drawingPlacement(frame)
+      }
+      if (!at) {
+        s.pushNotice('Couldn’t read the frame layout. Try drawing again.')
+        return
+      }
       const doc = new DOMParser().parseFromString(frame.html, 'text/html')
-      const dx = frame.x + at.x
-      const dy = frame.y + at.y
       // Path points and bounds must use the same coordinate system.
       const local = onPixelGrid({
         ...drawing,
-        x: drawing.x - dx,
-        y: drawing.y - dy,
-        points: drawing.points?.map((p) => ({ ...p, x: p.x - dx, y: p.y - dy })),
+        x: drawing.x - at.x,
+        y: drawing.y - at.y,
+        points: drawing.points?.map((p) => ({ ...p, x: p.x - at.x, y: p.y - at.y })),
       })
       const el = drawingElement(doc, local, false)
       el.id = `doop-drawing-${crypto.randomUUID()}`
       doc.body.append(el)
       const html = '<!doctype html>\n' + doc.documentElement.outerHTML
-      const saved = await api.updateFrame(frame.id, { html })
+      const saved = await api.updateFrame(frame.id, { html }, frame.updatedAt)
       if (useStore.getState().canvas?.id !== target.canvasId) return
       // Each completed drawing is its own undo step, even when drawn quickly.
       recordUpdates([{ frameId: frame.id, before: { html: frame.html }, after: { html } }])

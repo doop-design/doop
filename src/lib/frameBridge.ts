@@ -39,14 +39,11 @@ export async function elementMoveTarget(
   return reply?.result
 }
 
-/** Where the frame's body places its absolute layers from, in design px
- *  from the frame's corner (a positioned body with a margin moves it), and
- *  the scale it draws them at; the corner itself when the frame is not
- *  mounted. */
-export function bodyPlacementOrigin(frameId: string): PlacementOrigin | Promise<PlacementOrigin> {
-  /* nothing to ask, and no turn of the event loop spent, without a live frame */
-  if (!windows.has(frameId)) return FRAME_CORNER
-  return requestFrame(frameId, 'doop:placement-origin', {}).then((reply) => reply?.origin ?? FRAME_CORNER)
+/** Where the body places absolute layers relative to the frame's corner.
+ *  Null means the live document cannot be read, not that its offset is zero. */
+export async function bodyPlacementOrigin(frameId: string, html: string): Promise<PlacementOrigin | null> {
+  const reply = await readFrameDocument(frameId, html, 'doop:placement-origin', {})
+  return reply?.origin ?? null
 }
 
 export interface PlacementOrigin {
@@ -54,14 +51,26 @@ export interface PlacementOrigin {
   y: number
   scale: { x: number; y: number }
 }
-const FRAME_CORNER: PlacementOrigin = { x: 0, y: 0, scale: { x: 1, y: 1 } }
 
-/** How the element sits once the Layers panel moves it to `target`: the
- *  placement a canvas drag there would give it, or undefined to keep its
- *  styles as authored (and when the frame is not mounted). */
-export async function layerPlacement(frameId: string, selector: string, target: DropTarget) {
-  const reply = await requestFrame(frameId, 'doop:layer-placement', { selector, target })
-  return reply?.styles ?? undefined
+/** Undefined means keep authored styles; null means the placement could not
+ *  be read and the move must not be saved. */
+export async function layerPlacement(frameId: string, selector: string, target: DropTarget, html: string) {
+  const reply = await readFrameDocument(frameId, html, 'doop:layer-placement', { selector, target })
+  return reply ? (reply.styles ?? undefined) : null
+}
+
+async function readFrameDocument<K extends FrameRequestType>(
+  frameId: string,
+  html: string,
+  type: K,
+  payload: FrameRequests[K]['send'],
+): Promise<FrameReply<K> | null> {
+  const readiness = await prepareFrameDocument(frameId, html)
+  if (readiness !== 'ready' && readiness !== true) return null
+  const win = windows.get(frameId)
+  if (!win || shownDocuments.get(frameId) !== html) return null
+  const reply = await requestFrame(frameId, type, payload)
+  return windows.get(frameId) === win && shownDocuments.get(frameId) === html ? reply : null
 }
 
 /** The runtime's summary of one element: computed styles resolved to what
@@ -191,24 +200,30 @@ export async function editElementGeometry(
 interface PendingAsk {
   win: Window
   replyType: string
+  timeout: number
   resolve: (reply: FrameMessage) => void
 }
 
 const REPLY_TIMEOUT_MS = 2000
 
 const windows = new Map<string, Window>()
+const frameIds = new WeakMap<MessageEventSource, string>()
 /* ⌘Y outline mode, which a frame mounted later picks up when it registers */
 let outlines = false
 const changeListeners = new Map<string, Set<() => void>>()
 const selectionListeners = new Map<string, Set<() => void>>()
 const pending = new Map<ReqId, PendingAsk>()
+/* Rendering user HTML can outlast an ordinary request. Remember only the
+   newest document request per frame, until it answers or its window goes away. */
+const documentRequests = new Map<string, { win: Window; reqId: number; html: string; onShown: () => void }>()
 let nextReq = 0
 
 interface FrameSubscription {
   from: () => Window | null | undefined
   handler: (message: FrameMessage) => void
 }
-const subscriptions = new Set<FrameSubscription>()
+const windowListeners = new WeakMap<MessageEventSource, Set<(message: FrameMessage) => void>>()
+const dynamicSubscriptions = new Set<FrameSubscription>()
 let listening = false
 
 /* The one window listener for every frame's runtime: a reply resolves the
@@ -218,19 +233,23 @@ function listen() {
   if (listening) return
   listening = true
   window.addEventListener('message', (ev: MessageEvent) => {
+    const { source } = ev
     const message = frameMessage(ev.data)
-    if (!message) return
+    if (!source || !message) return
     if (message.type === 'doop:frame-updated' || message.type === 'doop:text-selection') {
       const listeners = message.type === 'doop:frame-updated' ? changeListeners : selectionListeners
-      for (const [frameId, win] of windows) {
-        if (ev.source === win) listeners.get(frameId)?.forEach((cb) => cb())
-      }
+      const frameId = frameIds.get(source)
+      if (frameId !== undefined) listeners.get(frameId)?.forEach((cb) => cb())
     } else if ('reqId' in message && typeof message.reqId === 'number' && message.type !== 'doop:settle-result') {
-      finishRequest(ev.source, message.type, message.reqId, message)
+      if (message.type === 'doop:html-result') finishFrameDocument(source, message.reqId, message.outdated)
+      finishRequest(source, message.type, message.reqId, message)
     }
-    /* a subscription dropped by an earlier handler hears nothing more */
-    for (const sub of [...subscriptions]) {
-      const from = subscriptions.has(sub) ? sub.from() : null
+    const listeners = windowListeners.get(source)
+    if (listeners) {
+      for (const handler of [...listeners]) if (listeners.has(handler)) handler(message)
+    }
+    for (const sub of [...dynamicSubscriptions]) {
+      const from = dynamicSubscriptions.has(sub) ? sub.from() : null
       if (from && ev.source === from) sub.handler(message)
     }
   })
@@ -249,6 +268,7 @@ function finishRequest(source: MessageEventSource | null, type: string, reqId: n
   const ask = pending.get(reqId)
   if (!ask || ask.replyType !== type || source !== ask.win) return
   pending.delete(reqId)
+  window.clearTimeout(ask.timeout)
   ask.resolve(reply)
 }
 
@@ -257,18 +277,25 @@ export function finishFrameSettle(win: Window, reqId: number) {
   finishRequest(win, 'doop:settle-result', reqId, { type: 'doop:settle-result', reqId })
 }
 
-/** Hear what the runtime in `from()`'s window posts: its events, and the
- *  replies to requests whoever sent them. `from` is read for each message,
- *  so an iframe that has not loaded yet is heard once it has. */
+/** Subscribe by window when it is already mounted. Prototype screens can
+ *  supply a getter when their iframe may appear later. */
 export function onFrameMessage(
-  from: () => Window | null | undefined,
+  from: Window | (() => Window | null | undefined),
   handler: (message: FrameMessage) => void,
 ): () => void {
   listen()
-  const sub: FrameSubscription = { from, handler }
-  subscriptions.add(sub)
+  if (typeof from === 'function') {
+    const sub = { from, handler }
+    dynamicSubscriptions.add(sub)
+    return () => {
+      dynamicSubscriptions.delete(sub)
+    }
+  }
+  const listeners = windowListeners.get(from) ?? new Set()
+  listeners.add(handler)
+  windowListeners.set(from, listeners)
   return () => {
-    subscriptions.delete(sub)
+    if (listeners.delete(handler) && !listeners.size) windowListeners.delete(from)
   }
 }
 
@@ -281,7 +308,10 @@ export function postToFrame(win: Window | null | undefined, message: EditorMessa
 }
 
 export function registerFrameWindow(frameId: string, win: Window) {
+  const previous = windows.get(frameId)
+  if (previous && previous !== win) unregisterFrameWindow(frameId, previous)
   windows.set(frameId, win)
+  frameIds.set(win, frameId)
   if (outlines) postToFrame(win, { type: 'doop:outlines', on: true })
   changeListeners.get(frameId)?.forEach((cb) => cb())
 }
@@ -289,20 +319,101 @@ export function registerFrameWindow(frameId: string, win: Window) {
 export function unregisterFrameWindow(frameId: string, win: Window) {
   if (windows.get(frameId) !== win) return
   windows.delete(frameId)
+  frameIds.delete(win)
   shownDocuments.delete(frameId)
+  documentRequests.delete(frameId)
 }
 
 /* The HTML each frame's runtime has acknowledged showing; absent while a
    newer document is still on its way there. */
 const shownDocuments = new Map<string, string>()
 const documentListeners = new Map<string, Set<() => void>>()
+const frameLoadRequests = new Set<(frameId: string) => boolean>()
+
+/** Register the active page's loader for commands that need a live document. */
+export function onFrameLoadRequest(load: (frameId: string) => boolean): () => void {
+  frameLoadRequests.add(load)
+  return () => {
+    frameLoadRequests.delete(load)
+  }
+}
+
+/** An explicit command can start its frame ahead of the background queue. */
+export function prepareFrameDocument(frameId: string, html?: string): 'ready' | 'unavailable' | Promise<boolean> {
+  const isReady = () => (html === undefined ? shownDocuments.has(frameId) : shownDocuments.get(frameId) === html)
+  if (isReady()) return 'ready'
+  let loading = windows.has(frameId)
+  for (const load of frameLoadRequests) {
+    if (load(frameId)) {
+      loading = true
+      break
+    }
+  }
+  return loading ? waitForDocument(frameId, isReady, 5_000) : 'unavailable'
+}
 
 /** Record what the frame's runtime shows: the acknowledged HTML, or null
  *  once a newer document has been posted and not yet acknowledged. */
 export function noteFrameDocument(frameId: string, html: string | null) {
   if (html === null) shownDocuments.delete(frameId)
-  else shownDocuments.set(frameId, html)
+  else {
+    documentRequests.delete(frameId)
+    shownDocuments.set(frameId, html)
+  }
   documentListeners.get(frameId)?.forEach((cb) => cb())
+}
+
+/** Send current HTML and track its acknowledgement even after read timeouts.
+ *  Only the latest reply makes the document ready for reads. The image
+ *  preview can also track a previous document the runtime actually painted. */
+export function showFrameDocument(
+  frameId: string,
+  html: string,
+  onShown: () => void,
+  { onPainted, ...document }: FrameRequests['doop:html']['send'] & { onPainted?: () => void } = { html },
+): void {
+  const win = windows.get(frameId)
+  if (!win) return
+  listen()
+  const reqId = ++nextReq
+  documentRequests.set(frameId, {
+    win,
+    reqId,
+    html,
+    onShown: () => {
+      if (onPainted) {
+        onPainted()
+        onPainted = undefined
+      }
+      onShown()
+    },
+  })
+  if (onPainted) {
+    const timeout = window.setTimeout(() => pending.delete(reqId), REPLY_TIMEOUT_MS)
+    pending.set(reqId, {
+      win,
+      replyType: 'doop:html-result',
+      timeout,
+      resolve: (reply) => {
+        if (reply.type === 'doop:html-result' && !reply.outdated && windows.get(frameId) === win) onPainted?.()
+      },
+    })
+  }
+  noteFrameDocument(frameId, null)
+  postToFrame(win, { ...document, type: 'doop:html', reqId })
+}
+
+function finishFrameDocument(source: MessageEventSource, reqId: number, outdated?: true) {
+  const frameId = frameIds.get(source)
+  if (frameId === undefined) return
+  const request = documentRequests.get(frameId)
+  if (!request || request.reqId !== reqId || request.win !== source) return
+  if (outdated) {
+    documentRequests.delete(frameId)
+    return
+  }
+  noteFrameDocument(frameId, request.html)
+  request.onShown()
 }
 
 /** Resolve true once the frame's runtime shows `html`, false if it does not
@@ -310,7 +421,11 @@ export function noteFrameDocument(frameId: string, html: string | null) {
  *  throttled render, and a hit test on the older document would name its
  *  elements, not the ones `html` has in those places. */
 export function frameShows(frameId: string, html: string): Promise<boolean> {
-  if (shownDocuments.get(frameId) === html) return Promise.resolve(true)
+  return waitForDocument(frameId, () => shownDocuments.get(frameId) === html, REPLY_TIMEOUT_MS)
+}
+
+function waitForDocument(frameId: string, isReady: () => boolean, timeoutMs: number): Promise<boolean> {
+  if (isReady()) return Promise.resolve(true)
   return new Promise((resolve) => {
     const set = documentListeners.get(frameId) ?? new Set()
     documentListeners.set(frameId, set)
@@ -321,9 +436,9 @@ export function frameShows(frameId: string, html: string): Promise<boolean> {
       resolve(shown)
     }
     const check = () => {
-      if (shownDocuments.get(frameId) === html) done(true)
+      if (isReady()) done(true)
     }
-    const timer = window.setTimeout(() => done(false), REPLY_TIMEOUT_MS)
+    const timer = window.setTimeout(() => done(false), timeoutMs)
     set.add(check)
   })
 }
@@ -378,14 +493,13 @@ export function askFrameWindow<K extends FrameRequestType>(
   nextReq += 1
   const reqId = nextReq
   return new Promise((resolve) => {
-    /* resolved only with a message of this request's reply type (finishRequest checks it) */
-    pending.set(reqId, { win, replyType: `${type}-result`, resolve: resolve as (reply: FrameMessage) => void })
-    /* TypeScript cannot follow one `K` through the spread; `payload` is K's own fields */
-    postToFrame(win, { ...payload, type, reqId } as EditorMessage)
     /* a frame that unloads mid-request would leave the promise hanging */
-    window.setTimeout(() => {
+    const timeout = window.setTimeout(() => {
       if (pending.delete(reqId)) resolve(null)
     }, timeoutMs)
+    /* finishRequest checks the reply type before resolving */
+    pending.set(reqId, { win, replyType: `${type}-result`, timeout, resolve: resolve as (reply: FrameMessage) => void })
+    postToFrame(win, { ...payload, type, reqId } as EditorMessage)
   })
 }
 
@@ -400,12 +514,13 @@ export interface FrameSnapshot {
   html: string | null
 }
 
-/** The frame's document as the runtime shows it, or null when the frame
- *  is not mounted. A mounted frame that does not answer in time counts as
- *  one that could not be read, never as unmounted: its saved HTML would
- *  render without what the runtime shows. */
+/** Capture the live document, including frames still waiting to start. Return
+ *  null when no live document is available, and a failed snapshot when the
+ *  runtime times out. */
 export async function snapshotFrame(frameId: string): Promise<FrameSnapshot | null> {
-  if (!windows.has(frameId)) return null
+  const readiness = await prepareFrameDocument(frameId)
+  if (readiness === 'unavailable') return null
+  if (!readiness) return { html: null }
   const reply = await requestFrame(frameId, 'doop:snapshot', {}, SNAPSHOT_TIMEOUT_MS)
   return { html: typeof reply?.html === 'string' ? reply.html : null }
 }
@@ -436,8 +551,12 @@ export async function measureElement(
 }
 
 /** Computed properties of the element, or null when the selector no longer resolves. */
-export async function inspectElement(frameId: string, selector: string): Promise<ElementInfo | null> {
-  return infoOf(await requestFrame(frameId, 'doop:inspect', { selector }))
+export async function inspectElement(frameId: string, selector: string, html?: string): Promise<ElementInfo | null> {
+  const reply =
+    html === undefined
+      ? await requestFrame(frameId, 'doop:inspect', { selector })
+      : await readFrameDocument(frameId, html, 'doop:inspect', { selector })
+  return infoOf(reply)
 }
 
 export interface InspectedLayer {

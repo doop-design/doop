@@ -5,7 +5,14 @@ import { restackMany, roomAt, stackOf, type StackWrite } from '../../shared/fram
 import { canEditOpenCanvas, pickedSelectors, useStore } from './store'
 import { t } from './i18n'
 import { api, ApiError, errorMessage } from './api'
-import { formatElementText, inspectElement, nudgeElements, requestFrame } from './frameBridge'
+import {
+  formatElementText,
+  frameShows,
+  inspectElement,
+  nudgeElements,
+  prepareFrameDocument,
+  requestFrame,
+} from './frameBridge'
 import { isCanvasElement } from './drawing'
 import { copyFrames, duplicateFrames } from './frameClipboard'
 import { writeCanvasClipboard } from './canvasClipboard'
@@ -25,6 +32,7 @@ import {
   recordUpdates,
   saveStack,
   saveLayerName,
+  trackPendingFrameEdit,
   trackSave,
 } from './history'
 import {
@@ -300,8 +308,24 @@ export function nudgeSelection(dx: number, dy: number): boolean {
   if (!picked) return false
   const frame = s.canvas?.frames.find((f) => f.id === picked.frameId)
   if (!frame || isCanvasElement(frame.html)) return false
-  if (frame.locked) return true
-  void nudgeElements(frame.id, pickedSelectors(s), dx, dy)
+  if (frame.locked || frame.hidden) return true
+  const selectors = pickedSelectors(s)
+  const readiness = prepareFrameDocument(frame.id)
+  if (readiness === 'ready') {
+    void nudgeElements(frame.id, selectors, dx, dy)
+  } else if (readiness !== 'unavailable') {
+    const epoch = historyEpoch()
+    trackPendingFrameEdit(
+      readiness.then((ready) => {
+        const now = useStore.getState()
+        if (!canEditOpenCanvas(now) || historyEpoch() !== epoch || now.activePageId !== s.activePageId) return
+        const current = now.canvas?.frames.find((f) => f.id === frame.id)
+        if (current?.html !== frame.html || current.locked || current.hidden) return
+        if (ready) return nudgeElements(frame.id, selectors, dx, dy)
+        now.pushNotice(t('panels.frameStillLoading'))
+      }),
+    )
+  }
   return true
 }
 
@@ -456,22 +480,36 @@ export function formatSelectionText(command: TextFormatCommand): boolean {
   if (!picked) return false
   const frame = s.canvas?.frames.find((f) => f.id === picked.frameId)
   if (!frame) return false
-  if (frame.locked) return true
+  if (frame.locked || frame.hidden) return true
   const selectors = pickedSelectors(s)
-  formatElementText(picked.frameId, selectors, command)
-    .then((after) => {
-      /* the frame focused its layer for the command; the canvas's shortcuts listen on this window */
-      const active = document.activeElement
-      if (active instanceof HTMLIFrameElement) active.blur()
-      const primary = after?.[selectors.indexOf(picked.selector)]
-      const now = useStore.getState()
-      const unchanged =
-        now.selectedElement?.frameId === picked.frameId && pickedSelectors(now).join() === selectors.join()
-      if (!after || !primary || after.join() === selectors.join() || !unchanged) return
-      /* the whole picked set follows its layers' new selectors, the primary staying primary */
-      useStore.setState({ selectedElement: { frameId: picked.frameId, selector: primary }, selectedElements: after })
-    })
-    .catch(console.error)
+  const epoch = historyEpoch()
+  const readiness = prepareFrameDocument(frame.id)
+  if (readiness === 'unavailable') return true
+  const format = async () => {
+    const ready = await readiness
+    const shown = ready && (await frameShows(frame.id, frame.html))
+    const state = useStore.getState()
+    if (!canEditOpenCanvas(state) || historyEpoch() !== epoch || state.activePageId !== s.activePageId) return
+    const current = state.canvas?.frames.find((f) => f.id === frame.id)
+    if (current?.html !== frame.html || current.locked || current.hidden) return
+    if (!shown) {
+      state.pushNotice(t('panels.frameStillLoading'))
+      return
+    }
+    const after = await formatElementText(frame.id, selectors, command)
+    if (!after) return
+    /* the frame focused its layer for the command; the canvas's shortcuts listen on this window */
+    const active = document.activeElement
+    if (active instanceof HTMLIFrameElement) active.blur()
+    const primary = after[selectors.indexOf(picked.selector)]
+    const now = useStore.getState()
+    const unchanged =
+      now.selectedElement?.frameId === picked.frameId && pickedSelectors(now).join() === selectors.join()
+    if (!primary || after.join() === selectors.join() || !unchanged) return
+    /* the whole picked set follows its layers' new selectors, the primary staying primary */
+    useStore.setState({ selectedElement: { frameId: picked.frameId, selector: primary }, selectedElements: after })
+  }
+  trackPendingFrameEdit(format().catch(console.error))
   return true
 }
 
@@ -992,15 +1030,13 @@ function sizedToShell(outerHtml: string, shell: Frame): string {
 }
 
 /** Lift the element out of its frame onto the canvas, as a standalone
- *  element of its own at the spot it was rendered (the frame's live
- *  document measures it; a frame not rendered yet places it at the frame's
- *  corner). The new frame is created first and the source emptied only
+ *  element of its own at the spot measured in the frame's live document.
+ *  The new frame is created first and the source emptied only
  *  once that landed; one undo step removes the element and puts the source
  *  back, and takes back the renumbering `room` (where it was dropped in the
  *  Layers list; in front when unset) may have saved first. False when the
- *  element is locked, already standalone, or its frame changed since the
- *  press; a renumbering already saved then stands as an undo step of its
- *  own. */
+ *  layer cannot be measured or moved. A renumbering already saved then
+ *  stands as an undo step of its own. */
 export async function detachLayer(pressed: Frame, selector: string, room?: StackRoom): Promise<boolean> {
   const lifted = await lift(pressed, selector, room)
   if (!lifted && room?.stack) recordStack(pressed.canvasId, room.stack.before, room.stack.after)
@@ -1015,8 +1051,12 @@ async function lift(pressed: Frame, selector: string, room?: StackRoom): Promise
   const emptied = markup === null ? null : removeElements(source.html, [selector])
   if (!markup || !emptied) return false
   const [node] = buildLayerTree(`<body>${markup}</body>`)
-  const info = await inspectElement(source.id, selector).catch(() => null)
-  const rect = info?.rect ?? { x: 0, y: 0, width: 120, height: 120 }
+  const info = await inspectElement(source.id, selector, source.html).catch(() => null)
+  if (!info) {
+    useStore.getState().pushNotice(t('panels.layersLiftLayoutFailed'))
+    return false
+  }
+  const { rect } = info
   const scope = newScope()
   const html = withCarriedCss(
     standaloneDocument(scopeMarkup(markup, scope)),
