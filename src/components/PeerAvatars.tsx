@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import type { Presence } from '../../shared/types'
 import { useStore } from '../lib/store'
 import { Avatar } from './ui/avatar'
+import { Pressable } from './ui/pressable'
 import { cn } from '@/lib/utils'
 import { useT, type Translate } from '../lib/i18n'
 
@@ -34,13 +35,12 @@ export function PresenceFace(props: {
  *  the stack). The stack is a fixed roster — working agents glaze in place. */
 export function PeerAvatars({ others }: { others: Presence[] }) {
   /* the second, third… active agent offsets its sweep so they alternate */
-  let glazed = 0
+  const glazeOrder = new Map(others.filter(isActiveAgent).map((p, index) => [p.clientId, index]))
   return (
     <>
-      {others.map((p) => {
-        const glazeDelay = isActiveAgent(p) ? (glazed++ % 2) * 1.3 : 0
-        return <FollowAvatar key={p.clientId} presence={p} glazeDelay={glazeDelay} />
-      })}
+      {others.map((p) => (
+        <FollowAvatar key={p.clientId} presence={p} glazeDelay={((glazeOrder.get(p.clientId) ?? 0) % 2) * 1.3} />
+      ))}
     </>
   )
 }
@@ -70,8 +70,9 @@ function FollowAvatar({ presence: p, glazeDelay }: { presence: Presence; glazeDe
       ? t('canvas.followAgent', { label: presenceLabel(p, t) })
       : t('canvas.followAround', { name: p.name })
   return (
-    <button
-      type="button"
+    <Pressable
+      layout="inline"
+      focus="none"
       /* lifted so the next avatar in the stack does not paint over the halo */
       className={cn(stacked, clickable, 'relative', active && 'z-[2]', followed && 'z-10')}
       aria-pressed={followed}
@@ -89,6 +90,6 @@ function FollowAvatar({ presence: p, glazeDelay }: { presence: Presence; glazeDe
         /* a halo in their colour marks who we are following */
         style={followed ? { boxShadow: `0 0 0 2px var(--surface), 0 0 0 3.5px ${p.color}` } : undefined}
       />
-    </button>
+    </Pressable>
   )
 }

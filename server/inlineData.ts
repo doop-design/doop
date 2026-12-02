@@ -17,6 +17,10 @@
  * span cut out of it, two blocks joined): what counts is how much of it the frame did not hold.
  */
 
+import type { Frame } from '../shared/types.ts'
+import { compactFrameHtml } from './componentActions.ts'
+import { composedHtml } from './frameCompose.ts'
+
 export type Surface = 'mcp' | 'resident'
 
 export interface InlineData {
@@ -27,7 +31,7 @@ export interface InlineData {
 }
 
 /** What a block of base64 outside a data: URI is listed as: it names no type of its own. */
-export const EMBEDDED = 'embedded/base64'
+const EMBEDDED = 'embedded/base64'
 
 /** A run of base64 characters this long, with nothing else in it, is data and not markup,
  *  code or a URL: 4,096 characters is 3 KB of bytes, where the longest thing a design writes
@@ -36,9 +40,15 @@ export const EMBEDDED_MIN_LENGTH = 4096
 
 const DATA_URI = /data:([a-z0-9.+-]+\/[a-z0-9.+-]+)?((?:;[a-z0-9-]+=[^;,"'()\s]*)*);base64,([a-z0-9+/=_-]*)/gi
 
+/** What the frame already holds, or how to read it: read only once a candidate is found, and
+ *  then once, since working out every form a frame was read in (`heldForms`) is not free. */
+export type Existing = string | (() => string)
+
 /** The base64 in `submitted` that `existing` does not already hold: its data: URIs, and its
  *  blocks of base64 text that are not one. */
-export function newInlineData(submitted: string, existing = ''): InlineData[] {
+export function newInlineData(submitted: string, held: Existing = ''): InlineData[] {
+  let read: string | undefined
+  const existingText = () => (read ??= typeof held === 'function' ? held() : held)
   const found: InlineData[] = []
   /* where each data: URI's payload ends, by where it starts: counted here, not again below */
   const payloads = new Map<number, number>()
@@ -47,6 +57,7 @@ export function newInlineData(submitted: string, existing = ''): InlineData[] {
       const payload = match[3] ?? ''
       const end = match.index + match[0].length
       payloads.set(end - payload.length, end)
+      const existing = existingText()
       if (existing && existing.includes(match[0])) continue
       found.push({
         mime: (match[1] ?? 'application/octet-stream').toLowerCase(),
@@ -60,6 +71,7 @@ export function newInlineData(submitted: string, existing = ''): InlineData[] {
        no `data:` before it, labels nothing */
     const uriEnd = payloads.get(run.start)
     if (uriEnd !== undefined && uriEnd >= run.end) continue
+    const existing = existingText()
     const added = existing ? addedTo(submitted.slice(run.start, run.end), existing, run.chars) : run.chars
     if (added < EMBEDDED_MIN_LENGTH) continue
     found.push({ mime: EMBEDDED, bytes: Math.floor((added * 3) / 4) })
@@ -207,7 +219,7 @@ function advice(kind: Kind, surface: Surface): string {
 /** What to tell an agent whose write added base64 data, or null when it added none. */
 export function inlineDataRefusal(
   submitted: string | undefined,
-  existing = '',
+  existing: Existing = '',
   surface: Surface = 'mcp',
 ): string | null {
   if (!submitted) return null
@@ -232,4 +244,22 @@ export function inlineDataRefusal(
     ...kinds.map((kind) => `- ${advice(kind, surface)}`),
     `Then send the HTML again without the ${uris.length ? 'data: URIs' : 'base64'}${uris.length && blocks.length ? ' and the base64 blocks' : ''}.`,
   ].join('\n')
+}
+
+/** A frame's HTML in every form an agent may have read it in (stored, compact, and the full
+ *  form with what the canvas supplies): what a write may carry over without adding it, for
+ *  `inlineDataRefusal`'s `existing`. One rule for MCP set_frame_html and the canvas write
+ *  entry's edits (server/canvasWrites.ts). */
+export function heldForms(frame: Frame): string {
+  return `${frame.html}\n${compactFrameHtml(frame)}\n${composedHtml(frame.canvasId, frame.html)}`
+}
+
+/** A frame's stored HTML, what the resident counts as already in a frame, or nothing while
+ *  its HTML is not in memory. */
+export function storedHtmlOf(frame: { html: string }): string {
+  try {
+    return typeof frame.html === 'string' ? frame.html : ''
+  } catch {
+    return ''
+  }
 }

@@ -1,9 +1,10 @@
 import { useId, type JSX } from 'react'
 import { cn } from '@/lib/utils'
-import { ImageIcon, PdfIcon, PuzzleIcon, RadioTowerIcon, ServerIcon, VectorIcon, WebIcon } from './icons'
+import { CodeIcon, ImageIcon, PdfIcon, PuzzleIcon, RadioTowerIcon, ServerIcon, VectorIcon, WebIcon } from './icons'
 import canvaLogo from './brand/canva.svg'
 import linearLogo from './brand/linear.svg'
 import slackLogo from './brand/slack.svg'
+import storybookLogo from './brand/storybook.svg'
 
 /**
  * Every third-party logo the product wears, from one place. A mark is a
@@ -46,6 +47,7 @@ export type Brand =
   | 'grok'
   | 'opencode'
   | 'pi'
+  | 'mistral'
 
 export interface BrandMarkProps {
   brand: Brand
@@ -120,6 +122,20 @@ const GROK_PATH =
 
 /** Pi's three blocks (pi.dev favicon). */
 const PI_PATH = 'M420 280H280V140H0V0H420V280ZM560 560H420V280H560V560ZM140 560H0V140H140V280H280V420H140V560Z'
+
+/** Mistral's stacked-bar M, in its own five colours from gold to red (the
+ *  brand's 2025 mark; the rows as separate paths so the gradient reads at
+ *  any size). */
+const MISTRAL_M: ReadonlyArray<readonly [string, string]> = [
+  ['M3.428 3.4h3.429v3.428H3.428V3.4zm13.714 0h3.43v3.428h-3.43V3.4z', '#FFD800'],
+  ['M3.428 6.828h6.857v3.429H3.429V6.828zm10.286 0h6.857v3.429h-6.857V6.828z', '#FFAF00'],
+  ['M3.428 10.258h17.144v3.428H3.428v-3.428z', '#FF8205'],
+  [
+    'M3.428 13.686h3.429v3.428H3.428v-3.428zm6.858 0h3.429v3.428h-3.429v-3.428zm6.856 0h3.43v3.428h-3.43v-3.428z',
+    '#FA500F',
+  ],
+  ['M0 17.114h10.286v3.429H0v-3.429zm13.714 0H24v3.429H13.714v-3.429z', '#E10500'],
+]
 
 interface GlyphProps {
   size: number
@@ -201,6 +217,17 @@ function OpenCode({ size, color, className }: GlyphProps) {
     >
       <path d="M180 240H60V120H180V240Z" opacity={0.22} />
       <path fillRule="evenodd" d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" />
+    </svg>
+  )
+}
+
+/** Mistral's M in its five row colours, on the 24 grid. */
+function Mistral({ size, className }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className={cn('flex-none', className)} aria-hidden>
+      {MISTRAL_M.map(([d, fill]) => (
+        <path key={fill} fill={fill} d={d} />
+      ))}
     </svg>
   )
 }
@@ -329,6 +356,7 @@ const MARKS: Record<Brand, (props: GlyphProps) => JSX.Element> = {
   grok: grid(GROK_PATH, '66 65 380 380'),
   opencode: OpenCode,
   pi: grid(PI_PATH, '0 0 560 560'),
+  mistral: Mistral,
 }
 
 export const BRANDS = Object.keys(MARKS) as Brand[]
@@ -351,6 +379,7 @@ export type AppIconBrand =
   | 'seedream'
   | 'codex'
   | 'cursor'
+  | 'mistral'
   | 'mcp'
   | 'headless'
   | 'github'
@@ -359,10 +388,12 @@ export type AppIconBrand =
   | 'canva'
   | 'website'
   | 'live-app'
+  | 'storybook'
   | 'pdf'
   | 'png'
   | 'jpg'
   | 'svg'
+  | 'html'
 
 /* the tile's light: a hairline edge, a highlight along the top, a soft drop */
 const APP_TILE_SHADOW =
@@ -425,6 +456,17 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
   /* the knot reversed out of black, beside ChatGPT's black on white */
   codex: { tile: '#111', glyph: () => <path fill="#fff" d={OPENAI_PATH} /> },
   cursor: { tile: '#14120b', glyph: () => <path fill="#fff" d={CURSOR_PATH} /> },
+  /* Mistral's gradient M on black, as its app icon wears it */
+  mistral: {
+    tile: '#111',
+    glyph: () => (
+      <>
+        {MISTRAL_M.map(([d, fill]) => (
+          <path key={fill} fill={fill} d={d} />
+        ))}
+      </>
+    ),
+  },
   /* any other MCP client: no brand of its own, so a plain tile */
   mcp: { tile: '#fff', art: chromeGlyph(PuzzleIcon, '#111') },
   /* a headless agent or server: a plain tile, like any other MCP client */
@@ -448,10 +490,15 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
   },
   website: { tile: '#0177d3', art: chromeGlyph(WebIcon) },
   'live-app': { tile: '#1f9d55', art: chromeGlyph(RadioTowerIcon) },
+  storybook: {
+    tile: '#fff',
+    art: (side) => <img src={storybookLogo} alt="" width={Math.round(side * 0.75)} height={Math.round(side * 0.75)} />,
+  },
   pdf: { tile: '#e5322d', art: chromeGlyph(PdfIcon) },
   png: { tile: '#6e56cf', art: chromeGlyph(ImageIcon) },
   jpg: { tile: '#0891b2', art: chromeGlyph(ImageIcon) },
   svg: { tile: '#d97706', art: chromeGlyph(VectorIcon) },
+  html: { tile: '#2563eb', art: chromeGlyph(CodeIcon) },
 }
 
 export const APP_ICON_BRANDS = Object.keys(APP_TILES) as AppIconBrand[]

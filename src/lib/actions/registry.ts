@@ -7,6 +7,7 @@ import { t, type PlainMessageKey } from '../i18n'
 import { useStore } from '../store'
 import { currentMe, offersUpgrade } from '../me'
 import { openUpgrade } from '../upgrade'
+import { offersFeedback, openFeedback } from '../feedback'
 import { currentPageCanvas } from '../pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
@@ -28,7 +29,7 @@ import { getExportSettings } from '../exportSettings'
 import { trackPngCopy } from '../exportEvents'
 import { elementExportTarget } from '../layers'
 import type { Chord } from './chords'
-import { IS_MAC, matchesChord } from './chords'
+import { IS_MAC, matchesChord, type KeyInput } from './chords'
 import {
   addAutoLayout,
   align,
@@ -65,6 +66,7 @@ import {
   ungroupSelection,
 } from './edits'
 import { promptMakeComponent } from '../components'
+import { isDesktopShell } from '../shell'
 
 /** What the canvas page lends the registry: its own modals and panels. */
 export interface ActionHost {
@@ -227,6 +229,12 @@ function copyAsPng(): boolean {
 const mod = (key: string, extra: Partial<Chord> = {}): Chord => ({ key, mod: true, ...extra })
 const code = (c: string, extra: Partial<Chord> = {}): Chord => ({ code: c, ...extra })
 
+/** ⌘N (Ctrl+N elsewhere): New canvas, in the desktop app. Its shell answers
+ *  the key on every page, the canvas included (desktop.ts), so the action
+ *  wears the chord as a hint only. A browser opens a window on ⌘N and never
+ *  shows the page the key, so there the action has no chord at all. */
+export const NEW_CANVAS_SHORTCUT: Chord = mod('n')
+
 export const ACTIONS: readonly CanvasAction[] = [
   /* ---- the way out, the palette's own line and the agent ---- */
   {
@@ -261,6 +269,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     label: 'actions.newCanvas',
     menu: 'file',
     section: 0,
+    keys: isDesktopShell() ? [NEW_CANVAS_SHORTCUT] : undefined,
+    hintOnly: true,
     enabled: () => !h()?.guest,
     run: () => h()?.newCanvas(),
   },
@@ -1152,6 +1162,16 @@ export const ACTIONS: readonly CanvasAction[] = [
     run: () => h()?.contactSupport(),
   },
   {
+    /* a short note to the Doop team, where the server has an inbox for it */
+    id: 'feedback',
+    label: 'actions.sendFeedback',
+    menu: 'help',
+    section: 1,
+    enabled: () => !h()?.guest && offersFeedback(currentMe()),
+    hideWhenDisabled: true,
+    run: () => openFeedback(),
+  },
+  {
     /* the plans, from the editor's menu and the ⌘K palette */
     id: 'upgrade',
     label: 'actions.upgradeToPro',
@@ -1192,6 +1212,13 @@ export function runAction(action: CanvasAction) {
 export function takesKey(action: CanvasAction, typing: boolean): boolean {
   if (!host || host.presenting || action.hintOnly) return false
   return !typing || !!action.keys?.some((chord) => chord.global)
+}
+
+/** The chord is one of the canvas's own, whether or not its action could
+ *  run now: an open menu still keeps such a chord from the browser (⌘D
+ *  bookmarking, ⌘K the search bar) while running nothing. */
+export function isCanvasChord(e: KeyInput, mac = IS_MAC): boolean {
+  return ACTIONS.some((action) => !action.hintOnly && action.keys?.some((chord) => matchesChord(e, chord, mac)))
 }
 
 type KeyEventLike = Pick<

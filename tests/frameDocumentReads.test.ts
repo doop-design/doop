@@ -72,6 +72,37 @@ it('does not re-enable editing from a superseded or unregistered document reply'
   expect(prepareFrameDocument(frameId, otherHtml)).toBe('unavailable')
 })
 
+it('sends the composed document and ignores a render the runtime rejected as behind its latest edit', () => {
+  const messages = outgoing()
+  registerFrameWindow(frameId, window)
+  const shown = vi.fn()
+  showFrameDocument(frameId, html, shown, { html: otherHtml, basis: 7 })
+  expect(messages[0]).toMatchObject({ html: otherHtml, basis: 7 })
+  acknowledge(messages[0]!, { outdated: true })
+  expect(shown).not.toHaveBeenCalled()
+
+  showFrameDocument(frameId, html, shown, { html: otherHtml, basis: 8 })
+  acknowledge(messages[1]!)
+  expect(prepareFrameDocument(frameId, html)).toBe('ready')
+  expect(shown).toHaveBeenCalledTimes(1)
+})
+
+it('updates the painted preview of a superseded post without letting layout read that document', () => {
+  const messages = outgoing()
+  registerFrameWindow(frameId, window)
+  const painted = vi.fn()
+  const shown = vi.fn()
+  showFrameDocument(frameId, html, shown, { html, onPainted: () => painted(html) })
+  showFrameDocument(frameId, otherHtml, shown, { html: otherHtml, onPainted: () => painted(otherHtml) })
+  acknowledge(messages[0]!)
+  expect(painted.mock.calls).toEqual([[html]])
+  expect(shown).not.toHaveBeenCalled()
+  acknowledge(messages[1]!)
+  expect(painted.mock.calls).toEqual([[html], [otherHtml]])
+  expect(shown).toHaveBeenCalledTimes(1)
+  expect(prepareFrameDocument(frameId, otherHtml)).toBe('ready')
+})
+
 it('starts a queued frame and waits for its acknowledged HTML before reading layer placement', async () => {
   const messages = outgoing()
   const stop = onFrameLoadRequest((id) => {

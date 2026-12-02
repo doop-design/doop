@@ -11,7 +11,7 @@ export const CLAUDE_MODEL_ALIASES = ['default', 'fable', 'opus', 'sonnet', 'haik
 export type ClaudeModelAlias = (typeof CLAUDE_MODEL_ALIASES)[number]
 
 /** A pinned model: shaped like an Anthropic model id. */
-export const CLAUDE_MODEL_ID = /^claude-[a-z0-9][a-z0-9.-]{0,98}$/
+const CLAUDE_MODEL_ID = /^claude-[a-z0-9][a-z0-9.-]{0,98}$/
 
 /** An alias, or a pinned `claude-*` id. */
 export type ClaudeModel = string
@@ -78,4 +78,10 @@ export interface LocalAgentJob {
 export interface LocalAgentResult {
   success: boolean
   text: string
+  /** the run stopped at its turn limit (Claude Code's `error_max_turns`),
+   *  not on an error: its work is judged like any run the cap stopped */
+  limitReached?: boolean
+  /** Doop's relay worded this failure itself (the desktop went away, a
+   *  worker was down), so it is shown as it is, not quoted as the model's */
+  fromDoop?: boolean
 }

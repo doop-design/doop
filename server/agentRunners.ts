@@ -12,6 +12,11 @@ import { readConnections } from './agentDefaults.ts'
 import {
   accountModelFor,
   chatgptConnectEnabled,
+  isSignedOut,
+  runsAgent,
+  lechatEffortFor,
+  lechatMenu,
+  mistralSubConnectEnabled,
   statusOf,
   takesReasoningEffort,
   type AccountStatus,
@@ -27,6 +32,8 @@ import {
   GEMINI_MODELS,
   KIMI_CODE_MODELS,
   KIMI_MODELS,
+  LECHAT_MODELS,
+  MISTRAL_MODELS,
   OPENROUTER_MODELS,
   reasoningEffortOptions,
 } from '../shared/modelMenu.ts'
@@ -34,7 +41,7 @@ import type { ModelOption } from '../shared/modelMenu.ts'
 import { RUNNER_NAMES, type AgentRunner, type AgentRunners, type RunnerProvider } from '../shared/agentRunner.ts'
 
 /** the curated menu each built-in account kind's picker opens with */
-export const MODEL_MENUS: Record<BuiltinAccountKind, ModelOption[]> = {
+const MODEL_MENUS: Record<BuiltinAccountKind, ModelOption[]> = {
   chatgpt: AGENT_MODELS.map((m) => ({ ...m, vision: true })),
   'openai-key': AGENT_MODELS.map((m) => ({ ...m, vision: true })),
   'anthropic-key': ANTHROPIC_MODELS,
@@ -43,6 +50,8 @@ export const MODEL_MENUS: Record<BuiltinAccountKind, ModelOption[]> = {
   'deepseek-key': DEEPSEEK_MODELS,
   'kimi-key': KIMI_MODELS,
   'kimi-code': KIMI_CODE_MODELS,
+  'mistral-key': MISTRAL_MODELS,
+  'mistral-sub': LECHAT_MODELS,
 }
 
 /** The menu one connected account's picker opens with: the curated one, or
@@ -57,8 +66,28 @@ function nameOf(account: ModelAccount): string {
   return account.custom?.name ?? RUNNER_NAMES[account.kind as BuiltinAccountKind]
 }
 
+/** Catalog discovery may sign out a refused subscription. Read its resulting
+ *  state before showing it, and discard a menu from an intervening reconnect. */
+async function connectionsWithMenu(userId: string) {
+  let connections = await readConnections(userId)
+  const sub = connections.accounts.find((account) => account.kind === 'mistral-sub')
+  if (!sub) return { connections, subMenu: undefined }
+  const menu = await lechatMenu(sub)
+  connections = await readConnections(userId)
+  const current = connections.accounts.find((account) => account.kind === 'mistral-sub')
+  const subMenu =
+    current &&
+    !isSignedOut(current) &&
+    current.connectedAt === sub.connectedAt &&
+    current.accountId === sub.accountId &&
+    current.plan === sub.plan
+      ? menu
+      : undefined
+  return { connections, subMenu }
+}
+
 export async function listRunners(userId: string): Promise<AgentRunners> {
-  const connections = await readConnections(userId)
+  const { connections, subMenu } = await connectionsWithMenu(userId)
   const runners: AgentRunner[] = []
   const { plan } = connections
   if (plan.enabled) {
@@ -73,16 +102,27 @@ export async function listRunners(userId: string): Promise<AgentRunners> {
     })
   }
   for (const account of connections.accounts) {
-    if (!account.enabled) continue
-    const effort = takesReasoningEffort(account.kind) ? effortFor(account) : undefined
+    if (!account.enabled || !runsAgent(account)) continue
+    /* a Le Chat subscription's lineup is the account's live catalog, and its
+       effort options are what the selected model's catalog entry supports */
+    const models = account.kind === 'mistral-sub' && subMenu ? subMenu : menuFor(account)
+    const effort =
+      account.kind === 'mistral-sub'
+        ? lechatEffortFor(account)
+        : takesReasoningEffort(account.kind)
+          ? effortFor(account)
+          : undefined
+    const modelEfforts = models.find((m) => m.id === accountModelFor(account))?.efforts
+    const efforts = effort ? reasoningEffortOptions(effort, modelEfforts) : undefined
     runners.push({
       provider: account.kind,
       name: nameOf(account),
       ...(account.email ? { email: account.email } : {}),
+      ...(isSignedOut(account) ? { signedOut: true as const } : {}),
       model: accountModelFor(account),
       ...(effort ? { effort } : {}),
-      models: menuFor(account).map(({ id, name, blurb }) => ({ id, name, blurb })),
-      ...(effort ? { efforts: reasoningEffortOptions(effort) } : {}),
+      models: models.map(({ id, name, blurb, efforts }) => ({ id, name, blurb, ...(efforts ? { efforts } : {}) })),
+      ...(efforts ? { efforts } : {}),
     })
   }
   const fallback = geminiCloudWorkerFor(userId) ? ('gemini-cloud' as const) : connections.default
@@ -96,6 +136,7 @@ export interface AccountsView {
   accounts: AccountStatus[]
   default?: RunnerProvider
   chatgptEnabled: boolean
+  mistralSubEnabled: boolean
   /** the menu per kind: the built-in curated ones, and each connected
    *  custom provider's own list */
   menus: Record<string, ModelOption[]>
@@ -104,13 +145,17 @@ export interface AccountsView {
 }
 
 export async function accountsView(userId: string): Promise<AccountsView> {
-  const connections = await readConnections(userId)
+  const { connections, subMenu } = await connectionsWithMenu(userId)
   return {
     accounts: connections.accounts.map(statusOf),
     ...(connections.default ? { default: connections.default } : {}),
     chatgptEnabled: chatgptConnectEnabled(),
+    mistralSubEnabled: mistralSubConnectEnabled(),
     menus: {
       ...MODEL_MENUS,
+      /* a connected Le Chat subscription's menu is its live catalog (hosted
+         third-party models included), cached server-side */
+      ...(subMenu ? { 'mistral-sub': subMenu } : {}),
       ...Object.fromEntries(connections.accounts.flatMap((a) => (a.custom ? [[a.kind, customMenu(a.custom)]] : []))),
     },
     customProviders: customProvidersEnabled(),

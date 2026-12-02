@@ -8,7 +8,7 @@ import type { AgentModelCatalog, AgentModelOption, DeviceFlow, ModelAccountKind,
 import type { RunnerProvider } from '../../shared/agentRunner'
 import { AvailableRow, ConnectionRow, FieldError, ConnectionSection, ModelSelect } from './ConnectionTable'
 import { CustomProviderForm } from './CustomProviderForm'
-import { isCustomProviderKind, type CustomProviderKind } from '../../shared/customProvider'
+import { drawsOnly, isCustomProviderKind, type CustomProviderKind } from '../../shared/customProvider'
 import { useLocalAgent } from '../lib/localAgent'
 import { posthog } from '../lib/posthog'
 import { useStore } from '../lib/store'
@@ -17,7 +17,8 @@ import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
 import { Dot } from './ui/dot'
-import { isReasoningEffort, reasoningEffortOptions, type ReasoningEffort } from '../../shared/modelMenu'
+import { IMAGE_MODELS, isReasoningEffort, reasoningEffortOptions, type ReasoningEffort } from '../../shared/modelMenu'
+import { Badge } from './ui/badge'
 import { t as translate, useT, type PlainMessageKey } from '../lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -36,16 +37,19 @@ import { cn } from '@/lib/utils'
  * The code exchange always happens on the server; no token touches this file.
  */
 
-export function useModelAccounts(): {
+function useModelAccounts(): {
   view: ModelAccounts | null
   refresh: () => void
   set: (next: ModelAccounts) => void
 } {
   const [view, setView] = useState<ModelAccounts | null>(null)
+  /* a connection added elsewhere on the page (an image provider from Image
+     model) bumps this, so the lists here show it */
+  const version = useStore((state) => state.allowanceVersion)
   const refresh = useCallback(() => {
     api.modelAccounts().then(setView, () => {})
   }, [])
-  useEffect(refresh, [refresh])
+  useEffect(refresh, [refresh, version])
   return { view, refresh, set: setView }
 }
 
@@ -56,21 +60,22 @@ export function useModelAccounts(): {
  * to the curated menu.
  */
 export function useAgentModels(kind: ModelAccountKind | undefined, wanted: boolean): AgentModelCatalog | null {
-  const [loaded, setLoaded] = useState<{ kind: ModelAccountKind; catalog: AgentModelCatalog }>()
+  const generation = useStore((state) => state.allowanceVersion)
+  const [loaded, setLoaded] = useState<{ kind: ModelAccountKind; generation: number; catalog: AgentModelCatalog }>()
   useEffect(() => {
     if (!kind || !wanted) return
     let stale = false
     api.agentModels(kind).then(
       (catalog) => {
-        if (!stale) setLoaded({ kind, catalog })
+        if (!stale) setLoaded({ kind, generation, catalog })
       },
       () => {},
     )
     return () => {
       stale = true
     }
-  }, [kind, wanted])
-  return loaded && loaded.kind === kind ? loaded.catalog : null
+  }, [kind, wanted, generation])
+  return loaded && loaded.kind === kind && loaded.generation === generation ? loaded.catalog : null
 }
 
 /**
@@ -80,7 +85,7 @@ export function useAgentModels(kind: ModelAccountKind | undefined, wanted: boole
  * key keeps the account's kind and would otherwise keep showing the old key's
  * models. A kind missing from the result shows its curated menu.
  */
-export function useAgentCatalogs(
+function useAgentCatalogs(
   kinds: readonly ModelAccountKind[],
   generation: number,
 ): Partial<Record<ModelAccountKind, AgentModelCatalog>> {
@@ -129,6 +134,7 @@ const KEY_CONNECTS: Partial<Record<ModelAccountKind, (apiKey: string) => Promise
   'deepseek-key': api.connectDeepSeekKey,
   'kimi-key': api.connectKimiKey,
   'kimi-code': api.connectKimiCodeKey,
+  'mistral-key': api.connectMistralKey,
 }
 
 const PLAN_NAMES: Record<string, string> = {
@@ -174,14 +180,14 @@ const EFFORT_LABELS: Record<ReasoningEffort, { name: PlainMessageKey; blurb: Pla
   xhigh: { name: 'models.effortXhigh', blurb: 'models.effortXhighBlurb' },
 }
 
-const maSteps = 'mb-3 ml-[18px] mt-[10px] text-body leading-[1.7] text-ink-soft [&_code]:font-mono [&_code]:text-label'
+const maSteps = 'mb-3 ml-[18px] mt-[10px] text-body/5.25 text-ink-soft [&_code]:font-mono [&_code]:text-label'
 const maWaiting = 'mt-[10px] flex items-center gap-[9px] text-body text-ink-soft'
 const maActions = 'mt-3 flex items-center gap-[10px] max-md:flex-col max-md:items-stretch'
 /* the "or paste the redirect instead" style link under a flow */
 const maToggle = 'mt-4 block px-0 py-0 text-left text-body font-normal text-ink-faint hover:bg-transparent'
 /* the paste-your-redirect field: ink-bordered so it reads as the live step */
 const maInput =
-  'rounded-pill border-ink px-3 py-[10px] font-mono focus:ring-0 aria-invalid:border-accent-ink md:text-xs'
+  'rounded-pill border-ink px-3 py-[10px] font-mono focus:ring-0 aria-invalid:border-accent-ink md:text-label'
 /* buttons in the responsive action rows centre their label once stacked */
 const rowBtn = 'max-md:justify-center'
 
@@ -211,6 +217,10 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
   const [waiting, setWaiting] = useState(false)
   const [device, setDevice] = useState<DeviceFlow | null>(null)
   const [redirect, setRedirect] = useState('')
+  /* the Le Chat subscription's own sign-in state (separate from ChatGPT's) */
+  const [mAuthUrl, setMAuthUrl] = useState('')
+  const [mWaiting, setMWaiting] = useState(false)
+  const [mRedirect, setMRedirect] = useState('')
   const [apiKey, setApiKey] = useState('')
   /* the custom provider form: adding one, or editing the one named */
   const [customForm, setCustomForm] = useState<'new' | CustomProviderKind | null>(null)
@@ -223,6 +233,9 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       setWaiting(false)
       setDevice(null)
       setRedirect('')
+      setMAuthUrl('')
+      setMWaiting(false)
+      setMRedirect('')
       setApiKey('')
       setShowKey(false)
       setError('')
@@ -242,7 +255,8 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       api
         .modelAccounts()
         .then((next) => {
-          if (cancelled || !next.accounts.some((a) => a.kind === 'chatgpt')) return
+          /* a reconnect waits for the sign-in to come back, not just the row */
+          if (cancelled || !next.accounts.some((a) => a.kind === 'chatgpt' && !a.signedOut)) return
           cancelled = true
           settle(next)
         })
@@ -342,6 +356,51 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       () => posthog.capture('chatgpt_connected'),
     )
 
+  /* Le Chat: OIDC browser sign-in against Mistral; loopback catches the
+     redirect when the browser is on this machine, else the user pastes it */
+  const startMistralSub = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const { url, catching } = await api.mistralSubAuthorize()
+      setMAuthUrl(url)
+      setMWaiting(catching)
+      window.open(url, '_blank', 'noopener')
+      posthog.capture('mistral_sub_connect_started', { flow: catching ? 'loopback' : 'paste' })
+    } catch (e) {
+      fail(e, 'mistral-sub')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const finishMistralSub = () =>
+    act(
+      'mistral-sub',
+      () => api.connectMistralSub(mRedirect),
+      () => posthog.capture('model_account_connected', { kind: 'mistral-sub' }),
+    )
+
+  /* poll only while a Le Chat sign-in is actually in flight */
+  useEffect(() => {
+    if (!mWaiting) return
+    let cancelled = false
+    const id = window.setInterval(() => {
+      api
+        .modelAccounts()
+        .then((next) => {
+          if (cancelled || !next.accounts.some((a) => a.kind === 'mistral-sub' && !a.signedOut)) return
+          cancelled = true
+          settle(next)
+        })
+        .catch(() => {})
+    }, 1500)
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+    }
+  }, [mWaiting, settle])
+
   const saveKey = () => {
     const kind = showKey || 'openai-key'
     const connect = KEY_CONNECTS[kind] ?? api.connectOpenAiKey
@@ -407,17 +466,21 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
     const account = accountOf(kind)
     const models = menuFor(kind)
     if (!account) return null
+    /* the effort dial offers only the levels the selected model's catalog
+       entry supports (a Le Chat model may cap below xhigh) */
+    const supported = models.find((m) => m.id === account.model)?.efforts
+    const effortOptions = reasoningEffortOptions(account.effort ?? '', supported)
     return (
       <ModelSelect
         name={title}
         models={models}
         model={account.model}
         onModel={(model) => void pickModel(kind, model)}
-        {...(account.effort
+        {...(account.effort && effortOptions.length
           ? {
               effort: account.effort,
               onEffort: (effort: string) => pickEffort(kind, effort),
-              efforts: reasoningEffortOptions(account.effort).map((e) => {
+              efforts: effortOptions.map((e) => {
                 /* a server default outside the four keeps its raw id as its name */
                 const labels = isReasoningEffort(e.id) ? EFFORT_LABELS[e.id] : undefined
                 return {
@@ -444,7 +507,7 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
   /* the key form, under a row being connected or having its key replaced */
   const keyForm = (kind: ModelAccountKind, placeholder: string) => (
     <>
-      <p className="leading-[1.55]">{t('models.keyStoredNote')}</p>
+      <p className="text-label/4.5">{t('models.keyStoredNote')}</p>
       <div className="mt-[10px] flex gap-2 max-md:flex-col">
         <Input
           className={cn(maInput, 'flex-1')}
@@ -662,6 +725,20 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
     const kind = account.kind
     if (!isCustomProviderKind(kind) || !account.custom) return []
     const { name } = account.custom
+    /* what it draws, by the catalogue's names; an image-only provider is a
+       connection like any other, but never the agent's */
+    const draws = (account.custom.imageModels ?? []).flatMap(
+      (entry) => IMAGE_MODELS.find((option) => option.id === entry.catalog)?.name ?? [],
+    )
+    const imageOnly = drawsOnly(account.custom)
+    const host = hostOf(account.custom.baseUrl)
+    /* one whose image models all left the catalogue draws nothing: its host */
+    const lede =
+      imageOnly && draws.length
+        ? t('models.customDraws', { models: draws.join(', ') })
+        : draws.length
+          ? t('models.customAlsoDraws', { host, models: draws.join(', ') })
+          : host
     return [
       {
         connected: true,
@@ -670,13 +747,14 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
             key={kind}
             mark={<AppIcon brand="headless" />}
             name={name}
-            sub={catalogs[kind]?.error ?? subFor(kind, hostOf(account.custom.baseUrl))}
+            sub={imageOnly ? lede : (catalogs[kind]?.error ?? subFor(kind, lede))}
             state={account.enabled ? 'on' : 'off'}
             isDefault={view.default === kind}
             busy={busy}
-            model={modelCell(kind, name)}
+            model={imageOnly ? null : modelCell(kind, name)}
+            {...(imageOnly ? { tag: <Badge>{t('models.customImagesBadge')}</Badge> } : {})}
             onToggle={(on) => void toggle(kind, on)}
-            onMakeDefault={() => void makeDefault(kind)}
+            {...(imageOnly ? { canBeDefault: false } : { onMakeDefault: () => void makeDefault(kind) })}
             onDisconnect={() => void remove(kind)}
             menuItems={[{ label: t('models.customEdit'), onSelect: () => setCustomForm(kind) }]}
             error={errorFor(kind)}
@@ -687,8 +765,12 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
   })
   const editing = customForm && customForm !== 'new' ? accountOf(customForm) : undefined
 
-  /* the Plan is connected when this desktop may run it; a browser never can */
-  const planConnected = desktop && !!localState.native?.connected && !!localState.native.enabled
+  /* the Plan is connected when this desktop may run it */
+  /* in a browser the Plan is connected once it is on: work started here runs
+     on the person's desktop whenever it is online */
+  const planConnected = desktop
+    ? !!localState.native?.connected && !!localState.native.enabled
+    : !!localState.preference?.enabled
   /* the Plan's own row tells the pane when it switched on or became default */
   const planRowProps = {
     isDefault: view.default === 'claude-local',
@@ -708,7 +790,13 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
                 mark={<AppIcon brand="openai" />}
                 name={t('models.chatgptName')}
                 sub={
-                  chatgpt.plan ? `${t('models.chatgptShort')} · ${planName(chatgpt.plan)}` : t('models.chatgptShort')
+                  chatgpt.signedOut ? (
+                    <span className="text-accent-ink">{t('models.chatgptSignedOut')}</span>
+                  ) : chatgpt.plan ? (
+                    `${t('models.chatgptShort')} · ${planName(chatgpt.plan)}`
+                  ) : (
+                    t('models.chatgptShort')
+                  )
                 }
                 state={chatgpt.enabled ? 'on' : 'off'}
                 isDefault={view.default === 'chatgpt'}
@@ -717,6 +805,23 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
                 onToggle={(on) => void toggle('chatgpt', on)}
                 onMakeDefault={() => void makeDefault('chatgpt')}
                 onDisconnect={() => void remove('chatgpt')}
+                panel={
+                  /* signing in again writes new tokens onto the same row */
+                  chatgpt.signedOut ? (
+                    signingIn ? (
+                      <>
+                        {chatgptFlow}
+                        <Button size="sm" variant="ghost" className="mt-3" onClick={cancelSignIn}>
+                          {t('common.cancel')}
+                        </Button>
+                      </>
+                    ) : (
+                      <Button size="sm" className={rowBtn} onClick={() => void start()} disabled={busy}>
+                        {t('models.reconnect')}
+                      </Button>
+                    )
+                  ) : undefined
+                }
                 error={errorFor('chatgpt')}
               />
             ),
@@ -749,6 +854,156 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
                   ) : undefined
                 }
                 open={signingIn || !!errorFor('chatgpt')}
+              />
+            ),
+          },
+    )
+  }
+  if (view.mistralSubEnabled !== false) {
+    const lechat = accountOf('mistral-sub')
+    const mSigningIn = mWaiting || !!mAuthUrl
+    const cancelMistralSignIn = () => {
+      setMAuthUrl('')
+      setMWaiting(false)
+      setMRedirect('')
+    }
+    const mistralFlow = mSigningIn ? (
+      <>
+        {mWaiting ? (
+          <>
+            <p className={cn(maWaiting, 'mt-0')}>
+              <Dot className="animate-[arrival-pulse_1.6s_ease-in-out_infinite] bg-brand" />{' '}
+              {t('models.waitingOtherTab')}
+            </p>
+            <div className={maActions}>
+              <Button asChild variant="ghost" className={rowBtn}>
+                <a href={mAuthUrl} target="_blank" rel="noreferrer noopener">
+                  {t('models.reopenSignIn')}
+                </a>
+              </Button>
+              <Button
+                variant="bare"
+                size="sm"
+                className={cn(maToggle, 'mt-0 underline')}
+                onClick={() => setMWaiting(false)}
+              >
+                {t('models.pasteRedirectInstead')}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <ol className={maSteps}>
+              <li>{t('models.pasteStep1')}</li>
+              <li>
+                {t('models.pasteStep2Before')}
+                <code>localhost:8766</code>
+                {t('models.pasteStep2Middle')}
+                <b>{t('models.pasteStep2Bold')}</b>
+                {t('models.pasteStep2After')}
+              </li>
+              <li>{t('models.pasteStep3')}</li>
+            </ol>
+            <Input
+              className={maInput}
+              value={mRedirect}
+              onChange={(e) => setMRedirect(e.target.value)}
+              placeholder="http://127.0.0.1:8766/callback?code=…"
+              autoFocus
+              spellCheck={false}
+            />
+            <div className={maActions}>
+              <Button
+                variant="primary"
+                className={rowBtn}
+                onClick={() => void finishMistralSub()}
+                disabled={busy || !mRedirect.trim()}
+              >
+                {busy ? t('models.connecting') : t('models.finishConnecting')}
+              </Button>
+              <Button asChild variant="ghost" className={rowBtn}>
+                <a href={mAuthUrl} target="_blank" rel="noreferrer noopener">
+                  {t('models.reopenSignIn')}
+                </a>
+              </Button>
+            </div>
+          </>
+        )}
+      </>
+    ) : null
+    entries.push(
+      lechat
+        ? {
+            connected: true,
+            node: (
+              <ConnectionRow
+                key="mistral-sub"
+                mark={<AppIcon brand="mistral" />}
+                name={t('models.mistralSubName')}
+                sub={
+                  lechat.signedOut ? (
+                    <span className="text-accent-ink">{t('models.mistralSubSignedOut')}</span>
+                  ) : lechat.email ? (
+                    `${t('models.mistralSubShort')} · ${lechat.email}`
+                  ) : (
+                    t('models.mistralSubShort')
+                  )
+                }
+                state={lechat.enabled ? 'on' : 'off'}
+                isDefault={view.default === 'mistral-sub'}
+                busy={busy}
+                model={modelCell('mistral-sub', t('models.mistralSubName'))}
+                onToggle={(on) => void toggle('mistral-sub', on)}
+                onMakeDefault={() => void makeDefault('mistral-sub')}
+                onDisconnect={() => void remove('mistral-sub')}
+                panel={
+                  lechat.signedOut ? (
+                    mSigningIn ? (
+                      <>
+                        {mistralFlow}
+                        <Button size="sm" variant="ghost" className="mt-3" onClick={cancelMistralSignIn}>
+                          {t('common.cancel')}
+                        </Button>
+                      </>
+                    ) : (
+                      <Button size="sm" className={rowBtn} onClick={() => void startMistralSub()} disabled={busy}>
+                        {t('models.reconnect')}
+                      </Button>
+                    )
+                  ) : undefined
+                }
+                error={errorFor('mistral-sub')}
+              />
+            ),
+          }
+        : {
+            connected: false,
+            node: (
+              <AvailableRow
+                key="mistral-sub"
+                mark={<AppIcon brand="mistral" />}
+                name={t('models.mistralSubName')}
+                sub={t('models.mistralSubShort')}
+                action={
+                  mSigningIn ? (
+                    <Button size="sm" variant="ghost" onClick={cancelMistralSignIn}>
+                      {t('common.cancel')}
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={() => void startMistralSub()} disabled={busy}>
+                      {t('models.connect')}
+                    </Button>
+                  )
+                }
+                panel={
+                  mSigningIn || errorFor('mistral-sub') ? (
+                    <>
+                      {mistralFlow}
+                      <FieldError>{errorFor('mistral-sub')}</FieldError>
+                    </>
+                  ) : undefined
+                }
+                open={mSigningIn || !!errorFor('mistral-sub')}
               />
             ),
           },
@@ -796,6 +1051,13 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       short: t('models.kimiCodeShort'),
       mark: <AppIcon brand="kimi" />,
       placeholder: t('models.kimiCodePlaceholder'),
+    }),
+    keyRow({
+      kind: 'mistral-key',
+      title: t('models.mistralKeyTitle'),
+      short: t('models.mistralKeyShort'),
+      mark: <AppIcon brand="mistral" />,
+      placeholder: t('models.mistralKeyPlaceholder'),
     }),
     /* the Plan's row decides for itself whether it is a row or a card; the
        pane only needs to know which part it belongs in */

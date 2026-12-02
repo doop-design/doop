@@ -1,0 +1,104 @@
+# Dependabot version updates (#691). Weekly, with minor and patch bumps grouped into one PR per
+# ecosystem so the queue stays reviewable; majors come one PR each. Titles are conventional
+# commits (`chore(deps): …`), which CI's commitlint job checks on the PR title.
+#
+# Left out on purpose: Docker base images (`oven/bun`, `node`) are pinned to the same versions as
+# `packageManager`, `.node-version` and CI, and move together by hand; `cli/` and
+# `vscode-extension/` have no dependencies.
+version: 2
+
+updates:
+  - package-ecosystem: bun
+    directories:
+      - /
+      - /desktop
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # TypeScript 7 (the Go compiler) ships no JS compiler API, and typescript-eslint throws on it
+      # ("does not support TS 7.0", typescript-eslint#10940). Type-checking already runs on that
+      # compiler through tsgo; the `typescript` package stays on 6.x for the ESLint parser and
+      # editors. Drop this once typescript-eslint supports 7.
+      - dependency-name: typescript
+        versions: ['>=7.0.0']
+      # better-auth 1.7 moves MCP auth to @better-auth/mcp on a new OAuth provider (other tables and
+      # endpoints) and changes the generic OAuth callback path: a migration, not a bump.
+      - dependency-name: better-auth
+        versions: ['>=1.7.0']
+      - dependency-name: better-call
+        versions: ['>=1.4.0']
+      # pglite 0.6 ships PostgreSQL 19 and refuses a data directory made by 0.5 (every ./data/pg).
+      - dependency-name: '@electric-sql/pglite'
+        versions: ['>=0.6.0']
+      # parse5 8.1 escapes < and > in serialized attribute values, which changes stored frame markup.
+      - dependency-name: parse5
+        versions: ['>=8.1.0']
+      # Pinned to the editor version vscode-extension/package.json's engines.vscode names.
+      - dependency-name: '@types/vscode'
+
+  - package-ecosystem: cargo
+    directories:
+      - /desktop/src-tauri
+      - /desktop/src-tauri-chromium
+      - /ios/BlitzKit/rust
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # The iOS app's DoopCore package (ios/Package.swift). Dependabot reads SwiftPM manifests only,
+  # not Xcode projects, so posthog-ios (pinned in Doop.xcodeproj) is bumped by hand.
+  - package-ecosystem: swift
+    directory: /ios
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup
+      - /.github/actions/setup-desktop
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ['*']

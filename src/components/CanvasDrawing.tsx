@@ -18,6 +18,7 @@ import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
 import { usePaper } from '../lib/paper'
+import { Textarea } from './ui/textarea'
 import {
   defaultDrawing,
   drawingBounds,
@@ -46,7 +47,7 @@ interface Draft {
 
 /** Stage owns the pointer capture, including presses over a frame's shield.
  *  The preview lives in world space, so pan/zoom use the same transform as frames. */
-export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
+export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const [draft, renderDraft] = useState<Draft | null>(null)
   const draftRef = useRef<Draft | null>(null)
   const cleanup = useRef<(() => void) | null>(null)
@@ -151,7 +152,8 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
       cancel()
       return
     }
-    if ((e.target as Element).closest('[data-drawing-input], [data-ruler]')) return
+    /* a failed frame's Retry card (FrameFailed) is a button, not the board */
+    if ((e.target as Element).closest('[data-drawing-input], [data-ruler], [data-slot="error-fallback"]')) return
     if (!e.isPrimary || gesture.pinching) {
       if (!draftRef.current?.typing) cancel()
       return
@@ -376,7 +378,8 @@ function DrawingPreview({
   const ink = drawingInk(draft.target, paper.tone)
   if (draft.typing)
     return (
-      <textarea
+      <Textarea
+        variant="bare"
         data-drawing-input
         aria-label={t('stage.textInputLabel')}
         autoFocus
@@ -386,7 +389,7 @@ function DrawingPreview({
         onBlur={onFinish}
         /* the box is see-through, like the text it becomes: the ring and the
            placeholder are all that mark it on the canvas */
-        className="absolute z-30 resize-none border-0 bg-transparent p-0 outline-2 outline-brand placeholder:text-ink-faint"
+        className="absolute z-30 outline-solid outline-2 outline-brand"
         style={{
           color: ink,
           left: d.x,

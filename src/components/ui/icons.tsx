@@ -50,7 +50,9 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsDownUp,
+  ChevronsUpDown,
   Circle,
+  CircleAlert,
   CircleHelp,
   CirclePlus,
   Clipboard,
@@ -125,6 +127,7 @@ import {
   Type,
   Upload,
   Unlink,
+  Unplug,
   User,
   Users,
   Bot,
@@ -133,6 +136,7 @@ import {
   Flag,
   MousePointerClick,
   SquareMousePointer,
+  SquareX,
   X,
   Braces,
   Blend,
@@ -143,6 +147,7 @@ import {
   Rocket,
   Mail,
   Star,
+  Megaphone,
 } from 'lucide-react'
 
 type SvgProps = Omit<SVGProps<SVGSVGElement>, 'ref'>
@@ -209,6 +214,7 @@ export const TrashIcon = icon(Trash2)
 export const CheckIcon = icon(Check)
 export const ChevronRightIcon = icon(ChevronRight)
 export const ChevronDownIcon = icon(ChevronDown)
+export const ChevronsUpDownIcon = icon(ChevronsUpDown)
 export const AlignStartVerticalIcon = icon(AlignStartVertical)
 export const AlignCenterVerticalIcon = icon(AlignCenterVertical)
 export const AlignEndVerticalIcon = icon(AlignEndVertical)
@@ -258,6 +264,7 @@ export const AlignRightIcon = icon(AlignRight)
 export const AlignJustifyIcon = icon(AlignJustify)
 export const LinkIcon = icon(Link2)
 export const UnlinkIcon = icon(Unlink)
+export const UnplugIcon = icon(Unplug)
 /** Lucide dropped its brand marks; this is its last GitHub outline, kept on
  *  the same grid and stroke as the rest of the set. */
 export function GithubIcon(props: IconProps) {
@@ -356,6 +363,8 @@ export const EditIcon = icon(Pencil)
 export const EyeIcon = icon(Eye)
 export const EyeClosedIcon = icon(EyeOff)
 export const CircleIcon = icon(Circle)
+/** a part of the page failed to draw (ErrorFallback) */
+export const AlertIcon = icon(CircleAlert)
 /** a web page — the import-a-site tool, and the community gallery */
 export const WebIcon = icon(Globe)
 /** a live app broadcasting its screens — the design-sync import */
@@ -375,6 +384,7 @@ export const ServerIcon = icon(Server)
 export const BlocksIcon = icon(Blocks)
 /** a component's main, and components in general (the Components tab, the toolbar): four diamonds */
 export const ComponentIcon = icon(LucideComponent)
+export const MegaphoneIcon = icon(Megaphone)
 /** an instance of a component: one hollow diamond, as Figma marks it, so it never reads as the main */
 export const InstanceIcon = icon(Diamond)
 /** connect an agent: a plus in a ring */
@@ -390,6 +400,8 @@ export const PrototypeIcon = icon(MousePointerClick)
 export const EditModeIcon = icon(PencilRuler)
 export const PrototypeModeIcon = icon(Route)
 export const FlowStartIcon = icon(Flag)
+/** Close overlay: the boxed X of a prototype's close action. */
+export const CloseOverlayIcon = icon(SquareX)
 export const HotspotIcon = icon(SquareMousePointer)
 /** review comments: the square bubble */
 export const MessageSquareIcon = icon(MessageSquare)

@@ -17,7 +17,7 @@ function distanceFromStage(frame: Frame, viewport: Viewport, width: number, heig
   return x * x + y * y
 }
 
-function watchFrameLoading(stageRef: RefObject<HTMLElement>, publish: (ids: ReadonlySet<string>) => void) {
+function watchFrameLoading(stageRef: RefObject<HTMLElement | null>, publish: (ids: ReadonlySet<string>) => void) {
   let frames: Frame[] = []
   // A frame keeps its iframe once started. A deadline only limits how long it can hold up the queue.
   const started = new Map<string, number | null>()
@@ -163,7 +163,7 @@ function watchFrameLoading(stageRef: RefObject<HTMLElement>, publish: (ids: Read
 }
 
 /** Run after Stage sets the camera on page entry. Panning only renders React when it starts more iframes. */
-export function useFrameLoading(stage: RefObject<HTMLElement>, frames: Frame[]) {
+export function useFrameLoading(stage: RefObject<HTMLElement | null>, frames: Frame[]) {
   const loader = useRef<ReturnType<typeof watchFrameLoading> | null>(null)
   const [started, setStarted] = useState<ReadonlySet<string>>(() => new Set())
   useLayoutEffect(() => {

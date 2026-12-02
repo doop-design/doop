@@ -9,6 +9,7 @@ import { currentPaper } from './paper'
 import type { ResolvedTheme } from './theme'
 import type { DrawingTool } from './tools'
 import { paddedBounds, subpathsData } from './svgPath'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 export interface Point {
   x: number
@@ -149,12 +150,12 @@ export function onPixelGrid(drawing: Drawing): Drawing {
 }
 
 /** DOM creation keeps typed text literal, including HTML-looking strings. */
-export function drawingElement(doc: Document, drawing: Drawing, standalone: boolean, ink = DRAWING_INK): Element {
+function drawingElement(doc: Document, drawing: Drawing, standalone: boolean, ink = DRAWING_INK): Element {
   const el =
     drawing.tool === 'path'
       ? doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
       : doc.createElement(drawing.tool === 'text' ? 'p' : 'div')
-  el.setAttribute('data-doop-drawing', drawing.tool)
+  el.setAttribute(DOOP_ATTR.drawing, drawing.tool)
   el.setAttribute('data-name', names[drawing.tool])
   // Placed the way a design tool places a layer: absolute, by left and top
   // from the frame's corner, so moves rewrite those and groups can lay the
@@ -193,7 +194,7 @@ export function drawingDocument(drawing: Drawing, ink = DRAWING_INK): string {
   doc.body.style.cssText = 'width:100%;height:100%;margin:0;'
   if (drawing.tool === 'frame') doc.body.style.background = '#ffffff'
   else {
-    doc.body.setAttribute('data-doop-canvas-element', 'true')
+    doc.body.setAttribute(DOOP_ATTR.canvasElement, 'true')
     doc.body.append(drawingElement(doc, drawing, true, ink))
   }
   return '<!doctype html>\n' + doc.documentElement.outerHTML
@@ -204,15 +205,26 @@ export function drawingDocument(drawing: Drawing, ink = DRAWING_INK): string {
  *  `wrap` (frames dragged out, not the click-placed one) takes in the
  *  standalone shapes the new frame encloses, where they showed. */
 export function saveDrawing(drawing: Drawing, target: DrawingTarget, options?: { wrap?: boolean }): Promise<void> {
-  // Read now, not when the queue reaches this save: the ink matches the paper the person drew on.
   const ink = drawingInk(target, currentPaper(target.pageId).tone)
+  const canvasAtFinish = useStore.getState().canvas
+  const frameAtFinish =
+    target.frameId && canvasAtFinish?.id === target.canvasId
+      ? canvasAtFinish.frames.find((f) => f.id === target.frameId)
+      : undefined
+  // Capture the position while the drawing's frame is still on the page.
+  const placement =
+    frameAtFinish && !frameAtFinish.locked && !frameAtFinish.hidden
+      ? bodyPlacementOrigin(frameAtFinish.id, frameAtFinish.html).then(
+          (at) => at && { x: frameAtFinish.x + at.x, y: frameAtFinish.y + at.y },
+          () => null,
+        )
+      : null
   const save = async () => {
     const s = useStore.getState()
     // This gesture is complete. Navigation only cancels drafts; queued saves
     // still belong to their recorded canvas/page, not the current viewport.
     if (target.frameId) {
-      /* Measure the same HTML we are about to edit. An unloaded or
-         superseded document cannot tell us where the body places layers. */
+      const at = await placement
       const live = useStore.getState().canvas
       const canvas = live?.id === target.canvasId ? live : await api.getCanvas(target.canvasId)
       const frame = canvas.frames.find((f) => f.id === target.frameId)
@@ -220,20 +232,17 @@ export function saveDrawing(drawing: Drawing, target: DrawingTarget, options?: {
         s.pushNotice('Couldn’t add the drawing: its frame was deleted, locked, or hidden.')
         return
       }
-      const at = await bodyPlacementOrigin(frame.id, frame.html)
       if (!at) {
         s.pushNotice('Couldn’t read the frame layout. Try drawing again.')
         return
       }
       const doc = new DOMParser().parseFromString(frame.html, 'text/html')
-      const dx = frame.x + at.x
-      const dy = frame.y + at.y
       // Path points and bounds must use the same coordinate system.
       const local = onPixelGrid({
         ...drawing,
-        x: drawing.x - dx,
-        y: drawing.y - dy,
-        points: drawing.points?.map((p) => ({ ...p, x: p.x - dx, y: p.y - dy })),
+        x: drawing.x - at.x,
+        y: drawing.y - at.y,
+        points: drawing.points?.map((p) => ({ ...p, x: p.x - at.x, y: p.y - at.y })),
       })
       const el = drawingElement(doc, local, false)
       el.id = `doop-drawing-${crypto.randomUUID()}`

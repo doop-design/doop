@@ -303,11 +303,15 @@ describe('saving and targeting drawings', () => {
       }),
     )
     const originalCanvas = useStore.getState().canvas!
+    const remoteFrame = { ...frame, html: '<p>Latest remote edit</p>', updatedAt: 12 }
     vi.mocked(api.getCanvas).mockResolvedValue({
       ...originalCanvas,
-      frames: [{ ...frame, html: '<p>Latest remote edit</p>' }],
+      frames: [remoteFrame],
     })
-    vi.mocked(api.updateFrame).mockImplementation(async (_id, patch) => ({ ...frame, ...patch }))
+    vi.mocked(bodyPlacementOrigin).mockImplementation(async () =>
+      useStore.getState().canvas?.id === 'c' ? { x: 12, y: 15, scale: { x: 1, y: 1 } } : null,
+    )
+    vi.mocked(api.updateFrame).mockImplementation(async (_id, patch) => ({ ...remoteFrame, ...patch }))
     const first = saveDrawing(box, target)
     const layer = saveDrawing(box, { ...target, frameId: 'f' })
     const second = saveDrawing({ ...box, tool: 'circle' }, target)
@@ -319,9 +323,16 @@ describe('saving and targeting drawings', () => {
     resolve({ ...frame, id: 'pending' })
     await Promise.all([first, layer, second])
     expect(api.getCanvas).toHaveBeenCalledWith('c')
+    expect(api.updateFrame).toHaveBeenCalledWith(
+      'f',
+      { html: expect.stringContaining('data-doop-drawing="rectangle"') },
+      remoteFrame.updatedAt,
+    )
     const html = vi.mocked(api.updateFrame).mock.calls[0]![1].html!
     expect(html).toContain('Latest remote edit')
-    expect(html).toContain('data-doop-drawing="rectangle"')
+    const inserted = doc(html).querySelector<HTMLElement>('[data-doop-drawing="rectangle"]')
+    expect(inserted?.style.left).toBe('8px')
+    expect(inserted?.style.top).toBe('15px')
     expect(api.createFrame).toHaveBeenCalledTimes(2)
     expect(vi.mocked(api.createFrame).mock.calls[1]).toEqual(['c', expect.objectContaining({ pageId: 'first' })])
     expect(useStore.getState().canvas?.frames).toEqual([otherFrame])

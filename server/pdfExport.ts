@@ -3,9 +3,11 @@ import type { Canvas, Frame } from '../shared/types.ts'
 import { readingOrder } from '../shared/frameOrder.ts'
 import { canvasPages, pageFrames } from '../shared/pages.ts'
 import { MAX_PDF_FRAMES, PDF_RENDER_CONCURRENCY } from '../shared/pdfLimits.ts'
+import { composedHtml, wholeDocument } from './frameCompose.ts'
 import { designPx } from './renderLimits.ts'
 import { settleFonts } from './renderFonts.ts'
 import { frameViewport, loadFramePage, rendererAvailable } from './screenshot.ts'
+import { rateLimiter } from './rateLimit.ts'
 
 /**
  * Vector PDF export: each frame prints through headless Chrome onto one page
@@ -66,10 +68,11 @@ function escapeAttribute(value: string): string {
  * units at the frame's size. Relative URLs resolve against the shell's
  * `<base>`, which a srcdoc document inherits.
  */
-function printShell(frame: Pick<Frame, 'width' | 'height' | 'html'>): string {
+export function printShell(frame: Pick<Frame, 'width' | 'height' | 'html' | 'canvasId'>): string {
   const width = designPx(frame.width)
   const height = designPx(frame.height)
-  const html = frame.html || '<!doctype html><html><body></body></html>'
+  /* composed here: the shell is loaded as written, and the design is inside its iframe */
+  const html = frame.html ? composedHtml(frame.canvasId, frame.html) : '<!doctype html><html><body></body></html>'
   return (
     '<!doctype html><html><head><style>html,body{margin:0;overflow:hidden}' +
     `iframe{display:block;border:0;width:${width}px;height:${height}px}</style></head>` +
@@ -80,7 +83,7 @@ function printShell(frame: Pick<Frame, 'width' | 'height' | 'html'>): string {
 /** One frame as a single-page PDF. */
 export async function renderFramePdfPage(frame: Frame): Promise<Uint8Array> {
   if (!pdfRendererAvailable()) throw new PdfRendererUnavailableError()
-  const loaded = await loadFramePage({ ...frame, html: printShell(frame) })
+  const loaded = await loadFramePage(wholeDocument({ ...frame, html: printShell(frame) }))
   const { page } = loaded
   try {
     const size = pageSizeFor(frame)
@@ -110,7 +113,7 @@ export async function renderFramePdfPage(frame: Frame): Promise<Uint8Array> {
  * browser page) once the caller has given up.
  */
 export async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length)
+  const results = Array.from<R>({ length: items.length })
   let next = 0
   let failed = false
   async function worker() {
@@ -178,19 +181,11 @@ export function selectPdfFrames(canvas: Canvas, request: { frameIds?: string[]; 
 }
 
 /* Every page is a full browser render: meter exports per account. */
-const PDF_EXPORTS_PER_MIN = 6
-const exportHits = new Map<string, number[]>()
+const pdfExports = rateLimiter({ limit: 6, windowMs: 60_000 })
 
 /** Claims one export from `key`'s per-minute budget; false when it is spent. */
 export function takePdfExportSlot(key: string, now = Date.now()): boolean {
-  const hits = (exportHits.get(key) ?? []).filter((t) => now - t < 60_000)
-  if (hits.length >= PDF_EXPORTS_PER_MIN) {
-    exportHits.set(key, hits)
-    return false
-  }
-  hits.push(now)
-  exportHits.set(key, hits)
-  return true
+  return pdfExports.take(key, now)
 }
 
 /** A download name for the PDF: the frame's name for one frame, else the canvas's. */

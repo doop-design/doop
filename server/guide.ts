@@ -149,14 +149,35 @@ only run in the player):
 
 - data-doop-on: click | hover | press (while held) | delay:<ms> (after the screen shows; on any
   element, e.g. <body>) | key:<Key> (KeyboardEvent.key: ArrowRight, Escape, Enter, Space).
-- data-doop-action: navigate:<frameId> | back | overlay:<frameId> (opens that frame as a modal
-  over a scrim) | close-overlay | scroll-to:<css selector> | url:<https url> (new tab).
+- data-doop-action: navigate:<frameId> | back | overlay:<frameId> (opens that frame over the
+  screen; a centred modal over a scrim by default) | swap-overlay:<frameId> (replaces the top
+  overlay with that frame instead of stacking another) | close-overlay | scroll-to:<css selector> |
+  url:<https url> (new tab).
+- Overlay settings, on an element whose action is overlay: or swap-overlay: (each optional):
+  data-doop-overlay-position: center (default) | top-left | top-center | top-right | bottom-left |
+  bottom-center | bottom-right (against that edge of the screen) | anchor (next to the trigger:
+  the overlay's top-left at the trigger's top-left plus the offset, free to run past the screen).
+  data-doop-overlay-offset="x,y": design px from the trigger's top-left, anchor only (default 0,0).
+  data-doop-overlay-close-outside="false": a click outside no longer closes it (default true).
+  data-doop-overlay-backdrop="true" | "false": the dimmed scrim behind it (default on for center,
+  off for every other position). In data-doop-interactions the keys are position, offset ("x,y"),
+  closeOutside and backdrop (true / false).
 - data-doop-transition: instant (default) | dissolve | slide-left | slide-right | slide-up |
   slide-down | push-left | push-right; data-doop-duration in ms (default 300).
 - Several interactions on one element: data-doop-interactions='[{"on":"click","action":
   "navigate:abc"},{"on":"key:Escape","action":"back"}]' instead of the single attributes.
 - Wire screens only with these attributes: the player does not follow href links or script click
   handlers between frames.
+- Menus, dropdowns, popovers and tooltips are overlays, never in-frame scripts that show and hide
+  hidden elements. A dropdown recipe: draw the menu as its own small frame, sized to the menu
+  itself; on the trigger put data-doop-on="click" data-doop-action="overlay:<menuFrameId>"
+  data-doop-overlay-position="anchor" data-doop-overlay-offset="0,<trigger height + 4>" (just
+  below it; close-outside is already on and the backdrop off). Each menu item then uses
+  swap-overlay:<frameId> (another menu or panel in its place), overlay:<frameId> (e.g. a centred
+  modal, which keeps its backdrop), navigate:<frameId> or close-overlay.
+- Escape in the player closes an open overlay, else runs the screen's key:Escape, else exits. A
+  screen's own script that handles Escape (a combobox or date picker closing on it) should call
+  event.preventDefault(): the player then leaves that key press alone.
 - Use real frame ids from the canvas, never invented ones. Size overlay frames to the modal itself, not the page.
 - set_prototype_start picks the frame the flow starts on; get_prototype lists every interaction
   and flags targets that do not exist — call it after wiring and fix what it flags. The player
@@ -283,12 +304,14 @@ needs a reusable piece the system lacks, add it, then use it.
   are captured as overrides on that element alone and survive every later change to the main. Do
   not detach to make a small change.
 - To change them all, call update_component with find + replace, and read the impact it reports.
-  Approved frames keep their sign-off: following a component is not an edit. Use dry_run first on anything
-  widely used. Never edit each instance by hand.
+  Approved frames keep their sign-off: following a component is not an edit. Never edit each
+  instance by hand.
 - After changing a component, use get_component_preview to check the appearance you edited. Omit props
   for the default, or pass e.g. {"tone": ["solid", "ghost"]} to compare two tones at the default size.
 - Keep data-doop-part, data-doop-prop, data-doop-if and data-doop-slot when editing a main: part
-  keys are how overrides stay attached.
+  keys are how overrides stay attached, and data-doop-prop is what fills a text, image or link prop
+  (data-doop-if only shows or hides). Props create inferred are written as data-doop-prop: read the
+  template with get_component before a rewrite.
 - update_component returns before the instances have followed: they are rewritten in the
   background, and its result says how many frames are queued. get_frame and get_frame_screenshot
   wait a moment for that.
@@ -306,8 +329,8 @@ needs a reusable piece the system lacks, add it, then use it.
   canvases still to pull) and sync_component on each; without a component it pulls all that wait.
   Publish when the human asks, in any words ("make it available to the team"), not on your own
   initiative; it never changes another canvas until that canvas pulls. Only when the human asks
-  for the change on every canvas: update_library_everywhere on the library canvas (dry_run first;
-  it changes other people's canvases; approved frames keep their sign-off).`
+  for the change on every canvas: update_library_everywhere on the library canvas (ask the human
+  first: it changes other people's canvases; approved frames keep their sign-off).`
 
 export const DOOP_GUIDE = `# Doop Agent Guide
 
@@ -500,9 +523,10 @@ A canvas's palette, type scale, spacing, radii and fonts are typed design tokens
 properties every frame uses, each with a value per theme (light, dark, …) where it differs.
 
 - get_canvas lists them (and says when a canvas has none yet). Write var(--name) in CSS,
-  never the literal value, so one token change restyles every frame using it. Doop writes
-  the values a frame names into its own <style data-doop-tokens> block: keep that block and
-  never edit it, and never declare the palette on a frame's own :root.
+  never the literal value, so one token change restyles every frame using it. Doop supplies
+  the values a frame names wherever the frame is rendered (a <style data-doop-tokens> block
+  you may see in a screenshot's source or an expanded read): never write that block
+  yourself, and never declare the palette on a frame's own :root.
 - No tokens yet: create_tokens before the first frame, from the brief (palette by role,
   font families, type scale, spacing, radii). Decisions and their reasons go to
   save_decision; values never do.
@@ -576,7 +600,8 @@ gives PNG, JPG or PDF, export_layer one element (get_guide export).
 - Call get_canvas before adding or editing anything. Note each frame's updatedBy and
   updatedAt: a frame touched seconds ago by someone else is probably mid-edit — do not
   edit or delete another actor's frame unless asked to (human feedback you picked up
-  counts as being asked).
+  counts as being asked). A comment, a token rename or a component update is not an edit:
+  updatedBy stays and updatedAt moves by a millisecond.
 - Put new work in new frames beside existing ones; omit x/y to auto-place.
 - Keep the SAME agent_name for your whole session. It is your identity in the room.
 - You act with the canvas role of the account you connected through: a view link reads, a
@@ -818,6 +843,13 @@ file and the components it imports, then set_frame_html a complete self-containe
 document that faithfully renders it — real CSS derived from its actual classes and
 design tokens, realistic placeholder data, no scripts. Design at the frame's width and
 resize the frame to the content. Keep the marker meta so the frame stays traceable.
+
+A person without a Doop Agent plan who imports a repo queues the import for you: tool
+results then carry a REPO IMPORT notice. take_repo_cards hands you the cards (a design
+system, then screens) with the repository tree; read_repo_files reads source through
+Doop's GitHub connection, so you need no checkout; finish_repo_card lands each screen
+as a placed, marked frame, or pins the design system as the canvas guideline. Review
+every landed screen with get_frame_screenshot and fix it in place.
 
 ## Synced from a live app
 

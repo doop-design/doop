@@ -16,10 +16,14 @@ import { getLocale, t as translate, useT } from '@/lib/i18n'
 
 const MAX_GUIDELINE_CHARS = 24_000
 const MAX_TITLE_CHARS = 80
+/* One array for "none": a selector must answer the same reference for the same state
+ * (zustand 5 reads it through useSyncExternalStore), and a fresh `[]` each call never settles. */
+const NO_GUIDELINES: GuidelineDoc[] = []
+const NO_REFERENCES: MemoryReference[] = []
 
 /* Timestamp/author line under a modal heading. */
-const meta = 'mt-1.5 text-[11.5px] text-ink-faint'
-const errorText = 'mt-2.5 text-[13px] text-accent-ink'
+const meta = 'mt-1.5 text-caption text-ink-faint'
+const errorText = 'mt-2.5 text-body text-accent-ink'
 const modalHead = 'flex flex-wrap items-baseline gap-2.5'
 
 /** Pretty display name: explicit title, else the prettified slug. */
@@ -48,8 +52,8 @@ function slugify(title: string): string {
  *  feedback) — plus pending distiller proposals to accept or dismiss. */
 export function MemoryPanel() {
   const canvasId = useStore((s) => s.canvas?.id)
-  const docs = useStore((s) => s.canvas?.guidelines ?? [])
-  const references = useStore((s) => s.canvas?.references ?? [])
+  const docs = useStore((s) => s.canvas?.guidelines ?? NO_GUIDELINES)
+  const references = useStore((s) => s.canvas?.references ?? NO_REFERENCES)
   const decisions = useStore((s) => s.decisions)
   const proposals = useStore((s) => s.proposals)
   /* view and comment links read Memory; they do not curate it */
@@ -68,15 +72,15 @@ export function MemoryPanel() {
     <PanelBody className="flex flex-col py-2">
       {empty && (
         <div className="border-b border-line-soft px-4 py-3.5">
-          <p className="text-[12.5px] leading-[1.5] font-semibold text-ink">{t('panels.memoryIntro')}</p>
+          <p className="text-body font-semibold text-ink">{t('panels.memoryIntro')}</p>
           <ul className="mt-2.5 flex flex-col gap-2 pl-4">
-            <li className="text-[12px] leading-[1.5] text-ink-soft">
+            <li className="text-label leading-normal text-ink-soft">
               <b>{t('panels.memoryReferences')}</b> {t('panels.memoryIntroReferences')}
             </li>
-            <li className="text-[12px] leading-[1.5] text-ink-soft">
+            <li className="text-label leading-normal text-ink-soft">
               <b>{t('panels.memoryRules')}</b> {t('panels.memoryIntroRules')}
             </li>
-            <li className="text-[12px] leading-[1.5] text-ink-soft">
+            <li className="text-label leading-normal text-ink-soft">
               <b>{t('panels.memoryDecisions')}</b> {t('panels.memoryIntroDecisions')}
             </li>
           </ul>
@@ -84,12 +88,12 @@ export function MemoryPanel() {
       )}
 
       {pending.map((p) => (
-        <div key={p.id} className="mx-4 mt-3 rounded-[12px] border border-brand bg-surface px-3.5 py-3 shadow-card">
-          <div className="text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-accent-ink">
+        <div key={p.id} className="mx-4 mt-3 rounded-card border border-brand bg-surface px-3.5 py-3 shadow-card">
+          <div className="text-micro font-semibold uppercase tracking-wider text-accent-ink">
             <DoopMark size={11} /> {t('panels.memorySuggestion')}
           </div>
-          <div className="mt-1.5 text-[13px] font-semibold leading-[1.45] text-ink">{p.rule.replace(/^-\s*/, '')}</div>
-          <div className="mt-1.5 text-[11.5px] leading-[1.45] text-ink-faint">
+          <div className="mt-1.5 text-body font-semibold text-ink">{p.rule.replace(/^-\s*/, '')}</div>
+          <div className="mt-1.5 text-caption text-ink-faint">
             {p.rationale} · {t('panels.memoryFromDecisions', { count: p.basedOn.length })} → “
             {p.guideTitle ?? guideTitle({ name: p.guideName })}”
           </div>
@@ -97,7 +101,7 @@ export function MemoryPanel() {
             <Button
               variant="ghost"
               size="sm"
-              className="text-[11.5px]"
+              className="text-caption"
               onClick={() => api.resolveProposal(canvasId, p.id, false).catch(console.error)}
             >
               {t('panels.memoryDismiss')}
@@ -105,7 +109,7 @@ export function MemoryPanel() {
             <Button
               variant="primary"
               size="sm"
-              className="text-[11.5px]"
+              className="text-caption"
               onClick={() => api.resolveProposal(canvasId, p.id, true).catch(console.error)}
             >
               {t('panels.memoryAddToRules')}
@@ -137,7 +141,7 @@ export function MemoryPanel() {
           <Button
             variant="solid"
             size="sm"
-            className="flex-none text-[11.5px] font-bold"
+            className="flex-none text-caption font-semibold"
             onClick={() => setOpenGuide('')}
           >
             {t('panels.memoryNew')}
@@ -162,7 +166,7 @@ export function MemoryPanel() {
           </ListSection>
           {decisions.slice(0, 20).map((d) => (
             <ListItem key={d.id} title={d.summary ? `${d.from}: “${d.text}”` : undefined}>
-              <span className="text-[12.5px] leading-[1.45] text-ink">{d.summary ?? `“${d.text}”`}</span>
+              <span className="text-body text-ink">{d.summary ?? `“${d.text}”`}</span>
               <ListMeta>
                 {d.from}
                 {d.agentName ? ` → ${d.agentName}` : ''} · {timeAgo(d.at)}
@@ -193,7 +197,7 @@ function RefThumb({ reference }: { reference: MemoryReference }) {
   const scale = w / reference.width
   return (
     <span
-      className="block w-full overflow-hidden rounded-[8px] border border-line bg-surface"
+      className="block w-full overflow-hidden rounded-control border border-line bg-surface"
       style={{ height: Math.min(reference.height * scale, 150) }}
     >
       <iframe
@@ -251,7 +255,7 @@ function RefModal({
           })}
         </div>
         <div
-          className="mt-3.5 overflow-auto rounded-[12px] border border-line bg-surface"
+          className="mt-3.5 overflow-auto rounded-card border border-line bg-surface"
           style={{ height: Math.min(reference.height * scale, window.innerHeight * 0.55) }}
         >
           <iframe
@@ -329,7 +333,7 @@ function GuideModal({ canvasId, name, onClose }: { canvasId: string; name: strin
             <Input
               variant="well"
               inputSize="lg"
-              className="font-display font-extrabold md:text-[19px]"
+              className="font-display font-semibold md:text-heading"
               autoFocus={creating}
               placeholder={t('panels.memoryNamePlaceholder')}
               value={titleDraft}
@@ -341,7 +345,7 @@ function GuideModal({ canvasId, name, onClose }: { canvasId: string; name: strin
               {t('panels.memoryId')} {creating ? slugify(titleDraft) || '…' : doc?.name}
             </div>
             <Textarea
-              className="mt-3 min-h-[38dvh] resize-y rounded-[12px] bg-surface px-4 py-3.5 font-mono leading-[1.65] focus:ring-0 sm:min-h-[46vh] md:text-[12.5px]"
+              className="mt-3 min-h-[38dvh] resize-y rounded-card bg-surface px-4 py-3.5 font-mono leading-relaxed focus:ring-0 sm:min-h-[46vh] md:text-body"
               autoFocus={!creating}
               placeholder={t('panels.memoryRulePlaceholder')}
               value={draft}
@@ -523,7 +527,7 @@ function GuideHistory({
         </>
       ) : (
         <>
-          <div className="mt-3.5 overflow-hidden rounded-[12px] border border-line bg-surface">
+          <div className="mt-3.5 overflow-hidden rounded-card border border-line bg-surface">
             {versions?.length === 0 && <ModalLede>{t('panels.memoryNoVersions')}</ModalLede>}
             {(versions ?? []).map((v, i) => (
               <ListRow

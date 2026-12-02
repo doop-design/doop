@@ -1,6 +1,5 @@
 import type { TextFormatCommand } from './richText'
 import type { Frame } from '../../shared/types'
-import { ELEMENT_ID_ATTR } from '../../shared/elementId'
 import type { ReorderMove } from './keys'
 import { restackMany, roomAt, stackOf, type StackWrite } from '../../shared/frameStack'
 import { canEditOpenCanvas, pickedSelectors, useStore } from './store'
@@ -17,7 +16,7 @@ import {
 import { isCanvasElement } from './drawing'
 import { copyFrames, duplicateFrames } from './frameClipboard'
 import { writeCanvasClipboard } from './canvasClipboard'
-import { carriedCss, newScope, renameInCss, scopeMarkup, SCOPE_ATTR, withCarriedCss } from './styleCarry'
+import { carriedCss, joinCarriedSheets, newScope, renameInCss, scopeMarkup, withCarriedCss } from './styleCarry'
 import {
   deleteFramesTracked,
   dropEntry,
@@ -63,6 +62,7 @@ import {
   type FlowPlacement,
   type MovedElement,
 } from './layers'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* ---- element edits shared by the Layers rail and the element panel ---- */
 
@@ -191,7 +191,7 @@ export function setFramesLocked(frames: Frame[], locked: boolean) {
 
 /** Set or clear the own lock of every element as one undo step; false when
  *  any selector no longer resolves. */
-export function setLayersLocked(frame: Frame, selectors: string[], locked: boolean): boolean {
+function setLayersLocked(frame: Frame, selectors: string[], locked: boolean): boolean {
   let html = frame.html
   // A lock is an attribute, so the positional paths hold between steps.
   for (const selector of selectors) {
@@ -327,10 +327,6 @@ export function nudgeSelection(dx: number, dy: number): boolean {
     )
   }
   return true
-}
-
-export function duplicateLayer(frame: Frame, selector: string) {
-  duplicateLayers(frame, [selector])
 }
 
 /** Copy each element in place, right after itself, as one undo step. When
@@ -555,7 +551,7 @@ function commitMove(frame: Frame, moved: MovedElement | null): boolean {
 }
 
 /** Drop the element next to, or into, another; false when nothing moved. */
-export function moveLayer(frame: Frame, selector: string, target: DropTarget, flow?: FlowPlacement): boolean {
+function moveLayer(frame: Frame, selector: string, target: DropTarget, flow?: FlowPlacement): boolean {
   if (isLayerLocked(frame, selector)) return false
   return commitMove(frame, moveElement(frame.html, selector, target, flow))
 }
@@ -596,7 +592,7 @@ export function dropLayers(
   return true
 }
 
-/** Finish an ⌥⇧ drag that began on `pressed`: a copy of the element lands
+/** Finish an ⌥ drag that began on `pressed`: a copy of the element lands
  *  next to, or into, the target and the original stays, one undo step. The
  *  target was found in the document holding the copy right after the
  *  original, which is the one the copy is moved in. */
@@ -620,18 +616,31 @@ export function dropLayerCopy(pressed: Frame, selector: string, target: DropTarg
  *  the original relies on come along, scoped to the copy and renamed with
  *  it, as they would for a copy into another frame. */
 export function styledCopy(html: string, selector: string): { html: string; selector: string } | null {
-  const scope = newScope()
-  const duplicated = duplicateElements(html, [selector], { name: SCOPE_ATTR, value: scope })
+  const duplicated = styledCopies(html, [selector])
   const copy = duplicated?.selectors[0]
-  if (!duplicated || !copy) return null
+  return duplicated && copy ? { html: duplicated.html, selector: copy } : null
+}
+
+/** styledCopy for several elements at once, each copy right after its
+ *  original, with one id renaming between them. `selectors` are outermost
+ *  and in document order (outermostSelectors gives them so): the copies'
+ *  paths come back in the same order. Each copy wears a scope of its own,
+ *  so the rules carried for one never reach another (a copy taken from a
+ *  dark section keeps its colours to itself), as a paste of several does. */
+export function styledCopies(html: string, selectors: string[]): { html: string; selectors: string[] } | null {
+  const scopes = selectors.map(() => newScope())
+  const duplicated = duplicateElements(html, selectors, { name: DOOP_ATTR.carriedScope, value: scopes })
+  if (!duplicated || duplicated.selectors.length !== selectors.length) return null
   const css = Object.keys(duplicated.renamed).length
-    ? renameInCss(carriedCss(html, selector, scope), duplicated.renamed)
+    ? renameInCss(
+        joinCarriedSheets(selectors.map((selector, i) => carriedCss(html, selector, scopes[i]!))),
+        duplicated.renamed,
+      )
     : ''
-  if (css.trim()) return { html: withCarriedCss(duplicated.html, css, scope), selector: copy }
-  /* nothing to carry: the copy needs no scope mark either */
-  const plain = duplicateElements(html, [selector])
-  const at = plain?.selectors[0]
-  return plain && at ? { html: plain.html, selector: at } : null
+  if (css.trim()) return { html: withCarriedCss(duplicated.html, css, scopes), selectors: duplicated.selectors }
+  /* nothing to carry: the copies need no scope mark either */
+  const plain = duplicateElements(html, selectors)
+  return plain && plain.selectors.length === selectors.length ? { html: plain.html, selectors: plain.selectors } : null
 }
 
 /* a drop that would put the element where it already is */
@@ -670,7 +679,7 @@ export function layerCopyDocument(html: string, selector: string): string | null
   return doc ? withCarriedCss(doc, carriedCss(html, selector, scope), scope) : null
 }
 
-/** Finish an ⌥⇧ drag let go off its frame: a copy of the layer lands at
+/** Finish an ⌥ drag let go off its frame: a copy of the layer lands at
  *  `rect`, inside `into` when it was let go over a frame, else on the canvas
  *  as a standalone element of its own. One undo step; the source keeps its
  *  layer. False when the source or destination changed during the gesture,
@@ -768,7 +777,7 @@ function placedCopy(
 function withoutElementIds(markup: string): string {
   const tpl = document.createElement('template')
   tpl.innerHTML = markup
-  for (const el of tpl.content.querySelectorAll(`[${ELEMENT_ID_ATTR}]`)) el.removeAttribute(ELEMENT_ID_ATTR)
+  for (const el of tpl.content.querySelectorAll(`[${DOOP_ATTR.id}]`)) el.removeAttribute(DOOP_ATTR.id)
   return tpl.innerHTML
 }
 
@@ -1021,15 +1030,13 @@ function sizedToShell(outerHtml: string, shell: Frame): string {
 }
 
 /** Lift the element out of its frame onto the canvas, as a standalone
- *  element of its own at the spot it was rendered (the frame's live
- *  document measures it; a frame not rendered yet places it at the frame's
- *  corner). The new frame is created first and the source emptied only
+ *  element of its own at the spot measured in the frame's live document.
+ *  The new frame is created first and the source emptied only
  *  once that landed; one undo step removes the element and puts the source
  *  back, and takes back the renumbering `room` (where it was dropped in the
  *  Layers list; in front when unset) may have saved first. False when the
- *  element is locked, already standalone, or its frame changed since the
- *  press; a renumbering already saved then stands as an undo step of its
- *  own. */
+ *  layer cannot be measured or moved. A renumbering already saved then
+ *  stands as an undo step of its own. */
 export async function detachLayer(pressed: Frame, selector: string, room?: StackRoom): Promise<boolean> {
   const lifted = await lift(pressed, selector, room)
   if (!lifted && room?.stack) recordStack(pressed.canvasId, room.stack.before, room.stack.after)
@@ -1044,8 +1051,12 @@ async function lift(pressed: Frame, selector: string, room?: StackRoom): Promise
   const emptied = markup === null ? null : removeElements(source.html, [selector])
   if (!markup || !emptied) return false
   const [node] = buildLayerTree(`<body>${markup}</body>`)
-  const info = await inspectElement(source.id, selector).catch(() => null)
-  const rect = info?.rect ?? { x: 0, y: 0, width: 120, height: 120 }
+  const info = await inspectElement(source.id, selector, source.html).catch(() => null)
+  if (!info) {
+    useStore.getState().pushNotice(t('panels.layersLiftLayoutFailed'))
+    return false
+  }
+  const { rect } = info
   const scope = newScope()
   const html = withCarriedCss(
     standaloneDocument(scopeMarkup(markup, scope)),
@@ -1143,7 +1154,7 @@ export function standaloneDocument(markup: string, { measured = true }: { measur
   const doc = new DOMParser().parseFromString('<!doctype html><html><head></head><body></body></html>', 'text/html')
   doc.documentElement.style.cssText = 'width:100%;height:100%;margin:0;'
   doc.body.style.cssText = 'width:100%;height:100%;margin:0;'
-  doc.body.setAttribute('data-doop-canvas-element', 'true')
+  doc.body.setAttribute(DOOP_ATTR.canvasElement, 'true')
   doc.body.innerHTML = markup
   const el = doc.body.firstElementChild as HTMLElement | SVGElement | null
   if (!el || doc.body.children.length !== 1) return ''

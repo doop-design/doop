@@ -101,4 +101,39 @@ export const auth: Catalog['auth'] = {
   viewingAsAfter: '— somente leitura, expira em 15 minutos.',
   stopViewing: 'Parar de visualizar',
   leaving: 'Saindo…',
+
+  editorConnectTitle: 'Conectar o {editor} ao Doop',
+  editorConnectBody:
+    'A extensão do Doop no {editor} vai abrir seus canvases e deixar os agentes de lá desenharem neles, como {email}. Você pode desconectá-la quando quiser em Configurações → Conectar IA.',
+  editorConnectAllow: 'Conectar o {editor}',
+  editorConnectSentTitle: 'De volta ao seu editor.',
+  editorConnectSentBody: 'O {editor} conclui o acesso. Você pode fechar esta aba depois.',
+  editorConnectOpen: 'Abrir o {editor}',
+  editorConnectFailed: 'Não foi possível conectar o editor. Volte a ele e tente de novo.',
+  editorConnectBadLink:
+    'Este link está incompleto ou não veio de uma extensão do Doop. Comece de novo pelo seu editor.',
+  cliConnectTitle: 'Conectar a CLI do doop',
+  cliConnectBody:
+    'A CLI do doop em {name} vai abrir seus canvases e desenhar neles, como {email}. Continue só se você acabou de rodar doop login lá. Você pode desconectá-la quando quiser em Configurações → Conectar IA.',
+  cliConnectAllow: 'Conectar a CLI',
+  cliConnectSentTitle: 'De volta ao seu terminal.',
+  cliConnectSentBody: 'A CLI conclui o acesso. Você pode fechar esta aba depois.',
+  cliConnectOpen: 'Concluir no terminal',
+  cliConnectCodeTitle: 'Cole este código no seu terminal',
+  cliConnectCodeBody: 'Ele funciona uma vez, por dois minutos, e só no terminal que o pediu.',
+  cliConnectFailed: 'Não foi possível conectar a CLI. Rode doop login de novo.',
+  cliConnectBadLink: 'Este link está incompleto ou não veio da CLI do doop. Rode doop login de novo.',
+  cliDeviceEnterBody: 'Digite o código que seu terminal mostra depois de doop login --device.',
+  cliDeviceCodeLabel: 'Código',
+  cliDeviceContinue: 'Continuar',
+  cliDeviceConfirmBody:
+    'A CLI do doop em {name} vai abrir seus canvases e desenhar neles, como {email}. Continue só se o seu próprio terminal mostra {code}. Você pode desconectá-la quando quiser em Configurações → Conectar IA.',
+  cliDeviceDeny: 'Cancelar acesso',
+  cliDeviceApprovedTitle: 'A CLI está conectada.',
+  cliDeviceApprovedBody: 'A CLI do doop em {name} conclui o acesso sozinha. Você pode fechar esta aba.',
+  cliDeviceDeniedTitle: 'Acesso cancelado.',
+  cliDeviceDeniedBody: 'A CLI não foi conectada. Você pode fechar esta aba.',
+  cliDeviceUnknown:
+    'Nenhum acesso está esperando por esse código. Confira com o seu terminal, ou rode doop login --device de novo.',
+  cliDeviceTooMany: 'Muitos códigos que não conferem. Espere alguns minutos e tente de novo.',
 }

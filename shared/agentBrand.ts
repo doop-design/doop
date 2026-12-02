@@ -4,7 +4,7 @@
  *  says which tool connected, never which model runs inside it: Grok in
  *  Cursor is Cursor. Self-reported, so a label, not an identity. */
 
-export const AGENT_BRANDS = [
+const AGENT_BRANDS = [
   'claude',
   'openai',
   'cursor',
@@ -15,6 +15,7 @@ export const AGENT_BRANDS = [
   'grok',
   'opencode',
   'pi',
+  'mistral',
 ] as const
 export type AgentBrand = (typeof AGENT_BRANDS)[number]
 
@@ -31,6 +32,9 @@ const RULES: ReadonlyArray<readonly [RegExp, AgentBrand]> = [
   [/visual studio code|vscode/, 'microsoft'],
   [/\bgrok|\bxai\b/, 'grok'],
   [/opencode/, 'opencode'],
+  /* Mistral Vibe's clients are `vibe`, `mistral-vibe`, `Vibe (doop)`: the word
+     itself, never a part of one */
+  [/mistral|(^|[^a-z])vibe([^a-z]|$)/, 'mistral'],
   /* Pi's clients are `pi`, `pi-doop`, `pi-mcp-doop`: the word, never a part of one */
   [/(^|[^a-z])pi([^a-z]|$)/, 'pi'],
 ]
@@ -46,8 +50,4 @@ export function agentBrandOf(name: string | undefined): AgentBrand | undefined {
  *  itself "Codex reviewer" is still Claude Code. */
 export function resolveAgentBrand(clientName: string | undefined, agentName: string | undefined) {
   return agentBrandOf(clientName) ?? agentBrandOf(agentName)
-}
-
-export function isAgentBrand(value: unknown): value is AgentBrand {
-  return typeof value === 'string' && (AGENT_BRANDS as readonly string[]).includes(value)
 }

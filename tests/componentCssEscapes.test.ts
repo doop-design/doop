@@ -55,6 +55,20 @@ describe('Tailwind classes in a component’s CSS', () => {
     expect(unreadCss(sheet)).toBeNull()
     expect(extractComponentCss(sheet, root, 'cmp').rawCss).toContain('color: red')
   })
+
+  /* Tailwind writes a class starting with a digit as a hex escape, whose space ends the escape
+     and is no descendant combinator */
+  it('reads a hex escape and the space ending it as one name', () => {
+    const root = rootOf('<div data-main class="2xl:p-4"></div>')
+    const sheet = String.raw`@media (width>=96rem) { .\32 xl\:p-4 { padding: 16px } }`
+    expect(unmatchedSelectors(sheet, root)).toEqual([])
+    const { css, rawCss } = extractComponentCss(sheet, root, 'cmp')
+    expect(rawCss).toContain('padding: 16px')
+    /* scoped on the instance root itself: the scope joins the whole first compound, never the
+       escape's digit alone (`.\32:where(…) xl\:p-4` names a descendant and misses the root) */
+    expect(css).toContain(String.raw`.\32 xl\:p-4:where([data-doop-instance="cmp"])`)
+    expect(css).not.toContain(String.raw`.\32:where`)
+  })
 })
 
 describe('a sheet that cannot be read to the end', () => {
@@ -78,9 +92,120 @@ describe('a sheet that cannot be read to the end', () => {
     expect(unreadCss(`@media (min-width: 1px) { .a { color: red } stray } .b { color: blue }`)).toBe('stray')
   })
 
+  it('names a string left open in a group with everything after it, out of the group too', () => {
+    expect(unreadCss(`@media x { .a b { content: "x; } } .a i { color: blue }`)).toBe(
+      '.a b { content: "x; } } .a i { color: blue }',
+    )
+  })
+
+  it('lets a declaration that does not read cost that declaration alone, unreported', () => {
+    const root = rootOf('<div data-main class="a"><p class="b"></p></div>')
+    const sheet = '.a { color: red background: blue } .a .b { color: green } .a { color red; }'
+    expect(unreadCss(sheet)).toBeNull()
+    expect(extractComponentCss(sheet, root, 'cmp').rawCss).toContain('color: green')
+  })
+
+  it('reads a broken inline source map as a comment', () => {
+    const sheet = '.a { color: red } /*# sourceMappingURL=data:application/json;base64,bm90IGpzb24= */'
+    expect(unreadCss(sheet)).toBeNull()
+    expect(unreadCss('.a{} /*# sourceMappingURL=data:application/json;charset=x,abc */')).toBeNull()
+  })
+
   it('cuts a long excerpt', () => {
     const excerpt = unreadCss(`.a { content: '${'x'.repeat(400)} }`)!
     expect(excerpt.length).toBeLessThanOrEqual(121)
     expect(excerpt.endsWith('…')).toBe(true)
+  })
+})
+
+/*
+ * Comments were cut with a regex before the quote-aware read, so a `/*` inside a string or an
+ * unquoted url(…) opened a "comment" that ran to the next real one and took the rules between.
+ */
+describe('comments in a component’s CSS', () => {
+  const ROOT = rootOf('<div data-main class="a"><p class="b"></p><span class="c"></span></div>')
+  const rawCssOf = (sheet: string) => extractComponentCss(sheet, ROOT, 'cmp').rawCss
+
+  it('keeps the rules after a /* inside a string', () => {
+    const sheet = '.a{content:"/*"} .b{color:red} /* note */ .c{color:blue}'
+    expect(unreadCss(sheet)).toBeNull()
+    expect(rawCssOf(sheet)).toContain('color:red')
+    expect(rawCssOf(sheet)).toContain('content:"/*"')
+    expect(rawCssOf(sheet)).not.toContain('note')
+  })
+
+  it('ends a comment at the first */ even inside quotes', () => {
+    const sheet = `.a { color: red } /* it's "*/" .b { color: blue }`
+    expect(unreadCss(sheet)).toMatch(/^" \.b \{ color: blue \}/)
+  })
+
+  it('reads quotes inside a comment as comment text', () => {
+    const sheet = `/* it's the card's "frame */ .a { color: red } /* don't */ .b { color: blue }`
+    expect(unreadCss(sheet)).toBeNull()
+    expect(rawCssOf(sheet)).toContain('color: red')
+    expect(rawCssOf(sheet)).toContain('color: blue')
+  })
+
+  it('keeps an escaped quote inside the string that holds the /*', () => {
+    const sheet = String.raw`.a { content: "\"/*" } .b { color: red } /* note */ .c { color: blue }`
+    expect(unreadCss(sheet)).toBeNull()
+    expect(rawCssOf(sheet)).toContain('color: red')
+  })
+
+  it('reads a /* inside an unquoted url() as part of the url', () => {
+    const sheet = '.a { background: url(https://cdn.test/img/*.png) } .b { color: red } /* note */ .c { color: blue }'
+    expect(unreadCss(sheet)).toBeNull()
+    expect(rawCssOf(sheet)).toContain('url(https://cdn.test/img/*.png)')
+    expect(rawCssOf(sheet)).toContain('color: red')
+  })
+
+  it('reads braces inside an unquoted url() as part of the url', () => {
+    const sheet = '.a { background: url(/img/*}*/x.png) } .b { color: red } .c { background: url(a{b}c.png) }'
+    expect(unreadCss(sheet)).toBeNull()
+    expect(rawCssOf(sheet)).toContain('url(/img/*}*/x.png)')
+    expect(rawCssOf(sheet)).toContain('color: red')
+    expect(rawCssOf(sheet)).toContain('url(a{b}c.png)')
+  })
+
+  it('reads a /* inside a quoted url() as part of the string', () => {
+    const sheet = `.a { background: URL( '/img/*.png' ) } .b { color: red } /* note */ .c { color: blue }`
+    expect(unreadCss(sheet)).toBeNull()
+    expect(rawCssOf(sheet)).toContain(`URL( '/img/*.png' )`)
+    expect(rawCssOf(sheet)).toContain('color: red')
+  })
+
+  it('drops comments between selectors, blocks and declarations', () => {
+    const sheet =
+      '.a /* the card */ { color: red /* ; } */ ; } .a, /* and */ .b { color: blue } .a/**/ .c { margin: 0 }'
+    expect(unreadCss(sheet)).toBeNull()
+    expect(unmatchedSelectors(sheet, ROOT)).toEqual([])
+    const raw = rawCssOf(sheet)
+    expect(raw).not.toContain('/*')
+    expect(raw).toContain('.a, .b')
+    expect(raw).toContain('.a .c')
+  })
+
+  it('keeps the rules after a /* in a string inside a media query', () => {
+    const sheet = '@media (min-width: 1px) { .a { content: "/*" } .b { color: red } } /* note */ .c { color: blue }'
+    expect(unreadCss(sheet)).toBeNull()
+    expect(rawCssOf(sheet)).toContain('color: red')
+  })
+
+  it('still cuts the comments after a url( never closed', () => {
+    const sheet = '.a { background: url(x.png } /* note */ .b { color: red }'
+    expect(unmatchedSelectors(sheet, ROOT)).toEqual([])
+    expect(rawCssOf(sheet)).not.toContain('note')
+  })
+
+  it('shows a comment never closed inside a block in what it names', () => {
+    expect(unreadCss('.a { color: red; /* open')).toBe('.a { color: red; /* open')
+    expect(unreadCss('@media (x) { .a { color: red } /* open')).toBe('@media (x) { .a { color: red } /* open')
+  })
+
+  it('names a comment never closed, which runs to the end as in a browser', () => {
+    const sheet = '.a { color: red } /* open .b { color: blue }'
+    expect(unreadCss(sheet)).toBe('/* open .b { color: blue }')
+    expect(rawCssOf(sheet)).toContain('color: red')
+    expect(rawCssOf(sheet)).not.toContain('color: blue')
   })
 })

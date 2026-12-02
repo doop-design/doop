@@ -14,6 +14,8 @@ export const stage = {
   hintShape: 'Drag to draw · Shift for a square · Esc to cancel',
   finishPath: 'Finish path',
   newFrame: 'New frame',
+  /* a page whose frames are on their way from the room */
+  pageLoading: 'Loading page…',
 
   /* drawing, path editing, moving and resizing */
   textInputLabel: 'Text to add to canvas',
@@ -27,6 +29,7 @@ export const stage = {
   makeCurve: 'Make curve',
   deletePoint: 'Delete point',
   done: 'Done',
+  copyOrigin: 'Copy at origin',
   movingDrawing: 'Moving drawing',
   resize: 'Resize',
   resizeWidth: 'Resize width',

@@ -1,4 +1,5 @@
 import { withTokenBlock } from '../shared/designTokens.ts'
+import { componentsUsedBy, syncComponentHead } from '../shared/frameCompose.ts'
 import { withFontFaces } from '../shared/fonts.ts'
 import { withWebFontLinks } from '../shared/webFonts.ts'
 import { fontsForCanvas } from './fonts.ts'
@@ -32,7 +33,7 @@ const HTML_OPEN = /^<html(?:[\s>/]|$)/i
  *  (after any comments) with a doctype, an `<html>` tag, a comment not yet closed, or a
  *  first tag too short to tell from `<html`. Anything else is a fragment, which
  *  create_frame accepts and agents stream, and which never gets a head or body tag. */
-export function mayBeDocument(html: string): boolean {
+function mayBeDocument(html: string): boolean {
   const top = html.replace(LEADING_COMMENTS, '')
   if (!top || top.startsWith('<!') || HTML_OPEN.test(top)) return true
   return top.length < '<html'.length && '<html'.startsWith(top.toLowerCase())
@@ -40,8 +41,17 @@ export function mayBeDocument(html: string): boolean {
 
 /** Whether blocks can be placed in a document still streaming in: a fragment takes them
  *  at its start from its first chunk; a document once its head or body tag is complete. */
-export function streamTopSettled(html: string): boolean {
+function streamTopSettled(html: string): boolean {
   return SETTLED_TOP.test(html) || !mayBeDocument(html)
+}
+
+/** The same for a document that may be a frame's stored source: its components'
+ *  stylesheets go in first, so a token or a family only their rules name is found.
+ *  The result is the composed document with its faces; what is stored of it is
+ *  `storedHtml` (server/frameCompose.ts). */
+export function withCanvasStyles(canvasId: string, html: string): string {
+  const components = store.getCanvas(canvasId)?.components ?? []
+  return withCanvasFaces(canvasId, syncComponentHead(html, componentsUsedBy(html, components)))
 }
 
 /** The same for a document still streaming in, once its top is settled, so a

@@ -31,6 +31,17 @@ final class CanvasModel: ObservableObject {
     @Published var error: String?
     @Published var deleted = false
     @Published var selectedElement: SelectedElement?
+    /// A thread whose pin was tapped on the canvas: the comments panel opens on it.
+    @Published var focusedCommentID: String?
+    /// A comment being written at a spot the person long-pressed, shown as a draft pin.
+    @Published var commentDraft: CommentDraft?
+    /// Where the open thread's pin (or the draft pin) sits on screen, for the card beside it.
+    /// Its own object, so a camera move redraws the card alone, not the canvas screen.
+    let commentAnchor = CommentAnchor()
+    /// A frame the canvas should glide to and fit; the canvas clears it once there.
+    @Published var flyToFrameID: String?
+    /// A thread picked in the Comments list: the canvas moves to its pin, then clears this.
+    @Published var flyToCommentID: String?
     @Published var viewportCommand = 0
     /// Measured composer height, used when fitting frames above the floating controls.
     var composerHeight: CGFloat = 160
@@ -57,6 +68,15 @@ final class CanvasModel: ObservableObject {
 
     init(id: String, client: DoopClient) {
         self.id = id; self.client = client; self.activePageID = "\(id):page1"
+        self.editingDisabled = UserDefaults.standard.bool(forKey: Self.editingDisabledKey)
+        // One setting for the device: another window turning it on or off reaches this canvas too.
+        editingDisabledObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let stored = UserDefaults.standard.bool(forKey: Self.editingDisabledKey)
+                if self.editingDisabled != stored { self.editingDisabled = stored }
+            }
     }
     var pages: [CanvasPage] { canvas?.effectivePages ?? [CanvasPage(id: "\(id):page1", name: "Page 1")] }
     var activePage: CanvasPage { pages.first { $0.id == activePageID } ?? pages[0] }
@@ -97,7 +117,41 @@ final class CanvasModel: ObservableObject {
         }
     }
     var selected: DesignFrame? { pageFrames.first { $0.id == selectedID } }
-    var canEdit: Bool { connected && pendingEdits == 0 && !undoing }
+
+    /// The frame an agent is at work on, as the web follows an agent (`agentFollowFrame`):
+    /// the frame this agent's own presence has open, else the newest frame streamed under
+    /// its name. Names are not unique (two people's "Claude"), so the presence comes first.
+    func workingFrame(of agent: WorkingAgent) -> String? {
+        let frames = Set((canvas?.frames ?? []).map(\.id))
+        if let id = presences.first(where: { $0.clientId == agent.id })?.activeFrameId, frames.contains(id) {
+            return id
+        }
+        return streams.filter { $0.value.name == agent.name && frames.contains($0.key) }
+            .max { $0.value.since < $1.value.since }?.key
+    }
+
+    /// Show the frame an agent works on, switching to its page first. False when
+    /// the agent has no frame yet (a card nobody has picked up).
+    @discardableResult func goToWork(of agent: WorkingAgent) -> Bool {
+        guard let id = workingFrame(of: agent) else { return false }
+        // Selecting reveals the frame's page, the default one for a frame with no page.
+        select(id)
+        commentDraft = nil
+        focusedCommentID = nil
+        flyToFrameID = id
+        return true
+    }
+    /// Read-only mode, chosen in the Pages menu and kept for every canvas on this device: the board can
+    /// be panned, zoomed, inspected, commented on and prompted, but not moved or edited by hand,
+    /// so a stray drag on the phone cannot change it.
+    @Published var editingDisabled: Bool {
+        didSet { UserDefaults.standard.set(editingDisabled, forKey: Self.editingDisabledKey) }
+    }
+    static let editingDisabledKey = "editingDisabled"
+    private var editingDisabledObserver: AnyCancellable?
+    var canEdit: Bool { connected && pendingEdits == 0 && !undoing && !editingDisabled }
+    /// Why an edit is refused right now: read-only mode, else a missing connection or an edit in flight.
+    var editRefusal: CanvasEditError { editingDisabled ? .editingDisabled : .busy }
     var canUndo: Bool { canEdit && !undoStack.isEmpty }
 
     func start() {
@@ -268,7 +322,7 @@ final class CanvasModel: ObservableObject {
         case "frame:streaming":
             guard let frameID = event.frameId else { break }
             if event.active == true, let actor = event.actor {
-                streams[frameID] = FrameStream(name: actor.name, color: actor.color)
+                streams[frameID] = FrameStream(name: actor.name, color: actor.color, since: Date().timeIntervalSince1970 * 1000)
             } else {
                 streams[frameID] = nil
             }
@@ -312,7 +366,7 @@ final class CanvasModel: ObservableObject {
     }
 
     func patchFrame(_ frameID: String, patch: [String: Any]) async throws {
-        guard canEdit else { throw CanvasEditError.busy }
+        guard canEdit else { throw editRefusal }
         let before = canvas?.frames.first { $0.id == frameID }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
@@ -323,7 +377,7 @@ final class CanvasModel: ObservableObject {
     }
 
     func pasteFrame(_ source: DesignFrame) async throws {
-        guard canEdit else { throw CanvasEditError.busy }
+        guard canEdit else { throw editRefusal }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
         let pageID = activePageID
@@ -339,9 +393,11 @@ final class CanvasModel: ObservableObject {
         if activePageID == pageID { select(frame.id); viewportCommand += 1 }
     }
 
-    func moveFrame(_ frameID: String, x: Double, y: Double) async {
-        guard connected, !undoing, x.isFinite, y.isFinite, abs(x) < 1_000_000, abs(y) < 1_000_000,
-              let before = pageFrames.first(where: { $0.id == frameID }) else { return }
+    /// False when the move is refused before saving (offline, undoing, editing disabled): the
+    /// canvas then puts the dragged frame back.
+    @discardableResult func moveFrame(_ frameID: String, x: Double, y: Double) async -> Bool {
+        guard connected, !undoing, !editingDisabled, x.isFinite, y.isFinite, abs(x) < 1_000_000, abs(y) < 1_000_000,
+              let before = pageFrames.first(where: { $0.id == frameID }) else { return false }
         if moveOrigins[frameID] == nil { moveOrigins[frameID] = before }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
@@ -355,19 +411,21 @@ final class CanvasModel: ObservableObject {
         do {
             let data = try await client.data("/api/frames/\(frameID)", method: "PATCH", body: ["x": x, "y": y])
             let frame = try JSONDecoder().decode(DesignFrame.self, from: data)
-            guard pendingMoves.finish(frameID: frameID, token: token) else { return }
+            guard pendingMoves.finish(frameID: frameID, token: token) else { return true }
             if let origin = moveOrigins.removeValue(forKey: frameID) {
                 recordUpdate(before: origin, after: frame, keys: ["x", "y"])
             }
             // A deletion received during the save must not resurrect the frame.
             if canvas?.frames.contains(where: { $0.id == frameID }) == true { upsert(frame, into: &canvas!.frames) }
         } catch {
-            guard pendingMoves.finish(frameID: frameID, token: token) else { return }
+            guard pendingMoves.finish(frameID: frameID, token: token) else { return true }
             moveOrigins.removeValue(forKey: frameID)
             self.error = error.localizedDescription
             canvas = try? await client.get("/api/canvases/\(id)")
         }
+        return true
     }
+
 
     /// The selection as the next prompt's scope: the picked element when it still
     /// matches the frame's HTML, else the selected frame, else nothing.
@@ -389,7 +447,6 @@ final class CanvasModel: ObservableObject {
         }
     }
 
-    /// A comment pinned to an element when one is selected, else to the frame body.
     /// A picked element is only as good as the HTML it was picked in: its selector
     /// path can point elsewhere once that HTML changes, whichever way the change
     /// arrived (a frame event, a reconnect resync, a reload). Drop it then.
@@ -400,20 +457,58 @@ final class CanvasModel: ObservableObject {
         if frame == nil || frame?.html.hashValue != element.htmlHash { selectedElement = nil }
     }
 
-    func comment(_ text: String, frameID: String) async throws {
+    /// The selection bar's Comment: a draft on the picked element, else just inside
+    /// the selected frame's top-left, as the web pins a comment made from a frame's name.
+    func startCommentOnSelection() {
         pruneSelection()
-        let element = selectedElement?.frameID == frameID ? selectedElement : nil
-        let data = try await client.data("/api/frames/\(frameID)/comments", method: "POST", body: [
-            "text": text, "selector": element?.selector ?? "body", "snippet": element?.text ?? "",
-        ])
-        // A successful post is visible immediately, including when the socket
-        // is reconnecting. Its later broadcast replaces this same ID.
+        guard let frame = selected else { return }
+        let origin = CGPoint(x: frame.x, y: frame.y)
+        if let element = selectedElement, element.frameID == frame.id {
+            let point = element.rect.origin
+            commentDraft = CommentDraft(
+                target: .element(frameID: frame.id, selector: element.selector, snippet: String(element.text.prefix(400)),
+                                 point: point, origin: element.rect.origin),
+                world: CGPoint(x: origin.x + point.x, y: origin.y + point.y), label: "\(frame.name) · \(element.label)")
+        } else {
+            let point = CGPoint(x: 8, y: 8)
+            commentDraft = CommentDraft(target: .frame(frameID: frame.id, point: point),
+                                        world: CGPoint(x: origin.x + point.x, y: origin.y + point.y), label: frame.name)
+        }
+        focusedCommentID = nil
+    }
+
+    func reply(_ text: String, to rootID: String) async throws {
+        let data = try await client.data("/api/comments/\(rootID)/replies", method: "POST", body: ["text": text])
         let comment = try JSONDecoder().decode(CanvasComment.self, from: data)
         upsert(comment, into: &comments)
     }
 
+    /// Post the draft placed by a long-press, anchored the way the web's Comment tool anchors.
+    func postDraft(_ text: String) async throws {
+        guard let draft = commentDraft else { return }
+        let data: Data
+        switch draft.target {
+        case let .element(frameID, selector, snippet, point, origin):
+            data = try await client.data("/api/frames/\(frameID)/comments", method: "POST", body: [
+                "text": text, "selector": selector, "snippet": snippet, "x": point.x, "y": point.y,
+                "elementOrigin": ["x": origin.x, "y": origin.y],
+            ])
+        case let .frame(frameID, point):
+            data = try await client.data("/api/frames/\(frameID)/comments", method: "POST", body: [
+                "text": text, "selector": "body", "x": point.x, "y": point.y,
+            ])
+        case let .canvas(pageID, point):
+            data = try await client.data("/api/canvases/\(id)/comments", method: "POST", body: [
+                "text": text, "pageId": pageID, "x": point.x, "y": point.y,
+            ])
+        }
+        let comment = try JSONDecoder().decode(CanvasComment.self, from: data)
+        upsert(comment, into: &comments)
+        if commentDraft == draft { commentDraft = nil }
+    }
+
     func deleteFrame(_ frameID: String) async throws {
-        guard canEdit else { throw CanvasEditError.busy }
+        guard canEdit else { throw editRefusal }
         let before = canvas?.frames.first { $0.id == frameID }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
@@ -510,9 +605,14 @@ final class CanvasModel: ObservableObject {
     }
 }
 
-private enum CanvasEditError: LocalizedError {
-    case busy
-    var errorDescription: String? { "Connect to the canvas and wait for the current edit to finish, then try again." }
+enum CanvasEditError: LocalizedError {
+    case busy, editingDisabled
+    var errorDescription: String? {
+        switch self {
+        case .busy: return "Connect to the canvas and wait for the current edit to finish, then try again."
+        case .editingDisabled: return "Editing is disabled on this device. Turn it back on in Pages."
+        }
+    }
 }
 
 /// The selection a prompt is scoped to, as the prompt bar's chip shows it.
@@ -525,6 +625,23 @@ struct PromptScope: Equatable {
     /// "frame:selector" for an element, the frame id alone for a frame — the key a
     /// dismissal is remembered by, so a new selection brings the chip back.
     var key: String { scope.selector.map { "\(scope.frameId):\($0)" } ?? scope.frameId }
+}
+
+/// Where a long-press asked for a new comment.
+struct CommentDraft: Equatable {
+    enum Target: Equatable {
+        /// An element: the point pressed and the element's top-left, both in frame px.
+        case element(frameID: String, selector: String, snippet: String, point: CGPoint, origin: CGPoint)
+        /// A frame's background, at a point in frame px.
+        case frame(frameID: String, point: CGPoint)
+        /// Empty canvas, at a world point on a page.
+        case canvas(pageID: String, point: CGPoint)
+    }
+    var target: Target
+    /// Where the draft pin sits in the world.
+    var world: CGPoint
+    /// What the composer says the comment is on.
+    var label: String
 }
 
 /// An element picked inside a frame by the Blitz hit test.
@@ -602,4 +719,35 @@ extension CanvasModel {
 private func upsert<T: Identifiable>(_ item: T, into collection: inout [T]) {
     if let index = collection.firstIndex(where: { $0.id == item.id }) { collection[index] = item }
     else { collection.append(item) }
+}
+
+/// Up to two initials of a name, as pins and comment rows show it.
+func commentInitials(_ name: String) -> String {
+    name.split(separator: " ").prefix(2).compactMap { $0.first.map(String.init) }.joined().uppercased()
+}
+
+/// Where the open comment card's pin is: its bottom-left corner (the spot commented
+/// on) in window coordinates, moving with the camera; `pinless` for a thread with no
+/// pin to sit at (resolved, or its element gone); nil while no card is open or the
+/// canvas has not placed it yet.
+@MainActor
+final class CommentAnchor: ObservableObject {
+    enum Place: Equatable {
+        case at(CGPoint)
+        case pinless
+    }
+
+    @Published private(set) var place: Place?
+    private var latest: Place?
+
+    /// Published on the next turn of the main queue: the canvas reports from inside
+    /// SwiftUI's update pass too, where publishing is not allowed.
+    func move(to place: Place?) {
+        guard place != latest else { return }
+        latest = place
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.latest == place, self.place != place else { return }
+            self.place = place
+        }
+    }
 }
