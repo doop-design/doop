@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { Page } from 'puppeteer-core'
@@ -33,6 +33,9 @@ declare global {
 
 describe.skipIf(!findBrowserPath())('element design controls', () => {
   const pages = pagePerTest()
+  const fixtureFont = readFileSync(new URL('./fixtures/fonts/nunito-sans-bold-italic.woff2', import.meta.url)).toString(
+    'base64',
+  )
   let page: Page
   let saved: Frame
   let framePatches: Partial<Frame>[] = []
@@ -108,7 +111,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
       updatedAt: 0,
       updatedBy: 'Tester',
       html: `<!doctype html><html><head><style>
-        @font-face { font-family: "Editorial Face"; src: local("Arial"); font-weight: 400 }
+        @font-face { font-family: "Editorial Face"; src: url("data:font/woff2;base64,${fixtureFont}"); font-weight: 400 }
         @font-face { font-family: "Editorial Face"; src: local("Arial"); font-weight: 700 }
         @font-face { font-family: "Display Face"; src: local("Courier New") }
         body { font-family: "Editorial Face", serif; padding: 24px }
