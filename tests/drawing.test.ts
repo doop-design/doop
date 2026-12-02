@@ -237,6 +237,22 @@ describe('saving and targeting drawings', () => {
     expect(inserted?.style.top).toBe('15px')
   })
 
+  it('remeasures a drawing when an edit replaced the document while its page stayed open', async () => {
+    const updatedHtml = '<h1>Collaborator edit</h1>'
+    vi.mocked(bodyPlacementOrigin)
+      .mockImplementationOnce(async () => {
+        useStore.getState().patchFrameLocal('f', { html: updatedHtml })
+        return null
+      })
+      .mockResolvedValueOnce({ x: 12, y: 15, scale: { x: 1, y: 1 } })
+    await saveDrawing(box, { ...target, frameId: 'f' })
+    const written = vi.mocked(api.updateFrame).mock.calls[0]?.[1]?.html
+    expect(written).toContain(updatedHtml)
+    const inserted = doc(written!).querySelector<HTMLElement>('[data-doop-drawing]')
+    expect(inserted?.style.left).toBe('8px')
+    expect(inserted?.style.top).toBe('15px')
+  })
+
   it('reports drawings that cannot be inserted into a locked/deleted frame', async () => {
     useStore.getState().patchFrameLocal('f', { locked: true })
     await saveDrawing(box, { ...target, frameId: 'f' })

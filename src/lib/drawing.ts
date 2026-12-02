@@ -200,6 +200,11 @@ export function drawingDocument(drawing: Drawing, ink = DRAWING_INK): string {
   return '<!doctype html>\n' + doc.documentElement.outerHTML
 }
 
+async function drawingPlacement(frame: Frame): Promise<Point | null> {
+  const at = await bodyPlacementOrigin(frame.id, frame.html).catch(() => null)
+  return at && { x: frame.x + at.x, y: frame.y + at.y }
+}
+
 /** Read the current document when committing, so edits received during the
  *  gesture survive. Use the normal API for collaboration and tracked history.
  *  `wrap` (frames dragged out, not the click-placed one) takes in the
@@ -213,24 +218,28 @@ export function saveDrawing(drawing: Drawing, target: DrawingTarget, options?: {
       : undefined
   // Capture the position while the drawing's frame is still on the page.
   const placement =
-    frameAtFinish && !frameAtFinish.locked && !frameAtFinish.hidden
-      ? bodyPlacementOrigin(frameAtFinish.id, frameAtFinish.html).then(
-          (at) => at && { x: frameAtFinish.x + at.x, y: frameAtFinish.y + at.y },
-          () => null,
-        )
-      : null
+    frameAtFinish && !frameAtFinish.locked && !frameAtFinish.hidden ? drawingPlacement(frameAtFinish) : null
   const save = async () => {
     const s = useStore.getState()
     // This gesture is complete. Navigation only cancels drafts; queued saves
     // still belong to their recorded canvas/page, not the current viewport.
     if (target.frameId) {
-      const at = await placement
+      let at = await placement
       const live = useStore.getState().canvas
       const canvas = live?.id === target.canvasId ? live : await api.getCanvas(target.canvasId)
       const frame = canvas.frames.find((f) => f.id === target.frameId)
       if (!frame || frame.locked || frame.hidden) {
         s.pushNotice('Couldn’t add the drawing: its frame was deleted, locked, or hidden.')
         return
+      }
+      if (
+        !at &&
+        frameAtFinish &&
+        frame.html !== frameAtFinish.html &&
+        live?.id === target.canvasId &&
+        useStore.getState().activePageId === target.pageId
+      ) {
+        at = await drawingPlacement(frame)
       }
       if (!at) {
         s.pushNotice('Couldn’t read the frame layout. Try drawing again.')
