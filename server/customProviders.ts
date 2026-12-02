@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
-import { customTurn, type CustomTarget } from './agentModel.ts'
+import { CUSTOM_ANTHROPIC_VERSION, customTurn, type CustomTarget } from './agentModel.ts'
 import { customProviderFetch, reachableUrl } from './customProviderFetch.ts'
 import type { ModelOption } from '../shared/modelMenu.ts'
 import { MAX_CUSTOM_MODEL_ID, type CustomModel, type CustomProviderConfig } from '../shared/customProvider.ts'
@@ -37,10 +37,10 @@ export async function discoverCustomModels(
   const url = reachableUrl(`${config.baseUrl}${anthropic ? '/v1/models?limit=1000' : '/models'}`)
   const auth: Record<string, string> = apiKey
     ? anthropic
-      ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
+      ? { 'x-api-key': apiKey, 'anthropic-version': CUSTOM_ANTHROPIC_VERSION }
       : { Authorization: `Bearer ${apiKey}` }
     : anthropic
-      ? { 'anthropic-version': '2023-06-01' }
+      ? { 'anthropic-version': CUSTOM_ANTHROPIC_VERSION }
       : {}
   const res = await customProviderFetch(url, {
     headers: { ...headers, ...auth, Accept: 'application/json' },

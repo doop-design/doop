@@ -1197,7 +1197,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       const last = messages[messages.length - 1]
       if (cappedDone || (last?.role === 'assistant' && Array.isArray(last.content))) {
         summary =
-          !cappedDone && last && Array.isArray(last.content)
+          !cappedDone && last?.role === 'assistant' && Array.isArray(last.content)
             ? last.content
                 .filter((b): b is Anthropic.TextBlock => b.type === 'text')
                 .map((b) => b.text)
