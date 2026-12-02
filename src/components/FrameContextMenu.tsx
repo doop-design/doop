@@ -8,11 +8,21 @@ import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
 import { cutFrames, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
 import { canEditOpenCanvas, useStore } from '../lib/store'
-import { setFramesApproval } from '../lib/frameApproval'
+import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
+import { frameStatusOf, isSignOff, type FrameStatus } from '../../shared/frameStatuses'
+import { StatusDot } from './FrameApproval'
 import { useFrameSaves } from '../lib/frameSaves'
 import { MOD_KEY } from '../lib/keys'
 import { t as translate, useT } from '../lib/i18n'
-import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from './ui/context-menu'
+import {
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from './ui/context-menu'
+import { CheckIcon } from './ui/icons'
 import { MenuHint } from './ui/menu'
 import { ActionHint, MoveToPageMenu } from './ActionMenuItem'
 import { FrameExportModal } from './FrameExportModal'
@@ -77,15 +87,17 @@ export function FrameContextMenu({
     /* locked frames stay, as they do on ⌫ */
     deleteFramesTracked(groupFrames().filter((f) => !f.locked))
   }
-  const allReady = useStore((s) => {
-    const ids = s.selectedIds.includes(frame.id) ? s.selectedIds : [frame.id]
-    const group = s.canvas?.frames.filter((f) => ids.includes(f.id)) ?? [frame]
-    return group.every((f) => f.approval?.status === 'ready_for_dev')
+  const statuses = useFrameStatuses()
+  /* the status every frame in the group shares, if they share one */
+  const sharedStatus = useStore((s) => {
+    const group = s.canvas?.frames.filter((f) => groupIds.includes(f.id)) ?? [frame]
+    const ids = new Set(group.map((f) => frameStatusOf(f.approval, statuses).id))
+    return ids.size === 1 ? [...ids][0] : undefined
   })
-  async function changeApproval() {
+  async function changeStatus(status: FrameStatus) {
     setSavingApproval(true)
     try {
-      await setFramesApproval(groupFrames(), allReady ? 'draft' : 'ready_for_dev')
+      await setFramesStatus(groupFrames(), status)
     } finally {
       setSavingApproval(false)
     }
@@ -166,13 +178,25 @@ export function FrameContextMenu({
         {!readOnly && (
           <>
             <ContextMenuSeparator />
-            <ContextMenuItem
-              disabled={savingApproval || (!allReady && (pendingSave || streaming))}
-              onSelect={() => void changeApproval()}
-            >
-              {allReady ? t('stage.moveToDraft') : t('stage.markReadyForDev')}
-              {groupSize > 1 && <MenuHint>{t('stage.framesCount', { count: groupSize })}</MenuHint>}
-            </ContextMenuItem>
+            <ContextMenuSub>
+              <ContextMenuSubTrigger disabled={savingApproval}>
+                {groupSize > 1 ? t('stage.setStatusOf', { count: groupSize }) : t('stage.setStatus')}
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                {statuses.map((status) => (
+                  <ContextMenuItem
+                    key={status.id}
+                    data-status={status.id}
+                    disabled={status.id === sharedStatus || (isSignOff(status.category) && (pendingSave || streaming))}
+                    onSelect={() => void changeStatus(status)}
+                  >
+                    <StatusDot status={status} />
+                    {status.name}
+                    {status.id === sharedStatus && <CheckIcon width={14} height={14} className="ml-auto" aria-hidden />}
+                  </ContextMenuItem>
+                ))}
+              </ContextMenuSubContent>
+            </ContextMenuSub>
             <ContextMenuSeparator />
             <MoveToPageMenu frames={groupFrames()} />
             <ContextMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>

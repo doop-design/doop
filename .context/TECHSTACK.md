@@ -37,6 +37,23 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   mid-stream) is refused, and a comment falls back to the frame at its point. The frame runtime's
   probe reports an existing id as `elementId`; its positional `cssPath` is now only the editor's
   internal selection language.
+- Frame statuses (`shared/frameStatuses.ts`, `server/workspaces.ts` `frameStatusesOf`, `src/components/FrameApproval.tsx`,
+  `src/components/FrameStatusesCard.tsx`): each workspace names the statuses frames move through
+  (`workspaces.frame_statuses`, migration 0067, null for the defaults Draft, Ready for review, Approved,
+  Implemented; personal canvases always use the defaults). Every status has a fixed category, `draft`, `review`,
+  `approved` or `done`, and every rule reads the category: `approved` and `done` are sign-off (the old
+  `ready_for_dev`), so entering one records who and the version they saw, and a design edit moves the frame to the
+  first review status (`reopened`, `store.updateFrame`). The status rides on the frame's `approval` record
+  (`statusId`, `category`, with the legacy `status` still written for older clients and agents); the first draft
+  status clears it, and a frame whose status was removed reads as the first of its category (`frameStatusOf`), so
+  editing the list rewrites no frame. `PUT /api/workspaces/:id/frame-statuses` (admins; `null` resets) broadcasts
+  `frame-statuses` to the workspace's rooms; the canvas GET and `init` carry `frameStatuses`.
+  `PUT /api/frames/:id/approval` takes `statusId` (or the old `status: ready_for_dev | draft`). Agents:
+  `get_canvas` lists `frameStatuses` and each frame's `status` / `statusCategory` and filters by `status` (a name
+  or category); `set_frame_approval` takes a status name or category, MCP and resident alike. Approval automations
+  fire on entering the approved category, or on the statuses in `trigger.statusIds`. The Inspector's Status
+  dropdown, the frame menu's Set status submenu and the badge show it; Workspace → General edits the list.
+  Tests: `frameStatuses.server.test.ts`, `frameApproval.server.test.ts`, `frameApprovalControl.test.tsx`, `frameStatusesCard.test.tsx`.
 - Element links use `/c/<canvasId>?frame=<frameId>&element=<data-doop-id>` (no selector form,
   and no backwards compatibility for the old one). `src/lib/elementLink.ts` owns copying from the
   element menu and Layers menu, stamping first when the element has no id; `Stage.tsx`

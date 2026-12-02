@@ -1,3 +1,4 @@
+import { isApproved } from '../shared/frameStatuses.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { canvasPages, COMPONENTS_PAGE } from '../shared/pages.ts'
 import {
@@ -1303,7 +1304,7 @@ export function detachInFrame(
     count += cut.count
   }
   if (!count) return {}
-  const wasApproved = frame.approval?.status === 'ready_for_dev'
+  const wasApproved = isApproved(frame.approval)
   const updated = actions.updateFrame(frame.id, { html }, actor)
   if (!updated) return {}
   return { count, touched: { id: updated.id, name: updated.name, approvalLost: wasApproved } }

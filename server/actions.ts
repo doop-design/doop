@@ -50,6 +50,16 @@ import { parseRunnerPick, runnerKey, type RunnerPick } from '../shared/agentRunn
 import { hasElementId, stampElementId } from './elementIds.ts'
 import { decodeEscapedHtml, looksEscapedHtml, repairEscapedHtml } from './escapedHtml.ts'
 import { forgetLibrary } from './componentLibrary.ts'
+import { frameStatusesOf } from './workspaces.ts'
+import {
+  findFrameStatus,
+  frameStatusOf,
+  isApproved,
+  isReopened,
+  isSignOff,
+  legacyApprovalStatus,
+  type FrameStatus,
+} from '../shared/frameStatuses.ts'
 import {
   advanceInstanceMarks,
   applyRename,
@@ -2594,7 +2604,17 @@ export function broadcastLibrary(library: Pick<Canvas, 'id' | 'workspaceId'>, ac
  *  an owner): its team is now another scope's, so its room hears the new one. */
 export function announceTeam(canvasId: string) {
   const canvas = store.getCanvas(canvasId)
-  if (canvas) broadcast(canvas.id, { type: 'team', team: teamOfCanvas(canvas) })
+  if (!canvas) return
+  broadcast(canvas.id, { type: 'team', team: teamOfCanvas(canvas) })
+  /* its frame statuses are the new scope's too */
+  broadcast(canvas.id, { type: 'frame-statuses', statuses: frameStatusesOf(canvas.workspaceId) })
+}
+
+/** A workspace changed its frame statuses: every canvas in it gets the list. */
+export function broadcastFrameStatuses(workspaceId: string) {
+  const statuses = frameStatusesOf(workspaceId)
+  for (const canvas of store.allCanvases())
+    if (canvas.workspaceId === workspaceId) broadcast(canvas.id, { type: 'frame-statuses', statuses })
 }
 
 /** A workspace's (or a person's own) custom agents changed: every canvas
@@ -3139,10 +3159,66 @@ export const restackFrames = atomic(function restackFrames(
   return frames
 })
 
-/** Sign-off is a human action, separate from ordinary frame editing. An agent may set it
- *  for the person it works for: the approval stays theirs (`approvedBy`), with the agent
- *  recorded as `approvedVia` and as the actor of the broadcast and activity line. */
-export const setFrameApproval = atomic(function setFrameApproval(
+/** The statuses a frame's canvas offers: its workspace's, or the defaults. */
+export function frameStatusesFor(canvasId: string): FrameStatus[] {
+  return frameStatusesOf(store.getCanvas(canvasId)?.workspaceId)
+}
+
+/** A frame's status as agents read it: the status's name and category. */
+export function frameStatusView(frame: Pick<Frame, 'canvasId' | 'approval'>): {
+  status: string
+  statusCategory: string
+} {
+  const status = frameStatusOf(frame.approval, frameStatusesFor(frame.canvasId))
+  return { status: status.name, statusCategory: status.category }
+}
+
+/** Set a frame's status (shared/frameStatuses.ts). A status is a human call,
+ *  separate from ordinary frame editing; entering a signed-off category
+ *  (approved, done) is a sign-off of the version the person saw. An agent may
+ *  set it for the person it works for: the status stays theirs (`approvedBy`),
+ *  with the agent recorded as `approvedVia` and as the actor of the broadcast
+ *  and activity line. The first draft status clears the record. */
+export const setFrameStatus = atomic(function setFrameStatus(
+  frameId: string,
+  status: FrameStatus,
+  user: { id: string; name: string },
+  agent?: Actor,
+): Frame | undefined {
+  const current = store.getFrame(frameId)
+  if (!current) return undefined
+  const statuses = frameStatusesFor(current.canvasId)
+  const before = frameStatusOf(current.approval, statuses)
+  if (before.id === status.id && !isReopened(current.approval)) return current
+  const actor = agent ?? resolveActor({ name: user.name, kind: 'user' })
+  const first = statuses.find((s) => s.category === 'draft')
+  const approval =
+    status.id === first?.id
+      ? null
+      : {
+          status: legacyApprovalStatus(status.category),
+          statusId: status.id,
+          category: status.category,
+          approvedBy: user.name,
+          approvedByUserId: user.id,
+          approvedAt: Math.max(Date.now(), current.updatedAt + 1),
+          approvedFrameUpdatedAt: current.updatedAt,
+          ...(agent ? { approvedVia: agent.name } : {}),
+        }
+  const frame = store.updateFrame(frameId, { approval }, actor.name)!
+  broadcast(frame.canvasId, { type: 'frame:updated', frame: frameForViewers(frame), actor })
+  logActivity(
+    frame.canvasId,
+    actor,
+    `moved “${frame.name}” to ${status.name}${agent ? ` for ${user.name}` : ''}`,
+    frameId,
+  )
+  return frame
+})
+
+/** Sign a frame off (the workspace's first approved status) or move it back to
+ *  its first draft status: the pre-statuses toggle. */
+export function setFrameApproval(
   frameId: string,
   ready: boolean,
   user: { id: string; name: string },
@@ -3150,44 +3226,33 @@ export const setFrameApproval = atomic(function setFrameApproval(
 ): Frame | undefined {
   const current = store.getFrame(frameId)
   if (!current) return undefined
-  if (ready && current.approval?.status === 'ready_for_dev') return current
-  const actor = agent ?? resolveActor({ name: user.name, kind: 'user' })
-  const approval = ready
-    ? {
-        status: 'ready_for_dev' as const,
-        approvedBy: user.name,
-        approvedByUserId: user.id,
-        approvedAt: Math.max(Date.now(), current.updatedAt + 1),
-        approvedFrameUpdatedAt: current.updatedAt,
-        ...(agent ? { approvedVia: agent.name } : {}),
-      }
-    : null
-  const frame = store.updateFrame(frameId, { approval }, actor.name)!
-  broadcast(frame.canvasId, { type: 'frame:updated', frame: frameForViewers(frame), actor })
-  logActivity(
-    frame.canvasId,
-    actor,
-    ready
-      ? `marked “${frame.name}” ready for dev${agent ? ` for ${user.name}` : ''}`
-      : `moved “${frame.name}” back to draft`,
-    frameId,
-  )
-  return frame
-})
+  if (ready && isApproved(current.approval)) return current
+  const status = findFrameStatus(frameStatusesFor(current.canvasId), ready ? 'approved' : 'draft')!
+  return setFrameStatus(frameId, status, user, agent)
+}
 
-/** An agent's approval request, shared by the MCP tool and the resident agent. */
+/** An agent's status request, shared by the MCP tool and the resident agent:
+ *  `status` names one the way findFrameStatus reads it (a name, an id, a
+ *  category, or the legacy ready_for_dev / draft). */
 export function agentSetFrameApproval(
   frameId: string,
-  status: 'ready_for_dev' | 'draft',
+  status: string,
   user: { id: string; name: string },
   agent: Actor,
-): { ok: true; frame: Frame } | { ok: false; error: string } {
+): { ok: true; frame: Frame; status: FrameStatus } | { ok: false; error: string } {
   const current = store.getFrame(frameId)
   if (!current) return { ok: false, error: `no frame with id ${frameId}` }
-  if (status === 'ready_for_dev' && isFrameStreaming(frameId))
-    return { ok: false, error: 'the design is still streaming — wait for it to finish before approving it' }
-  const frame = setFrameApproval(frameId, status === 'ready_for_dev', user, agent)
-  return frame ? { ok: true, frame } : { ok: false, error: `no frame with id ${frameId}` }
+  const statuses = frameStatusesFor(current.canvasId)
+  const target = findFrameStatus(statuses, status)
+  if (!target)
+    return {
+      ok: false,
+      error: `no status called “${status}” on this canvas; its statuses are ${statuses.map((s) => `“${s.name}” (${s.category})`).join(', ')}`,
+    }
+  if (isSignOff(target.category) && isFrameStreaming(frameId))
+    return { ok: false, error: 'the design is still streaming — wait for it to finish before signing it off' }
+  const frame = setFrameStatus(frameId, target, user, agent)
+  return frame ? { ok: true, frame, status: target } : { ok: false, error: `no frame with id ${frameId}` }
 }
 
 /** An agent is appending to this frame right now. A one-shot reveal does not count: it is

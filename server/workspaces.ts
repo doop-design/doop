@@ -17,6 +17,7 @@ import { avatarUrl } from '../shared/avatar.ts'
 import { billedSeats, isBillingInterval, isWorkspaceActive, parseSeats } from '../shared/billing.ts'
 import type { BillingInterval, WorkspaceStatus } from '../shared/billing.ts'
 import { isLibraryPublishPolicy, isLinkSharingPolicy, isWorkspaceRole } from '../shared/types.ts'
+import { DEFAULT_FRAME_STATUSES, parseFrameStatuses, type FrameStatus } from '../shared/frameStatuses.ts'
 import type {
   LibraryPublishPolicy,
   LinkSharingPolicy,
@@ -61,6 +62,8 @@ export interface WorkspaceRecord {
   /** whether its canvases may be shared by link or listed in the gallery;
    *  stored null for 'allowed' */
   linkSharing: LinkSharingPolicy
+  /** its frame statuses; null uses the defaults */
+  frameStatuses: FrameStatus[] | null
   createdAt: number
   updatedAt: number
 }
@@ -101,6 +104,7 @@ export async function hydrateWorkspaces(): Promise<void> {
       billingEventAt: r.billingEventAt,
       libraryPublish: r.libraryPublish === 'admins' ? 'admins' : 'everyone',
       linkSharing: r.linkSharing === 'off' ? 'off' : 'allowed',
+      frameStatuses: storedStatuses(r.frameStatuses),
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     })
@@ -109,6 +113,13 @@ export async function hydrateWorkspaces(): Promise<void> {
     if (!records.has(m.workspaceId) || !isWorkspaceRole(m.role)) continue
     membersOf(m.workspaceId).set(m.userId, { role: m.role, addedAt: m.addedAt })
   }
+}
+
+/** A stored list read back; one that no longer parses (hand-edited) is the defaults. */
+function storedStatuses(raw: unknown): FrameStatus[] | null {
+  if (raw == null) return null
+  const parsed = parseFrameStatuses(raw)
+  return typeof parsed === 'string' ? null : parsed
 }
 
 function membersOf(workspaceId: string): Map<string, Membership> {
@@ -188,6 +199,8 @@ function summaryFor(ws: WorkspaceRecord, viewerId: string): WorkspaceSummary {
     cancelAtPeriodEnd: ws.cancelAtPeriodEnd,
     libraryPublish: ws.libraryPublish,
     linkSharing: ws.linkSharing,
+    frameStatuses: frameStatusesOf(ws.id),
+    frameStatusesCustom: !!ws.frameStatuses,
     createdAt: ws.createdAt,
     updatedAt: ws.updatedAt,
   }
@@ -208,6 +221,13 @@ export function mayPublishLibrary(workspaceId: string, userId: string | undefine
 export function linkSharingAllowed(workspaceId: string | undefined): boolean {
   if (!workspaceId) return true
   return records.get(workspaceId)?.linkSharing !== 'off'
+}
+
+/** The frame statuses of a workspace, or the defaults for a personal canvas
+ *  (no workspace) and a workspace that has not changed them. */
+export function frameStatusesOf(workspaceId: string | undefined | null): FrameStatus[] {
+  const own = workspaceId ? records.get(workspaceId)?.frameStatuses : null
+  return [...(own ?? DEFAULT_FRAME_STATUSES)]
 }
 
 /** Every workspace on the instance, for the admin's default-workspace pick. */
@@ -245,6 +265,7 @@ function createWorkspace(name: string, ownerId: string): WorkspaceRecord {
     billingEventAt: null,
     libraryPublish: 'everyone',
     linkSharing: 'allowed',
+    frameStatuses: null,
     createdAt: now,
     updatedAt: now,
   }
@@ -281,6 +302,32 @@ function setLibraryPublish(id: string, policy: LibraryPublishPolicy): WorkspaceR
       .set({ libraryPublish: policy === 'admins' ? 'admins' : null, updatedAt: ws.updatedAt })
       .where(eq(t.workspaces.id, id)),
   )
+  return ws
+}
+
+/* Who hears that a workspace's frame statuses changed: its open canvases,
+   through the room (registered at boot, server/index.ts). */
+let statusesChanged: (workspaceId: string) => void = () => {}
+
+export function onFrameStatusesChanged(listener: (workspaceId: string) => void) {
+  statusesChanged = listener
+}
+
+/** Set the workspace's frame statuses, or go back to the defaults (null).
+ *  Frames whose status is gone from the list read as the first status of
+ *  their category (shared/frameStatuses.ts), so nothing is rewritten. */
+export function setFrameStatuses(id: string, statuses: FrameStatus[] | null): WorkspaceRecord | undefined {
+  const ws = records.get(id)
+  if (!ws) return undefined
+  const before = { frameStatuses: ws.frameStatuses, updatedAt: ws.updatedAt }
+  ws.frameStatuses = statuses
+  ws.updatedAt = Date.now()
+  recordUndo(() => Object.assign(ws, before))
+  const updatedAt = ws.updatedAt
+  afterCommit(() => {
+    swallow(db.update(t.workspaces).set({ frameStatuses: statuses, updatedAt }).where(eq(t.workspaces.id, id)))
+    statusesChanged(id)
+  })
   return ws
 }
 
@@ -718,6 +765,18 @@ workspacesRouter.patch('/:id', (req, res) => {
   if (name) renameWorkspace(ws.id, name)
   if (policy !== undefined) setLibraryPublish(ws.id, policy)
   if (linkSharing !== undefined && linkSharing !== ws.linkSharing) setLinkSharing(ws.id, linkSharing)
+  res.json(summaryFor(ws, req.user!.id))
+})
+
+/* The workspace's frame statuses: { statuses } replaces the list, { statuses:
+   null } goes back to the defaults. Admins only. */
+workspacesRouter.put('/:id/frame-statuses', (req, res) => {
+  const ws = requireWorkspace(req, res, req.params.id, 'admin')
+  if (!ws) return
+  const raw: unknown = req.body?.statuses
+  const statuses = raw === null ? null : parseFrameStatuses(raw)
+  if (typeof statuses === 'string') return res.status(400).json({ error: statuses })
+  setFrameStatuses(ws.id, statuses)
   res.json(summaryFor(ws, req.user!.id))
 })
 

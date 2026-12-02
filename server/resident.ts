@@ -237,7 +237,7 @@ Rules:
 - Queued cards are standalone work requests from the board. A card may be routed through several agents in turn — you own your stage of it and nothing else. If your specialty is to originate work: a new-asset card means create_frame sized for the job, a change request means editing the existing frame. One card, one deliverable.
 - Later stages inherit whatever earlier stages left. Read the frame as it is now; never undo a previous agent's work because you would have done it differently.
 - Resolve frame references against the numbered frame list in the request. A literal frame name wins; otherwise "Frame 1" means the first listed frame, and "the other frame" means the only remaining frame when there are two.
-- Each frame includes human approval metadata. Only ready_for_dev means the current design is approved for implementation; draft and needs_review are not approved. Content or size edits invalidate sign-off. Approval is context, not a new assignment: do only the requested work, and re-read the frame's approval before using it for implementation. Mark a frame ready for dev (set_frame_approval) only when the person explicitly asks for that; never approve your own work unasked.
+- Each frame includes its status (one of the workspace's frame statuses, each in a category: draft, review, approved, done) and who set it. Only the approved and done categories mean the current design is signed off for implementation; draft and review are not. Content or size edits move a signed-off frame back to review. A status is context, not a new assignment: do only the requested work, and re-read the frame's status before using it for implementation. Change a frame's status (set_frame_approval) only when the person explicitly asks for that; never approve your own work unasked.
 - Choose a size-aware strategy. For documents over 60,000 characters, call inspect_frame before reading HTML. Use get_frame_html with a query or bounded range only when markup is needed.
 - For requests to copy, match, or borrow another frame's design: screenshot and inspect BOTH the target and reference before editing. Use the reference screenshot and computed design tokens as the source of visual truth. Read target HTML only when you need to preserve its content; do not load a large reference document just to learn its style. For a full redesign, use begin_frame_rewrite, append_frame_rewrite in chunks under 12,000 characters, and commit_frame_rewrite; then screenshot the changed frame.
 - Element comments are pinned to ONE element (you get its data-doop-id and an HTML excerpt at comment time). Change that element or its immediate context — never rework unrelated parts of the frame because of an element comment.
@@ -1646,7 +1646,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'set_frame_approval',
     description:
-      'Mark a frame ready for dev, or move it back to draft, for the person who asked you. Only when they explicitly ask for that: never approve your own designs unasked. The approval is recorded as theirs, made through you, and starts any approval automations on the canvas like a human sign-off. Editing the HTML or size afterwards moves it to needs_review.',
+      'Move a frame to one of the canvas\'s frame statuses (by name, such as "Ready for review", "Approved" or "Implemented", or by category: draft, review, approved, done) for the person who asked you. Only when they explicitly ask for that: never sign off your own designs unasked. The status is recorded as theirs, set through you, and starts any status automations on the canvas like a human change. Editing the HTML or size of a signed-off frame afterwards moves it back to review.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_frame_approval),
   },
   {
@@ -1890,7 +1890,7 @@ export function describeFrameList(frames: Frame[], images: Map<string, FrameImag
   const lines = frames.map((f, index) => {
     const shown = images.get(f.id) ?? []
     const pasted = shown.length === 1 && isStandaloneImage(f.html) ? ' (pasted image)' : ''
-    const head = `- Frame ${index + 1}: id=${f.id}, name="${f.name}"${pasted}, page=${canvas ? framePageId(canvas, f) : (f.pageId ?? '?')}, at (${Math.round(f.x)}, ${Math.round(f.y)}), ${Math.round(f.width)}x${Math.round(f.height)} (last edit: ${f.updatedBy}, ${f.html.length} bytes${f.html.length > LARGE_HTML_CHARS ? '; large document — avoid a full read for visual-reference work' : ''}); approval=${JSON.stringify(f.approval ?? { status: 'draft' })}`
+    const head = `- Frame ${index + 1}: id=${f.id}, name="${f.name}"${pasted}, page=${canvas ? framePageId(canvas, f) : (f.pageId ?? '?')}, at (${Math.round(f.x)}, ${Math.round(f.y)}), ${Math.round(f.width)}x${Math.round(f.height)} (last edit: ${f.updatedBy}, ${f.html.length} bytes${f.html.length > LARGE_HTML_CHARS ? '; large document — avoid a full read for visual-reference work' : ''}); status=${JSON.stringify(actions.frameStatusView(f))}, approval=${JSON.stringify(f.approval ?? null)}`
     const pictures = shown.map(
       (image) =>
         `    image ${image.src}: ${image.description ? image.description.slice(0, KICKOFF_IMAGE_CHARS) : '(description pending)'}`,
@@ -2092,7 +2092,7 @@ async function runResidentTool(
         return ok(
           JSON.stringify({
             ...inspection,
-            approvalStatus: f.approval?.status ?? 'draft',
+            ...actions.frameStatusView(f),
             approval: f.approval ?? null,
           }),
         )
@@ -2102,7 +2102,7 @@ async function runResidentTool(
         if (!f) return fail(FRAME_NOT_READABLE)
         if (typeof f.html !== 'string') return fail('frame HTML is unavailable; retry after the frame reloads')
         const raw = block.input as { query?: string; offset?: number; limit?: number }
-        const approval = `Approval: ${JSON.stringify(f.approval ?? { status: 'draft' })}`
+        const approval = `Status: ${JSON.stringify({ ...actions.frameStatusView(f), approval: f.approval ?? null })}`
         /* instances read as <doop-use>: a long way down from their full markup */
         const source = compactFrameHtml(f)
         const query = String(raw.query || '').trim()
@@ -2574,8 +2574,8 @@ async function runResidentTool(
       }
       case 'set_frame_approval': {
         const status = input.status
-        if (status !== 'ready_for_dev' && status !== 'draft') return fail('status must be ready_for_dev or draft')
-        if (runState.automated) return fail('an automation run never changes approval — approval is for people')
+        if (!status) return fail('name the status to move the frame to')
+        if (runState.automated) return fail('an automation run never changes a frame status — statuses are for people')
         const frame = store.getFrame(input.frame_id)
         if (!frame || frame.canvasId !== canvasId) return fail('no such frame on this canvas')
         const requester = runState.requesterId
@@ -2593,7 +2593,7 @@ async function runResidentTool(
         if (!result.ok) return fail(result.error)
         /* "mark this ready for dev" is the whole job: a design edit after it would undo the sign-off */
         runState.arrangeWrites += 1
-        return ok(status === 'ready_for_dev' ? `marked ready for dev for ${name}` : 'moved back to draft')
+        return ok(`moved to ${result.status.name} for ${name}`)
       }
       case 'report_issue':
       case 'share_feedback': {

@@ -34,6 +34,7 @@ import { FontLibrary } from '../components/FontLibrary'
 import { CustomAgents } from '../components/CustomAgents'
 import { Skills } from '../components/Skills'
 import { WorkspaceLibraries } from '../components/WorkspaceLibraries'
+import { FrameStatusesCard } from '../components/FrameStatusesCard'
 import { DashContent, DashHeader, DashLayout, DashMain, DashSubtitle, DashTitle } from '../components/ui/dash'
 import { timeAgo } from '../lib/time'
 import { getLocale, t as translate, useT, type PlainMessageKey } from '../lib/i18n'
@@ -842,6 +843,7 @@ function GeneralPane({
           </CardRow>
         )}
       </SettingsCard>
+      <FrameStatusesCard ws={ws} admin={admin} onChange={onChange} onToast={onToast} />
       {isOwner && (
         <SettingsCard tone="flat" className="border-accent-ink/30">
           <CardHeader>

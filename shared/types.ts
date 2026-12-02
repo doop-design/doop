@@ -5,6 +5,7 @@ import type { ComponentDef, WireComponentDef } from './components.ts'
 import type { AgentRole } from './agents.ts'
 import type { DesignToken } from './designTokens.ts'
 import type { RunnerPick } from './agentRunner.ts'
+import type { FrameStatus, FrameStatusCategory } from './frameStatuses.ts'
 
 export interface Frame {
   id: string
@@ -36,8 +37,9 @@ export interface Frame {
   /** Degrees clockwise about the frame's centre (shared/frameRotation.ts);
    *  `x`/`y`/`width`/`height` stay the unrotated box. Unset is 0. */
   rotation?: number
-  /** Human sign-off for implementation. Missing/null means draft. Design
-   * edits retain the attribution but change the status to needs_review. */
+  /** The frame's status (shared/frameStatuses.ts) and who set it. Missing/null
+   * means the first draft status. A design edit moves a signed-off frame
+   * (approved or done) to the first review status, keeping the attribution. */
   approval?: FrameApproval | null
   /** When the server last rendered this frame again without a write of it: a component it
    *  uses changed its markup, which the frame stores only a reference to, so `html` moved
@@ -47,11 +49,24 @@ export interface Frame {
 }
 
 export interface FrameApproval {
-  status: 'ready_for_dev' | 'needs_review'
+  /** The pre-statuses reading, kept for older clients and agents:
+   *  ready_for_dev for a signed-off category (approved, done), needs_review
+   *  for review, draft for a draft status other than the first. */
+  status: 'ready_for_dev' | 'needs_review' | 'draft'
+  /** the workspace status the frame is in (FrameStatus.id); unset on records
+   *  from before statuses and after an edit reopened a sign-off */
+  statusId?: string
+  /** the status's category; unset on records from before statuses */
+  category?: FrameStatusCategory
+  /** a design edit moved the frame out of a sign-off; the attribution is the
+   *  sign-off it lost */
+  reopened?: boolean
+  /** who set the status (for a sign-off, who approved) */
   approvedBy: string
   approvedByUserId: string
+  /** when the status was set */
   approvedAt: number
-  /** The frame revision the person reviewed before approving. */
+  /** The frame revision the person saw when they set the status. */
   approvedFrameUpdatedAt: number
   /** The agent that set this approval on the person's behalf, when an agent did. */
   approvedVia?: string
@@ -172,6 +187,10 @@ export interface Canvas {
    *  a canvas GET or a room `init` hands out; never stored. Unset reads as the
    *  built-in team as it ships */
   team?: AgentRole[]
+  /** the frame statuses its workspace defines (the defaults on a personal
+   *  canvas). Set on the copy a canvas GET or a room `init` hands out; never
+   *  stored. Unset reads as the defaults */
+  frameStatuses?: FrameStatus[]
   /** user ids invited to collaborate (the owner is not listed) */
   memberIds?: string[]
   /** reusable designs on this canvas; unset = none. See shared/components.ts. */
@@ -260,6 +279,10 @@ export interface WorkspaceSummary {
   libraryPublish: LibraryPublishPolicy
   /** may its canvases be shared by link or listed in the Community gallery */
   linkSharing: LinkSharingPolicy
+  /** its frame statuses (the defaults until an admin changes them) */
+  frameStatuses: FrameStatus[]
+  /** an admin has changed them: false while it uses the defaults */
+  frameStatusesCustom: boolean
   createdAt: number
   updatedAt: number
 }
@@ -737,6 +760,8 @@ export type ServerMessage =
   | { type: 'library'; actor: Actor }
   /** the canvas's team changed (shared/customAgents.ts): the whole new one */
   | { type: 'team'; team: AgentRole[] }
+  /** the canvas's workspace changed its frame statuses, or the canvas moved */
+  | { type: 'frame-statuses'; statuses: FrameStatus[] }
   /** a style-guide doc was written, moved (doc set) or deleted (doc null) */
   | { type: 'guidelines'; name: string; doc: GuidelineDoc | null; actor: Actor }
   /** the canvas's design tokens changed: the whole list after the change */

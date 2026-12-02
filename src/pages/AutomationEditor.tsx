@@ -1,6 +1,8 @@
 import { clientIntegrations } from '../integrations'
 import { useEffect, useRef, useState } from 'react'
 import type { CanvasMeta } from '../../shared/types'
+import { firstOfCategory, type FrameStatus } from '../../shared/frameStatuses'
+import { StatusDot } from '../components/FrameApproval'
 import { AGENT_ROLES, roleById, roleName } from '../../shared/agents'
 import { useCanvasRoster } from '../hooks/use-roster'
 import {
@@ -699,8 +701,21 @@ function WhenNode({
             word={t('automations.canvasOn')}
             value={trigger.canvasId}
             canvases={canvases}
-            onChange={(canvasId) => onTriggerChange({ ...trigger, canvasId })}
+            onChange={(canvasId) => onTriggerChange({ type: 'approval', canvasId })}
           />
+          {trigger.canvasId && (
+            <StatusTriggerPicker
+              canvasId={trigger.canvasId}
+              value={trigger.statusIds?.[0]}
+              onChange={(statusId) =>
+                onTriggerChange({
+                  type: 'approval',
+                  canvasId: trigger.canvasId,
+                  ...(statusId ? { statusIds: [statusId] } : {}),
+                })
+              }
+            />
+          )}
           <p className="mt-2 text-caption text-ink-faint">{t('automations.approvalHint')}</p>
         </>
       ) : (
@@ -753,6 +768,62 @@ function WhenNode({
 
 /** "into ▾ Canvas" / "on ▾ Canvas": a menu of the user's canvases with
  *  their previews, in the same bordered control as the other pickers. */
+/** "Any approved status" is no `statusIds`: Radix keeps "" for nothing chosen. */
+const ANY_APPROVED = '__approved'
+
+/** Which status an approval trigger waits for on its canvas: any approved
+ *  status (the default), or one status of the canvas's workspace. */
+function StatusTriggerPicker({
+  canvasId,
+  value,
+  onChange,
+}: {
+  canvasId: string
+  value: string | undefined
+  onChange: (statusId: string | undefined) => void
+}) {
+  const t = useT()
+  const [loaded, setLoaded] = useState<{ canvasId: string; statuses: FrameStatus[] } | null>(null)
+  useEffect(() => {
+    let live = true
+    api
+      .canvasFrameStatuses(canvasId)
+      .then(({ statuses }) => live && setLoaded({ canvasId, statuses }))
+      .catch(() => live && setLoaded({ canvasId, statuses: [] }))
+    return () => {
+      live = false
+    }
+  }, [canvasId])
+  /* the first draft status is a frame with no status at all, which records no move to start a run on */
+  const statuses = (loaded?.canvasId === canvasId ? loaded.statuses : []).filter(
+    (s, _, all) => s.id !== firstOfCategory(all, 'draft').id,
+  )
+  /* a status the workspace has since removed still shows as picked, by its id */
+  const picked = value && !statuses.some((s) => s.id === value) ? value : undefined
+  return (
+    <div className="mt-2.5 flex items-center gap-2 text-body text-ink-soft">
+      <span>{t('automations.entersStatus')}</span>
+      <Select value={value ?? ANY_APPROVED} onValueChange={(id) => onChange(id === ANY_APPROVED ? undefined : id)}>
+        <SelectTrigger size="sm" className="min-w-0 flex-1" aria-label={t('automations.statusLabel')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ANY_APPROVED}>{t('automations.anyApprovedStatus')}</SelectItem>
+          {statuses.map((status) => (
+            <SelectItem key={status.id} value={status.id}>
+              <span className="flex items-center gap-2">
+                <StatusDot status={status} />
+                {status.name}
+              </span>
+            </SelectItem>
+          ))}
+          {picked && <SelectItem value={picked}>{t('automations.removedStatus')}</SelectItem>}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 function CanvasPicker({
   word,
   value,

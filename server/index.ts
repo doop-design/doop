@@ -94,6 +94,7 @@ import { automationsRouter, startScheduler } from './automations.ts'
 import { startMcpTokenPrune } from './mcpTokens.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
 import { extensions } from './extensions.ts'
+import { findFrameStatus, isSignOff } from '../shared/frameStatuses.ts'
 import * as workspaces from './workspaces.ts'
 import { uploadCap } from './entitlements.ts'
 import { startStallWatchdog } from './stallWatchdog.ts'
@@ -447,6 +448,7 @@ function sharingClosed(canvasId: string) {
   refreshRoomRoles(canvasId)
 }
 workspaces.onCanvasSharingClosed(sharingClosed)
+workspaces.onFrameStatusesChanged(actions.broadcastFrameStatuses)
 
 function send(ws: WebSocket, msg: ServerMessage) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
@@ -1790,7 +1792,15 @@ app.get('/api/canvases/:id', (req, res) => {
       role: canvasRole(req.user!.id, c),
       landingPageId: landingPageOf(c),
       team: teamOfCanvas(c),
+      frameStatuses: workspaces.frameStatusesOf(c.workspaceId),
     })
+})
+
+/* The statuses a canvas's frames can be in: its workspace's, or the defaults.
+   The automation editor reads them for the canvas an approval trigger watches. */
+app.get('/api/canvases/:id/frame-statuses', (req, res) => {
+  const c = requireCanvas(req, res, req.params.id, 'view')
+  if (c) res.json({ statuses: workspaces.frameStatusesOf(c.workspaceId) })
 })
 
 /* A workspace's admins can keep its canvases to the team (Workspace → General →
@@ -3273,23 +3283,32 @@ app.patch(
   }),
 )
 
+/* A frame's status. `statusId` names one of the canvas's statuses (its
+   workspace's, shared/frameStatuses.ts); the older `status: ready_for_dev |
+   draft` is read as the first approved / first draft status. */
 app.put(
   '/api/frames/:id/approval',
   writeRoute(async (req, res) => {
     const current = requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
     if (!current) return
-    const { status, expectedUpdatedAt } = req.body ?? {}
+    const { status, statusId, expectedUpdatedAt } = req.body ?? {}
     if (expectedUpdatedAt === undefined)
-      return res.status(400).json({ error: 'expectedUpdatedAt is required to approve the reviewed version' })
-    if (status !== 'ready_for_dev' && status !== 'draft')
-      return res.status(400).json({ error: 'status must be ready_for_dev or draft' })
-    if (status === 'ready_for_dev' && actions.isFrameStreaming(current.id))
-      return res.status(409).json({ error: 'Wait for the design to finish before approving it.' })
+      return res.status(400).json({ error: 'expectedUpdatedAt is required to set the reviewed version’s status' })
+    const statuses = actions.frameStatusesFor(current.canvasId)
+    const target =
+      typeof statusId === 'string'
+        ? statuses.find((s) => s.id === statusId)
+        : status === 'ready_for_dev' || status === 'draft'
+          ? findFrameStatus(statuses, status)
+          : undefined
+    if (!target) return res.status(400).json({ error: 'statusId must be one of this canvas’s frame statuses' })
+    if (isSignOff(target.category) && actions.isFrameStreaming(current.id))
+      return res.status(409).json({ error: 'Wait for the design to finish before signing it off.' })
     res.json(
       await runCanvasWrite(current.canvasId, {
         type: 'set-approval',
         frameId: current.id,
-        ready: status === 'ready_for_dev',
+        status: target,
         user: { id: req.user!.id, name: req.user!.name },
         ...versionCheck(expectedUpdatedAt),
       }),
@@ -3972,7 +3991,13 @@ function joinAsGuest(
   const { guidelines: _guidelines, references: _references, memberIds: _memberIds, ...shown } = opened.canvas
   send(ws, {
     type: 'init',
-    canvas: { ...shown, role, landingPageId: landingPageOf(canvas), team: teamOfCanvas(canvas) },
+    canvas: {
+      ...shown,
+      role,
+      landingPageId: landingPageOf(canvas),
+      team: teamOfCanvas(canvas),
+      frameStatuses: workspaces.frameStatusesOf(canvas.workspaceId),
+    },
     loadedPageIds: opened.loadedPageIds,
     presences: [
       ...room(canvasId)
@@ -4107,7 +4132,13 @@ wss.on('connection', (ws, upgradeReq) => {
       const agents = [...(agentPresences.get(msg.canvasId)?.values() ?? [])]
       send(ws, {
         type: 'init',
-        canvas: { ...opened.canvas, role, landingPageId: landingPageOf(canvas), team: teamOfCanvas(canvas) },
+        canvas: {
+          ...opened.canvas,
+          role,
+          landingPageId: landingPageOf(canvas),
+          team: teamOfCanvas(canvas),
+          frameStatuses: workspaces.frameStatusesOf(canvas.workspaceId),
+        },
         loadedPageIds: opened.loadedPageIds,
         presences: [...others, ...agents],
         activity: actions.getActivity(msg.canvasId),
