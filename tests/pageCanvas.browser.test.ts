@@ -109,31 +109,24 @@ describe.skipIf(!findBrowserPath())('page camera and snapping', { timeout: 30_00
 
   it('bounds large wheel zoom steps even when several arrive before a paint', async () => {
     await load(canvas([frame('left', 'first', 0), frame('right', 'first', 6000)]))
-    const { first, burst, reverse } = await page.evaluate(async () => {
+    const { start, burst, reversed, fineRoundTrip } = await page.evaluate(async () => {
       const stage = document.querySelector('.stage')!
-      async function wheel(batch: number[]) {
-        const before = window.pageState().viewport.zoom
-        for (const deltaY of batch) {
-          stage.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY, clientX: 600, clientY: 400 }))
-        }
-        const time = await new Promise<number>(requestAnimationFrame)
-        return { ratio: window.pageState().viewport.zoom / before, time }
+      async function wheel(...deltas: number[]) {
+        for (const deltaY of deltas) stage.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY }))
+        await new Promise(requestAnimationFrame)
+        return window.pageState().viewport.zoom
       }
-      return { first: await wheel([-100]), burst: await wheel([-100, -100, -100, -100]), reverse: await wheel([100]) }
+      const start = window.pageState().viewport.zoom
+      const burst = await wheel(-100, -100, -100, -100)
+      const reversed = await wheel(100)
+      await wheel(-8)
+      await wheel(4)
+      return { start, burst, reversed, fineRoundTrip: await wheel(4) }
     })
-    expect(first.ratio).toBeCloseTo(1.1, 5)
-    expect(burst.ratio).toBeGreaterThan(1)
-    expect(reverse.ratio).toBeLessThan(1)
-    /* A burst in either direction fits both the single-step limit and the
-       time since the previous paint, including on high-refresh displays. */
-    for (const [previous, current] of [
-      [first, burst],
-      [burst, reverse],
-    ] as const) {
-      const factor = Math.max(current.ratio, 1 / current.ratio)
-      expect(factor).toBeLessThanOrEqual(1.100001)
-      expect(factor).toBeLessThanOrEqual(2 ** ((current.time - previous.time) / 300) + 0.000001)
-    }
+    expect(burst / start).toBeGreaterThan(1)
+    expect(burst / start).toBeLessThanOrEqual(1.100001)
+    expect(reversed).toBeCloseTo(start, 6)
+    expect(fineRoundTrip).toBeCloseTo(reversed, 6)
   })
 
   it('restores pan and zoom when returning to a page', async () => {

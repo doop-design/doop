@@ -76,10 +76,7 @@ const MIN_ZOOM = 0.08
    viewport rather than the zoom, and frame documents never re-lay out (each
    iframe undoes the zoom). Mirrored by FOLLOW_MAX_ZOOM. */
 const MAX_ZOOM = 16
-/* In log-scale units: at most a 10% step per paint, and a doubling per
-   300 ms of sustained wheel input regardless of the display refresh rate. */
-const MAX_WHEEL_STEP = Math.log(1.1)
-const WHEEL_STEP_PER_MS = Math.LN2 / 300
+const MAX_WHEEL_LOG_STEP = Math.log(1.1)
 const MAX_PAGE_CAMERAS = 64
 
 /* The Comment tool's cursor wins over everything under the stage — frames
@@ -719,20 +716,15 @@ export function Stage({
     let panX = 0
     let panY = 0
     let zoomDelta = 0
-    let lastZoomAt = -Infinity
     let pivotX = 0
     let pivotY = 0
 
-    function flush(now: number) {
+    function flush() {
       raf = 0
       let vp = useStore.getState().viewport
       if (zoomDelta !== 0) {
-        /* Bound the net gesture once per paint. Discard the excess so a
-           wheel burst cannot continue moving the camera after release. */
-        const limit = Math.min(MAX_WHEEL_STEP, (now - lastZoomAt) * WHEEL_STEP_PER_MS)
-        const factor = Math.exp(Math.max(-limit, Math.min(limit, zoomDelta)))
+        const factor = Math.exp(Math.max(-MAX_WHEEL_LOG_STEP, Math.min(MAX_WHEEL_LOG_STEP, zoomDelta)))
         vp = zoomAtPoint(vp, { x: pivotX, y: pivotY }, factor, { min: MIN_ZOOM, max: MAX_ZOOM })
-        lastZoomAt = now
         zoomDelta = 0
       }
       useStore.getState().setViewport({ x: vp.x - panX, y: vp.y - panY, zoom: vp.zoom })
