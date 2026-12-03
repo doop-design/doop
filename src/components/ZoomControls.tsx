@@ -170,12 +170,15 @@ function ZoomPercentage({ id }: { id: string }) {
   return (
     <>
       <span hidden id={id}>
-        {value}%
+        {`${value}%`}
       </span>
-      <span aria-hidden="true" dir="ltr" className="flex w-[5ch]">
-        <span className="flex will-change-transform" style={{ transform: `translateX(-${(4 - value.length) / 2}ch)` }}>
+      <span aria-hidden="true" dir="ltr" className="zoom-digits flex text-center">
+        <span
+          className="flex will-change-transform"
+          style={{ transform: `translateX(calc(${(value.length - 4) / 2} * var(--digit-width)))` }}
+        >
           {Array.from(digits, (digit, place) => (
-            <span key={place} className="h-[1lh] w-[1ch] overflow-clip">
+            <span key={place} className="h-[1lh] w-[var(--digit-width)] overflow-clip">
               <span
                 className="block whitespace-pre will-change-transform"
                 style={{ transform: `translateY(-${digit === ' ' ? 10 : Number(digit)}lh)` }}
@@ -184,7 +187,7 @@ function ZoomPercentage({ id }: { id: string }) {
               </span>
             </span>
           ))}
-          %
+          <span className="w-[var(--digit-width)]">%</span>
         </span>
       </span>
     </>

@@ -54,4 +54,23 @@ it.skipIf(!findBrowserPath())('keeps the window-sized chrome layers stable while
   expect(changed).not.toBe(levels.at(-1))
   expect(String(changed).length).toBe(String(levels.at(-1)).length)
   expect(await button.screenshot()).not.toEqual(original)
+  const displayed = await button.evaluate((el) => {
+    const bounds = el.getBoundingClientRect()
+    const middle = bounds.top + bounds.height / 2
+    const nodes = document.createNodeIterator(el, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    let text = ''
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      const content = node.textContent ?? ''
+      for (let i = 0; i < content.length; i++) {
+        if (!/[0-9%]/.test(content[i]!)) continue
+        range.setStart(node, i)
+        range.setEnd(node, i + 1)
+        const box = range.getBoundingClientRect()
+        if (box.top < middle && box.bottom > middle) text += content[i]
+      }
+    }
+    return text
+  })
+  expect(displayed).toBe(`${changed}%`)
 })

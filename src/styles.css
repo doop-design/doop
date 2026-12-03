@@ -299,6 +299,17 @@
 @utility corner-squircle {
   corner-shape: superellipse(1.4);
 }
+/* Even pixel cells keep composited numerals on the same baseline and let
+   half-cell centering land on a whole pixel at 1×. */
+@utility zoom-digits {
+  --digit-width: calc(2em / 3);
+  line-height: 1.333333;
+  @supports (width: round(up, 1ch, 2px)) {
+    --digit-width: round(up, 1ch, 2px);
+    line-height: round(nearest, 1.4em, 2px);
+  }
+}
+
 /* The Comment tool's cursor: a small copy of the comment pin in the viewer's
    own colour, built by src/lib/commentCursor.ts and set as --comment-cursor
    on the surface that shows it; crosshair where it is not set. */
