@@ -72,7 +72,7 @@ describe.skipIf(!findBrowserPath())('zooming over a frame being edited', { timeo
     const fx = (at.x - before.left) / before.width
     await wheelWith(modifier, at, -100)
     const after = await surface()
-    expect(after.width).toBeGreaterThan(before.width * 1.3)
+    expect(after.width / before.width).toBeCloseTo(1.1, 2)
     /* the same design point stays under the pointer */
     expect(Math.abs(after.left + fx * after.width - at.x)).toBeLessThan(2)
     /* the page itself never zoomed, and the text is still being edited */
@@ -81,20 +81,18 @@ describe.skipIf(!findBrowserPath())('zooming over a frame being edited', { timeo
   })
 
   it('zooms as strongly over the edited frame as over the shield above 100%', async () => {
-    /* two notches over the shield take the camera past 100%, where a frame's
-       document takes the world's zoom as pixel density */
-    const start = (await surface()).width
-    /* about the text, so it and the frame's title stay in view */
+    /* Zoom past 100% about the text so it and the title stay in view when
+       the frame starts taking the world's zoom as pixel density. */
     const shield = await textPoint()
     await wheelWith('Control', shield, -40)
     await wheelWith('Control', shield, -40)
-    expect((await surface()).width / start).toBeGreaterThan(1.9)
+    expect((await surface()).width).toBeGreaterThan(TEXT.width)
     await new Promise((r) => setTimeout(r, 400))
     const at = await editText()
     const before = (await surface()).width
-    await wheelWith('Control', at, -20)
+    await wheelWith('Control', at, -4)
     /* the stage's own mapping: exp(-deltaY / 100) */
-    expect((await surface()).width / before).toBeCloseTo(Math.exp(0.2), 2)
+    expect((await surface()).width / before).toBeCloseTo(Math.exp(0.04), 2)
   })
 
   it('zooms about the pointer on a rotated frame', async () => {
@@ -109,7 +107,7 @@ describe.skipIf(!findBrowserPath())('zooming over a frame being edited', { timeo
     await wheelWith('Control', at, -100)
     const after = await centre()
     const scale = after.width / before.width
-    expect(scale).toBeGreaterThan(1.3)
+    expect(scale).toBeCloseTo(1.1, 2)
     /* zooming by s about the pointer p moves the frame's centre c to p + s(c - p) */
     expect(Math.abs(at.x + scale * (before.x - at.x) - after.x)).toBeLessThan(2)
     expect(Math.abs(at.y + scale * (before.y - at.y) - after.y)).toBeLessThan(2)

@@ -76,6 +76,10 @@ const MIN_ZOOM = 0.08
    viewport rather than the zoom, and frame documents never re-lay out (each
    iframe undoes the zoom). Mirrored by FOLLOW_MAX_ZOOM. */
 const MAX_ZOOM = 16
+/* In log-scale units: at most a 10% step per paint, and a doubling per
+   300 ms of sustained wheel input regardless of the display refresh rate. */
+const MAX_WHEEL_STEP = Math.log(1.1)
+const WHEEL_STEP_PER_MS = Math.LN2 / 300
 const MAX_PAGE_CAMERAS = 64
 
 /* The Comment tool's cursor wins over everything under the stage — frames
@@ -715,29 +719,24 @@ export function Stage({
     let panX = 0
     let panY = 0
     let zoomDelta = 0
+    let lastZoomAt = -Infinity
     let pivotX = 0
     let pivotY = 0
 
-    function flush() {
+    function flush(now: number) {
       raf = 0
-      const vp = useStore.getState().viewport
-      let { x, y, zoom } = vp
+      let vp = useStore.getState().viewport
       if (zoomDelta !== 0) {
-        /* exp(-deltaY/100) is the browser's own pinch↔wheel mapping, so the
-           zoom tracks the finger spread 1:1 like Figma; per-event clamping
-           (below) keeps discrete mouse-wheel notches from over-jumping */
-        const factor = Math.exp(-zoomDelta * 0.01)
-        const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor))
-        const scale = next / zoom
-        x = pivotX - (pivotX - x) * scale
-        y = pivotY - (pivotY - y) * scale
-        zoom = next
+        /* Bound the net gesture once per paint. Discard the excess so a
+           wheel burst cannot continue moving the camera after release. */
+        const limit = Math.min(MAX_WHEEL_STEP, (now - lastZoomAt) * WHEEL_STEP_PER_MS)
+        const factor = Math.exp(Math.max(-limit, Math.min(limit, zoomDelta)))
+        vp = zoomAtPoint(vp, { x: pivotX, y: pivotY }, factor, { min: MIN_ZOOM, max: MAX_ZOOM })
+        lastZoomAt = now
         zoomDelta = 0
       }
-      x -= panX
-      y -= panY
+      useStore.getState().setViewport({ x: vp.x - panX, y: vp.y - panY, zoom: vp.zoom })
       panX = panY = 0
-      useStore.getState().setViewport({ x, y, zoom })
     }
 
     function onWheel(e: WheelEvent) {
@@ -755,7 +754,8 @@ export function Stage({
         const rect = el!.getBoundingClientRect()
         pivotX = e.clientX - rect.left
         pivotY = e.clientY - rect.top
-        zoomDelta += Math.max(-40, Math.min(40, e.deltaY))
+        /* Chromium encodes pinch scale as exp(-deltaY / 100). */
+        zoomDelta -= e.deltaY / 100
       } else if (e.shiftKey && e.deltaX === 0) {
         panX += e.deltaY
       } else {
