@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createRef } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ZoomControls } from '../src/components/ZoomControls'
@@ -21,7 +21,6 @@ beforeEach(async () => {
   await act(async () => {
     root.render(
       <ZoomControls
-        labelRef={createRef<HTMLSpanElement>()}
         hidden={false}
         onZoomIn={vi.fn()}
         onZoomOut={vi.fn()}

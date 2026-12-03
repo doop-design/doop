@@ -261,7 +261,6 @@ export function Stage({
   const pixelGridRef = useRef<HTMLDivElement>(null)
   const [labelLayer, setLabelLayer] = useState<HTMLDivElement | null>(null)
   const [threadLayer, setThreadLayer] = useState<HTMLDivElement | null>(null)
-  const zoomLabelRef = useRef<HTMLSpanElement>(null)
   const setViewport = useStore((s) => s.setViewport)
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
@@ -317,10 +316,7 @@ export function Stage({
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
-  /* Viewport → DOM without React: no component subscribes to the viewport, so
-     pan/zoom never renders anything. A store subscription writes the world
-     transform, the pixel grid, the --zoom variable (which counter-scales
-     labels/pins/cursors from CSS), and the zoom pill's % directly. */
+  /* Write the camera directly so moving the world and its overlays skips React. */
   useLayoutEffect(() => {
     function apply(vp: { x: number; y: number; zoom: number }) {
       const world = worldRef.current
@@ -343,11 +339,6 @@ export function Stage({
         const py = (((vp.y % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
         pixels.style.transform = `translate(${px}px, ${py}px)`
       }
-      /* only on a change: rewriting the text replaces its node on every pan
-         tick, and a node inserted anywhere re-runs `body:has(…)` rules */
-      const zoomText = `${Math.round(vp.zoom * 100)}%`
-      if (zoomLabelRef.current && zoomLabelRef.current.textContent !== zoomText)
-        zoomLabelRef.current.textContent = zoomText
     }
     apply(useStore.getState().viewport)
     let settle = 0
@@ -1225,6 +1216,7 @@ export function Stage({
            attached to it — everything visual is in the utilities beside it. */
             className={cn(
               'stage absolute inset-0 touch-none',
+              docked && 'overflow-clip',
               panning
                 ? 'cursor-grabbing! [&_*]:cursor-grabbing!'
                 : panMode || tool === 'hand'
@@ -1400,7 +1392,6 @@ export function Stage({
         </div>
 
         <ZoomControls
-          labelRef={zoomLabelRef}
           hidden={uiHidden || hideTools}
           onZoomIn={() => ref.current && zoomCentered(ref.current, useStore.getState().viewport.zoom * 1.25)}
           onZoomOut={() => ref.current && zoomCentered(ref.current, useStore.getState().viewport.zoom / 1.25)}

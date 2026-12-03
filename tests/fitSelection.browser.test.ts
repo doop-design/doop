@@ -96,4 +96,25 @@ describe.skipIf(!findBrowserPath())('zoom to selection with the panels open', ()
     const stage = await page.$eval('.stage', (el) => el.getBoundingClientRect().right)
     expect(frame).toBeLessThan(stage)
   })
+
+  it('clips a panned frame at the docked sidebar', async () => {
+    await page.evaluate(() => localStorage.setItem('doop:panel-layout', 'docked'))
+    await showCanvasPage(page, [WIDE])
+    const edge = await page.$eval('.stage', (el) => el.getBoundingClientRect().right)
+    await page.mouse.move(edge - 10, 500)
+    await page.mouse.wheel({ deltaX: -350 })
+    await page.waitForFunction(
+      (edge) => document.querySelector('[data-frame-surface]')!.getBoundingClientRect().right > edge + 10,
+      {},
+      edge,
+    )
+    const hits = await page.evaluate(
+      (edge) =>
+        [edge - 10, edge + 10].map((x) =>
+          document.elementsFromPoint(x, 500).some((el) => el.closest('[data-frame-surface]')),
+        ),
+      edge,
+    )
+    expect(hits).toEqual([true, false])
+  })
 })

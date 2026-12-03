@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react'
+import { useId, useState } from 'react'
 import { useStore } from '../lib/store'
 import { isDrawingTool } from '../lib/tools'
 import { useIsMobile } from '../hooks/use-mobile'
@@ -21,10 +21,8 @@ import { useT } from '../lib/i18n'
 /* The zoom pill at the bottom right of the open canvas: step out, the current
    level, step in. The level doubles as the trigger of a menu with the preset
    zooms, a field to type one, the fits and what the canvas draws over the
-   frames. The Stage writes the percentage into `labelRef` straight
-   from its viewport subscription, so pan/zoom never re-renders this. */
+   frames. */
 export function ZoomControls({
-  labelRef,
   hidden,
   onZoomIn,
   onZoomOut,
@@ -32,8 +30,6 @@ export function ZoomControls({
   onFit,
   onFitSelection,
 }: {
-  labelRef: RefObject<HTMLSpanElement | null>
-  /** ⌘. has hidden the chrome: display:none, so the label ref stays mounted */
   hidden: boolean
   onZoomIn: () => void
   onZoomOut: () => void
@@ -41,6 +37,7 @@ export function ZoomControls({
   onFit: () => void
   onFitSelection: () => void
 }) {
+  const levelId = useId()
   const t = useT()
   const isMobile = useIsMobile()
   const hasSelection = useStore((s) => s.selectedIds.length > 0)
@@ -84,9 +81,10 @@ export function ZoomControls({
         <DropdownMenuTrigger asChild>
           <ToolbarButton
             aria-label={t('canvas.zoomLevel')}
+            aria-describedby={levelId}
             className="w-auto min-w-[48px] px-1.5 font-mono text-label text-ink md:w-auto md:px-1.5"
           >
-            <span ref={labelRef}>100%</span>
+            <ZoomPercentage id={levelId} />
           </ToolbarButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="end" width="md">
@@ -160,5 +158,35 @@ export function ZoomControls({
         <PlusIcon />
       </ToolbarButton>
     </Toolbar>
+  )
+}
+
+/* Swapping visible text repaints shared editor tiles. Slide already-painted
+   monospace digits so the readout stays visible while artboards are rasterizing. */
+function ZoomPercentage({ id }: { id: string }) {
+  const percent = useStore((s) => Math.round(s.viewport.zoom * 100))
+  const value = String(percent)
+  const digits = value.padStart(4, ' ')
+  return (
+    <>
+      <span hidden id={id}>
+        {value}%
+      </span>
+      <span aria-hidden="true" dir="ltr" className="flex w-[5ch]">
+        <span className="flex will-change-transform" style={{ transform: `translateX(-${(4 - value.length) / 2}ch)` }}>
+          {Array.from(digits, (digit, place) => (
+            <span key={place} className="h-[1lh] w-[1ch] overflow-clip">
+              <span
+                className="block whitespace-pre will-change-transform"
+                style={{ transform: `translateY(-${digit === ' ' ? 10 : Number(digit)}lh)` }}
+              >
+                {'0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n\u00a0'}
+              </span>
+            </span>
+          ))}
+          %
+        </span>
+      </span>
+    </>
   )
 }
