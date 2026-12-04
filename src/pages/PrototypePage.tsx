@@ -5,6 +5,7 @@ import { connect, disconnect } from '../lib/ws'
 import { useStore } from '../lib/store'
 import { navigate } from '../lib/navigate'
 import { PrototypePlayer } from '../components/PrototypePlayer'
+import { readPlayerOptions } from '../lib/prototypePlayer'
 import { Button } from '../components/ui/button'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import { useT } from '@/lib/i18n'
@@ -14,7 +15,8 @@ import { useT } from '@/lib/i18n'
  * page of its own, the link to hand to someone who should click through the
  * flow. It joins the canvas room like the editor (the server's canvas access
  * gate decides who gets in, and frames stay live) but draws no editor chrome.
- * Without a frame it opens on the page's flow start.
+ * Without a frame it opens on the page's flow start. `hide-ui=1` and
+ * `hotspot-hints=0` are Figma's link options (readPlayerOptions).
  */
 export function PrototypePage({ canvasId }: { canvasId: string }) {
   const canvas = useStore((s) => s.canvas)
@@ -59,5 +61,5 @@ export function PrototypePage({ canvasId }: { canvasId: string }) {
         </AuthCard>
       </AuthScreen>
     )
-  return <PrototypePlayer startFrameId={start.id} syncUrl />
+  return <PrototypePlayer startFrameId={start.id} syncUrl {...readPlayerOptions(location.search)} />
 }

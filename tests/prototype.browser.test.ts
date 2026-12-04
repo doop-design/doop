@@ -14,6 +14,7 @@ type Fixture = {
   seedComments: (comments: ElementComment[]) => void
   play: (frameId: string) => void
   playSynced: (frameId: string) => void
+  playBare: (frameId: string) => void
   editFrame: (id: string, html: string) => void
   addRawFrame: () => void
   mountStage: (prototypeMode: boolean) => void
@@ -257,8 +258,13 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         )
       }
 
-      /* Fit width fills the player's width, enlarging the screen */
+      /* Fill covers the player (1000 x 564 for the screens), enlarging the screen */
+      await pick('Fill screen')
+      await widthBecomes(1000)
+      /* Fit width only ever shrinks, as Figma's does: the 400px screen stays 400 */
       await pick('Fit width')
+      await widthBecomes(400)
+      await pick('Fill screen')
       await widthBecomes(1000)
 
       await page.click('[aria-label="Scaling"]')
@@ -385,6 +391,83 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     } finally {
       await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
     }
+  })
+
+  it('gives a phone the whole display: no bar or pager, the screen fit to the width and scrolling', async () => {
+    const tall: Canvas = {
+      ...CANVAS,
+      frames: CANVAS.frames.map((f) => (f.id === 'home' ? { ...f, width: 360, height: 800 } : f)),
+    }
+    /* touch emulation reloads the page */
+    await page.setViewport({ width: 390, height: 664, isMobile: true, hasTouch: true })
+    await page.goto(fixtureUrl('prototype.html'))
+    await page.waitForFunction(() => (window as unknown as Fixture).fixtureReady)
+    /* a scaling picked on a wider window does not apply here */
+    await page.evaluate(() => localStorage.setItem('doop:proto-scaling', 'fit'))
+    try {
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), tall)
+      await page.evaluate(() => (window as unknown as Fixture).play('home'))
+      await screen('home')
+      const measure = () =>
+        page.evaluate(() => {
+          const box = (selector: string) => {
+            const r = document.querySelector(selector)!.getBoundingClientRect()
+            return { x: r.x, y: r.y, width: r.width, height: r.height }
+          }
+          return {
+            bar: box('[data-proto-bar]').height,
+            pager: box('[data-proto-pager]').height,
+            stage: box('[data-proto-stage]'),
+            screen: box('iframe[data-doop-proto-frame="home"]'),
+            scrolled: document.querySelector('[data-proto-screen="home"]')!.scrollTop,
+          }
+        })
+      const before = await measure()
+      expect(before.bar).toBe(0)
+      expect(before.pager).toBe(0)
+      expect(before.stage).toEqual({ x: 0, y: 0, width: 390, height: 664 })
+      expect(before.screen.x).toBe(0)
+      expect(before.screen.y).toBe(0)
+      expect(before.screen.width).toBeCloseTo(390, 0)
+      expect(before.screen.height).toBeCloseTo((800 * 390) / 360, 0)
+
+      /* a finger on the screen scrolls on to what is below the display */
+      await page.touchscreen.touchStart(195, 500)
+      for (let step = 1; step <= 10; step++) await page.touchscreen.touchMove(195, 500 - step * 30)
+      await page.touchscreen.touchEnd()
+      await page.waitForFunction(() => document.querySelector('[data-proto-screen="home"]')!.scrollTop > 0)
+
+      /* with no bar, the way back to the editor */
+      await page.tap('[data-proto-exit]')
+      await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
+  it('plays with no UI and no hotspot hints when its link asks for that', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).playBare('home'))
+    const home = await screen('home')
+    const box = await page.evaluate(() => {
+      const height = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().height
+      return {
+        bar: height('[data-proto-bar]'),
+        pager: height('[data-proto-pager]'),
+        stage: height('[data-proto-stage]'),
+      }
+    })
+    expect(box).toEqual({ bar: 0, pager: 0, stage: 700 })
+    /* clicks that hit nothing, for longer than the screen takes to go live, flash nothing */
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await home.$eval('#blank', (el) => (el as HTMLElement).click())
+      expect(await home.$('[data-v-proto-flash]')).toBeNull()
+      await sleep(50)
+    }
+    /* the keys still step */
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('ArrowRight')
+    await screen('detail')
   })
 
   it('closes on Escape when presenting over the editor', async () => {
@@ -1290,26 +1373,112 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       const screenBox = () =>
         page.$eval('[data-proto-screen="detail"] > div', (el) => JSON.stringify(el.getBoundingClientRect()))
       const before = await screenBox()
-      const shown = () =>
-        page.$$eval('[data-proto-bar], [data-proto-pager]', (els) =>
-          els.map((el) => getComputedStyle(el).visibility === 'visible'),
+      const chromeIs = (state: 'shown' | 'hidden') =>
+        page.waitForFunction(
+          (want) => document.querySelector('[data-prototype-player]')?.getAttribute('data-proto-chrome') === want,
+          {},
+          state,
         )
+      /* the pager's button is still under the pointer, which holds the UI up */
+      await chromeIs('shown')
       await page.mouse.click(stage.x, stage.y)
+      await chromeIs('hidden')
       await page.waitForFunction(() =>
         [...document.querySelectorAll('[data-proto-bar], [data-proto-pager]')].every(
-          (el) => getComputedStyle(el).visibility === 'hidden',
+          (el) => getComputedStyle(el).opacity === '0',
         ),
       )
       /* the UI keeps its room: the screen neither moves nor rescales */
       expect(await screenBox()).toBe(before)
-      /* where the bar was brings it back, for a screen with no space around it */
-      await page.mouse.click(500, BAR / 2)
-      await page.waitForFunction(() =>
-        [...document.querySelectorAll('[data-proto-bar], [data-proto-pager]')].every(
-          (el) => getComputedStyle(el).visibility === 'visible',
+      /* the pointer where the bar was brings it back, for a screen with no space around it */
+      await page.mouse.move(500, BAR / 2)
+      await chromeIs('shown')
+      /* and stays for as long as the pointer does */
+      await sleep(2800)
+      await chromeIs('shown')
+      /* off it, the UI fades by itself a moment later */
+      await page.mouse.move(stage.x, stage.y)
+      await chromeIs('hidden')
+      /* a click around the screens brings it back too */
+      await page.mouse.click(stage.x, stage.y)
+      await chromeIs('shown')
+    })
+
+    it("steps, restarts and rescales on the player's keys, after the screen's own key interactions", async () => {
+      const keyed: Canvas = {
+        ...CANVAS,
+        frames: CANVAS.frames.map((f) =>
+          f.id === 'menu'
+            ? frame(
+                'menu',
+                `<button id="k" data-doop-on="key:ArrowLeft" data-doop-action="navigate:home">Home</button>`,
+                1000,
+              )
+            : f,
         ),
-      )
-      expect(await shown()).toEqual([true, true])
+      }
+      try {
+        await page.evaluate((canvas) => {
+          const w = window as unknown as Fixture
+          w.seed(canvas)
+          w.play('home')
+        }, keyed)
+        const home = await screen('home')
+        const countIs = (text: string) =>
+          page.waitForFunction((want) => document.querySelector('[data-proto-count]')?.textContent === want, {}, text)
+        /* with the focus on the player */
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+        await page.keyboard.press('ArrowRight')
+        await countIs('2 / 3')
+        await page.keyboard.press('ArrowLeft')
+        await countIs('1 / 3')
+        /* with the focus in the screen, whose own script takes the key (a
+           carousel's, listening on the window): the player leaves it alone */
+        const carousel = await screen('home')
+        await carousel.focus('#go')
+        await carousel.evaluate(() => {
+          const take = (ev: KeyboardEvent) => ev.key === 'ArrowRight' && ev.preventDefault()
+          window.addEventListener('keydown', take)
+          ;(window as unknown as { dropCarousel: () => void }).dropCarousel = () =>
+            window.removeEventListener('keydown', take)
+        })
+        await page.keyboard.press('ArrowRight')
+        await sleep(300)
+        expect(await page.$eval('[data-proto-count]', (el) => el.textContent)).toBe('1 / 3')
+        await carousel.evaluate(() => (window as unknown as { dropCarousel: () => void }).dropCarousel())
+        /* with the focus in the screen, which has no use for the key */
+        await page.keyboard.press('ArrowRight')
+        await countIs('2 / 3')
+        await page.waitForFunction(() => document.activeElement?.matches('iframe[data-doop-proto-frame="detail"]'))
+        await page.keyboard.press('ArrowRight')
+        await countIs('3 / 3')
+        /* MENU has its own ArrowLeft interaction, which wins: HOME, not DETAIL */
+        await screen('menu')
+        await page.waitForFunction(() => document.activeElement?.matches('iframe[data-doop-proto-frame="menu"]'))
+        await page.keyboard.press('ArrowLeft')
+        await countIs('1 / 3')
+        expect(home.detached).toBe(true)
+
+        /* Z steps the scaling and says which */
+        const width = () => page.$eval('[data-proto-screen="home"] > div', (el) => el.getBoundingClientRect().width)
+        await screen('home')
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+        expect(await width()).toBe(400)
+        await page.keyboard.press('z')
+        await page.waitForFunction(() => document.body.textContent?.includes('Fill screen'))
+        await page.waitForFunction(
+          () => document.querySelector('[data-proto-screen="home"] > div')!.getBoundingClientRect().width === 1000,
+        )
+        expect(await page.evaluate(() => localStorage.getItem('doop:proto-scaling'))).toBe('fill')
+
+        /* R goes back to the start */
+        await page.keyboard.press('ArrowRight')
+        await countIs('2 / 3')
+        await page.keyboard.press('r')
+        await countIs('1 / 3')
+      } finally {
+        await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+      }
     })
 
     it('hands the keys to the screen stepped to when the step is pressed as the last screen appears', async () => {

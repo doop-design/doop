@@ -184,6 +184,8 @@ interface FrameEvents {
   'doop:proto-release': NoFields
   /** a wheel no box of a playing screen could take, in px: the player's to scroll */
   'doop:proto-wheel': { deltaX: number; deltaY: number }
+  /** one of the player's own keys, which nothing in the screen took */
+  'doop:proto-shortcut': { key: string }
 }
 
 /** Messages of a map, each `{ type, ...fields }`, with whatever else every one carries. */

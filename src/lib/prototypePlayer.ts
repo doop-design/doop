@@ -149,6 +149,46 @@ export function isProtoScaling(value: unknown): value is ProtoScaling {
   return (PROTO_SCALINGS as readonly unknown[]).includes(value)
 }
 
+/* Z steps through these, as Figma's does: the three that keep the design's
+   own layout, most to least of it in view. */
+const SCALING_CYCLE: readonly ProtoScaling[] = ['fit', 'fill', 'actual']
+
+/** The scaling Z moves to from `scaling`; from one outside the cycle, its start. */
+export function nextProtoScaling(scaling: ProtoScaling): ProtoScaling {
+  return SCALING_CYCLE[(SCALING_CYCLE.indexOf(scaling) + 1) % SCALING_CYCLE.length]!
+}
+
+/** How long the player's bar and pager stay once nothing holds them (a
+ *  pointer over them, an open menu, comment mode), as Figma's do. */
+export const CHROME_LINGER_MS = 2300
+
+/** What a prototype link may ask of the player, Figma's parameters. */
+export interface PlayerOptions {
+  /** `hide-ui=1`: no bar or pager at all, for an embed or a user test */
+  hideUi: boolean
+  /** `hotspot-hints=0`: a click that hits nothing flashes no hotspots */
+  hotspotHints: boolean
+}
+
+export function readPlayerOptions(search: string): PlayerOptions {
+  const query = new URLSearchParams(search)
+  return { hideUi: query.get('hide-ui') === '1', hotspotHints: query.get('hotspot-hints') !== '0' }
+}
+
+/** `path` (a prototype link the player writes as the flow moves on) with the
+ *  player options of `search` kept, so a step never drops them. */
+export function keepPlayerOptions(path: string, search: string): string {
+  const from = new URLSearchParams(search)
+  const [base = '', own = ''] = path.split('?')
+  const query = new URLSearchParams(own)
+  for (const name of ['hide-ui', 'hotspot-hints']) {
+    const value = from.get(name)
+    if (value !== null) query.set(name, value)
+  }
+  const text = query.toString()
+  return text ? `${base}?${text}` : base
+}
+
 /* Per browser, like the panel layout: it is how this device plays prototypes. */
 const PROTO_SCALING_STORAGE_KEY = 'doop:proto-scaling'
 
@@ -170,6 +210,23 @@ export function saveProtoScaling(scaling: ProtoScaling): void {
   }
 }
 
+/* A phone or a tablet: touch, with no pointer that hovers. Whatever its
+   width, as in Figma, whose player treats a landscape tablet as it does a
+   phone. A narrow desktop window is not one, and keeps the player's bar. */
+export const TOUCH_PLAYER_QUERY = '(hover: none) and (pointer: coarse)'
+
+/** How a screen is drawn: a scaling the viewer can pick, or `fill-width`,
+ *  the touch player's, which is on no menu. */
+export type ScreenScaling = ProtoScaling | 'fill-width'
+
+/** The scaling the player draws with. On a phone or tablet it always fills
+ *  the width, as Figma's does whatever its link asks for: the screen runs
+ *  edge to edge, enlarged if it is narrower, and what is taller than the
+ *  display scrolls. The pick stays stored for this browser's other windows. */
+export function playerScaling(picked: ProtoScaling, touch: boolean): ScreenScaling {
+  return touch ? 'fill-width' : picked
+}
+
 /** A screen's document size (design px) and the scale it is drawn at. */
 export interface ScreenLayout {
   width: number
@@ -180,7 +237,7 @@ export interface ScreenLayout {
 export function screenLayout(
   frame: { width: number; height: number },
   viewport: { w: number; h: number },
-  scaling: ProtoScaling,
+  scaling: ScreenScaling,
 ): ScreenLayout {
   const size = { width: frame.width, height: frame.height }
   if (frame.width <= 0 || frame.height <= 0) return { ...size, scale: 1 }
@@ -190,6 +247,10 @@ export function screenLayout(
     case 'responsive':
       return { width: Math.max(1, viewport.w), height: Math.max(1, viewport.h), scale: 1 }
     case 'fit-width':
+      /* shrinks a screen wider than the player and never enlarges one, as
+         Figma's Fit width does */
+      return { ...size, scale: Math.min(1, viewport.w / frame.width) }
+    case 'fill-width':
       return { ...size, scale: viewport.w / frame.width }
     case 'fill':
       return { ...size, scale: Math.max(viewport.w / frame.width, viewport.h / frame.height) }

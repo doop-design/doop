@@ -8,10 +8,13 @@ import {
   overlaySettings,
   type Interaction,
   type OverlaySettings,
+  playerShortcut,
+  type PlayerShortcut,
   type SideButtonStep,
   type ProtoTransition,
 } from '../../shared/prototype'
 import { canCommentOpenCanvas, useStore } from '../lib/store'
+import { useMediaQuery } from '../hooks/use-mobile'
 import { isDesktopShell } from '../lib/shell'
 import { takeSideButtons } from '../lib/sideButtons'
 import { frameHtmlReady } from '../lib/pages'
@@ -24,6 +27,11 @@ import {
   fitScale,
   historyStep,
   isProtoScaling,
+  CHROME_LINGER_MS,
+  keepPlayerOptions,
+  nextProtoScaling,
+  TOUCH_PLAYER_QUERY,
+  playerScaling,
   jumpTargets,
   overlayPlacement,
   pagerPlace,
@@ -112,16 +120,21 @@ const OVERLAY_FIT = 0.94
  *
  * `onClose` set: presenting over the editor — Esc (with nothing else to
  * close) exits. `syncUrl`: the full-page route — each navigation is a browser
- * history entry, so the browser's Back and Forward walk the flow.
+ * history entry, so the browser's Back and Forward walk the flow. `hideUi`
+ * and `hotspotHints` are what a prototype link can ask (PlayerOptions).
  */
 export function PrototypePlayer({
   startFrameId,
   onClose,
   syncUrl = false,
+  hideUi = false,
+  hotspotHints = true,
 }: {
   startFrameId: string
   onClose?: () => void
   syncUrl?: boolean
+  hideUi?: boolean
+  hotspotHints?: boolean
 }) {
   const frames = useStore((s) => s.canvas?.frames)
   const canvasId = useStore((s) => s.canvas?.id)
@@ -200,19 +213,73 @@ export function PrototypePlayer({
   const setCommenting = (next: boolean) => {
     commentingRef.current = next
     setCommentingState(next)
+    if (next) showChrome()
   }
   /* a viewer who loses comment access mid-way leaves comment mode with it */
   const commentsOn = commenting && canComment
   const [threadLayer, setThreadLayer] = useState<HTMLDivElement | null>(null)
-  /* a click on the player around the screens hides its bar and pager, as
-     Figma's does, and the next one brings them back; they keep their room,
-     so the screens neither move nor rescale */
-  const [chromeHidden, setChromeHidden] = useState(false)
+  /* The bar and the pager show as the player opens, then fade out, as
+     Figma's do: a pointer over where they sit, the keyboard focus on one of
+     their buttons or a click on the player around the screens brings them
+     back, for as long as something holds them and a moment after. They keep
+     their room, so the screens neither move nor rescale. */
+  const [chromeShown, setChromeShown] = useState(true)
+  const chromeTimer = useRef<number | null>(null)
+  const chromeHold = useRef({ pointer: false, menus: 0 })
+  function chromeHeld(): boolean {
+    if (chromeHold.current.pointer || chromeHold.current.menus > 0) return true
+    /* comment mode holds them only while this viewer may still comment */
+    if (commentingRef.current && canCommentOpenCanvas(useStore.getState())) return true
+    const focused = document.activeElement
+    return !!focused?.closest('[data-proto-bar], [data-proto-pager]') && focused.matches(':focus-visible')
+  }
+  function lingerChrome() {
+    if (chromeTimer.current) window.clearTimeout(chromeTimer.current)
+    chromeTimer.current = window.setTimeout(() => {
+      if (chromeHeld()) lingerChrome()
+      else setChromeShown(false)
+    }, CHROME_LINGER_MS)
+  }
+  function showChrome() {
+    setChromeShown(true)
+    lingerChrome()
+  }
+  function hideChrome() {
+    if (chromeTimer.current) window.clearTimeout(chromeTimer.current)
+    setChromeShown(false)
+  }
+  const holdChrome = {
+    onPointerEnter: () => {
+      chromeHold.current.pointer = true
+      showChrome()
+    },
+    onPointerLeave: () => {
+      chromeHold.current.pointer = false
+      lingerChrome()
+    },
+    onFocus: showChrome,
+  }
+  const onMenuOpenChange = (open: boolean) => {
+    chromeHold.current.menus = Math.max(0, chromeHold.current.menus + (open ? 1 : -1))
+    showChrome()
+  }
+  const lingerOnOpen = useRef(lingerChrome)
+  useEffect(() => {
+    lingerOnOpen.current()
+    return () => {
+      if (chromeTimer.current) window.clearTimeout(chromeTimer.current)
+    }
+  }, [])
 
-  const [scaling, setScalingState] = useState(readProtoScaling)
+  /* on a phone or tablet the screens get the whole display, as in Figma's
+     player there: no bar, no pager, the width filled whatever was picked */
+  const touch = useMediaQuery(TOUCH_PLAYER_QUERY)
+  const bare = touch || hideUi
+  const [pickedScaling, setPickedScaling] = useState(readProtoScaling)
+  const scaling = playerScaling(pickedScaling, touch)
   const setScaling = (next: ProtoScaling) => {
     saveProtoScaling(next)
-    setScalingState(next)
+    setPickedScaling(next)
   }
 
   function entryFor(
@@ -262,7 +329,7 @@ export function PrototypePlayer({
   }
 
   function prototypeUrl(frameId: string) {
-    return canvasId ? prototypePath(canvasId, frameId) : location.pathname
+    return canvasId ? keepPlayerOptions(prototypePath(canvasId, frameId), location.search) : location.pathname
   }
 
   /* Back pops one screen; with the browser's history in play the popstate
@@ -428,6 +495,11 @@ export function PrototypePlayer({
     return overlaysRef.current.at(-1) ?? moveRef.current?.to ?? stackRef.current.at(-1)
   }
 
+  /* the screen shown, under any overlay */
+  function topBase(): Entry | undefined {
+    return moveRef.current?.to ?? stackRef.current.at(-1)
+  }
+
   function topWindow(): Window | undefined {
     const top = topEntry()
     return top ? windows.current.get(top.key) : undefined
@@ -465,9 +537,9 @@ export function PrototypePlayer({
   }
 
   /* the latest handlers for the listeners below, which subscribe once */
-  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep })
+  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep, shortcutKey })
   useLayoutEffect(() => {
-    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep }
+    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep, shortcutKey }
   })
 
   useEffect(() => {
@@ -487,6 +559,8 @@ export function PrototypePlayer({
       if (e.repeat || e.metaKey || e.ctrlKey) return
       const win = handlers.current.topWindow()
       if (e.key.toLowerCase() === 'c' && !e.altKey && !e.shiftKey && handlers.current.commentKey(win)) return
+      const action = e.altKey || e.shiftKey ? null : playerShortcut(e.key)
+      if (action) return handlers.current.shortcutKey(win, e.key, action)
       postToFrame(win, { type: 'doop:proto-key', key: e.key })
     }
     const onUp = () => handlers.current.release()
@@ -545,6 +619,56 @@ export function PrototypePlayer({
 
   function flashHotspots() {
     for (const win of windows.current.values()) postToFrame(win, { type: 'doop:proto-hotspots' })
+  }
+
+  /* the pager's step, for it and for the arrow keys: the screen stepped to
+     takes the keys, as one picked from the menu does, so Enter or Space for
+     the design never press the pager again */
+  function step(frameId: string) {
+    focusHandoff.current = true
+    navigate(frameId, 'instant', 0)
+  }
+
+  function shortcut(action: PlayerShortcut) {
+    switch (action) {
+      case 'next':
+      case 'previous': {
+        const canvas = useStore.getState().canvas
+        const shown = topBase()?.frameId
+        const place = canvas && shown ? pagerPlace(canvas, shown) : null
+        const target = action === 'next' ? place?.next : place?.prev
+        if (target) step(target)
+        return
+      }
+      case 'restart':
+        return restart()
+      case 'scaling': {
+        /* a phone or tablet has one scaling */
+        if (touch) return
+        const next = nextProtoScaling(pickedScaling)
+        setScaling(next)
+        return flash(translate(SCALING_LABELS[next]))
+      }
+      case 'fullscreen': {
+        /* the whole page, not the player's own element: its menus are drawn
+           in a portal beside it, and would be left out of the full screen */
+        const leaving = document.fullscreenElement
+          ? document.exitFullscreen()
+          : document.documentElement.requestFullscreen()
+        /* refused (no gesture behind it, or a shell without full screen): nothing changes */
+        leaving.catch(() => {})
+        return
+      }
+    }
+  }
+
+  /** One of the player's own keys: the screen's `key:` interaction for it
+   *  goes first, as Escape's does; only a key nothing there takes acts here. */
+  function shortcutKey(win: Window | undefined, key: string, action: PlayerShortcut) {
+    if (!win) return shortcut(action)
+    askKey(win, key)
+      .then((handled) => !handled && shortcut(action))
+      .catch(console.error)
   }
 
   const current = stack.at(-1)!
@@ -612,7 +736,14 @@ export function PrototypePlayer({
       /* Escape with the focus in a screen: the same overlay-first path as a
          key pressed on the player itself */
       else if (data.type === 'doop:esc') escape()
+      /* one of the player's keys, pressed in the screen that takes input and
+         taken by nothing there */
+      else if (data.type === 'doop:proto-shortcut') {
+        const action = typeof data.key === 'string' ? playerShortcut(data.key) : null
+        if (action && topEntry()?.key === entry.key) shortcut(action)
+      }
     },
+    hints: hotspotHints,
   })
 
   return (
@@ -625,22 +756,27 @@ export function PrototypePlayer({
          (where they were) brings them back: under Fill, or on a screen larger
          than the stage, there is no empty space around the screens to click */
       onClick={(e) => {
-        if (chromeHidden && e.target === e.currentTarget) setChromeHidden(false)
+        if (!chromeShown && e.target === e.currentTarget) showChrome()
       }}
       data-prototype-player=""
+      data-proto-chrome={bare ? 'none' : chromeShown ? 'shown' : 'hidden'}
     >
       <CommentThreadLayer.Provider value={threadLayer}>
         <div
           className={cn(
             'relative z-10 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-2 text-code-ink',
-            chromeHidden && chromeOff,
+            chromeFade,
+            !chromeShown && chromeOff,
+            bare && 'hidden',
           )}
           data-proto-bar=""
+          {...holdChrome}
         >
           <div className="flex min-w-0 items-center gap-1">
             <FrameMenu
               currentId={shownFrame?.id}
               label={shownFrame?.name ?? t('panels.protoMissing')}
+              onOpenChange={onMenuOpenChange}
               /* the screen already shown: picking it again only closes an overlay over it */
               onPick={(id) => {
                 if (id !== current.frameId) navigate(id, 'instant', 0)
@@ -677,7 +813,7 @@ export function PrototypePlayer({
                 <CommentIcon size="rail" />
               </IconButton>
             )}
-            <ScalingMenu scaling={scaling} onChange={setScaling} />
+            <ScalingMenu scaling={pickedScaling} onChange={setScaling} onOpenChange={onMenuOpenChange} />
             {onClose && canvasId && (
               <IconButton
                 size="sm"
@@ -714,7 +850,8 @@ export function PrototypePlayer({
             /* a scrollable screen's wrapper: its scrollbars are not empty space */
             const { offsetX, offsetY } = e.nativeEvent
             if (offsetX >= target.clientWidth || offsetY >= target.clientHeight) return
-            setChromeHidden((h) => !h)
+            if (chromeShown) hideChrome()
+            else showChrome()
           }}
         >
           {(viewport ? base : []).map(({ entry, role }) => {
@@ -816,6 +953,20 @@ export function PrototypePlayer({
             data-proto-comment=""
             onKeyDown={(e) => e.stopPropagation()}
           />
+          {/* presenting over the editor on a phone: with no bar, the one way out */}
+          {touch && onClose && (
+            <IconButton
+              size="md"
+              variant="frosted"
+              shape="round"
+              className="absolute right-2 top-2 z-[25]"
+              aria-label={t('panels.protoExit')}
+              data-proto-exit=""
+              onClick={onClose}
+            >
+              <XIcon size="rail" />
+            </IconButton>
+          )}
           {notice && (
             <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-pill bg-black/70 px-3 py-1.5 text-body text-code-ink">
               {notice}
@@ -824,13 +975,10 @@ export function PrototypePlayer({
         </div>
         <Pager
           frameId={(move?.to ?? current).frameId}
-          hidden={chromeHidden}
-          onStep={(id) => {
-            /* the screen stepped to takes the keys, as one picked from the menu
-               does: Enter or Space for the design never press the pager again */
-            focusHandoff.current = true
-            navigate(id, 'instant', 0)
-          }}
+          hidden={!chromeShown}
+          bare={bare}
+          hold={holdChrome}
+          onStep={step}
         />
       </CommentThreadLayer.Provider>
     </div>
@@ -840,7 +988,21 @@ export function PrototypePlayer({
 /** Figma's ‹ n / N › under the screens: steps through the frames of the
  *  shown screen's page in reading order, as a navigation with no transition,
  *  so Back returns from a step. Not shown when there is nowhere to step. */
-function Pager({ frameId, hidden, onStep }: { frameId: string; hidden: boolean; onStep: (frameId: string) => void }) {
+function Pager({
+  frameId,
+  hidden,
+  bare,
+  hold,
+  onStep,
+}: {
+  frameId: string
+  hidden: boolean
+  /** a phone, or a link that hides the UI: no pager, and no room kept for it */
+  bare: boolean
+  /** what keeps the bar and the pager up while the pointer or the focus is here */
+  hold: Pick<React.ComponentProps<'div'>, 'onPointerEnter' | 'onPointerLeave' | 'onFocus'>
+  onStep: (frameId: string) => void
+}) {
   /* the canvas's own fields, not the canvas: presence, cursors and agent
      status change it all the time under a playing prototype */
   const id = useStore((s) => s.canvas?.id)
@@ -853,7 +1015,16 @@ function Pager({ frameId, hidden, onStep }: { frameId: string; hidden: boolean; 
   /* the strip is there whether or not there is anywhere to step, so going to
      a page of one frame, or a frame added to this one, never moves the screens */
   return (
-    <div className={cn('flex h-14 shrink-0 items-center justify-center', hidden && chromeOff)} data-proto-pager="">
+    <div
+      className={cn(
+        'flex h-14 shrink-0 items-center justify-center',
+        chromeFade,
+        hidden && chromeOff,
+        bare && 'hidden',
+      )}
+      data-proto-pager=""
+      {...hold}
+    >
       {place && <PagerControls place={place} onStep={onStep} />}
     </div>
   )
@@ -892,8 +1063,18 @@ function PagerControls({ place, onStep }: { place: PagerPlace; onStep: (frameId:
 }
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
-/* hidden UI keeps its room, so the screens stay put at the same scale */
-const chromeOff = 'invisible'
+/* hidden UI keeps its room, so the screens stay put at the same scale, and
+   stays where a pointer or the Tab key can find it */
+const chromeFade = 'transition-opacity duration-[400ms]'
+const chromeOff = 'opacity-0'
+
+const SCALING_LABELS = {
+  actual: 'panels.protoScaleActual',
+  responsive: 'panels.protoScaleResponsive',
+  'fit-width': 'panels.protoScaleFitWidth',
+  fit: 'panels.protoScaleFit',
+  fill: 'panels.protoScaleFill',
+} as const satisfies Record<ProtoScaling, string>
 
 /** The current screen's name, and a menu of every frame to jump to: a jump
  *  is a navigation with no transition, so Back returns from it. */
@@ -901,10 +1082,12 @@ function FrameMenu({
   currentId,
   label,
   onPick,
+  onOpenChange,
 }: {
   currentId: string | undefined
   label: string
   onPick: (frameId: string) => void
+  onOpenChange: (open: boolean) => void
 }) {
   const t = useT()
   const canvas = useStore((s) => s.canvas)
@@ -914,7 +1097,13 @@ function FrameMenu({
   const groups = open && canvas ? jumpTargets(canvas) : []
   const titled = groups.length > 1
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        onOpenChange(next)
+      }}
+    >
       <DropdownMenuTrigger asChild data-proto-menu-trigger="" onKeyDown={(e) => e.stopPropagation()}>
         <Pressable
           className="flex max-w-[220px] min-w-0 items-center gap-1 rounded-pill px-2 py-1 text-caption text-code-ink/80 hover:bg-white/10 hover:text-code-ink"
@@ -965,11 +1154,19 @@ function FrameMenu({
 
 /** How the player scales its screens: the two recommended choices, then
  *  the scaled ones. */
-function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (next: ProtoScaling) => void }) {
+function ScalingMenu({
+  scaling,
+  onChange,
+  onOpenChange,
+}: {
+  scaling: ProtoScaling
+  onChange: (next: ProtoScaling) => void
+  onOpenChange: (open: boolean) => void
+}) {
   const t = useT()
   const pick = (value: string) => isProtoScaling(value) && onChange(value)
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild data-proto-menu-trigger="" onKeyDown={(e) => e.stopPropagation()}>
         <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoScaling')}>
           <ScalingIcon size="rail" />
@@ -1050,6 +1247,7 @@ function ProtoScreen({
   onMessage,
   onSideButton,
   commenting,
+  hints,
 }: {
   entry: Entry
   frame: Frame | undefined
@@ -1065,6 +1263,8 @@ function ProtoScreen({
   onSideButton: (direction: SideButtonStep) => void
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
+  /** whether a click that hits nothing flashes the hotspots */
+  hints: boolean
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [booted, setBooted] = useState(false)
@@ -1154,8 +1354,8 @@ function ProtoScreen({
     const handed = interactive && latest.current.takeFocus()
     const takesFocus = interactive && (handed || (screenHasFocus() && focused !== iframe))
     focusOnSwitch.current = takesFocus ? reqId : null
-    postToFrame(iframe.contentWindow, { type: 'doop:proto', on: interactive, reqId })
-  }, [shown, interactive])
+    postToFrame(iframe.contentWindow, { type: 'doop:proto', on: interactive, hints, reqId })
+  }, [shown, interactive, hints])
 
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 
