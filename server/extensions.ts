@@ -138,6 +138,8 @@ export interface McpToolHelpers {
   /** the canvas when the caller's role covers `need`. A Doop Agent run views any canvas its person can view, and
    *  comments on or edits only the canvas it works on */
   canvasFor(canvasId: string, need: CanvasRole): Canvas | undefined
+  /** the frame when the caller's role on its canvas covers `need` */
+  frameFor?(frameId: string, need: CanvasRole): Frame | undefined
   noCanvas(id: string): McpToolResult
   err(message: string): McpToolResult
   text(data: unknown): McpToolResult

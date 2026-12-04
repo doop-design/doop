@@ -250,9 +250,14 @@ describe("a run's integration tools", () => {
       text: 'Ship it',
       user_id: KEVIN,
     })
-    /* a run nobody asked for (an automation) works for the account it is billed to */
+    /* a run nobody asked for (an automation) works for the account it is billed to (when that account can edit the canvas) */
+    store.getCanvas(workId)!.memberIds = ['payer']
     const billed = await exec(resident.newRunState({ payerId: 'payer' }), 'fixture_note', { text: 'Nightly' })
+    expect(billed.error, billed.text).toBe(false)
     expect(answer(billed)).toMatchObject({ user_id: 'payer', agent: AGENT })
+    /* a reader without edit access on the canvas is refused */
+    const denied = await exec(resident.newRunState({ requesterId: ANA }), 'fixture_note', { text: 'Nope' })
+    expect(denied.error).toBe(true)
   })
 
   it('refuses input the tool does not take, before the tool runs', async () => {

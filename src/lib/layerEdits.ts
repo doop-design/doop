@@ -1,11 +1,6 @@
 import type { TextFormatCommand } from './richText'
 import type { Frame } from '../../shared/types'
-import {
-  MAX_COPIED_ELEMENTS,
-  type ElementCopyClaim,
-  type ElementCopyEntry,
-  type ElementCopyReason,
-} from '../../shared/frameCopy'
+import type { ElementCopyClaim, ElementCopyEntry, ElementCopyReason } from '../../shared/frameCopy'
 import { isElementId, newElementId } from '../../shared/elementId'
 import type { ReorderMove } from './keys'
 import { restackMany, roomAt, stackOf, type StackWrite } from '../../shared/frameStack'
@@ -151,7 +146,7 @@ export function elementCopyClaimOf(
   entries: readonly ElementCopyEntry[],
 ): ElementCopyClaim | undefined {
   if (!entries.length) return undefined
-  return { reason, elements: entries.slice(0, MAX_COPIED_ELEMENTS) }
+  return { reason, elements: [...entries] }
 }
 
 /** Restore linked package data onto `toFrameId` before rolling back a failed cross-frame move.

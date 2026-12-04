@@ -2347,6 +2347,7 @@ function doopServer(
     agentName,
     actorFrom,
     canvasFor,
+    frameFor,
     noCanvas,
     err,
     text,
@@ -2376,7 +2377,11 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         tool.config.inputSchema === undefined
           ? [undefined, params[0]]
           : [params[0] as Record<string, unknown>, params[1]]
-      return callIntegrationTool(tool, args, extra as ToolCallExtra, { canvasIds: argsCanvases(args) })
+      return callIntegrationTool(tool, args, extra as ToolCallExtra, {
+        canvasIds: argsCanvases(args),
+        canWrite: (canvasId, need) =>
+          helpers.canvasFor(canvasId, need) ? undefined : `no ${need} access to canvas ${canvasId}`,
+      })
     }
     server.registerTool(tool.name, tool.config as never, call as never)
   })

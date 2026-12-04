@@ -206,6 +206,7 @@ import {
   COMPOSES_NOTHING,
   composesAll,
   composesKey,
+  effectiveClientIntegrations,
   forgetTokens,
   frameForClient,
   rememberTokens,
@@ -492,15 +493,20 @@ function send(ws: WebSocket, msg: ServerMessage) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
 }
 
+interface HeldIntegrationMessage {
+  msg: ServerMessage
+  audience?: actions.BroadcastAudience
+}
+
 /* For each canvas, the `integration` messages broadcast while a signed-in person was joining it:
    their packages' `initData` may have answered before such a message, and the connection is not in
    the room yet, so it is held for them and sent right after their `init` (`heldForJoin`). */
-const joining = new Map<string, Set<ServerMessage[]>>()
+const joining = new Map<string, Set<HeldIntegrationMessage[]>>()
 
 /** Hold the `integration` messages broadcast to `canvasId` from now on, for a join reading its
  *  packages' room data: `messages`, in order, until `release`. */
-function heldForJoin(canvasId: string): { messages: ServerMessage[]; release(): void } {
-  const messages: ServerMessage[] = []
+function heldForJoin(canvasId: string): { messages: HeldIntegrationMessage[]; release(): void } {
+  const messages: HeldIntegrationMessage[] = []
   const held = joining.get(canvasId) ?? new Set()
   held.add(messages)
   joining.set(canvasId, held)
@@ -513,8 +519,24 @@ function heldForJoin(canvasId: string): { messages: ServerMessage[]; release(): 
   }
 }
 
-function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
-  if (msg.type === 'integration') for (const held of joining.get(canvasId) ?? []) held.push(msg)
+function audienceAllows(
+  audience: actions.BroadcastAudience | undefined,
+  userId: string | undefined,
+  role: CanvasRole | null,
+): boolean {
+  if (!audience) return true
+  if (audience.minRole && (!role || !roleAllows(role, audience.minRole))) return false
+  if (audience.userIds && (!userId || !audience.userIds.includes(userId))) return false
+  return true
+}
+
+function broadcast(
+  canvasId: string,
+  msg: ServerMessage,
+  excludeClientId?: string,
+  audience?: actions.BroadcastAudience,
+) {
+  if (msg.type === 'integration') for (const held of joining.get(canvasId) ?? []) held.push({ msg, audience })
   /* composed once for the connections sent the same parts, however many they are */
   const sent = new Map<string, ClientFrame>()
   const composedFor = (composes: Composes) => (frame: WireFrame) => {
@@ -525,6 +547,7 @@ function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: strin
   }
   for (const c of room(canvasId)) {
     if (excludeClientId && c.presence.clientId === excludeClientId) continue
+    if (audience && !audienceAllows(audience, c.userId, connRole(c))) continue
     const shown = c.userId ? msg : forGuest(msg)
     if (shown) send(c.ws, forPages(c, shown, composedFor(c.composes)))
   }
@@ -777,17 +800,17 @@ persist.restFramesThrough((canvasId) => {
   return storesCompactly(canvas) ? (canvas?.components ?? []) : undefined
 })
 /* an integration's own rows about a canvas go with it, once it has heard of what came before and
-   the canvas's own rows are gone; a package that is not loaded hears of it when it is
-   (server/integrationAbsence.ts) */
-persist.deleteCanvasesThrough(() => [
-  ...extensions
+   the canvas's own rows are gone; a package that is not loaded has its missed deletion recorded
+   in the same transaction that deletes the canvas (server/integrationAbsence.ts) */
+persist.deleteCanvasInTxThrough((tx, canvasId) => recordMissedDeletion('canvas', canvasId, tx))
+persist.deleteCanvasesThrough(() =>
+  extensions
     .filter((extension) => extension.onCanvasDeleted)
     .map(
       (extension) => (canvasId: string, deleted: Promise<void>) =>
         queueNotice(extension.id, 'onCanvasDeleted', () => extension.onCanvasDeleted!(canvasId), deleted),
     ),
-  (canvasId: string) => recordMissedDeletion('canvas', canvasId),
-])
+)
 /* integrations compose into frames, keep their data beside the pages in memory, hear of frame
    writes and restyle frames for the clients that cannot compose */
 composeFramesThrough(() => extensions)
@@ -1397,11 +1420,13 @@ app.use('/api', (req, res, next) => {
   next()
 })
 
-/** What of a frame's document the client making the request composes itself. */
+/** What of a frame's document the client making the request composes itself, narrowed to the
+ *  order-preserving suffix (`effectiveClientIntegrations`). */
 function composesOf(req: express.Request): Composes {
   if (!req.get(COMPOSES_HEADER)) return COMPOSES_NOTHING
   const named = req.get(COMPOSES_INTEGRATIONS_HEADER) ?? ''
-  return { canvas: true, integrations: new Set(named.split(',').flatMap((id) => (id.trim() ? [id.trim()] : []))) }
+  const claimed = new Set(named.split(',').flatMap((id) => (id.trim() ? [id.trim()] : [])))
+  return { canvas: true, integrations: effectiveClientIntegrations(claimed) }
 }
 
 const FRAME_HOLDERS = ['frame', 'frames', 'canvas'] as const
@@ -2845,8 +2870,6 @@ app.post(
           ...(copiedElements ? { copiedElements } : {}),
         },
         actor,
-        /* a browser takes out the parts of the packages it composes before it saves (frameSource) */
-        stripped: [...composesOf(req).integrations],
       })
     const frame =
       copiedFrom?.reason === 'frame'
@@ -4211,7 +4234,7 @@ async function joinSignedIn(
   pageId: string,
   onDemand: boolean,
   composesCanvas: boolean,
-  told: readonly ServerMessage[],
+  told: readonly HeldIntegrationMessage[],
 ): Promise<void> {
   const [loaded, roomData] = await Promise.all([
     loadForJoin(ws, msg.canvasId, pageId, onDemand),
@@ -4245,16 +4268,19 @@ async function joinSignedIn(
   const silent = !!(session.session as { impersonatedBy?: string | null }).impersonatedBy
   const sent: SentFrames = new Map()
   /* keep only ids of integrations the server composes with: unknown ids change nothing and must
-     not fragment `composesKey` or sit on the connection */
-  const knownIntegrations = new Set(composingIntegrations())
+     not fragment `composesKey` or sit on the connection. Any package at or before a fallback
+     package (missing client or failed `initData`) is also composed on the server so global
+     `extensions` order is preserved across both sides (`effectiveClientIntegrations`). */
+  const order = composingIntegrations()
+  const knownIntegrations = new Set(order)
   const clientIntegrations = (msg.composesIntegrations ?? []).filter((id) => knownIntegrations.has(id))
-  /* a package whose room data could not be read has nothing to compose with in the browser:
-     the server composes its part for this connection, and `init` says so */
-  const composedHere = clientIntegrations.filter((id) => roomData.failed.has(id))
+  const available = new Set(clientIntegrations.filter((id) => !roomData.failed.has(id)))
+  const clientComposed = effectiveClientIntegrations(available, order)
+  const composedHere = clientIntegrations.filter((id) => !clientComposed.has(id))
   const composes: Composes = composesCanvas
     ? {
         canvas: true,
-        integrations: new Set(clientIntegrations.filter((id) => !roomData.failed.has(id))),
+        integrations: clientComposed,
       }
     : COMPOSES_NOTHING
   if (!composes.canvas) rememberTokens(canvas)
@@ -4293,7 +4319,9 @@ async function joinSignedIn(
     ...(composesCanvas && composedHere.length ? { integrationsComposed: composedHere } : {}),
   })
   /* what its packages told the room while it joined, after the init it may be newer than */
-  for (const message of told) send(ws, message)
+  for (const entry of told) {
+    if (audienceAllows(entry.audience, session.user.id, role)) send(ws, entry.msg)
+  }
   /* An admin looking at a canvas must not act on it. Announcing presence
      would impersonate the owner in the room; maybePlay would have the
      demo agent perform on an untouched signup canvas; the card kick would

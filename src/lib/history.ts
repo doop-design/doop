@@ -1,4 +1,4 @@
-import { MAX_COPIED_ELEMENTS, type ElementCopyClaim, type ElementCopyEntry } from '../../shared/frameCopy'
+import type { ElementCopyClaim, ElementCopyEntry } from '../../shared/frameCopy'
 import { stackOf, type StackWrite } from '../../shared/frameStack'
 import { applyPageChanges, canvasPages, samePages } from '../../shared/pages'
 import { pageBackground } from '../../shared/pageBackground'
@@ -914,6 +914,7 @@ function transferMoveClaim(
   if (!targetIds.size) return undefined
   const state = useStore.getState()
   const frames = state.canvas?.frames ?? []
+  const sourceIdsCache = new Map<string, Set<string> | null>()
   const elements: ElementCopyEntry[] = []
   for (const m of e.moves) {
     if (forward ? m.toFrameId !== child.frameId : m.fromFrameId !== child.frameId) continue
@@ -921,13 +922,20 @@ function transferMoveClaim(
     const fromElementId = forward ? m.fromElementId : m.toElementId
     const toElementId = forward ? m.toElementId : m.fromElementId
     if (!targetIds.has(toElementId)) continue
+    let sourceIds = sourceIdsCache.get(fromFrameId)
+    if (sourceIds === undefined) {
+      const fromFrame = frames.find((f) => f.id === fromFrameId)
+      sourceIds = !fromFrame ? null : frameHtmlReady(state, fromFrame.id) ? new Set(elementIdsIn(fromFrame.html)) : null
+      if (!fromFrame) sourceIdsCache.set(fromFrameId, null)
+      else sourceIdsCache.set(fromFrameId, sourceIds)
+    }
     const fromFrame = frames.find((f) => f.id === fromFrameId)
     if (!fromFrame) continue
-    if (frameHtmlReady(state, fromFrame.id) && !elementIdsIn(fromFrame.html).includes(fromElementId)) continue
+    if (sourceIds && !sourceIds.has(fromElementId)) continue
     elements.push({ fromFrameId, fromElementId, toElementId })
   }
   if (!elements.length) return undefined
-  return { reason: 'move', elements: elements.slice(0, MAX_COPIED_ELEMENTS) }
+  return { reason: 'move', elements }
 }
 
 /* When reversing a partially applied transfer (left on the opposite stack after a prior
@@ -951,6 +959,7 @@ async function restorePartialTransferMoves(
   )
   const state = useStore.getState()
   const frames = state.canvas?.frames ?? []
+  const targetIdsCache = new Map<string, Set<string> | null>()
   const byTarget = new Map<string, ElementCopyEntry[]>()
   for (const m of e.moves) {
     const leavingFrameId = forward ? m.fromFrameId : m.toFrameId
@@ -961,13 +970,18 @@ async function restorePartialTransferMoves(
     if (!targetFrame) continue
     const fromElementId = forward ? m.fromElementId : m.toElementId
     const toElementId = forward ? m.toElementId : m.fromElementId
-    if (frameHtmlReady(state, targetFrame.id) && !elementIdsIn(targetFrame.html).includes(toElementId)) continue
+    let targetIds = targetIdsCache.get(targetFrameId)
+    if (targetIds === undefined) {
+      targetIds = frameHtmlReady(state, targetFrame.id) ? new Set(elementIdsIn(targetFrame.html)) : null
+      targetIdsCache.set(targetFrameId, targetIds)
+    }
+    if (targetIds && !targetIds.has(toElementId)) continue
     const list = byTarget.get(targetFrameId) ?? []
     list.push({ fromFrameId: leavingFrameId, fromElementId, toElementId })
     byTarget.set(targetFrameId, list)
   }
   for (const [targetFrameId, entries] of byTarget) {
-    const copiedElements: ElementCopyClaim = { reason: 'move', elements: entries.slice(0, MAX_COPIED_ELEMENTS) }
+    const copiedElements: ElementCopyClaim = { reason: 'move', elements: entries }
     await api.updateFrame(targetFrameId, { copiedElements }).catch(() => undefined)
   }
 }

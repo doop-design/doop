@@ -4,7 +4,7 @@ import type { InstanceSettings, InstanceSettingsPatch } from '../../shared/insta
 import { beginFrameSave } from './frameSaves'
 import { canvasSource, composesHeaders, frameSource, IntegrationStripError } from './frameCompose'
 import type { StackWrite } from '../../shared/frameStack'
-import { MAX_COPIED_ELEMENTS, type ElementCopyClaim, type FrameCopyClaim } from '../../shared/frameCopy'
+import type { ElementCopyClaim, FrameCopyClaim } from '../../shared/frameCopy'
 import type {
   CliAgentId,
   CliAgentPreference,
@@ -468,11 +468,8 @@ function actor() {
   return { clientId, name, kind: 'user' as const }
 }
 
-function normalizeCopiedElements(claim: ElementCopyClaim | undefined): ElementCopyClaim | undefined {
-  if (!claim?.elements.length) return undefined
-  return claim.elements.length > MAX_COPIED_ELEMENTS
-    ? { reason: claim.reason, elements: claim.elements.slice(0, MAX_COPIED_ELEMENTS) }
-    : claim
+function copiedElementsOrUndefined(claim: ElementCopyClaim | undefined): ElementCopyClaim | undefined {
+  return claim?.elements.length ? claim : undefined
 }
 
 export class ApiError extends Error {
@@ -783,7 +780,7 @@ export const api = {
     input: Partial<Frame> & { name: string; copiedFrom?: FrameCopyClaim; copiedElements?: ElementCopyClaim },
   ) => {
     const { copiedElements: rawCopied, ...rest } = input
-    const copiedElements = normalizeCopiedElements(rawCopied)
+    const copiedElements = copiedElementsOrUndefined(rawCopied)
     return req<Frame>(`/api/canvases/${canvasId}/frames`, {
       method: 'POST',
       body: JSON.stringify({
@@ -809,7 +806,7 @@ export const api = {
        is stored as sent, with no server pass to take composed blocks out again. A package's part
        that cannot be taken out refuses the save, said where the person sees it */
     const { copiedElements: rawCopied, ...framePatch } = patch
-    const copiedElements = normalizeCopiedElements(rawCopied)
+    const copiedElements = copiedElementsOrUndefined(rawCopied)
     let sent: Partial<Frame> = framePatch
     try {
       if (framePatch.html !== undefined) sent = { ...framePatch, html: frameSource(framePatch.html, frameId) }

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { nanoid } from 'nanoid'
 import { and, desc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
-import { db } from './index.ts'
+import { db, type Db } from './index.ts'
 import * as t from './schema.ts'
 import { extractAssetIds } from '../assets.ts'
 import { AGENT_ROLES, roleByAgentName } from '../../shared/agents.ts'
@@ -139,13 +139,26 @@ function canvasColumns(c: Canvas) {
   }
 }
 
+/* in-flight canvas upserts so `deleteCanvas` waits for them before starting its delete transaction */
+const inFlightCanvasWrites = new Map<string, Set<Promise<void>>>()
+
 export function saveCanvas(c: Canvas) {
-  swallow(
-    db
-      .insert(t.canvases)
-      .values({ id: c.id, ...canvasColumns(c), createdAt: c.createdAt })
-      .onConflictDoUpdate({ target: t.canvases.id, set: canvasColumns(c) }),
-  )
+  let set = inFlightCanvasWrites.get(c.id)
+  if (!set) {
+    set = new Set()
+    inFlightCanvasWrites.set(c.id, set)
+  }
+  const write = db
+    .insert(t.canvases)
+    .values({ id: c.id, ...canvasColumns(c), createdAt: c.createdAt })
+    .onConflictDoUpdate({ target: t.canvases.id, set: canvasColumns(c) })
+    .then(() => undefined)
+  set.add(write)
+  void write.finally(() => {
+    set.delete(write)
+    if (!set.size) inFlightCanvasWrites.delete(c.id)
+  })
+  swallow(write)
 }
 
 /** Persist a newly duplicated canvas as one unit. Unlike ordinary live edits,
@@ -298,7 +311,7 @@ const COMPONENT_WRITE_RETRIES_MS = [500, 5_000, 30_000]
 const retryWaits = new Set<() => void>()
 let draining = false
 
-const pause = (ms: number) =>
+const pause = (ms: number, unref = false) =>
   draining
     ? Promise.resolve()
     : new Promise<void>((resolve) => {
@@ -308,6 +321,7 @@ const pause = (ms: number) =>
           resolve()
         }
         const timer = setTimeout(wake, ms)
+        if (unref) timer.unref()
         retryWaits.add(wake)
       })
 
@@ -783,19 +797,19 @@ function saveFrameBackground(f: Frame) {
 
 /* who waits for a frame's state, as it was when they asked, to be stored: by the write
    generation it was at then */
-const storedWaiters = new Map<string, { generation: number; resolve: () => void }[]>()
+const storedWaiters = new Map<string, { generation: number; resolve: () => void; reject: (err: Error) => void }[]>()
 
 /** Settles once the frame's state as of now is in the database: its latest save written (its
  *  debounce run out, a write in flight landed, a failed write tried again and landed), or at once
  *  when nothing of it is waiting. A frame deleted before its row landed settles once its deletion
- *  has (its canvas's too): its row is gone then, and no state of it is left to come back. What an
- *  integration is told of a frame write waits for this (server/actions.ts), so a crash between the
- *  commit and the row leaves no package row naming a frame state the database does not have. */
+ *  has (its canvas's too): its row is gone then, and no state of it is left to come back. Rejects
+ *  if the write or deletion never lands before shutdown, so notices waiting on it skip rather than
+ *  firing for unpersisted state or hanging shutdown. */
 export function frameStored(frameId: string): Promise<void> {
   const generation = dirtyFrames.get(frameId)
   if (generation === undefined) return Promise.resolve()
-  return new Promise((resolve) => {
-    storedWaiters.set(frameId, [...(storedWaiters.get(frameId) ?? []), { generation, resolve }])
+  return new Promise((resolve, reject) => {
+    storedWaiters.set(frameId, [...(storedWaiters.get(frameId) ?? []), { generation, resolve, reject }])
   })
 }
 
@@ -812,23 +826,62 @@ function storedUpTo(frameId: string, generation: number | 'all') {
   else storedWaiters.delete(frameId)
 }
 
-/* each frame's deletion while it runs, and the canvases' */
-const frameDeletions = new Map<string, Promise<void>>()
+/** Reject every waiter still waiting on `frameId` (a write or delete that failed at shutdown). */
+function failStoredWaiters(frameId: string, err: unknown) {
+  const waiting = storedWaiters.get(frameId)
+  if (!waiting) return
+  storedWaiters.delete(frameId)
+  const error = err instanceof Error ? err : new Error(String(err))
+  for (const waiter of waiting) waiter.reject(error)
+}
 
-/** Settles once the frame's deletion has been tried in the database (landed or failed), or at
- *  once when none is running: what a package is told of the deletion waits for it. */
+/* each frame's deletion while it runs, and in-flight frame writes (so deletes wait for them) */
+const frameDeletions = new Map<string, Promise<void>>()
+const inFlightFrameWrites = new Map<string, Set<Promise<void>>>()
+
+/** Settles once the frame's deletion has actually landed in the database, or at once when none
+ *  is running; rejects if the delete fails permanently at shutdown so notices do not fire for a
+ *  row still on disk. */
 export function frameDeleted(frameId: string): Promise<void> {
   return frameDeletions.get(frameId) ?? Promise.resolve()
 }
 
-/** `write` as a background write (`swallow`), settled when it has been tried: for what waits on
- *  it landing, such as a notice. */
-function tried(write: Promise<unknown>): Promise<void> {
-  swallow(write)
-  return write.then(
-    () => {},
-    () => {},
-  )
+async function waitForInFlightFrames(frameIds: readonly string[]): Promise<void> {
+  const active: Promise<void>[] = []
+  for (const id of frameIds) {
+    const writes = inFlightFrameWrites.get(id)
+    if (writes) active.push(...writes)
+  }
+  if (active.length) await Promise.allSettled(active)
+}
+
+async function waitForInFlightCanvas(canvasId: string): Promise<void> {
+  const writes = inFlightCanvasWrites.get(canvasId)
+  if (writes?.size) await Promise.allSettled([...writes])
+}
+
+/** Run an idempotent DB deletion until it lands, retrying with exponential backoff on transient
+ *  failures. Resolves only once `work` actually succeeded — so package notices never fire while
+ *  rows remain on disk. On shutdown (`draining`), wakes any backoff wait for one final attempt
+ *  and rejects if that attempt still fails. */
+function durableDelete(work: () => Promise<unknown>): Promise<void> {
+  const run = (async () => {
+    let attempt = 0
+    for (;;) {
+      try {
+        await work()
+        return
+      } catch (err) {
+        console.error('[db] delete failed', err)
+        if (draining) throw err
+        const delay = Math.min(FRAME_RETRY_MAX_MS, FRAME_RETRY_BASE_MS * 2 ** attempt)
+        attempt += 1
+        await pause(delay, true)
+      }
+    }
+  })()
+  swallow(run)
+  return run
 }
 
 export async function saveFrameNow(f: Frame): Promise<void> {
@@ -866,9 +919,19 @@ export function saveFrame(f: Frame, immediate = false) {
 
 async function writeFrame(f: Frame) {
   writesInFlight.set(f.id, (writesInFlight.get(f.id) ?? 0) + 1)
+  const active = writeFrameRow(f)
+  const settled = active.then(
+    () => undefined,
+    () => undefined,
+  )
+  const set = inFlightFrameWrites.get(f.id) ?? new Set<Promise<void>>()
+  set.add(settled)
+  inFlightFrameWrites.set(f.id, set)
   try {
-    await writeFrameRow(f)
+    await active
   } finally {
+    set.delete(settled)
+    if (!set.size && inFlightFrameWrites.get(f.id) === set) inFlightFrameWrites.delete(f.id)
     const left = (writesInFlight.get(f.id) ?? 1) - 1
     if (left > 0) writesInFlight.set(f.id, left)
     else writesInFlight.delete(f.id)
@@ -1159,29 +1222,54 @@ async function syncAssetRefs(frame: Pick<Frame, 'id' | 'canvasId'>, html: string
    by its keeper: the server hands over who they are at boot (server/index.ts), asked again on
    every deletion. Each runs as a write of its own, so one failing does not stop the others, and
    is handed the deletion of the canvas's own rows, which an integration's notice waits for. */
+export type DeleteTx = Parameters<Parameters<Db['transaction']>[0]>[0]
+
 let canvasDeleters: () => ((canvasId: string, deleted: Promise<void>) => unknown)[] = () => []
+let canvasDeleteTxHook: ((tx: DeleteTx, canvasId: string) => Promise<void>) | undefined
 
 export function deleteCanvasesThrough(deleters: () => ((canvasId: string, deleted: Promise<void>) => unknown)[]) {
   canvasDeleters = deleters
 }
 
+/** Run bookkeeping (recording missed deletions for absent integration packages) inside the same
+ *  database transaction that deletes a canvas's rows, so a crash or shutdown can never leave a
+ *  canvas deleted without its replay notice. */
+export function deleteCanvasInTxThrough(hook?: (tx: DeleteTx, canvasId: string) => Promise<void>) {
+  canvasDeleteTxHook = hook
+}
+
 /** Delete a canvas's rows; `frameIds` are its frames, whose writes still waiting are dropped first. */
 export function deleteCanvas(canvasId: string, frameIds: readonly string[] = []) {
   for (const frameId of frameIds) dropFrameWrite(frameId)
-  /* refs must go before the frames rows the subquery reads */
-  const frames = tried(
-    db
-      .delete(t.assetRefs)
-      .where(
-        inArray(
-          t.assetRefs.frameId,
-          db.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId)),
-        ),
-      )
-      .then(() => db.delete(t.frames).where(eq(t.frames.canvasId, canvasId))),
-  ).then(() => {
-    for (const frameId of frameIds) storedUpTo(frameId, 'all')
+  /* wait for any already-in-flight canvas or frame upsert before deleting, so it cannot resurrect
+     a row; asset refs, frames, canvas and absent-package missed-deletion rows commit in one
+     transaction so a crash or shutdown never splits the deletion from its replay notice */
+  const deleted = durableDelete(async () => {
+    await Promise.all([waitForInFlightCanvas(canvasId), waitForInFlightFrames(frameIds)])
+    await db.transaction(async (tx) => {
+      await tx
+        .delete(t.assetRefs)
+        .where(
+          inArray(
+            t.assetRefs.frameId,
+            tx.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId)),
+          ),
+        )
+      await tx.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+      await tx.delete(t.canvases).where(eq(t.canvases.id, canvasId))
+      if (canvasDeleteTxHook) await canvasDeleteTxHook(tx, canvasId)
+    })
   })
+  swallow(
+    deleted.then(
+      () => {
+        for (const frameId of frameIds) storedUpTo(frameId, 'all')
+      },
+      (err) => {
+        for (const frameId of frameIds) failStoredWaiters(frameId, err)
+      },
+    ),
+  )
   /* a queued task or feedback write (a run's reply, then its completion)
      would otherwise re-insert its row after the delete */
   swallow(pendingRowWrites(taskWrites, canvasId).then(() => db.delete(t.tasks).where(eq(t.tasks.canvasId, canvasId))))
@@ -1215,9 +1303,6 @@ export function deleteCanvas(canvasId: string, frameIds: readonly string[] = [])
   swallow(db.delete(t.decisions).where(eq(t.decisions.canvasId, canvasId)))
   swallow(db.delete(t.memoryProposals).where(eq(t.memoryProposals.canvasId, canvasId)))
   swallow(db.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId)))
-  /* last, as it always was: what names the canvas goes first */
-  const canvasRow = tried(db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
-  const deleted = Promise.all([frames, canvasRow]).then(() => {})
   for (const deleter of canvasDeleters()) swallow(Promise.resolve().then(() => deleter(canvasId, deleted)))
 }
 
@@ -1235,10 +1320,24 @@ function dropFrameWrite(frameId: string) {
 
 export function deleteFrame(frameId: string) {
   dropFrameWrite(frameId)
-  const deleting = tried(db.delete(t.frames).where(eq(t.frames.id, frameId))).then(() => storedUpTo(frameId, 'all'))
+  const deleting = durableDelete(async () => {
+    await waitForInFlightFrames([frameId])
+    await db.transaction(async (tx) => {
+      await tx.delete(t.assetRefs).where(eq(t.assetRefs.frameId, frameId))
+      await tx.delete(t.frames).where(eq(t.frames.id, frameId))
+    })
+  })
+  swallow(
+    deleting.then(
+      () => storedUpTo(frameId, 'all'),
+      (err) => failStoredWaiters(frameId, err),
+    ),
+  )
   frameDeletions.set(frameId, deleting)
-  void deleting.then(() => frameDeletions.get(frameId) === deleting && frameDeletions.delete(frameId))
-  swallow(db.delete(t.assetRefs).where(eq(t.assetRefs.frameId, frameId)))
+  void deleting.then(
+    () => frameDeletions.get(frameId) === deleting && frameDeletions.delete(frameId),
+    () => frameDeletions.get(frameId) === deleting && frameDeletions.delete(frameId),
+  )
   queueVersionWrite(frameId, versionWrites.get(frameId)?.canvasId ?? '', () =>
     db.delete(t.frameVersions).where(eq(t.frameVersions.frameId, frameId)),
   )
@@ -1514,6 +1613,11 @@ export async function flush(getFrame: (id: string) => Frame | undefined): Promis
     }),
   )
   await settleWrites(getFrame)
+  /* any frame write that still failed on its final shutdown attempt never reached Postgres:
+     reject remaining waiters so `noticesSettled()` finishes cleanly without firing notices for
+     unpersisted state */
+  for (const id of [...storedWaiters.keys()])
+    failStoredWaiters(id, new Error('frame write did not land before shutdown'))
   return waiting
 }
 

@@ -96,9 +96,6 @@ export type CreateFrameCommand = {
   actor: Actor
   /** an agent's frame: refused, nothing written, if its HTML holds inline data */
   inline?: Surface
-  /** the integrations whose part the writer took out of `input.html` itself (a browser that
-   *  composes them): their `strip` is not run on it again */
-  stripped?: readonly string[]
 }
 
 /** A frame's HTML and metadata written as given (actions.updateFrame). `replace` marks a
@@ -635,12 +632,7 @@ const local = {
   'create-frame': (canvasId, command): Frame | InlineRefusal | undefined => {
     const inline = command.inline && inlineDataRefusal(command.input.html, '', command.inline)
     if (inline) return { ok: false, inline }
-    return actions.createFrame(
-      canvasId,
-      command.input,
-      command.actor,
-      command.stripped?.length ? { stripped: new Set(command.stripped) } : undefined,
-    )
+    return actions.createFrame(canvasId, command.input, command.actor)
   },
   'write-frame': (_canvasId, command): Frame | InlineRefusal | undefined => {
     /* a frame that is not there holds nothing: the check never depends on the lookup */
@@ -715,7 +707,8 @@ export function runCanvasWrite<const C extends CanvasWrite>(
   command: C,
 ): Promise<CanvasWriteResult<C>> {
   try {
-    assertWriteAllowed()
+    const need = command.type === 'stamp-element-id' || command.type === 'stamp-element-ids' ? 'comment' : 'edit'
+    assertWriteAllowed(canvasId, need)
     checkCommand(canvasId, command)
     /* refused alike wherever it runs: it depends on the command alone */
     const unbalanced = command.type === 'edit-frame-html' && unbalancedEdit(command.find, command.replace)

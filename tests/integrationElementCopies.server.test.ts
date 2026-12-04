@@ -478,4 +478,45 @@ describe('verification of copiedElements claims', () => {
       },
     ])
   })
+
+  it('delivers > 500 copiedElements atomically in one notice before onFrameWritten and deduplicates per toElementId', async () => {
+    const count = 600
+    const srcItems = Array.from(
+      { length: count },
+      (_, i) => `<p data-doop-id="s${String(i).padStart(5, '0')}">S${i}</p>`,
+    ).join('')
+    const dstItems = Array.from(
+      { length: count },
+      (_, i) => `<p data-doop-id="d${String(i).padStart(5, '0')}">D${i}</p>`,
+    ).join('')
+    const { canvas, made } = await canvasWith(owner, 'LargeCopy', [{ name: 'Big', html: page(srcItems) }])
+    const [frame] = made
+
+    const entries = Array.from({ length: count }, (_, i) => ({
+      fromFrameId: frame!.id,
+      fromElementId: `s${String(i).padStart(5, '0')}`,
+      toElementId: `d${String(i).padStart(5, '0')}`,
+    }))
+    /* include a duplicate claim targeting the same destination element — only the first must stand */
+    const res = await owner.patch(`/api/frames/${frame!.id}`, {
+      html: page(srcItems + dstItems),
+      copiedElements: {
+        reason: 'duplicate',
+        elements: [...entries, { fromFrameId: frame!.id, fromElementId: 's00001', toElementId: 'd00000' }],
+      },
+    })
+    expect(res.status).toBe(200)
+
+    const recorded = await calls(owner, canvas.id)
+    expect(recorded.elementsCopied).toHaveLength(1)
+    expect(recorded.elementsCopied[0]!.reason).toBe('duplicate')
+    expect(recorded.elementsCopied[0]!.elements).toHaveLength(count)
+    expect(recorded.elementsCopied[0]!.elements[0]!.from.elementId).toBe('s00000')
+    expect(recorded.elementsCopied[0]!.elements[count - 1]!.to.elementId).toBe('d00599')
+    /* every single one of the 600 copied elements was already in place when onFrameWritten ran */
+    const write = recorded.written.find(
+      (entry) => !('deleted' in entry) && entry.frameId === frame!.id && entry.copiedElements?.length,
+    )
+    expect(write && !('deleted' in write) ? write.copiedElements : []).toHaveLength(count)
+  })
 })

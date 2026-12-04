@@ -211,7 +211,7 @@ describe('composing a package’s part into frames', () => {
     expect(source).not.toContain('data-fixture-upper')
   })
 
-  it('skips server strip on POST /api/canvases/:id/frames for packages the caller already composes', async () => {
+  it('always strips package additions on POST /api/canvases/:id/frames, even when the caller advertises composing the package', async () => {
     const composed = (await frameOf(page.id)).html
     /* non-composing client sending composed HTML: server strips the package's part */
     const fromLegacy = (await (
@@ -222,8 +222,10 @@ describe('composing a package’s part into frames', () => {
       })
     ).json()) as Frame
     expect((await stored(fromLegacy.id)).html).not.toContain('data-fixture-upper')
+    expect((await stored(fromLegacy.id)).html).toContain('>Hello world</h1>')
 
-    /* composing browser declaring fixture: server trusts its already-stripped HTML and does not re-strip */
+    /* composing browser pasting clipboard HTML copied while the package was unavailable:
+       `api.createFrame` only strips canvas blocks, so the server MUST still strip every package */
     const fromBrowser = (await (
       await owner.req(`/api/canvases/${canvas.id}/frames`, {
         method: 'POST',
@@ -235,7 +237,8 @@ describe('composing a package’s part into frames', () => {
         }),
       })
     ).json()) as Frame
-    expect((await stored(fromBrowser.id)).html).toContain('data-fixture-upper')
+    expect((await stored(fromBrowser.id)).html).not.toContain('data-fixture-upper')
+    expect((await stored(fromBrowser.id)).html).toContain('>Hello world</h1>')
   })
 
   it('sends a room client that does not compose the package’s part the frame with it, and again when the package restyles it', async () => {

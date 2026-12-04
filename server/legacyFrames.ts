@@ -37,14 +37,35 @@ export interface Composes {
 /** A client that composes nothing: the native apps, a tab on an older bundle, a script. */
 export const COMPOSES_NOTHING: Composes = Object.freeze({ canvas: false, integrations: new Set<string>() })
 
+/** The suffix of `order` that the client may compose itself while preserving global `extensions`
+ *  order. Any package at or before the last package missing from `claimed` must run on the server,
+ *  so server-composed parts always form a prefix `0..k` and browser-composed parts form the
+ *  remaining suffix `k+1..n-1` — both `compose.apply` and `compose.strip` then run in exact global
+ *  order instead of reversing packages across the boundary. */
+export function effectiveClientIntegrations(
+  claimed: ReadonlySet<string>,
+  order: readonly string[] = composingIntegrations(),
+): Set<string> {
+  const suffix = new Set<string>()
+  for (let i = order.length - 1; i >= 0; i--) {
+    const id = order[i]!
+    if (!claimed.has(id)) break
+    suffix.add(id)
+  }
+  return suffix
+}
+
 /** Does the client compose every part of a frame's document? Then it is sent each frame's source. */
 export function composesAll({ canvas, integrations }: Composes): boolean {
-  return canvas && composingIntegrations().every((id) => integrations.has(id))
+  const order = composingIntegrations()
+  const effective = effectiveClientIntegrations(integrations, order)
+  return canvas && order.every((id) => effective.has(id))
 }
 
 /** Clients with the same key are sent the same document for a frame. */
 export function composesKey({ canvas, integrations }: Composes): string {
-  return `${canvas ? 'canvas' : ''}:${[...integrations].sort().join(',')}`
+  const effective = effectiveClientIntegrations(integrations)
+  return `${canvas ? 'canvas' : ''}:${[...effective].sort().join(',')}`
 }
 
 export interface ClientFrame<F extends WireFrame = WireFrame> {
@@ -64,7 +85,8 @@ export function frameForClient<F extends WireFrame>(
 ): ClientFrame<F> {
   if (!canvas || !carriesHtml(frame)) return { frame, key: '' }
   const source = frame.html as string
-  const parts = integrationParts(frame, options, (id) => !composes.integrations.has(id))
+  const clientComposed = effectiveClientIntegrations(composes.integrations)
+  const parts = integrationParts(frame, options, (id) => !clientComposed.has(id))
   const withHtmlOf = (html: string) =>
     html === source ? frame : (withHtml(frame as unknown as Frame, html) as unknown as F)
   if (composes.canvas) {

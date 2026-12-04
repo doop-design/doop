@@ -84,7 +84,9 @@ const loaded = new Map<string, LoadedPackage>()
  *  IntegrationServerApi (within the bound too), and its MCP tools checked against `doopToolNames`
  *  (Doop's own, over MCP and in a Doop Agent run) and every extension's before it. What can be
  *  refused without the database is refused before the migrations run, so a package that cannot
- *  load does not migrate. Never rejects. */
+ *  load does not migrate. Individual package failures are skipped and logged; updating and reading
+ *  the `integration_packages` ledger (`rememberPackages`) is a required boot step and rejects if
+ *  the database cannot be reached. */
 export async function loadIntegrationPackages(doopToolNames: readonly string[]): Promise<void> {
   /* each id to the first folder that gave it, loaded or not: a second folder giving it is refused */
   const claimed = new Map<string, string>()
@@ -110,11 +112,7 @@ export async function loadIntegrationPackages(doopToolNames: readonly string[]):
       console.error(`[integrations] ${id} not loaded: ${reason}`)
     }
   }
-  try {
-    await rememberPackages([...loaded.values()].map((pkg) => pkg.extension ?? { id: pkg.manifest.id }))
-  } catch (error) {
-    console.error('[integrations] could not note which packages loaded:', error)
-  }
+  await rememberPackages([...loaded.values()].map((pkg) => pkg.extension ?? { id: pkg.manifest.id }))
 }
 
 /** Every folder the integrations directory had at boot, loaded or not, in the order they were
@@ -152,6 +150,7 @@ export function servePackageFile(
     return
   }
   res.set('Cache-Control', req.query.v === served.hash ? IMMUTABLE : 'no-cache')
+  res.set('X-Content-Type-Options', 'nosniff')
   res.type(served.type).send(served.body)
 }
 
@@ -288,7 +287,7 @@ async function migrate(id: string, migrationsFolder: string | undefined): Promis
   try {
     await migratePackage(id, migrationsFolder)
   } catch (error) {
-    if (error instanceof MigrationRefusal) throw new Refusal(error.message)
+    if (error instanceof MigrationRefusal) throw new Refusal(error.message, 'migrations refused')
     /* a failed statement's own words, not drizzle's wrapper that quotes the whole migration */
     const cause = error instanceof DrizzleQueryError && error.cause instanceof Error ? error.cause : error
     throw failedStep('migrations failed', cause)

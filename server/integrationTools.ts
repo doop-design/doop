@@ -13,7 +13,7 @@ import {
 import { agentName, err, text, textWithNudge } from './toolHelpers.ts'
 import { env } from './env.ts'
 import { settleCanvasesForRead } from './propagation.ts'
-import { runWithWriteGuard, WriteRefusedError } from './writeRefusal.ts'
+import { runWithWriteGuard, WriteRefusedError, type WriteAccessCheck } from './writeRefusal.ts'
 
 /**
  * The MCP tools an integration registers (`ServerExtension.registerMcpTools`), captured: its registration runs
@@ -247,7 +247,7 @@ export async function callIntegrationTool(
   tool: IntegrationTool,
   args: Record<string, unknown> | undefined,
   extra: ToolCallExtra,
-  { canvasIds, signal }: { canvasIds: readonly string[]; signal?: AbortSignal },
+  { canvasIds, signal, canWrite }: { canvasIds: readonly string[]; signal?: AbortSignal; canWrite?: WriteAccessCheck },
 ): Promise<McpToolResult> {
   const bound = env.DOOP_INTEGRATIONS_TOOL_MS
   const timeout = new AbortController()
@@ -260,42 +260,46 @@ export async function callIntegrationTool(
         ? `${tool.name} took longer than ${bound} ms, so it was stopped: nothing it changed on the canvas was kept`
         : `${tool.name} was stopped before it answered: nothing it changed on the canvas was kept`,
     )
-  return runWithWriteGuard(stopError, async (stopWrites) => {
-    let settled = false
-    let refuse = () => {}
-    const cutOff = new Promise<never>((_resolve, reject) => {
-      refuse = () => {
-        if (settled) return
-        stopWrites()
-        reject(stopError())
+  return runWithWriteGuard(
+    stopError,
+    async (stopWrites) => {
+      let settled = false
+      let refuse = () => {}
+      const cutOff = new Promise<never>((_resolve, reject) => {
+        refuse = () => {
+          if (settled) return
+          stopWrites()
+          reject(stopError())
+        }
+      })
+      /* may reject before we race against it (e.g. while settling canvases): keep it from going unhandled */
+      cutOff.catch(() => {})
+      stopped.addEventListener('abort', refuse, { once: true })
+      if (stopped.aborted) refuse()
+      try {
+        await settleCanvasesForRead(canvasIds, stopped)
+        if (stopped.aborted) {
+          stopWrites()
+          throw stopError()
+        }
+        const handed = { ...extra, signal: stopped }
+        const called = Promise.resolve()
+          .then(() => (tool.config.inputSchema === undefined ? tool.callback(handed) : tool.callback(args, handed)))
+          .then((result) => checkedAnswer(tool, result))
+          .finally(() => {
+            settled = true
+          })
+        /* a call cut off may still fail later, with nobody waiting on it */
+        called.catch(() => {})
+        return await Promise.race([called, cutOff])
+      } finally {
+        settled = true
+        clearTimeout(timer)
+        stopped.removeEventListener('abort', refuse)
       }
-    })
-    /* may reject before we race against it (e.g. while settling canvases): keep it from going unhandled */
-    cutOff.catch(() => {})
-    stopped.addEventListener('abort', refuse, { once: true })
-    if (stopped.aborted) refuse()
-    try {
-      await settleCanvasesForRead(canvasIds, stopped)
-      if (stopped.aborted) {
-        stopWrites()
-        throw stopError()
-      }
-      const handed = { ...extra, signal: stopped }
-      const called = Promise.resolve()
-        .then(() => (tool.config.inputSchema === undefined ? tool.callback(handed) : tool.callback(args, handed)))
-        .then((result) => checkedAnswer(tool, result))
-        .finally(() => {
-          settled = true
-        })
-      /* a call cut off may still fail later, with nobody waiting on it */
-      called.catch(() => {})
-      return await Promise.race([called, cutOff])
-    } finally {
-      settled = true
-      clearTimeout(timer)
-      stopped.removeEventListener('abort', refuse)
-    }
-  })
+    },
+    canWrite,
+  )
 }
 
 /** The tool names MCP and every model API a Doop Agent runs on accept. */

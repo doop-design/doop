@@ -1,5 +1,5 @@
 import { asc, eq, inArray, sql } from 'drizzle-orm'
-import { db } from './db/index.ts'
+import { db, type Db } from './db/index.ts'
 import { integrationMissedDeletions as missed, integrationPackages as packages } from './db/schema.ts'
 import type { ServerExtension } from './extensions.ts'
 import { hookFailed, withinHookBound } from './integrationHooks.ts'
@@ -33,30 +33,38 @@ let loadedNow: ServerExtension[] = []
  *  for each package that has loaded before and did not now, that its sealed columns are not resealed this
  *  boot. Called once the loader is done, before anything can be deleted. */
 export async function rememberPackages(loaded: ServerExtension[]): Promise<void> {
-  loadedNow = loaded
   const now = Date.now()
-  for (const extension of loaded) {
-    const hooks = {
-      onUserDeleted: !!extension.onUserDeleted,
-      onCanvasDeleted: !!extension.onCanvasDeleted,
-      sealedColumns: !!extension.sealedColumns?.length,
-      lastLoadedAt: now,
+  const { rows, absent, unsealedIds } = await db.transaction(async (tx) => {
+    for (const extension of loaded) {
+      const hooks = {
+        onUserDeleted: !!extension.onUserDeleted,
+        onCanvasDeleted: !!extension.onCanvasDeleted,
+        sealedColumns: !!extension.sealedColumns?.length,
+        lastLoadedAt: now,
+      }
+      await tx
+        .insert(packages)
+        .values({ id: extension.id, ...hooks, firstLoadedAt: now })
+        .onConflictDoUpdate({ target: packages.id, set: hooks })
     }
-    await db
-      .insert(packages)
-      .values({ id: extension.id, ...hooks, firstLoadedAt: now })
-      .onConflictDoUpdate({ target: packages.id, set: hooks })
-  }
-  known = await db.select().from(packages)
-  const absent = absentPackages()
-  const unsealed = absent.filter((row) => row.sealedColumns)
-  if (unsealed.length && encryptionConfigured()) {
-    const ids = unsealed.map((row) => row.id)
-    await db.update(packages).set({ resealPending: true }).where(inArray(packages.id, ids))
+    const all = await tx.select().from(packages)
+    const loadedIds = new Set(loaded.map((extension) => extension.id))
+    const missing = all.filter((row) => !loadedIds.has(row.id))
+    const unsealed = missing.filter((row) => row.sealedColumns)
+    const ids = unsealed.length && encryptionConfigured() ? unsealed.map((row) => row.id) : []
+    if (ids.length) {
+      await tx.update(packages).set({ resealPending: true }).where(inArray(packages.id, ids))
+      for (const row of unsealed) row.resealPending = true
+    }
+    return { rows: all, absent: missing, unsealedIds: ids }
+  })
+  if (unsealedIds.length) {
     console.log(
-      `[secrets] not resealed while their integration package is not loaded: ${ids.join(', ')}; keep every key in SECRETS_ENCRYPTION_KEYS their rows may be sealed under until they load again`,
+      `[secrets] not resealed while their integration package is not loaded: ${unsealedIds.join(', ')}; keep every key in SECRETS_ENCRYPTION_KEYS their rows may be sealed under until they load again`,
     )
   }
+  loadedNow = loaded
+  known = rows
   if (!absent.length) return
   const kept = await db
     .select({ packageId: missed.packageId, count: sql<number>`count(*)::int` })
@@ -75,13 +83,18 @@ function absentPackages() {
 }
 
 /** Keep the deletion of an account or a canvas for every package that has loaded with the hook it would be
- *  told by and is not loaded now. Nothing when there is none. */
-export async function recordMissedDeletion(kind: Kind, subjectId: string): Promise<void> {
+ *  told by and is not loaded now. Nothing when there is none. Accepts an optional transaction executor so
+ *  canvas deletions can record their missed-deletion rows atomically in the same transaction. */
+export async function recordMissedDeletion(
+  kind: Kind,
+  subjectId: string,
+  executor: Pick<Db, 'insert'> = db,
+): Promise<void> {
   const hook = HOOK_OF[kind]
   const absent = absentPackages().filter((row) => row[hook])
   if (!absent.length) return
   const at = Date.now()
-  await db.insert(missed).values(absent.map((row) => ({ packageId: row.id, kind, subjectId, at })))
+  await executor.insert(missed).values(absent.map((row) => ({ packageId: row.id, kind, subjectId, at })))
 }
 
 /** Tell each package that loaded at this boot the deletions it missed, in the order they happened, and
@@ -94,9 +107,13 @@ export async function catchUpPackages(): Promise<void> {
   for (const extension of loadedNow) {
     try {
       await tellMissed(extension, deadline)
+    } catch (error) {
+      console.error(`[integrations] ${extension.id} could not be told of missed deletions:`, error)
+    }
+    try {
       await resealIfPending(extension)
     } catch (error) {
-      console.error(`[integrations] ${extension.id} could not be caught up on what it missed:`, error)
+      console.error(`[secrets] ${extension.id} could not be resealed at boot:`, error)
     }
   }
 }
@@ -143,5 +160,6 @@ async function resealIfPending(extension: ServerExtension): Promise<void> {
     return
   }
   await db.update(packages).set({ resealPending: false }).where(eq(packages.id, extension.id))
+  row.resealPending = false
   console.log(`[secrets] ${extension.id} is back: ${resealed} credential(s) of it sealed under the active key`)
 }

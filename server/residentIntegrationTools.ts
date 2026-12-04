@@ -3,7 +3,7 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { roleAllows } from '../shared/canvasRole.ts'
 import type { Actor } from '../shared/types.ts'
-import { canvasRole } from './access.ts'
+import { canEditCanvas, canvasRole } from './access.ts'
 import { checkedCall, jsonSchemaOf, type ToolShape } from './agentToolShapes.ts'
 import { frameSummary } from './canvasOverview.ts'
 import { extensions, type McpToolHelpers, type McpToolResult } from './extensions.ts'
@@ -59,11 +59,23 @@ export function canReadCanvas(userId: string, canvasId: string): boolean {
  *  came in its request and was claimed for it then, and a run says its own status. */
 function runHelpers({ canvasId, actor, reader }: IntegrationRun): McpToolHelpers {
   const readable = (id: string) => id === canvasId || (!!reader && canReadCanvas(reader, id))
+  const editable = (id: string) => {
+    if (id !== canvasId) return false
+    const canvas = store.getCanvas(id)
+    if (!canvas) return false
+    return !reader || canEditCanvas(reader, canvas)
+  }
+  const canvasFor = (id: string, need: 'view' | 'comment' | 'edit') =>
+    (need === 'view' ? readable(id) : editable(id)) ? store.getCanvas(id) : undefined
   return {
     ownerId: reader,
     agentName,
     actorFrom: () => actor,
-    canvasFor: (id, need) => ((need === 'view' ? readable(id) : id === canvasId) ? store.getCanvas(id) : undefined),
+    canvasFor,
+    frameFor: (frameId, need) => {
+      const frame = store.getFrame(frameId)
+      return frame && canvasFor(frame.canvasId, need) ? frame : undefined
+    },
     noCanvas: (id) =>
       err(
         id !== canvasId && readable(id)
@@ -129,7 +141,20 @@ export function runIntegrationTools(run: IntegrationRun, taken: Iterable<string>
               sendNotification: async () => {},
               sendRequest: () => Promise.reject(new Error('a Doop Agent run sends its tools no requests')),
             },
-            { canvasIds, ...(signal ? { signal } : {}) },
+            {
+              canvasIds,
+              ...(signal ? { signal } : {}),
+              canWrite: (targetCanvasId) => {
+                if (targetCanvasId !== run.canvasId) {
+                  return `canvas ${targetCanvasId} is only for reading: you change only the canvas you work on (${run.canvasId})`
+                }
+                const target = store.getCanvas(targetCanvasId)
+                if (!target || (run.reader && !canEditCanvas(run.reader, target))) {
+                  return 'Your access to this canvas changed — work stopped.'
+                }
+                return undefined
+              },
+            },
           ),
       },
     ]

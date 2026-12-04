@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isElementId } from '../shared/elementId'
-import { MAX_COPIED_ELEMENTS, type ElementCopyClaim, type FrameCopyClaim } from '../shared/frameCopy'
+import type { ElementCopyClaim, FrameCopyClaim } from '../shared/frameCopy'
 import type { Canvas, Frame } from '../shared/types'
 
 let nextFrameId = 0
@@ -237,16 +237,16 @@ describe('remapElementIds and elementCopyClaimOf', () => {
     expect(ids).not.toContain('src002')
   })
 
-  it('drops empty claims and caps claims at MAX_COPIED_ELEMENTS', () => {
+  it('drops empty claims and preserves all entries without truncation', () => {
     expect(elementCopyClaimOf('duplicate', [])).toBeUndefined()
-    const many = Array.from({ length: MAX_COPIED_ELEMENTS + 10 }, (_, i) => ({
+    const many = Array.from({ length: 650 }, (_, i) => ({
       fromFrameId: 'f1',
       fromElementId: `a${String(i).padStart(5, '0')}`,
       toElementId: `b${String(i).padStart(5, '0')}`,
     }))
     const claim = elementCopyClaimOf('duplicate', many)!
     expect(claim.reason).toBe('duplicate')
-    expect(claim.elements).toHaveLength(MAX_COPIED_ELEMENTS)
+    expect(claim.elements).toHaveLength(650)
   })
 })
 

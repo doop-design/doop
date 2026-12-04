@@ -117,7 +117,12 @@ import type { ElementCopyClaim, ElementCopyReason, FrameCopyClaim } from '../sha
  * appends to the canvas activity log and broadcasts to the ws room.
  */
 
-type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string) => void
+export interface BroadcastAudience {
+  minRole?: CanvasRole
+  userIds?: readonly string[]
+}
+
+type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string, audience?: BroadcastAudience) => void
 type AgentTouch = (
   canvasId: string,
   agent: Pick<Actor, 'name' | 'owner' | 'brand' | 'agentKey'>,
@@ -146,12 +151,12 @@ export function wire(b: Broadcast, t: AgentTouch) {
 /* With no operation open each of these acts at once, as it always did. */
 /* ------------------------------------------------------------------ */
 
-export const broadcast: Broadcast = (canvasId, msg, excludeClientId) => {
+export const broadcast: Broadcast = (canvasId, msg, excludeClientId, audience) => {
   /* in the writer's own context, for work that counts what it wrote (server/frameWriteTrace.ts) */
   if (msg.type === 'frame:created' || msg.type === 'frame:updated') noteFrameWritten(msg.frame.id)
   afterCommit(() => {
-    if (excludeClientId === undefined) send(canvasId, msg)
-    else send(canvasId, msg, excludeClientId)
+    if (excludeClientId === undefined && audience === undefined) send(canvasId, msg)
+    else send(canvasId, msg, excludeClientId, audience)
     tellFrameWrite(canvasId, msg)
   })
 }
@@ -3284,24 +3289,31 @@ function elementIdsIn(html: string): Set<string> {
 /** Check each entry of an element copy or move claim: `fromFrameId` must name a live frame on a
  *  canvas the caller may read (or may edit when `claim.reason === 'move'`, since a move lets
  *  integrations detach data from the source frame), and both element ids must pass `isElementId`.
- *  Duplicate and invalid entries are dropped without failing the write; `toElementId` presence in
- *  the written frame's stored HTML is checked once the write lands (`tellCopiedElements`). */
+ *  Deduplicated per `toElementId` (first valid entry wins, bounding notices by the frame's stamped
+ *  elements); invalid and unauthorized entries are dropped without failing the write; `toElementId`
+ *  presence in the written frame's stored HTML is checked once the write lands (`tellCopiedElements`). */
 export function elementCopySources(
   claim: ElementCopyClaim | undefined,
   roleOf: (canvas: Canvas) => CanvasRole | null,
 ): ElementCopySource | undefined {
   if (!claim) return undefined
   const need: CanvasRole = claim.reason === 'move' ? 'edit' : 'view'
-  const seen = new Set<string>()
+  const roleByCanvas = new Map<string, CanvasRole | null>()
+  const seenTo = new Set<string>()
   const elements: { from: ElementRef; toElementId: string }[] = []
   for (const entry of claim.elements) {
     if (!isElementId(entry.fromElementId) || !isElementId(entry.toElementId)) continue
-    const key = `${entry.fromFrameId}\0${entry.fromElementId}\0${entry.toElementId}`
-    if (seen.has(key)) continue
+    if (seenTo.has(entry.toElementId)) continue
     const source = store.getFrame(entry.fromFrameId)
     const canvas = source && store.getCanvas(source.canvasId)
-    if (!canvas || !roleAllows(roleOf(canvas), need)) continue
-    seen.add(key)
+    if (!canvas) continue
+    let role = roleByCanvas.get(canvas.id)
+    if (role === undefined) {
+      role = roleOf(canvas)
+      roleByCanvas.set(canvas.id, role)
+    }
+    if (!roleAllows(role, need)) continue
+    seenTo.add(entry.toElementId)
     elements.push({
       from: { canvasId: canvas.id, frameId: source.id, elementId: entry.fromElementId },
       toElementId: entry.toElementId,
@@ -3345,20 +3357,16 @@ export const createFrame = atomic(function createFrame(
     copiedElements?: ElementCopySource
   },
   actor: Actor,
-  opts: {
-    /** the integrations whose part the writer took out of `input.html` itself (a browser that
-     *  composes them): their `strip` is not run on it again */
-    stripped?: ReadonlySet<string>
-  } = {},
 ): Frame | undefined {
   const { copiedFrom, copiedElements, ...fields } = input
   if (fields.html !== undefined) {
     /* no id yet: a main marker arriving in a new frame is a copy of that main. A copy from a
-       client that cannot compose is its source's composed document: the packages take out what
-       they composed into that frame */
+       client that cannot compose — or a clipboard/undo snapshot captured while a package was
+       server-composed — may carry package additions, and `api.createFrame` strips only canvas
+       blocks, so every package's `strip` runs on frame creation */
     fields.html = prepareWrite(canvasId, '', repairEscapedHtml(fields.html), '', actor.name, {
       refuseUnclosed: actor.kind === 'agent',
-      incoming: { composedFor: copiedFrom?.from.frameId ?? '', stripped: opts.stripped },
+      incoming: { composedFor: copiedFrom?.from.frameId ?? '' },
     }).html
   }
   const frame = store.createFrame(canvasId, fields, actor.name)

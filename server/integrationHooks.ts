@@ -109,7 +109,13 @@ export function queueNotice(
 ): Promise<void> {
   const run = async () => {
     try {
-      await stored
+      try {
+        await stored
+      } catch {
+        /* the core DB write or deletion did not land (e.g. failed permanently at shutdown):
+           skip calling the package rather than blaming it or acting on unpersisted state */
+        return
+      }
       await withinHookBound(call(), hook)
     } catch (error) {
       hookFailed(id, hook, error)

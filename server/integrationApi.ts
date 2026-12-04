@@ -113,11 +113,13 @@ export interface IntegrationServerApi {
    *  package it refuses */
   onCanvasEvent: typeof onCanvasEvent
   /** send `payload` to the people in a canvas's room (signed-out guests excepted), as an `integration`
-   *  message under this package's id, which the browser hands the package's `onRoomMessage`. Inside a
+   *  message under this package's id, which the browser hands the package's `onRoomMessage`. Unscoped
+   *  calls reach every signed-in role in the room (`view` and `comment` share-link visitors included);
+   *  pass `audience` to restrict recipients by minimum canvas role or specific user ids. Inside a
    *  request or tool call it waits for that operation to commit, and is dropped when the operation is
    *  undone; outside one it is sent now. `payload` is copied as JSON when called, and throws a TypeError
    *  when JSON cannot carry it */
-  broadcast(canvasId: string, payload: unknown): void
+  broadcast(canvasId: string, payload: unknown, audience?: { minRole?: CanvasRole; userIds?: readonly string[] }): void
   /** retire every cached render of the canvas whose `compose.renderKeys` named `key` (a frame's id, for a package
    *  with no `renderKeys`): call it whenever what `compose` puts into a frame changes on the server, with `restyle`
    *  for the clients, or a render made before (an image, a thumbnail) is served as current */
@@ -200,12 +202,12 @@ export function integrationApi(id: string): PackageApi {
   const events = heldCanvasEvents()
   /* an operation of the package's own, apart from whatever it is called in */
   const operation = async <T>(name: string, work: () => T | Promise<T>, canvasId?: string): Promise<T> => {
-    assertWriteAllowed()
+    assertWriteAllowed(canvasId)
     return detached(() => runOperation(`integration ${id}: ${name}`, canvasId, work))
   }
   /* a write of the API's own: part of the write boundary it is called in, else an operation of its own */
   const writing = async <T>(name: string, canvasId: string | undefined, work: () => Promise<T>): Promise<T> => {
-    assertWriteAllowed()
+    assertWriteAllowed(canvasId)
     return inTransaction() ? work() : operation(name, work, canvasId)
   }
   const api: IntegrationServerApi = Object.freeze({
@@ -258,16 +260,20 @@ export function integrationApi(id: string): PackageApi {
         )
       }),
     onCanvasEvent: events.onCanvasEvent,
-    broadcast: (canvasId: string, payload: unknown) => {
-      assertWriteAllowed()
-      toRoom(canvasId, { type: 'integration', id, payload: jsonCopy(payload) })
+    broadcast: (
+      canvasId: string,
+      payload: unknown,
+      audience?: { minRole?: CanvasRole; userIds?: readonly string[] },
+    ) => {
+      assertWriteAllowed(canvasId)
+      toRoom(canvasId, { type: 'integration', id, payload: jsonCopy(payload) }, undefined, audience)
     },
     bumpRender: (canvasId: string, key: string) => {
-      assertWriteAllowed()
+      assertWriteAllowed(canvasId)
       bumpStyle(canvasId, integrationDependency(id, key))
     },
     restyle: (canvasId: string, frameIds: readonly string[]) => {
-      assertWriteAllowed()
+      assertWriteAllowed(canvasId)
       const named = [...frameIds]
       afterCommit(() => restyleFrames(canvasId, named))
     },

@@ -14,6 +14,7 @@ import { unloadHtml } from '../server/frameHtml.ts'
 import {
   COMPOSES_NOTHING,
   composesAll,
+  effectiveClientIntegrations,
   frameForClient,
   restyledFrames,
   type Composes,
@@ -318,6 +319,22 @@ describe('frames for clients that compose part of the document themselves', () =
     expect(frameForClient(canvas, first, composing('beta')).frame).toBe(first)
   })
 
+  it('promotes earlier packages to the server when a later package falls back, preserving global order', () => {
+    alpha.set(first.id, 'one')
+    beta.set(first.id, 'two')
+    expect([...effectiveClientIntegrations(new Set(['alpha']))]).toEqual([])
+    expect([...effectiveClientIntegrations(new Set(['beta']))]).toEqual(['beta'])
+    expect([...effectiveClientIntegrations(new Set(['alpha', 'beta']))]).toEqual(['beta', 'alpha'])
+    /* browser claims alpha only while beta falls back to server: server composes alpha THEN beta in order */
+    const sent = frameForClient(canvas, first, composing('alpha')).frame.html
+    expect(sent).toContain('<meta data-alpha="one"><meta data-beta="two"></head>')
+    expect(sent).not.toContain('data-doop-tokens')
+    /* browser claims beta only while alpha falls back to server: server composes alpha alone, browser adds beta on top */
+    const suffixOnly = frameForClient(canvas, first, composing('beta')).frame.html
+    expect(suffixOnly).toContain('<meta data-alpha="one"></head>')
+    expect(suffixOnly).not.toContain('data-beta')
+  })
+
   it('sends a client that composes nothing every part, the canvas’s included', () => {
     alpha.set(first.id, 'one')
     const sent = frameForClient(canvas, first, COMPOSES_NOTHING).frame.html
@@ -352,8 +369,10 @@ describe('restyling for clients that do not compose an integration’s part', ()
   it('sends the frames named whose document changed, composed, once', () => {
     alpha.set(first.id, 'one')
     alpha.set(second.id, 'two')
+    /* legacy (2), withoutAlpha (1 — beta stays on browser), withoutBeta (1 — alpha promoted to server behind beta) */
     expect(restyled([first.id])).toEqual([
       [first.id, 2],
+      [first.id, 1],
       [first.id, 1],
     ])
     expect(restyledFrames(canvas, { frameIds: [second.id] }, viewers)[0]!.frame.html).toContain('data-alpha="two"')
@@ -363,17 +382,21 @@ describe('restyling for clients that do not compose an integration’s part', ()
     expect(restyled([first.id])).toEqual([
       [first.id, 2],
       [first.id, 1],
+      [first.id, 1],
     ])
   })
 
-  it('sends each the document it is to show: a browser that composes the canvas’s part gets the part it lacks alone', () => {
+  it('sends each the document it is to show, promoting earlier packages to the server when a later one falls back', () => {
     alpha.set(first.id, 'one')
+    beta.set(first.id, 'two')
     const sent = restyledFrames(canvas, { frameIds: [first.id] }, viewers)
     const to = (viewer: { composes: Composes }) => sent.find((entry) => entry.to.includes(viewer as never))
-    expect(to(legacy)!.frame.html).toContain('data-alpha="one"')
-    expect(to(withoutAlpha)!.frame.html).toContain('data-alpha="one"')
+    expect(to(legacy)!.frame.html).toContain('<meta data-alpha="one"><meta data-beta="two"></head>')
+    /* withoutAlpha composes beta on the browser, so the server sends alpha alone */
     expect(to(withoutAlpha)!.frame.html).toBe(first.html.replace('</head>', '<meta data-alpha="one"></head>'))
-    /* the browser composing alpha itself was sent nothing new */
-    expect(to(withoutBeta)).toBeUndefined()
+    /* withoutBeta lacks beta (later), so alpha (earlier) is promoted to the server too — preserving [alpha, beta] order */
+    expect(to(withoutBeta)!.frame.html).toBe(
+      first.html.replace('</head>', '<meta data-alpha="one"><meta data-beta="two"></head>'),
+    )
   })
 })
