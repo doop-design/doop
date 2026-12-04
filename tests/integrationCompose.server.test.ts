@@ -211,6 +211,33 @@ describe('composing a package’s part into frames', () => {
     expect(source).not.toContain('data-fixture-upper')
   })
 
+  it('skips server strip on POST /api/canvases/:id/frames for packages the caller already composes', async () => {
+    const composed = (await frameOf(page.id)).html
+    /* non-composing client sending composed HTML: server strips the package's part */
+    const fromLegacy = (await (
+      await owner.post(`/api/canvases/${canvas.id}/frames`, {
+        name: 'CopyFromLegacy',
+        html: composed,
+        copiedFrom: { frameId: page.id, reason: 'frame' },
+      })
+    ).json()) as Frame
+    expect((await stored(fromLegacy.id)).html).not.toContain('data-fixture-upper')
+
+    /* composing browser declaring fixture: server trusts its already-stripped HTML and does not re-strip */
+    const fromBrowser = (await (
+      await owner.req(`/api/canvases/${canvas.id}/frames`, {
+        method: 'POST',
+        headers: { [COMPOSES_HEADER]: '1', [COMPOSES_INTEGRATIONS_HEADER]: 'fixture' },
+        body: JSON.stringify({
+          name: 'CopyFromBrowser',
+          html: composed,
+          copiedFrom: { frameId: page.id, reason: 'frame' },
+        }),
+      })
+    ).json()) as Frame
+    expect((await stored(fromBrowser.id)).html).toContain('data-fixture-upper')
+  })
+
   it('sends a room client that does not compose the package’s part the frame with it, and again when the package restyles it', async () => {
     const legacy = new Room({ composes: false })
     /* a browser where the fixture's client composes, and one where it did not load */

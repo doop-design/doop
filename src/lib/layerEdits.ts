@@ -154,6 +154,16 @@ export function elementCopyClaimOf(
   return { reason, elements: entries.slice(0, MAX_COPIED_ELEMENTS) }
 }
 
+/** Restore linked package data onto `toFrameId` before rolling back a failed cross-frame move.
+ *  Sends a provenance-only `reason: 'move'` claim without overwriting `html`, so a concurrent
+ *  edit to the source stands and any moved links return before the destination copy is removed
+ *  or deleted. Best-effort: never blocks rollback if the source is gone or unreachable. */
+export async function restoreMovedElements(toFrameId: string, entries: readonly ElementCopyEntry[]): Promise<void> {
+  const copiedElements = elementCopyClaimOf('move', entries)
+  if (!copiedElements) return
+  await api.updateFrame(toFrameId, { copiedElements }).catch(() => undefined)
+}
+
 export function saveFrameHtml(frame: Frame, html: string, copiedElements?: ElementCopyClaim) {
   let source: string
   try {
@@ -957,6 +967,15 @@ export function transferLayer(pressed: Frame, selector: string, over: Frame, tar
         if (remote) s.upsertFrame(remote)
         s.pushNotice(errorMessage(err, `Couldn’t move the layer to “${dest.name}”`))
         if (!saved) return
+        /* return any moved package links to the source while the destination still holds the copy */
+        await restoreMovedElements(
+          source.id,
+          moveEntries.map((m) => ({
+            fromFrameId: dest.id,
+            fromElementId: m.toElementId,
+            toElementId: m.fromElementId,
+          })),
+        )
         /* the restore is conditional on the version this move wrote: a
            collaborator's newer save stays, and the screen shows the
            duplicate the server holds rather than hiding it */
@@ -1173,9 +1192,10 @@ async function lift(pressed: Frame, selector: string, room?: StackRoom): Promise
   if (store.canvas?.id !== source.canvasId) return true
   /* the source may have been edited while the frame was created: that
      edit wins, and the copy just made goes away again */
+  const reverseMoved = movedIds.map((id) => ({ fromFrameId: created.id, fromElementId: id, toElementId: id }))
   if (!unchanged()) {
     store.pushNotice(`“${source.name}” changed during the move; the layer stayed where it was`)
-    trackSave(dropCreated(created))
+    trackSave(restoreMovedElements(source.id, reverseMoved).then(() => dropCreated(created)))
     return false
   }
   store.upsertFrame(created)
@@ -1213,6 +1233,7 @@ async function lift(pressed: Frame, selector: string, room?: StackRoom): Promise
       if (remote?.id === source.id) s.upsertFrame(remote)
       s.pushNotice(errorMessage(err, `Couldn’t take the layer out of “${source.name}”`))
       s.removeFrame(created.id)
+      await restoreMovedElements(source.id, reverseMoved)
       await dropCreated(created)
     }),
   )

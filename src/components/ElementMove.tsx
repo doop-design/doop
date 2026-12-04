@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { composeFrame, showFrameHtml } from '../lib/frameCompose'
 import { frameDesignPoint, frameWorldPoint, rotateVector, turnedDropRect } from '../../shared/frameRotation'
 import { createPortal } from 'react-dom'
+import type { ElementCopyClaim } from '../../shared/frameCopy'
 import type { Frame } from '../../shared/types'
 import { isCanvasElement } from '../lib/drawing'
 import { standaloneSelector } from '../lib/layerEdits'
@@ -16,11 +17,13 @@ import {
   type DrawingRect,
 } from '../lib/drawingMove'
 import {
+  clearPendingElementCopy,
   editElementGeometry,
   elementMoveTarget,
   frameShows,
   inspectElement,
   noteFrameDocument,
+  notePendingElementCopy,
   requestFrame,
   styleGesture,
   type ElementInfo,
@@ -37,6 +40,7 @@ import {
   copyLayerOut,
   dropLayer,
   dropLayerCopy,
+  elementCopyClaimOf,
   isLayerLocked,
   layerCopyDocument,
   saveFrameHtml,
@@ -223,7 +227,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     let altSeen = duplicating
     /* the copy markup, worked out once: the pressed layer's copy is what a
        committed duplicate lands, the other picked layers' copies following */
-    let copy: { selector: string; followers: string[]; html: string } | null = null
+    let copy: { selector: string; followers: string[]; html: string; copiedElements?: ElementCopyClaim } | null = null
     /* the copies' document beside the originals, worked out once */
     let copyRefused = false
     const planCopy = () => {
@@ -239,10 +243,15 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       const duplicated = styledCopies(frame.html, sources)
       if (!duplicated) return copy
       const at = sources.indexOf(pressed)
+      const copiedElements = elementCopyClaimOf(
+        'duplicate',
+        duplicated.copiedIds.map((c) => ({ fromFrameId: frame.id, ...c })),
+      )
       copy = {
         html: duplicated.html,
         selector: duplicated.selectors[at]!,
         followers: duplicated.selectors.filter((_, i) => i !== at),
+        copiedElements,
       }
       return copy
     }
@@ -519,7 +528,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
                  which is the copies' document as it is, and a gesture with
                  nothing to move would save nothing */
               if (final.x === layer!.rect.x && final.y === layer!.rect.y) {
-                saveFrameHtml(frame, planned.html)
+                saveFrameHtml(frame, planned.html, planned.copiedElements)
                 pickCopies()
                 return
               }
@@ -537,7 +546,15 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
                 await restoreSavedDocument()
                 return
               }
+              if (planned.copiedElements) notePendingElementCopy(frame.id, planned.copiedElements)
               const done = await styleGesture(frame.id, planned.selector, 'commit')
+              if (planned.copiedElements) {
+                if (!done) clearPendingElementCopy(frame.id, planned.copiedElements)
+                else
+                  void requestFrame(frame.id, 'doop:settle', {}).finally(() =>
+                    clearPendingElementCopy(frame.id, planned.copiedElements),
+                  )
+              }
               pickCopies()
               updateLayer(done)
               return

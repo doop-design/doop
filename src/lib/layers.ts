@@ -518,9 +518,20 @@ export function duplicateElements(
 
 /** Rename, in `el` and its descendants, every id `doc` already uses, and
  *  the references among them — for an element about to enter `doc` from
+ *  another document. Returns the renaming, old id to new, together with the
+ *  `data-doop-id` pairs (`fromElementId` to `toElementId`) for stamped nodes. */
+export function uniqueIdsWithCopies(
+  doc: Document,
+  el: Element,
+): { renamed: Record<string, string>; copiedIds: CopiedElementId[] } {
+  return renameIds(doc, [el], true)
+}
+
+/** Rename, in `el` and its descendants, every id `doc` already uses, and
+ *  the references among them — for an element about to enter `doc` from
  *  another document. Returns the renaming, old id to new. */
 export function uniqueIdsIn(doc: Document, el: Element): Record<string, string> {
-  return renameIds(doc, [el], true).renamed
+  return uniqueIdsWithCopies(doc, el).renamed
 }
 
 /** Where a moved element lands relative to its target: as its previous or

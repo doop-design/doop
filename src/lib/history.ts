@@ -615,7 +615,7 @@ export function noteSaved(entry: HistoryEntry, frame: Frame) {
 /** A frame dragged around canvas shapes: it was created with them already
  *  inside, and their shells went — one guarded step, like a shell rewrite
  *  but with nothing rewritten (the frame is new). */
-export function recordFrameAround(frame: Frame, removed: Frame[]): HistoryEntry {
+export function recordFrameAround(frame: Frame, removed: Frame[], moves?: readonly MovedElementRef[]): HistoryEntry {
   const entry: Entry = {
     type: 'transfer',
     canvasId: frame.canvasId,
@@ -624,6 +624,7 @@ export function recordFrameAround(frame: Frame, removed: Frame[]): HistoryEntry 
       { type: 'create', frameId: frame.id, snapshot: snapshot(frame), version: frame.updatedAt },
       ...removed.map((f): Entry => ({ type: 'delete', frameId: f.id, snapshot: snapshot(f) })),
     ],
+    ...(moves?.length ? { moves: moves.map((m) => ({ ...m })) } : {}),
   }
   push(entry)
   return entry
@@ -929,6 +930,48 @@ function transferMoveClaim(
   return { reason: 'move', elements: elements.slice(0, MAX_COPIED_ELEMENTS) }
 }
 
+/* When reversing a partially applied transfer (left on the opposite stack after a prior
+   PrerequisiteFailed), a child that removes or reverts moved elements without its counterpart
+   frame being written in this step returns any moved package links to that counterpart first. */
+async function restorePartialTransferMoves(
+  e: Extract<Entry, { type: 'transfer' }>,
+  child: Entry,
+  direction: 'undo' | 'redo',
+): Promise<void> {
+  if (!e.moves?.length || !('frameId' in child)) return
+  const forward = direction === 'redo'
+  const removing =
+    (child.type === 'update' && typeof (forward ? child.after.html : child.before.html) === 'string') ||
+    ((child.type === 'create' || child.type === 'delete') && (child.type === 'create') !== forward)
+  if (!removing) return
+  const writtenIds = new Set(
+    e.entries
+      .filter((entry): entry is Extract<Entry, { frameId: string }> => 'frameId' in entry && entry !== child)
+      .map((entry) => entry.frameId),
+  )
+  const state = useStore.getState()
+  const frames = state.canvas?.frames ?? []
+  const byTarget = new Map<string, ElementCopyEntry[]>()
+  for (const m of e.moves) {
+    const leavingFrameId = forward ? m.fromFrameId : m.toFrameId
+    if (leavingFrameId !== child.frameId) continue
+    const targetFrameId = forward ? m.toFrameId : m.fromFrameId
+    if (writtenIds.has(targetFrameId)) continue
+    const targetFrame = frames.find((f) => f.id === targetFrameId)
+    if (!targetFrame) continue
+    const fromElementId = forward ? m.fromElementId : m.toElementId
+    const toElementId = forward ? m.toElementId : m.fromElementId
+    if (frameHtmlReady(state, targetFrame.id) && !elementIdsIn(targetFrame.html).includes(toElementId)) continue
+    const list = byTarget.get(targetFrameId) ?? []
+    list.push({ fromFrameId: leavingFrameId, fromElementId, toElementId })
+    byTarget.set(targetFrameId, list)
+  }
+  for (const [targetFrameId, entries] of byTarget) {
+    const copiedElements: ElementCopyClaim = { reason: 'move', elements: entries.slice(0, MAX_COPIED_ELEMENTS) }
+    await api.updateFrame(targetFrameId, { copiedElements }).catch(() => undefined)
+  }
+}
+
 /* Apply an entry and report which of its members took effect. A group's
    frames are independent, so every member is attempted even if one fails;
    the survivors are what the opposite stack gets, so a partially failed
@@ -951,6 +994,7 @@ async function apply(
       try {
         /* checked again before each write: a save can land between them */
         if (e.guarded && childChanged(child, direction)) throw new Error('Changed since')
+        await restorePartialTransferMoves(e, child, direction)
         const beforeId = 'frameId' in child ? child.frameId : null
         const claim = transferMoveClaim(e, child, direction)
         await apply(child, direction, e.guarded, claim)
@@ -961,8 +1005,30 @@ async function apply(
           changedNotice(direction)
         // Leave a partially applied transfer reversible and retryable. Never
         // remove the source when saving/recreating its destination failed.
-        const remaining = { ...e, entries: e.entries.filter((entry) => !applied.includes(entry)) }
-        throw new PrerequisiteFailed(remaining, groupOf(applied, false), err, e.canvasId)
+        const appliedIds = new Set(
+          applied
+            .filter((entry): entry is Extract<Entry, { frameId: string }> => 'frameId' in entry)
+            .map((entry) => entry.frameId),
+        )
+        const moveTarget = (m: MovedElementRef) => (direction === 'redo' ? m.toFrameId : m.fromFrameId)
+        const appliedMoves = e.moves?.filter((m) => appliedIds.has(moveTarget(m)))
+        const remainingMoves = e.moves?.filter((m) => !appliedIds.has(moveTarget(m)))
+        const remaining: Entry = {
+          ...e,
+          entries: e.entries.filter((entry) => !applied.includes(entry)),
+          ...(remainingMoves?.length ? { moves: remainingMoves } : { moves: undefined }),
+        }
+        const partialApplied: Entry | null =
+          applied.length && appliedMoves?.length
+            ? {
+                type: 'transfer',
+                canvasId: e.canvasId,
+                ...(e.guarded ? { guarded: true } : {}),
+                entries: direction === 'redo' ? applied : [...applied].reverse(),
+                moves: appliedMoves,
+              }
+            : groupOf(applied, false)
+        throw new PrerequisiteFailed(remaining, partialApplied, err, e.canvasId)
       }
     }
     return e

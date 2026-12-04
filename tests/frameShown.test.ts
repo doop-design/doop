@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest'
 import {
+  clearPendingElementCopy,
+  consumePendingElementCopy,
   noteFrameDocument,
+  notePendingElementCopy,
   onFrameChange,
   onFrameShown,
   registerFrameWindow,
@@ -73,4 +76,29 @@ it('fires onFrameChange on doop:html-result without double-firing onFrameShown, 
     offShown()
     unregisterFrameWindow('f4', win)
   }
+})
+
+it('stores a one-shot pending element copy claim, respects claim identity on clear, and clears on unregister', () => {
+  const first = {
+    reason: 'duplicate' as const,
+    elements: [{ fromFrameId: 'f5', fromElementId: 'aaa111', toElementId: 'bbb222' }],
+  }
+  const second = {
+    reason: 'duplicate' as const,
+    elements: [{ fromFrameId: 'f5', fromElementId: 'ccc333', toElementId: 'ddd444' }],
+  }
+
+  notePendingElementCopy('f5', first)
+  expect(consumePendingElementCopy('f5')).toBe(first)
+  expect(consumePendingElementCopy('f5')).toBeUndefined()
+
+  notePendingElementCopy('f5', second)
+  clearPendingElementCopy('f5', first)
+  expect(consumePendingElementCopy('f5')).toBe(second)
+
+  const win = { postMessage: vi.fn() } as unknown as Window
+  registerFrameWindow('f5', win)
+  notePendingElementCopy('f5', first)
+  unregisterFrameWindow('f5', win)
+  expect(consumePendingElementCopy('f5')).toBeUndefined()
 })

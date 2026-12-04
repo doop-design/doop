@@ -25,6 +25,7 @@ import { loadPathEdit, type PathEditSource } from '../lib/pathEditing'
 import { currentPageCanvas } from '../lib/pages'
 import {
   askFrameWindow,
+  consumePendingElementCopy,
   finishFrameSettle,
   noteFrameDocument,
   onFrameMessage,
@@ -2128,6 +2129,7 @@ export const FrameView = memo(function FrameView({
   /* serialized edits stream out of the iframe; save through the human path */
   useEffect(() => {
     function saveEdited(serialized: string, discrete: boolean, edit: number | null) {
+      const copiedElements = consumePendingElementCopy(frame.id)
       if (ephemeralFrames.has(frame.id)) return
       /* the runtime's document carries what was composed into it (component stylesheets,
          token values, the integrations' parts): the store, the undo history and the server get
@@ -2179,7 +2181,7 @@ export const FrameView = memo(function FrameView({
       savedEdit.current = saved !== shown && edit !== null ? { html: saved, edit } : null
       if (unchanged) return
       useStore.getState().patchFrameLocal(frame.id, { html })
-      trackSave(api.updateFrame(frame.id, { html }).catch(console.error))
+      trackSave(api.updateFrame(frame.id, { html, ...(copiedElements ? { copiedElements } : {}) }).catch(console.error))
       if (before !== undefined) recordUpdate(frame.id, { html: before }, { html }, discrete)
     }
     /* The runtime shows an edit that is not saved (a refused save, an edit an integration's strip

@@ -1,4 +1,5 @@
 import { parseCardScope } from '../shared/cardScope.ts'
+import { roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
 import type { ResolvedMentions } from '../shared/personMentions.ts'
 import { nanoid } from 'nanoid'
 import { parse as parseHtml, type DefaultTreeAdapterTypes as Tree } from 'parse5'
@@ -3281,14 +3282,16 @@ function elementIdsIn(html: string): Set<string> {
 }
 
 /** Check each entry of an element copy or move claim: `fromFrameId` must name a live frame on a
- *  canvas `readable` lets the caller read, and both element ids must pass `isElementId`. Duplicate
- *  and invalid entries are dropped without failing the write; `toElementId` presence in the written
- *  frame's stored HTML is checked once the write lands (`tellCopiedElements`). */
+ *  canvas the caller may read (or may edit when `claim.reason === 'move'`, since a move lets
+ *  integrations detach data from the source frame), and both element ids must pass `isElementId`.
+ *  Duplicate and invalid entries are dropped without failing the write; `toElementId` presence in
+ *  the written frame's stored HTML is checked once the write lands (`tellCopiedElements`). */
 export function elementCopySources(
   claim: ElementCopyClaim | undefined,
-  readable: (canvas: Canvas) => boolean,
+  roleOf: (canvas: Canvas) => CanvasRole | null,
 ): ElementCopySource | undefined {
   if (!claim) return undefined
+  const need: CanvasRole = claim.reason === 'move' ? 'edit' : 'view'
   const seen = new Set<string>()
   const elements: { from: ElementRef; toElementId: string }[] = []
   for (const entry of claim.elements) {
@@ -3297,7 +3300,7 @@ export function elementCopySources(
     if (seen.has(key)) continue
     const source = store.getFrame(entry.fromFrameId)
     const canvas = source && store.getCanvas(source.canvasId)
-    if (!canvas || !readable(canvas)) continue
+    if (!canvas || !roleAllows(roleOf(canvas), need)) continue
     seen.add(key)
     elements.push({
       from: { canvasId: canvas.id, frameId: source.id, elementId: entry.fromElementId },
@@ -3342,6 +3345,11 @@ export const createFrame = atomic(function createFrame(
     copiedElements?: ElementCopySource
   },
   actor: Actor,
+  opts: {
+    /** the integrations whose part the writer took out of `input.html` itself (a browser that
+     *  composes them): their `strip` is not run on it again */
+    stripped?: ReadonlySet<string>
+  } = {},
 ): Frame | undefined {
   const { copiedFrom, copiedElements, ...fields } = input
   if (fields.html !== undefined) {
@@ -3350,7 +3358,7 @@ export const createFrame = atomic(function createFrame(
        they composed into that frame */
     fields.html = prepareWrite(canvasId, '', repairEscapedHtml(fields.html), '', actor.name, {
       refuseUnclosed: actor.kind === 'agent',
-      incoming: { composedFor: copiedFrom?.from.frameId ?? '' },
+      incoming: { composedFor: copiedFrom?.from.frameId ?? '', stripped: opts.stripped },
     }).html
   }
   const frame = store.createFrame(canvasId, fields, actor.name)
@@ -3409,6 +3417,12 @@ export const updateFrame = atomic(function updateFrame(
 ): Frame | undefined {
   const before = store.getFrame(frameId)
   if (!before) return undefined
+  /* a failed cross-frame move rolls its linked data back onto the source without touching
+     the source's HTML, version or author (so a concurrent edit to the source stands) */
+  if (Object.keys(patch).length === 0 && opts.copiedElements) {
+    tellCopiedElements(opts.copiedElements, before.canvasId, before.id, before.html)
+    return before
+  }
   const prevHtml = before.html
   let changedComponents: ComponentDef[] = []
   if (patch.html !== undefined) {

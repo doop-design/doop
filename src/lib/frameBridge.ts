@@ -5,6 +5,7 @@
  * these calls instead of holding an iframe ref of its own.
  */
 import type { DropTarget, FlowPlacement } from './layers'
+import type { ElementCopyClaim } from '../../shared/frameCopy'
 import type { Interaction } from '../../shared/prototype'
 import type { TextFormatCommand } from './richText'
 import type {
@@ -306,6 +307,25 @@ export function unregisterFrameWindow(frameId: string, win: Window) {
   if (windows.get(frameId) !== win) return
   windows.delete(frameId)
   shownDocuments.delete(frameId)
+  pendingElementCopies.delete(frameId)
+}
+
+/* One-shot element copy claim for the next `doop:edited` save arriving from a frame's runtime
+   (e.g. a free-position ⌥-drag copy committed through `styleGesture`). */
+const pendingElementCopies = new Map<string, ElementCopyClaim>()
+
+export function notePendingElementCopy(frameId: string, claim: ElementCopyClaim) {
+  pendingElementCopies.set(frameId, claim)
+}
+
+export function clearPendingElementCopy(frameId: string, claim?: ElementCopyClaim) {
+  if (!claim || pendingElementCopies.get(frameId) === claim) pendingElementCopies.delete(frameId)
+}
+
+export function consumePendingElementCopy(frameId: string): ElementCopyClaim | undefined {
+  const claim = pendingElementCopies.get(frameId)
+  if (claim) pendingElementCopies.delete(frameId)
+  return claim
 }
 
 /* The HTML each frame's runtime has acknowledged showing; absent while a

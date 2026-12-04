@@ -2820,9 +2820,9 @@ app.post(
       return res.status(400).json({ error: 'page not found' })
     const actor = userActor(req)
     /* a copy of a frame the person may read, or one deleted from this canvas that undo brings back */
-    const canRead = (canvas: Canvas) => !!canvasRole(req.user!.id, canvas)
-    const copiedFrom = actions.copySource(req.params.id, body.copiedFrom, canRead)
-    const copiedElements = actions.elementCopySources(body.copiedElements, canRead)
+    const roleOf = (canvas: Canvas) => canvasRole(req.user!.id, canvas)
+    const copiedFrom = actions.copySource(req.params.id, body.copiedFrom, (canvas) => !!roleOf(canvas))
+    const copiedElements = actions.elementCopySources(body.copiedElements, roleOf)
     /* `hidden`, `locked` and `z` let undo bring a deleted frame back as it was. When copying a
        readable frame, load its page data first so `compose.strip` has the source frame's integration
        data in memory even if the source lives on another (or evicted) page or canvas. */
@@ -2845,6 +2845,8 @@ app.post(
           ...(copiedElements ? { copiedElements } : {}),
         },
         actor,
+        /* a browser takes out the parts of the packages it composes before it saves (frameSource) */
+        stripped: [...composesOf(req).integrations],
       })
     const frame =
       copiedFrom?.reason === 'frame'
@@ -2893,7 +2895,7 @@ app.patch(
       !store.getCanvas(store.getFrame(req.params.id)!.canvasId)?.pages?.some((p) => p.id === patch.pageId)
     )
       return res.status(400).json({ error: 'page not found' })
-    const copiedElements = actions.elementCopySources(rawCopiedElements, (canvas) => !!canvasRole(req.user!.id, canvas))
+    const copiedElements = actions.elementCopySources(rawCopiedElements, (canvas) => canvasRole(req.user!.id, canvas))
     const allowed = ['name', 'pageId', 'x', 'y', 'width', 'height', 'html'] as const
     const clean: Record<string, unknown> = {}
     for (const k of allowed) if (patch[k] !== undefined) clean[k] = patch[k]
@@ -2904,17 +2906,24 @@ app.patch(
     if (patch.z !== undefined) clean.z = patch.z
     /* a turn about the centre, stored in (-180, 180]; null or 0 straightens */
     if (patch.rotation !== undefined) clean.rotation = normalizeRotation(patch.rotation)
-    const frame = await runCanvasWrite(current.canvasId, {
-      type: 'write-frame',
-      frameId: req.params.id,
-      patch: clean,
-      actor,
-      /* checked above for a quick answer, and again by the host as it writes */
-      ...versionCheck(body.expectedUpdatedAt),
-      /* a browser takes out the parts of the packages it composes before it saves (frameSource) */
-      stripped: [...composesOf(req).integrations],
-      ...(copiedElements ? { copiedElements } : {}),
-    })
+    const run = () =>
+      runCanvasWrite(current.canvasId, {
+        type: 'write-frame',
+        frameId: req.params.id,
+        patch: clean,
+        actor,
+        /* checked above for a quick answer, and again by the host as it writes */
+        ...versionCheck(body.expectedUpdatedAt),
+        /* a browser takes out the parts of the packages it composes before it saves (frameSource) */
+        stripped: [...composesOf(req).integrations],
+        ...(copiedElements ? { copiedElements } : {}),
+      })
+    /* when restoring move provenance without sending html, load the frame so `tellCopiedElements`
+       can verify each `toElementId` against its stored markup even if its page was evicted */
+    const frame =
+      copiedElements && clean.html === undefined
+        ? await store.withFrames(current.canvasId, [req.params.id], run)
+        : await run()
     if (!frame) return res.status(404).json({ error: 'frame not found' })
     res.json(frame)
   }),
