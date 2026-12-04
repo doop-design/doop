@@ -39,8 +39,10 @@ vi.mock('../server/workspaces.ts', () => ({
 }))
 vi.mock('../server/slack/jobs.ts', () => ({ disconnectAgent: vi.fn() }))
 vi.mock('../server/linear/jobs.ts', () => ({ disconnectAgent: vi.fn() }))
+vi.mock('../server/acpConnections.ts', () => ({ disconnectAllUserAcp: vi.fn() }))
 import { store } from '../server/store.ts'
 import { purgeUserData } from '../server/accountDeletion.ts'
+import { disconnectAllUserAcp } from '../server/acpConnections.ts'
 import { disconnectAgent as disconnectSlack } from '../server/slack/jobs.ts'
 import { disconnectAgent as disconnectLinear } from '../server/linear/jobs.ts'
 
@@ -74,8 +76,9 @@ it('deletes only the canvases nobody else can reach, and leaves the rest', async
   expect(rig.dbDeletes).toBe(7)
 })
 
-it('disconnects the Slack and Linear agents, so no installation outlives its installer', async () => {
+it('disconnects the Slack, Linear, and ACP agents, so no installation outlives its owner', async () => {
   await purgeUserData('alice')
   expect(disconnectSlack).toHaveBeenCalledWith('alice')
   expect(disconnectLinear).toHaveBeenCalledWith('alice')
+  expect(disconnectAllUserAcp).toHaveBeenCalledWith('alice')
 })

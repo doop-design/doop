@@ -9,3 +9,8 @@ lists every file in this folder.
 - [image-descriptions.md](image-descriptions.md) - Three phases, test-first: storage and the
   describer worker, the agent read paths (`get_canvas`, `get_frame`, the resident kickoff), the
   Settings → Agents switch.
+
+## Implemented
+
+- [antigravity-acp.md](antigravity-acp.md) - Hosted Antigravity ACP integration completed in its
+  worktree; implementation evidence, real-account acceptance, regression exceptions and rollout notes.

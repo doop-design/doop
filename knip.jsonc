@@ -9,6 +9,7 @@
     "server/stallWatcher.mjs",
     // the Gemini cloud worker's own container (workers/gemini/Dockerfile)
     "server/geminiCloudWorkerMain.ts",
+    "server/acpWorkerMain.ts",
     // bundled by esbuild into every frame's srcdoc (src/frame-runtime/vitePlugin.ts)
     "src/frame-runtime/main.ts",
     // bundled by scripts/build-*.mjs

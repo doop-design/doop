@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import { linearOAuthStates, liveActivities, liveActivityStarters, slackOAuthStates } from './db/schema.ts'
 import { forgetLibrary } from './componentLibrary.ts'
+import { disconnectAllUserAcp } from './acpConnections.ts'
 import { dropPersonalAgents } from './customAgents.ts'
 import { dropPersonalSkills } from './skills.ts'
 import { store } from './store.ts'
@@ -39,5 +40,6 @@ export async function purgeUserData(userId: string): Promise<{ deletedCanvases: 
   await db.delete(liveActivityStarters).where(eq(liveActivityStarters.userId, userId))
   await dropPersonalAgents(userId)
   await dropPersonalSkills(userId)
+  await disconnectAllUserAcp(userId)
   return { deletedCanvases }
 }
