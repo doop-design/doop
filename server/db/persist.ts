@@ -721,42 +721,145 @@ async function writePageCopy(c: Canvas, frames: Frame[]): Promise<void> {
 /** Write the frame now and resolve once it is on disk, for a caller that
  *  must write something naming the frame's content afterwards. */
 /* Frames whose latest state is not yet in the database, by write
-   generation: marked on every save, cleared only once a write that started
-   at the latest generation succeeds. A frame stays dirty through its
-   debounce, its write in flight and a failed write, and a dirty frame keeps
-   its canvas loaded (store.evictIdle) — dropping it would lose the only
-   copy, or reload the stored row over a newer one still being written. */
+   generation: marked on every save with a monotonic counter, cleared only
+   once a write that started at the latest generation succeeds. A monotonic
+   counter guarantees a stale in-flight write can never match a subsequent
+   save whose entry was cleared and re-marked. A frame stays dirty through
+   its debounce, its write in flight and a failed write, and a dirty frame
+   keeps its canvas loaded (store.evictIdle) — dropping it would lose the
+   only copy, or reload the stored row over a newer one still being written. */
 const dirtyFrames = new Map<string, number>()
+let nextFrameGeneration = 1
 
 /** writes of a frame on their way to the database, counted */
 const writesInFlight = new Map<string, number>()
 
+/* failed frame writes waiting on exponential backoff retry, even on pinned canvases */
+const frameRetryTimers = new Map<string, NodeJS.Timeout>()
+const frameRetryAttempts = new Map<string, number>()
+const FRAME_RETRY_BASE_MS = 1_000
+const FRAME_RETRY_MAX_MS = 30_000
+
 function markDirty(frameId: string) {
-  dirtyFrames.set(frameId, (dirtyFrames.get(frameId) ?? 0) + 1)
+  dirtyFrames.set(frameId, nextFrameGeneration++)
+}
+
+function clearFrameRetry(frameId: string) {
+  const retry = frameRetryTimers.get(frameId)
+  if (retry) clearTimeout(retry)
+  frameRetryTimers.delete(frameId)
+  frameRetryAttempts.delete(frameId)
+}
+
+function scheduleFrameRetry(f: Frame) {
+  if (
+    draining ||
+    !dirtyFrames.has(f.id) ||
+    frameTimers.has(f.id) ||
+    frameRetryTimers.has(f.id) ||
+    writesInFlight.has(f.id)
+  )
+    return
+  const attempt = frameRetryAttempts.get(f.id) ?? 0
+  frameRetryAttempts.set(f.id, attempt + 1)
+  const delay = Math.min(FRAME_RETRY_MAX_MS, FRAME_RETRY_BASE_MS * 2 ** attempt)
+  const timer = setTimeout(() => {
+    frameRetryTimers.delete(f.id)
+    if (!dirtyFrames.has(f.id) || frameTimers.has(f.id) || writesInFlight.has(f.id)) return
+    saveFrameBackground(f)
+  }, delay)
+  timer.unref()
+  frameRetryTimers.set(f.id, timer)
+}
+
+function saveFrameBackground(f: Frame) {
+  swallow(
+    writeFrame(f).catch((err) => {
+      console.error('[db] write failed', err)
+      scheduleFrameRetry(f)
+    }),
+  )
+}
+
+/* who waits for a frame's state, as it was when they asked, to be stored: by the write
+   generation it was at then */
+const storedWaiters = new Map<string, { generation: number; resolve: () => void }[]>()
+
+/** Settles once the frame's state as of now is in the database: its latest save written (its
+ *  debounce run out, a write in flight landed, a failed write tried again and landed), or at once
+ *  when nothing of it is waiting. A frame deleted before its row landed settles once its deletion
+ *  has (its canvas's too): its row is gone then, and no state of it is left to come back. What an
+ *  integration is told of a frame write waits for this (server/actions.ts), so a crash between the
+ *  commit and the row leaves no package row naming a frame state the database does not have. */
+export function frameStored(frameId: string): Promise<void> {
+  const generation = dirtyFrames.get(frameId)
+  if (generation === undefined) return Promise.resolve()
+  return new Promise((resolve) => {
+    storedWaiters.set(frameId, [...(storedWaiters.get(frameId) ?? []), { generation, resolve }])
+  })
+}
+
+/** The frame's state is stored up to `generation` (every generation, for a frame deleted). */
+function storedUpTo(frameId: string, generation: number | 'all') {
+  const waiting = storedWaiters.get(frameId)
+  if (!waiting) return
+  const left = waiting.filter((waiter) => {
+    if (generation !== 'all' && waiter.generation > generation) return true
+    waiter.resolve()
+    return false
+  })
+  if (left.length) storedWaiters.set(frameId, left)
+  else storedWaiters.delete(frameId)
+}
+
+/* each frame's deletion while it runs, and the canvases' */
+const frameDeletions = new Map<string, Promise<void>>()
+
+/** Settles once the frame's deletion has been tried in the database (landed or failed), or at
+ *  once when none is running: what a package is told of the deletion waits for it. */
+export function frameDeleted(frameId: string): Promise<void> {
+  return frameDeletions.get(frameId) ?? Promise.resolve()
+}
+
+/** `write` as a background write (`swallow`), settled when it has been tried: for what waits on
+ *  it landing, such as a notice. */
+function tried(write: Promise<unknown>): Promise<void> {
+  swallow(write)
+  return write.then(
+    () => {},
+    () => {},
+  )
 }
 
 export async function saveFrameNow(f: Frame): Promise<void> {
   markDirty(f.id)
+  clearFrameRetry(f.id)
   const existing = frameTimers.get(f.id)
   if (existing) clearTimeout(existing)
   frameTimers.delete(f.id)
-  await writeFrame(f)
+  try {
+    await writeFrame(f)
+  } catch (err) {
+    scheduleFrameRetry(f)
+    throw err
+  }
 }
 
 export function saveFrame(f: Frame, immediate = false) {
   markDirty(f.id)
+  clearFrameRetry(f.id)
   const existing = frameTimers.get(f.id)
   if (existing) clearTimeout(existing)
   if (immediate) {
     frameTimers.delete(f.id)
-    swallow(writeFrame(f))
+    saveFrameBackground(f)
     return
   }
   frameTimers.set(
     f.id,
     setTimeout(() => {
       frameTimers.delete(f.id)
-      swallow(writeFrame(f)) // f is mutated in place by the store, so the ref holds the latest state
+      saveFrameBackground(f) // f is mutated in place by the store, so the ref holds the latest state
     }, FRAME_DEBOUNCE_MS),
   )
 }
@@ -787,7 +890,11 @@ async function writeFrameRow(f: Frame) {
   const { id, createdAt, ...set } = row
   await db.insert(t.frames).values(row).onConflictDoUpdate({ target: t.frames.id, set })
   /* a save made while this one was in flight keeps the frame dirty */
-  if (dirtyFrames.get(f.id) === generation) dirtyFrames.delete(f.id)
+  if (dirtyFrames.get(f.id) === generation) {
+    dirtyFrames.delete(f.id)
+    clearFrameRetry(f.id)
+  }
+  if (generation !== undefined) storedUpTo(f.id, generation)
   await syncAssetRefs(f, html)
 }
 
@@ -824,7 +931,8 @@ export function frameWritePending(frameId: string): boolean {
  *  write failed. The idle sweep calls this for the frames that keep their
  *  canvas from being dropped. */
 export function retryFrameWrite(f: Frame) {
-  if (dirtyFrames.has(f.id) && !frameTimers.has(f.id) && !writesInFlight.has(f.id)) saveFrame(f)
+  if (dirtyFrames.has(f.id) && !frameTimers.has(f.id) && !frameRetryTimers.has(f.id) && !writesInFlight.has(f.id))
+    saveFrame(f)
 }
 
 /** Move a frame to another page without touching its html, for a frame
@@ -1047,9 +1155,21 @@ async function syncAssetRefs(frame: Pick<Frame, 'id' | 'canvasId'>, html: string
   }
 }
 
-export function deleteCanvas(canvasId: string) {
+/* What is kept about a canvas outside the core's tables (an integration's own rows) is deleted
+   by its keeper: the server hands over who they are at boot (server/index.ts), asked again on
+   every deletion. Each runs as a write of its own, so one failing does not stop the others, and
+   is handed the deletion of the canvas's own rows, which an integration's notice waits for. */
+let canvasDeleters: () => ((canvasId: string, deleted: Promise<void>) => unknown)[] = () => []
+
+export function deleteCanvasesThrough(deleters: () => ((canvasId: string, deleted: Promise<void>) => unknown)[]) {
+  canvasDeleters = deleters
+}
+
+/** Delete a canvas's rows; `frameIds` are its frames, whose writes still waiting are dropped first. */
+export function deleteCanvas(canvasId: string, frameIds: readonly string[] = []) {
+  for (const frameId of frameIds) dropFrameWrite(frameId)
   /* refs must go before the frames rows the subquery reads */
-  swallow(
+  const frames = tried(
     db
       .delete(t.assetRefs)
       .where(
@@ -1059,7 +1179,9 @@ export function deleteCanvas(canvasId: string) {
         ),
       )
       .then(() => db.delete(t.frames).where(eq(t.frames.canvasId, canvasId))),
-  )
+  ).then(() => {
+    for (const frameId of frameIds) storedUpTo(frameId, 'all')
+  })
   /* a queued task or feedback write (a run's reply, then its completion)
      would otherwise re-insert its row after the delete */
   swallow(pendingRowWrites(taskWrites, canvasId).then(() => db.delete(t.tasks).where(eq(t.tasks.canvasId, canvasId))))
@@ -1079,7 +1201,6 @@ export function deleteCanvas(canvasId: string) {
       for (const key of revisionsFiled.keys()) if (key.startsWith(prefix)) revisionsFiled.delete(key)
     }),
   )
-  swallow(db.delete(t.storybookSources).where(eq(t.storybookSources.canvasId, canvasId)))
   swallow(db.delete(t.libraryComponents).where(eq(t.libraryComponents.canvasId, canvasId)))
   swallow(db.delete(t.guidelineVersions).where(eq(t.guidelineVersions.canvasId, canvasId)))
   swallow(
@@ -1094,17 +1215,29 @@ export function deleteCanvas(canvasId: string) {
   swallow(db.delete(t.decisions).where(eq(t.decisions.canvasId, canvasId)))
   swallow(db.delete(t.memoryProposals).where(eq(t.memoryProposals.canvasId, canvasId)))
   swallow(db.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId)))
-  swallow(db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
+  /* last, as it always was: what names the canvas goes first */
+  const canvasRow = tried(db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
+  const deleted = Promise.all([frames, canvasRow]).then(() => {})
+  for (const deleter of canvasDeleters()) swallow(Promise.resolve().then(() => deleter(canvasId, deleted)))
 }
 
-export function deleteFrame(frameId: string) {
+/* a frame that is going: the write its debounce holds (of the frame object itself, so it would
+   land whatever the store has since) must not put its row back */
+function dropFrameWrite(frameId: string) {
   dirtyFrames.delete(frameId)
+  clearFrameRetry(frameId)
   const timer = frameTimers.get(frameId)
   if (timer) {
     clearTimeout(timer)
     frameTimers.delete(frameId)
   }
-  swallow(db.delete(t.frames).where(eq(t.frames.id, frameId)))
+}
+
+export function deleteFrame(frameId: string) {
+  dropFrameWrite(frameId)
+  const deleting = tried(db.delete(t.frames).where(eq(t.frames.id, frameId))).then(() => storedUpTo(frameId, 'all'))
+  frameDeletions.set(frameId, deleting)
+  void deleting.then(() => frameDeletions.get(frameId) === deleting && frameDeletions.delete(frameId))
   swallow(db.delete(t.assetRefs).where(eq(t.assetRefs.frameId, frameId)))
   queueVersionWrite(frameId, versionWrites.get(frameId)?.canvasId ?? '', () =>
     db.delete(t.frameVersions).where(eq(t.frameVersions.frameId, frameId)),
@@ -1371,6 +1504,9 @@ export async function flush(getFrame: (id: string) => Frame | undefined): Promis
   const ids = [...dirtyFrames.keys()]
   for (const [, timer] of frameTimers) clearTimeout(timer)
   frameTimers.clear()
+  for (const [, timer] of frameRetryTimers) clearTimeout(timer)
+  frameRetryTimers.clear()
+  frameRetryAttempts.clear()
   await Promise.allSettled(
     ids.map((id) => {
       const f = getFrame(id)
@@ -1383,24 +1519,33 @@ export async function flush(getFrame: (id: string) => Frame | undefined): Promis
 
 /** The writes this module has waiting, landed: the last part of `flush`, and for tests
  *  (`POST /test/settle-writes`, behind DOOP_TEST_HOOKS) a way to read stored state or restart the
- *  server without sleeping past FRAME_DEBOUNCE_MS. A debounced frame row is written now instead of
- *  when its timer fires; then queued version and component writes, every background write
- *  (`swallow`), and the writes callers await (`awaited`) are awaited, again
- *  while one leaves another behind. On its own it leaves the server as it runs: a failed component
- *  write keeps its retry wait (up to 35 s) and a frame whose write failed is not tried again. */
+ *  server without sleeping past FRAME_DEBOUNCE_MS. Any dirty frame waiting on a retry timer gets
+ *  one immediate try, a debounced frame row is written now instead of when its timer fires, and
+ *  queued version and component writes, every background write (`swallow`), and the writes callers
+ *  await (`awaited`) are awaited, again while one leaves another behind. On its own it leaves the
+ *  server as it runs: a failed component write keeps its retry wait (up to 35 s) and a frame whose
+ *  write keeps failing stays on its backoff retry timer instead of spinning. */
 export async function settleWrites(getFrame: (id: string) => Frame | undefined): Promise<void> {
+  const tryFrame = (id: string) => {
+    const f = getFrame(id)
+    return f
+      ? writeFrame(f).catch((err) => {
+          console.error('[db] write failed', err)
+          scheduleFrameRetry(f)
+        })
+      : Promise.resolve()
+  }
+  const retrying = [...frameRetryTimers]
+  frameRetryTimers.clear()
+  for (const [, timer] of retrying) clearTimeout(timer)
+  if (retrying.length) await Promise.allSettled(retrying.map(([id]) => tryFrame(id)))
   const idle = () =>
     !frameTimers.size && !versionWrites.size && !componentWrites.size && !unawaitedWrites.size && !awaitedWrites.size
   for (let round = 0; round < 20; round++) {
     const due = [...frameTimers]
     frameTimers.clear()
     for (const [, timer] of due) clearTimeout(timer)
-    await Promise.allSettled(
-      due.map(([id]) => {
-        const f = getFrame(id)
-        return f ? writeFrame(f) : Promise.resolve()
-      }),
-    )
+    await Promise.allSettled(due.map(([id]) => tryFrame(id)))
     await pendingVersionWrites(() => true)
     await pendingComponentWrites()
     await Promise.allSettled([...unawaitedWrites, ...awaitedWrites])
