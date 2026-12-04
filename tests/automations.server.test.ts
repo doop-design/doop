@@ -558,4 +558,18 @@ it("fails a package's step that runs past DOOP_INTEGRATIONS_ACTION_MS, and the r
     error:
       'The fixture step took longer than 500 ms. It may still finish: check its destination before running it again.',
   })
+
+  /* a timed-out step that later attempts a Doop canvas write is refused by the write guard */
+  const late = await (
+    await owner.post('/api/automations', {
+      name: 'Slow write',
+      steps: [{ id: 'mark', type: 'fixture', canvasId: canvas.id, label: 'slow-write' }],
+    })
+  ).json()
+  expect(await (await owner.post(`/api/automations/${late.id}/run`)).json()).toMatchObject({
+    status: 'failed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 350))
+  const after = (await (await owner.get(`/api/canvases/${canvas.id}`)).json()) as { frames: { name: string }[] }
+  expect(after.frames.some((f) => f.name === 'LateFrame')).toBe(false)
 })

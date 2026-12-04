@@ -15,6 +15,7 @@ import { rosterFor } from './customAgents.ts'
 import type { AgentTask } from '../shared/types.ts'
 import { env } from './env.ts'
 import { HookTimeoutError, withinBound } from './integrationHooks.ts'
+import { runWithWriteGuard, WriteRefusedError } from './writeRefusal.ts'
 import {
   MAX_NAME,
   automationQueuedBy,
@@ -554,7 +555,8 @@ export async function advanceRun(id: string): Promise<void> {
           const extension = extensions.find((e) => e.id === step.type)
           if (!extension?.runAutomationAction) throw new StepError(`No integration handles ${step.type}`)
           const result = await boundedAction(
-            extension.runAutomationAction(step, { ownerId: row.ownerId, context: runContext(state, step.canvasId) }),
+            () =>
+              extension.runAutomationAction!(step, { ownerId: row.ownerId, context: runContext(state, step.canvasId) }),
             step.type,
           )
           state.summaries.push(result.summary)
@@ -595,16 +597,23 @@ export async function advanceRun(id: string): Promise<void> {
 }
 
 /** An integration's step, within DOOP_INTEGRATIONS_ACTION_MS: one that never answers would hold one of the
- *  WORKFLOW_CONCURRENCY workers for good. Past the bound its run fails; the call is not stopped and may still
+ *  WORKFLOW_CONCURRENCY workers for good. Past the bound its run fails and its Doop write guard trips so
+ *  later canvas writes from the timed-out call are refused; any external call it already sent may still
  *  reach its outside service, so the failure says to check there, as an interrupted step's does. */
-async function boundedAction<T>(action: Promise<T>, type: string): Promise<T> {
+async function boundedAction<T>(work: () => Promise<T>, type: string): Promise<T> {
   const ms = env.DOOP_INTEGRATIONS_ACTION_MS
-  try {
-    return await withinBound(action, `The ${type} step`, ms)
-  } catch (error) {
-    if (!(error instanceof HookTimeoutError)) throw error
-    throw new StepError(`${error.message}. It may still finish: check its destination before running it again.`)
-  }
+  return runWithWriteGuard(
+    () => new WriteRefusedError(`The ${type} step took longer than ${ms} ms and was stopped`),
+    async (stopWrites) => {
+      try {
+        return await withinBound(work(), `The ${type} step`, ms)
+      } catch (error) {
+        if (!(error instanceof HookTimeoutError)) throw error
+        stopWrites()
+        throw new StepError(`${error.message}. It may still finish: check its destination before running it again.`)
+      }
+    },
+  )
 }
 
 /** Approval runs claim durable receipts under the automation lock. Scheduled and

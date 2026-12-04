@@ -272,6 +272,19 @@ function automationOf(doop) {
         if (step.label === 'reconnect')
           throw new doop.errors.AutomationPullError('Connect Fixture in Integrations first.', 'reconnect')
         if (step.label === 'slow') return new Promise(() => {})
+        if (step.label === 'slow-write') {
+          await new Promise((resolve) => globalThis.setTimeout(resolve, 650))
+          try {
+            await doop.runCanvasWrite(step.canvasId, {
+              type: 'create-frame',
+              input: { name: 'LateFrame', html: '<p>late</p>' },
+              actor: { name: 'Fixture', kind: 'user' },
+            })
+          } catch {
+            /* refused by write guard after timeout */
+          }
+          return { summary: 'too late' }
+        }
         return { summary: `Fixture ran “${step.label}”` }
       },
     },
