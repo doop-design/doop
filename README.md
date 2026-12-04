@@ -828,17 +828,28 @@ Generic MCP config:
 { "mcpServers": { "doop": { "type": "http", "url": "http://localhost:4300/mcp" } } }
 ```
 
-OpenCode takes Doop as a remote MCP server in `opencode.json`. An
-[agent key](#headless-agents-agent-keys) in the header skips the browser sign-in:
+OpenCode takes Doop as a remote MCP server. OpenCode 2 keeps servers under `mcp.servers`; a server
+named directly under `mcp` is the 1.x shape, and 2.x does not read it:
+
+```bash
+opencode mcp add doop --url http://localhost:4300/mcp   # --global adds it to every project
+opencode mcp list                                       # until you approve it, doop needs authentication
+```
+
+Then run `/mcps` in OpenCode, select `doop` and sign in; `opencode mcp auth doop` starts the same
+sign-in from a terminal. A client with no browser — CI, a server-side agent framework — sends an
+[agent key](#headless-agents-agent-keys) in the header instead:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "doop": {
-      "type": "remote",
-      "url": "http://localhost:4300/mcp",
-      "headers": { "Authorization": "Bearer dpk_…" }
+    "servers": {
+      "doop": {
+        "type": "remote",
+        "url": "http://localhost:4300/mcp",
+        "headers": { "Authorization": "Bearer dpk_…" }
+      }
     }
   }
 }
