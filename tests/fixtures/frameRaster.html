@@ -68,12 +68,12 @@
       /* hand the runtime the document. Its answer comes once the script in it
          has run; the images are then still on their way, which is the
          export's to wait for, not the test's */
-      const showLive = () => requestFrame('live', 'doop:html', { html: LIVE_HTML })
+      const showLive = (html = LIVE_HTML) => requestFrame('live', 'doop:html', { html })
 
       const frameOf = (id, html) => ({ id, canvasId: 'c', name: 'Raster', x: 0, y: 0, width: 300, height: 300, html })
 
-      async function draw(frame, { scale = 1, type = 'png', clip } = {}) {
-        const blob = await rasterizeFrame(frame, { scale, type, clip })
+      async function draw(frame, { scale = 1, type = 'png', clip, opaqueOnly } = {}) {
+        const blob = await rasterizeFrame(frame, { scale, type, clip, opaqueOnly })
         const bitmap = await createImageBitmap(blob)
         const canvas = document.createElement('canvas')
         canvas.width = bitmap.width
@@ -98,10 +98,10 @@
         }
       }
 
-      window.render = async ({ html = HTML, live = false, ...opts } = {}) => {
+      window.render = async ({ html = HTML, live = false, liveHtml, ...opts } = {}) => {
         if (!live) return draw(frameOf('raster', html), opts)
         await mountLive()
-        await showLive()
+        await showLive(liveHtml)
         return draw(frameOf('live', html), opts)
       }
 

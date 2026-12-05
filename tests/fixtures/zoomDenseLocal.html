@@ -1,0 +1,91 @@
+<!doctype html>
+<html>
+  <head>
+    <script>
+      window.WebSocket = class {
+        static OPEN = 1
+        readyState = 0
+        close() {}
+      }
+      const localFetch = window.fetch.bind(window)
+      window.fetch = (input, init) => {
+        const url = new URL(input.url || input, location.href)
+        if (!url.pathname.startsWith('/api/')) return localFetch(input, init)
+        return Promise.resolve(
+          Response.json(
+            url.pathname.includes('get-session')
+              ? {
+                  user: { id: 'qa', name: 'Local tester', email: 'qa@example.test' },
+                  session: { id: 'test', userId: 'qa' },
+                }
+              : url.pathname.endsWith('/fonts')
+                ? []
+                : {},
+          ),
+        )
+      }
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { CanvasPage } from '/src/pages/CanvasPage.tsx'
+      import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
+      import { useStore } from '/src/lib/store.ts'
+      import '/src/styles.css'
+
+      const query = new URLSearchParams(location.search)
+      const canvasId = query.get('fixtureCanvasId') ?? 'c'
+
+      window.canvasPageHarness = {
+        seed: (frames, canvas) =>
+          useStore
+            .getState()
+            .setCanvas({ id: canvasId, name: 'Canvas', frames, role: 'edit', createdAt: 0, updatedAt: 0, ...canvas }),
+        setPages: (pages) => useStore.getState().setPages(pages, canvasId),
+        setTokens: (tokens, themes) => useStore.getState().setTokensLocal(tokens, themes),
+        setComponent: (component) => useStore.getState().setComponentLocal(component.id, component),
+        setTasks: (tasks) => useStore.getState().setTasks(tasks),
+        frameHtml: (id) => useStore.getState().canvas.frames.find((frame) => frame.id === id).html,
+        tool: () => useStore.getState().tool,
+      }
+      createRoot(document.getElementById('root')).render(
+        React.createElement(
+          TooltipProvider,
+          null,
+          React.createElement(CanvasPage, { canvasId, guest: query.has('fixtureGuest') }),
+        ),
+      )
+
+      const cards = Array.from({ length: 160 }, (_, i) => '<section>Item ' + i + '<b> ABC </b></section>').join('')
+      const html =
+        '<style>body{margin:0;background:#14281f;color:white;display:grid;grid-template-columns:repeat(8,1fr)}section{padding:3px;border:1px solid #467}</style>' +
+        cards +
+        '<canvas width="512" height="256" style="position:absolute;bottom:0;width:100%;height:35%"></canvas><script>{const c=document.querySelector("canvas").getContext("2d");function draw(t){c.fillStyle="#214030";c.fillRect(0,0,512,256);c.fillStyle="#ffcc77";c.fillRect((t/10)%510,0,2,256);requestAnimationFrame(draw)}requestAnimationFrame(draw)}<' +
+        '/script>'
+      const open = () => {
+        if (!document.querySelector('.stage')) return requestAnimationFrame(open)
+        window.canvasPageHarness.seed(
+          Array.from({ length: 100 }, (_, i) => ({
+            id: 'local-' + i,
+            canvasId,
+            name: 'Artboard ' + (i + 1),
+            x: (i % 10) * 650,
+            y: Math.floor(i / 10) * 440,
+            width: 620,
+            height: 410,
+            html,
+            createdAt: 0,
+            updatedAt: 0,
+            updatedBy: 'Local tester',
+          })),
+        )
+      }
+      requestAnimationFrame(open)
+    </script>
+  </body>
+</html>

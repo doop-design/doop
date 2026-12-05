@@ -6,6 +6,7 @@ import { onViewCommand, runViewCommand } from '../lib/viewMenu'
 import type { Frame } from '../../shared/types'
 import { usePageCanvas, currentPageCanvas, usePageLoading } from '../lib/pages'
 import { sendWs } from '../lib/ws'
+import { notePreviewWheel, previewInputDelay, syncPreviewZoom, wheelPreviewEnabled } from '../lib/wheelPreviewQueue'
 import { wheelScrollUnder } from '../lib/wheelScroll'
 import { throttle } from '../lib/throttle'
 import { FrameFailed, FrameView, HiddenFrameView } from './FrameView'
@@ -313,15 +314,20 @@ export function Stage({
   }, [])
 
   useLayoutEffect(() => {
+    let detailZoom = 0
     function apply(vp: { x: number; y: number; zoom: number }) {
       const world = worldRef.current
       const stage = ref.current
       if (!world || !stage) return
       world.style.transform = worldTransform(vp, layoutZoomRef.current)
       stage.style.setProperty('--zoom', String(vp.zoom))
+      if (wheelPreviewEnabled && (vp.zoom >= detailZoom * 2 || vp.zoom <= detailZoom / 2)) {
+        detailZoom = vp.zoom
+        stage.style.setProperty('--wheel-detail-zoom', String(detailZoom))
+      }
       /* the camera's offset, for chrome drawn in screen px (FrameLabelLayer) */
-      stage.style.setProperty('--vx', `${vp.x}px`)
-      stage.style.setProperty('--vy', `${vp.y}px`)
+      labelLayer?.style.setProperty('--vx', `${vp.x}px`)
+      labelLayer?.style.setProperty('--vy', `${vp.y}px`)
       const pixels = pixelGridRef.current
       if (pixels) {
         const opacity = useStore.getState().viewOptions.pixelGrid ? pixelGridOpacity(vp.zoom) : 0
@@ -329,6 +335,7 @@ export function Stage({
         pixels.style.opacity = String(opacity)
         /* the frames' own grids read the same fade */
         stage.style.setProperty('--pixel-grid', String(opacity))
+        if (opacity === 0) return
         pixels.style.backgroundSize = `${vp.zoom}px ${vp.zoom}px`
         const px = (((vp.x % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
         const py = (((vp.y % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
@@ -337,6 +344,16 @@ export function Stage({
     }
     apply(useStore.getState().viewport)
     let settle = 0
+    function refine() {
+      const delay = wheelPreviewEnabled ? previewInputDelay() : 0
+      if (delay) {
+        settle = window.setTimeout(refine, delay)
+        return
+      }
+      settle = 0
+      setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_ZOOM))
+    }
+    let refinementAnchor = 1
     const unsub = useStore.subscribe((s, prev) => {
       const sameCanvas = s.canvas?.id === prev.canvas?.id
       if (!sameCanvas) pageCameras.current.clear()
@@ -359,17 +376,19 @@ export function Stage({
       if (s.viewport === prev.viewport) return
       apply(s.viewport)
       if (ref.current) sendViewport(s.viewport, ref.current)
-      if (s.viewport.zoom === prev.viewport.zoom || settle) return
-      settle = window.setTimeout(() => {
-        settle = 0
-        setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_ZOOM))
-      }, 250)
+      const zoom = s.viewport.zoom
+      if (zoom === prev.viewport.zoom) return
+      if (wheelPreviewEnabled && !ref.current?.hasAttribute('data-wheel-zoom')) syncPreviewZoom(zoom)
+      if (settle && zoom >= refinementAnchor / Math.SQRT2 && zoom <= refinementAnchor * Math.SQRT2) return
+      window.clearTimeout(settle)
+      refinementAnchor = zoom
+      settle = window.setTimeout(refine, 250)
     })
     return () => {
       unsub()
       window.clearTimeout(settle)
     }
-  }, [])
+  }, [labelLayer])
 
   /* a new layout zoom lands in the same commit as the frames' counter-zoom
      (FrameView), so no paint sees one without the other */
@@ -702,16 +721,28 @@ export function Stage({
     let raf = 0
     let panX = 0
     let panY = 0
+    const preview = wheelPreviewEnabled
+    let resume = 0
+    function resumeFrames() {
+      window.clearTimeout(resume)
+      if (!el?.hasAttribute('data-wheel-zoom')) return
+      const zoom = useStore.getState().viewport.zoom
+      syncPreviewZoom(zoom, true)
+      el.removeAttribute('data-wheel-zoom')
+    }
     let pendingLogScale = 0
-    let pivotX = 0
-    let pivotY = 0
+    let clientX = 0
+    let clientY = 0
 
     function flush() {
       raf = 0
       let vp = useStore.getState().viewport
       if (pendingLogScale !== 0) {
         const factor = Math.exp(Math.max(-MAX_WHEEL_LOG_STEP, Math.min(MAX_WHEEL_LOG_STEP, pendingLogScale)))
-        vp = zoomAtPoint(vp, { x: pivotX, y: pivotY }, factor, { min: MIN_ZOOM, max: MAX_ZOOM })
+        const rect = el!.getBoundingClientRect()
+        const pivot = { x: clientX - rect.left, y: clientY - rect.top }
+        if (preview) notePreviewWheel(pivot.x, pivot.y)
+        vp = zoomAtPoint(vp, pivot, factor, { min: MIN_ZOOM, max: MAX_ZOOM })
         pendingLogScale = 0
       }
       useStore.getState().setViewport({ x: vp.x - panX, y: vp.y - panY, zoom: vp.zoom })
@@ -730,9 +761,13 @@ export function Stage({
       }
       e.preventDefault()
       if (zooming) {
-        const rect = el!.getBoundingClientRect()
-        pivotX = e.clientX - rect.left
-        pivotY = e.clientY - rect.top
+        if (preview) {
+          if (!el!.hasAttribute('data-wheel-zoom')) el!.setAttribute('data-wheel-zoom', '')
+          window.clearTimeout(resume)
+          resume = window.setTimeout(resumeFrames, 400)
+        }
+        clientX = e.clientX
+        clientY = e.clientY
         /* Chromium encodes trackpad pinch scale in Ctrl+wheel deltas. */
         const logScale = e.metaKey && !e.ctrlKey ? MAX_WHEEL_LOG_STEP : 1
         pendingLogScale -= (e.deltaY / 100) * logScale
@@ -744,8 +779,11 @@ export function Stage({
       }
       if (!raf) raf = requestAnimationFrame(flush)
     }
+    if (preview) el.addEventListener('pointerdown', resumeFrames, true)
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => {
+      el.removeEventListener('pointerdown', resumeFrames, true)
+      resumeFrames()
       el.removeEventListener('wheel', onWheel)
       if (raf) cancelAnimationFrame(raf)
     }
@@ -1512,7 +1550,13 @@ function FrameStack({
             resetKey={f}
             fallback={(retry) => <FrameFailed frame={f} stack={rank.get(f.id)} retry={retry} />}
           >
-            <FrameView frame={f} stack={rank.get(f.id)} layoutZoom={layoutZoom} onFollowLink={onFollowLink} />
+            <FrameView
+              deferDocument={wheelPreviewEnabled && mounted.length > 16 && mounted[0] !== f}
+              frame={f}
+              stack={rank.get(f.id)}
+              layoutZoom={layoutZoom}
+              onFollowLink={onFollowLink}
+            />
           </ErrorBoundary>
         ),
       )}

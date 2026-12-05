@@ -78,7 +78,10 @@ export interface FrameRequests {
     reply: { info: ElementInfo | null }
   }
   /** show this document; `basis` is the edit a document built from one of the runtime's own was made from */
-  'doop:html': { send: { html: string; basis?: number }; reply: { outdated?: true } }
+  'doop:html': {
+    send: { html: string; basis?: number; previewBackground?: boolean }
+    reply: { outdated?: true; background?: string }
+  }
   /** with `selectors`, whole layers (answered with their selectors afterwards); without, the edited text's selection */
   'doop:text-format': {
     send: { command: TextFormatCommand; selectors?: string[] }
@@ -133,7 +136,7 @@ export interface FrameRequests {
     reply: { selector: string; rect: Rect | null; sizable: boolean; rotation: number; box: Size | null }
   }
   /** the live document with what an image export needs captured in; null when it could not be read */
-  'doop:snapshot': { send: NoFields; reply: { html: string | null } }
+  'doop:snapshot': { send: { opaqueOnly?: boolean }; reply: { html: string | null; background?: string } }
   /** the prototype player's switch; answered once it has taken */
   'doop:proto': { send: { on: boolean; hints?: boolean }; reply: { on: boolean } }
   /** a key offered to the screen's own key interactions */
