@@ -2,6 +2,7 @@ import { env } from './env.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
+import { editReach } from '../shared/frameEditReach.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -142,6 +143,12 @@ function textWithNudge(data: unknown, nudge: string) {
     ],
   }
 }
+
+/** A text-only edit cannot have changed what the frame looks like, so it is
+ *  not asked for a screenshot; the guide's "significant edit" wording still
+ *  covers the ones that can (#648). */
+const TEXT_EDIT_NOTE =
+  'Text-only edit: nothing visible changed, so no screenshot is needed. If the new text is longer, check it still fits before moving on.'
 
 const REVIEW_NUDGE =
   'You have not seen this design yet. Call get_frame_screenshot on it now, judge it against the review checkpoints (fit, spacing, hierarchy, contrast, alignment, realism), and fix any issues before moving on.'
@@ -2233,10 +2240,13 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         return err('inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame'))
       }
       const frame = edited.frame
+      /* a rename, a price, a slug: the frame looks the same, so do not spend the
+         agent's attention on a screenshot it does not need (#648) */
+      const note = editReach(old_str, new_str, frame.html) === 'text' ? TEXT_EDIT_NOTE : REVIEW_NUDGE
       return withPreview(
         withStatusNudge(
           withFeedback(
-            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame),
+            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, note), frame),
             frame.canvasId,
             actorFrom(agent_name),
           ),
