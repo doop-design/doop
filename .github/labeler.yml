@@ -1,11 +1,11 @@
-# Add labels to incoming issues and pull requests.
+# `area:` labels from the paths a pull request touches, applied by the Labels workflow.
 #
-# One `area:` label from the paths a pull request touches, and a `status:` label the maintainers
-# then replace when they pick the work up. Issues get the same `area:` label from the paths named
-# in the report — never `status: needs triage`, because a labeler that reads prose guesses wrong.
+# Pull requests only: the workflow runs on `pull_request`, and these rules read the changed files,
+# which an issue does not have. An issue gets its `area:` label from a maintainer, and arrives
+# already labelled `type:` and `status: needs triage` from the issue forms.
 #
-# A pull request or issue can match several areas; that is correct, and no area label is applied
-# when nothing matches, which is the signal that the report needs a human.
+# A pull request can match several areas; that is correct, and none is applied when nothing
+# matches, which is the signal that the change needs a human.
 
 'area: ci':
   - changed-files:
