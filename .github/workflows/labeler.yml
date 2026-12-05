@@ -1,0 +1,30 @@
+name: Labels
+
+# Applies the `area:` labels in .github/labeler.yml from the paths a pull request touches, so the
+# list can be filtered by area before anyone has read it.
+#
+# `pull_request`, not `pull_request_target`: GitHub now blocks `pull_request_target` by default on
+# public repositories, and adding a workflow that cannot start is worse than adding none. The cost is
+# that a pull request from a fork gets a read-only token, so the label step fails there and
+# `continue-on-error` keeps that from showing as a red check on a contributor's pull request.
+# Once the Actions event policy allows the event (the CLA workflow needs the same policy), flip this
+# trigger to `pull_request_target` and delete `continue-on-error` — fork pull requests then get labels
+# too, and nothing else about this file has to change.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  area:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@v7
+        continue-on-error: true
+        with:
+          # Only add: a label a maintainer set by hand outlives a later push that no longer
+          # matches the rule.
+          sync-labels: false

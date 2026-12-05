@@ -1,0 +1,142 @@
+# `area:` labels from the paths a pull request touches, applied by the Labels workflow.
+#
+# Pull requests only: the workflow runs on `pull_request`, and these rules read the changed files,
+# which an issue does not have. An issue gets its `area:` label from a maintainer, and arrives
+# already labelled `type:` and `status: needs triage` from the issue forms.
+#
+# A pull request can match several areas; that is correct, and none is applied when nothing
+# matches, which is the signal that the change needs a human.
+
+'area: ci':
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**', 'scripts/**', 'release/**']
+
+'area: desktop':
+  - changed-files:
+      - any-glob-to-any-file:
+          ['desktop/**', 'vscode-extension/**', 'cursor-plugin/**', 'claude-extension/**', 'chatgpt-plugin/**']
+
+'area: mobile':
+  - changed-files:
+      - any-glob-to-any-file: ['ios/**', 'android/**']
+
+'area: self-hosting':
+  - changed-files:
+      - any-glob-to-any-file: ['docker-compose*.yml', 'Dockerfile*', '.env.example', 'docs/**', 'server/env.ts']
+
+'area: canvas':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'src/components/Stage.tsx',
+            'src/components/CanvasDrawing.tsx',
+            'src/components/CanvasComments.tsx',
+            'src/components/CanvasSearchModal.tsx',
+            'src/pages/CanvasPage.tsx',
+            'src/frame-runtime/**',
+            'shared/frame*.ts',
+          ]
+
+'area: components':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'server/component*.ts',
+            'server/customAgents.ts',
+            'shared/components.ts',
+            'src/components/Component*.tsx',
+            'src/components/Layer*.tsx',
+          ]
+
+'area: design-system':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'server/fonts.ts',
+            'server/fontFile.ts',
+            'server/canvasFontUpload.ts',
+            'server/backgrounds.ts',
+            'shared/designTokens.ts',
+            'src/styles.css',
+          ]
+
+'area: mcp':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'server/mcp*.ts',
+            'server/agentToolShapes.ts',
+            'server/sharedToolHandlers.ts',
+            'server/pageTools.ts',
+            'tests/mcp*.test.ts',
+          ]
+
+'area: agents':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'server/agent*.ts',
+            'server/localAgent*.ts',
+            'server/resident.ts',
+            'server/chatCompletionsAgent.ts',
+            'server/openaiAgent.ts',
+            'shared/agent*.ts',
+            'src/components/Agent*.tsx',
+            'workers/**',
+          ]
+
+'area: import':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'server/importer.ts',
+            'server/webpageImport.ts',
+            'server/website.ts',
+            'server/github*.ts',
+            'shared/githubRepo.ts',
+          ]
+
+'area: export':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'server/pdfExport.ts',
+            'server/layerExport.ts',
+            'server/screenshot.ts',
+            'server/thumbs.ts',
+            'shared/exportScale.ts',
+            'src/components/Export*.tsx',
+          ]
+
+'area: prototype':
+  - changed-files:
+      - any-glob-to-any-file: ['server/prototypeTools.ts', 'shared/prototype.ts']
+
+'area: integrations':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'server/integrations.ts',
+            'server/linear/**',
+            'server/slack/**',
+            'server/webhooks.ts',
+            'server/mcpWebhooks.ts',
+            'shared/webhooks.ts',
+          ]
+
+'area: auth':
+  - changed-files:
+      - any-glob-to-any-file:
+          [
+            'server/auth.ts',
+            'server/access.ts',
+            'server/canvasShares.ts',
+            'server/canvasPeople.ts',
+            'server/mcpOAuth.ts',
+            'server/mcpTokens.ts',
+            'shared/canvasRole.ts',
+          ]
+
+'area: ui':
+  - changed-files:
+      - any-glob-to-any-file: ['src/components/**', 'src/pages/**', 'src/lib/i18n/**']

@@ -1,0 +1,64 @@
+name: Feature or change
+description: Propose behaviour Doop does not have yet
+labels: ['type: feature', 'status: needs triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Start with the problem. A proposal is much easier to say yes to when the problem is one
+        other people recognise, and the change is the smallest one that solves it.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and where Doop gets in the way. If you can, say who else hits it.
+      placeholder: |
+        I keep two canvases open for one client and cannot tell the browser tabs apart...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would have it do
+      description: The behaviour you want. Rules of thumb beat mockups; a mockup is welcome if you have one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead today
+      description: A workaround, another tool, or a second idea you rejected. Either way, it is useful.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where it lands
+      multiple: true
+      options:
+        - Canvas editor
+        - Agents (Doop Agent, MCP tools, agent chat)
+        - Components and design systems
+        - Prototyping
+        - Import and export
+        - Desktop app
+        - iOS or Android app
+        - Self-hosting and server
+        - GitHub, Linear, Slack, embeds
+        - None of these / not sure
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Are you offering to build it?
+      options:
+        - label: I would like to open the implementation PR myself
+          required: false
+        - label: I have not checked whether this already exists
+          required: false

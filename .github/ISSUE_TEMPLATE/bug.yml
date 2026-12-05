@@ -1,0 +1,72 @@
+name: Bug
+description: Something in Doop does not work
+labels: ['type: bug', 'status: needs triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Two things that get a bug fixed fastest: the exact steps that reproduce it, and what you saw instead.
+
+        Running a released desktop build? Say which version — the badge in the app, or the
+        number in `~/.doop`/`latest.json`.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happens
+      description: What Doop does, in your words. If it is intermittent, say how often.
+      placeholder: |
+        Opening a canvas with 60 frames, the Layers panel loses its lower half while I zoom.
+        Roughly 3 times in 5, on the same canvas.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+      placeholder: The panel keeps every row while I zoom.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered, starting from a state someone else can reach.
+      placeholder: |
+        1. Open a canvas with more than 50 frames at 28% zoom
+        2. Hold a trackpad pinch and scroll in fast
+        3. Watch the Layers panel
+    validations:
+      required: true
+
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Browser and version, the desktop app and its version, or your own deployment.
+      placeholder: Chrome 143 on macOS 26.6, or Doop desktop 0.16.0 (Apple Silicon)
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: |
+        A screenshot, a screen recording, a console error, or a `cef.log` excerpt. Drag files in.
+        For a performance report, say what you measured and with what — numbers are what make it
+        actionable, and they are what a fix gets checked against.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before posting
+      options:
+        - label: I searched open and closed issues for the same behaviour
+          required: true
+        - label: This is not a security problem (those go to Security → Report a vulnerability)
+          required: true
