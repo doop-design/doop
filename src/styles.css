@@ -299,8 +299,6 @@
 @utility corner-squircle {
   corner-shape: superellipse(1.4);
 }
-/* Even pixel cells keep composited numerals on the same baseline and let
-   half-cell centering land on a whole pixel at 1×. */
 @utility zoom-digits {
   --digit-width: calc(2em / 3);
   line-height: 1.333333;

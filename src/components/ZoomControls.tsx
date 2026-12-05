@@ -18,10 +18,6 @@ import { Input } from './ui/input'
 import { MinusIcon, PlusIcon } from './ui/icons'
 import { useT } from '../lib/i18n'
 
-/* The zoom pill at the bottom right of the open canvas: step out, the current
-   level, step in. The level doubles as the trigger of a menu with the preset
-   zooms, a field to type one, the fits and what the canvas draws over the
-   frames. */
 export function ZoomControls({
   hidden,
   onZoomIn,
@@ -161,8 +157,7 @@ export function ZoomControls({
   )
 }
 
-/* Swapping visible text repaints shared editor tiles. Slide already-painted
-   monospace digits so the readout stays visible while artboards are rasterizing. */
+/* Chromium can repaint shared editor tiles when visible percentage text changes. */
 function ZoomPercentage({ id }: { id: string }) {
   const percent = useStore((s) => Math.round(s.viewport.zoom * 100))
   const value = String(percent)
@@ -175,7 +170,7 @@ function ZoomPercentage({ id }: { id: string }) {
       <span aria-hidden="true" dir="ltr" className="zoom-digits flex text-center">
         <span
           className="flex will-change-transform"
-          style={{ transform: `translateX(calc(${(value.length - 4) / 2} * var(--digit-width)))` }}
+          style={{ transform: `translateX(calc(${(value.length - digits.length) / 2} * var(--digit-width)))` }}
         >
           {Array.from(digits, (digit, place) => (
             <span key={place} className="h-[1lh] w-[var(--digit-width)] overflow-clip">

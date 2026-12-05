@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
-import { onViewCommand } from '../lib/viewMenu'
+import { onViewCommand, runViewCommand } from '../lib/viewMenu'
 import type { Frame } from '../../shared/types'
 import { usePageCanvas, currentPageCanvas, usePageLoading } from '../lib/pages'
 import { sendWs } from '../lib/ws'
@@ -67,7 +67,7 @@ import { layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, fitColumnStart, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
-import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
+import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, nextZoomStop, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
 
 const MIN_ZOOM = 0.08
 /* The settled world is laid out at up to this zoom too (layoutZoomFor), so
@@ -296,10 +296,6 @@ export function Stage({
   const dismissCompose = useCallback(() => setComposeAt(null), [])
   /* where the background menu opened, so Paste drops the frame there */
   const bgAt = useRef({ x: 0, y: 0 })
-  /* the world's layout zoom (see worldTransform) — caught up with the camera
-     only once the zoom settles, and never below 1, where scaling down a 1×
-     raster stays sharp and nothing needs a relayout; the ref serves the
-     per-frame viewport writes */
   const [layoutZoom, setLayoutZoom] = useState(1)
   const layoutZoomRef = useRef(1)
   const pageCameras = useRef(new Map<string, Viewport>())
@@ -316,7 +312,6 @@ export function Stage({
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
-  /* Write the camera directly so moving the world and its overlays skips React. */
   useLayoutEffect(() => {
     function apply(vp: { x: number; y: number; zoom: number }) {
       const world = worldRef.current
@@ -364,8 +359,9 @@ export function Stage({
       if (s.viewport === prev.viewport) return
       apply(s.viewport)
       if (ref.current) sendViewport(s.viewport, ref.current)
-      window.clearTimeout(settle)
+      if (s.viewport.zoom === prev.viewport.zoom || settle) return
       settle = window.setTimeout(() => {
+        settle = 0
         setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_ZOOM))
       }, 250)
     })
@@ -706,17 +702,17 @@ export function Stage({
     let raf = 0
     let panX = 0
     let panY = 0
-    let zoomDelta = 0
+    let pendingLogScale = 0
     let pivotX = 0
     let pivotY = 0
 
     function flush() {
       raf = 0
       let vp = useStore.getState().viewport
-      if (zoomDelta !== 0) {
-        const factor = Math.exp(Math.max(-MAX_WHEEL_LOG_STEP, Math.min(MAX_WHEEL_LOG_STEP, zoomDelta)))
+      if (pendingLogScale !== 0) {
+        const factor = Math.exp(Math.max(-MAX_WHEEL_LOG_STEP, Math.min(MAX_WHEEL_LOG_STEP, pendingLogScale)))
         vp = zoomAtPoint(vp, { x: pivotX, y: pivotY }, factor, { min: MIN_ZOOM, max: MAX_ZOOM })
-        zoomDelta = 0
+        pendingLogScale = 0
       }
       useStore.getState().setViewport({ x: vp.x - panX, y: vp.y - panY, zoom: vp.zoom })
       panX = panY = 0
@@ -737,8 +733,9 @@ export function Stage({
         const rect = el!.getBoundingClientRect()
         pivotX = e.clientX - rect.left
         pivotY = e.clientY - rect.top
-        /* Chromium encodes pinch scale as exp(-deltaY / 100). */
-        zoomDelta -= e.deltaY / 100
+        /* Chromium encodes trackpad pinch scale in Ctrl+wheel deltas. */
+        const logScale = e.metaKey && !e.ctrlKey ? MAX_WHEEL_LOG_STEP : 1
+        pendingLogScale -= (e.deltaY / 100) * logScale
       } else if (e.shiftKey && e.deltaX === 0) {
         panX += e.deltaY
       } else {
@@ -831,8 +828,8 @@ export function Stage({
         const el = ref.current
         if (!el) return
         const zoom = useStore.getState().viewport.zoom
-        if (command === 'zoom-in') zoomCentered(el, zoom * 1.25)
-        else if (command === 'zoom-out') zoomCentered(el, zoom / 1.25)
+        if (command === 'zoom-in') zoomCentered(el, nextZoomStop(zoom, 'in'))
+        else if (command === 'zoom-out') zoomCentered(el, nextZoomStop(zoom, 'out'))
         else if (command === 'zoom-reset') zoomCentered(el, 1)
         else if (command === 'zoom-fit') fit()
         else if (command === 'zoom-selection') fitSelection()
@@ -1268,10 +1265,7 @@ export function Stage({
             />
             {/* `world` is likewise a behaviour hook: pan hit-testing checks
             classList.contains('world') to tell background from frame */}
-            <div
-              className="world absolute left-0 top-0 origin-top-left will-change-transform data-rezoom:**:transition-none!"
-              ref={worldRef}
-            >
+            <div className="world absolute left-0 top-0 origin-top-left data-rezoom:**:transition-none!" ref={worldRef}>
               <CommentThreadLayer.Provider value={threadLayer}>
                 <FrameLabelLayer.Provider value={labelLayer}>
                   <FrameStack frames={canvas?.frames ?? []} layoutZoom={layoutZoom} onFollowLink={followFrameLink} />
@@ -1393,8 +1387,8 @@ export function Stage({
 
         <ZoomControls
           hidden={uiHidden || hideTools}
-          onZoomIn={() => ref.current && zoomCentered(ref.current, useStore.getState().viewport.zoom * 1.25)}
-          onZoomOut={() => ref.current && zoomCentered(ref.current, useStore.getState().viewport.zoom / 1.25)}
+          onZoomIn={() => runViewCommand('zoom-in')}
+          onZoomOut={() => runViewCommand('zoom-out')}
           onZoomTo={(zoom) => ref.current && zoomCentered(ref.current, zoom)}
           onFit={fit}
           onFitSelection={fitSelection}

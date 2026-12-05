@@ -80,6 +80,26 @@ describe.skipIf(!findBrowserPath())('zooming over a frame being edited', { timeo
     expect(await editingFrame(page)).toBeTruthy()
   })
 
+  it('refreshes the frame raster during continuous wheel zoom', async () => {
+    const at = await textPoint()
+    const density = await page.evaluate(async (at) => {
+      const stage = document.querySelector<HTMLElement>('.stage')!
+      const world = document.querySelector<HTMLElement>('.world')!
+      let direction = -1
+      for (let i = 0; i < 60; i++) {
+        const zoom = Number(stage.style.getPropertyValue('--zoom'))
+        if (zoom > 5) direction = 1
+        if (zoom < 4) direction = -1
+        stage.dispatchEvent(
+          new WheelEvent('wheel', { ctrlKey: true, deltaY: direction * 100, clientX: at.x, clientY: at.y }),
+        )
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      return Number(getComputedStyle(world).zoom)
+    }, at)
+    expect(density).toBeGreaterThanOrEqual(3)
+  })
+
   it('zooms as strongly over the edited frame as over the shield above 100%', async () => {
     const shield = await textPoint()
     await wheelWith('Control', shield, -40)

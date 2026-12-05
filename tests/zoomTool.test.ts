@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NO_INSETS } from '../src/lib/viewFit'
-import { zoomAtPoint, zoomToBox } from '../src/lib/zoomTool'
+import { nextZoomStop, zoomAtPoint, zoomToBox } from '../src/lib/zoomTool'
 
 /**
  * The Zoom tool (Z): a click zooms in on the point under the pointer, ⌥ zooms
@@ -13,6 +13,15 @@ const limits = { min: 0.08, max: 16 }
 const world = (vp: { x: number; y: number; zoom: number }, at: { x: number; y: number }) => ({
   x: (at.x - vp.x) / vp.zoom,
   y: (at.y - vp.y) / vp.zoom,
+})
+
+it('steps from a fitted zoom to the next preset in either direction', () => {
+  expect(nextZoomStop(0.4, 'in')).toBe(0.5)
+  expect(nextZoomStop(0.4, 'out')).toBe(0.25)
+  expect(nextZoomStop(1 - Number.EPSILON, 'in')).toBe(2)
+  expect(nextZoomStop(1 + 2 * Number.EPSILON, 'out')).toBe(0.5)
+  expect(nextZoomStop(0.5, 'in')).toBe(1)
+  expect(nextZoomStop(0.25, 'out')).toBe(0.125)
 })
 
 describe('zoomAtPoint', () => {
