@@ -982,6 +982,22 @@ export const localAgentPreferences = pgTable('local_agent_preferences', {
   effort: text('effort'),
 })
 
+/** A CLI agent on the person's desktop (OpenCode), driven over ACP: on or
+ *  off, the model its tasks run on (`default` = the CLI's own) and the model
+ *  ids the CLI listed when the desktop last asked it. Its providers and
+ *  logins never leave the desktop. */
+export const cliAgentPreferences = pgTable(
+  'cli_agent_preferences',
+  {
+    userId: text('user_id').notNull(),
+    agent: text('agent').notNull(),
+    enabled: boolean('enabled').notNull().default(false),
+    model: text('model').notNull().default('default'),
+    models: jsonb('models').$type<string[]>().notNull().default([]),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.agent] })],
+)
+
 /** Per-user notification switches. No row means everything is on: comment
  *  email is opt-out, so the person who shared a review link hears about the
  *  feedback without first finding a setting. */

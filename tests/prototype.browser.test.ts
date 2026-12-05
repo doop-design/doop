@@ -616,6 +616,52 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     }
   })
 
+  it("steps the prototype with a mouse's Back button and leaves the browser's history alone", async () => {
+    /* presenting over the editor: the history behind the player is the app's
+       (in the desktop shell, the tab opened before), not the prototype's */
+    await page.evaluate(() => {
+      history.pushState({}, '', '#opened')
+      history.pushState({}, '', '#later')
+      history.back()
+    })
+    await page.waitForFunction(() => location.hash === '#opened')
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+
+    /* over the screen, where its own document hears the button */
+    await clickUntil(await screen('home'), '#go', async () => (await current()) === 'DETAIL')
+    await screen('detail')
+    await page.waitForFunction(() => !document.querySelector('iframe[data-doop-proto-frame="home"]'))
+    for (let attempt = 0; (await current()) !== 'HOME'; attempt++) {
+      if (attempt === 40) throw new Error('the Back button never stepped the prototype')
+      await page.mouse.click(500, BAR + 300, { button: 'back' })
+      await sleep(50)
+    }
+    expect(await page.evaluate(() => location.hash)).toBe('#opened')
+
+    await clickUntil(await screen('home'), '#go', async () => (await current()) === 'DETAIL')
+    await page.waitForFunction(() => !document.querySelector('iframe[data-doop-proto-frame="home"]'))
+    /* the step travels on the runtime's private port: a design's own script
+       cannot ask for one */
+    await (
+      await screen('detail')
+    ).evaluate(() => parent.postMessage({ type: 'doop:proto-step', direction: 'back' }, '*'))
+    await (await screen('detail')).evaluate(() => parent.postMessage({ event: 'side-button', direction: 'back' }, '*'))
+    await sleep(150)
+    expect(await current()).toBe('DETAIL')
+
+    /* over the player's own bar */
+    await page.mouse.click(500, BAR / 2, { button: 'back' })
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'HOME')
+
+    /* on the first screen there is nowhere to go, and Forward has no step */
+    await page.mouse.click(500, BAR / 2, { button: 'back' })
+    await page.mouse.click(500, BAR / 2, { button: 'forward' })
+    await sleep(100)
+    expect(await current()).toBe('HOME')
+    expect(await page.evaluate(() => location.hash)).toBe('#opened')
+  })
+
   it('keeps interactions inert in a frame the editor drives', async () => {
     await page.evaluate(() => (window as unknown as Fixture).addRawFrame())
     const handle = await page.waitForSelector('iframe#raw')
@@ -974,6 +1020,27 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await walk('forward', 'DETAIL')
       await walk('forward', 'HOME')
       expect(await page.$eval('[aria-label="Back"]', (el) => (el as HTMLButtonElement).disabled)).toBe(false)
+    })
+
+    it("goes back with a mouse's Back button after Restart in the desktop app, where the screens are still behind", async () => {
+      await page.evaluate(() => {
+        ;(window as unknown as { __DOOP_DESKTOP__: string }).__DOOP_DESKTOP__ = '1.0.0'
+      })
+      const home = await start(true)
+      await clickUntil(home, '#go', async () => (await current()) === 'DETAIL')
+      await clickUntil(await screen('detail'), '#again', async () => (await current()) === 'HOME')
+      await page.click('[aria-label="Restart prototype"]')
+      await page.waitForSelector('[aria-label="Back"]:disabled')
+      await page.mouse.click(500, BAR / 2, { button: 'back' })
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+      /* and on the first screen it stays: Back there would switch tabs */
+      await page.mouse.click(500, BAR / 2, { button: 'back' })
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'HOME')
+      const path = await page.evaluate(() => location.href)
+      await page.mouse.click(500, BAR / 2, { button: 'back' })
+      await sleep(150)
+      expect(await page.evaluate(() => location.href)).toBe(path)
+      expect(await current()).toBe('HOME')
     })
 
     it('reverts a press navigation released on the outgoing screen', async () => {

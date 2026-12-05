@@ -508,7 +508,7 @@ export interface RepoCardPayload {
 }
 
 /** Who carries out a repo import's cards: the Doop Agent on a model account,
- *  the Claude Plan on the person's desktop, or their own MCP agent (`client`
+ *  the Claude Plan or a CLI agent on the person's desktop, or their own MCP agent (`client`
  *  is its OAuth application's name, for opening it with a prompt). */
 export type GithubImportRunner =
   { kind: 'doop' } | { kind: 'plan'; online: boolean } | { kind: 'agent'; client?: string }

@@ -31,7 +31,10 @@ async function uploadFile(context: Context, canvasId: string, path: string): Pro
 
 export async function asset(context: Context): Promise<Outcome> {
   const [action, ...sources] = context.args
-  if (action !== 'upload' || !sources.length) throw usage('usage: doop asset upload <file or URL>…')
+  if (action !== 'upload' || !sources.length) {
+    const hint = action && action !== 'upload' ? 'put the `upload` subcommand before the file or URL' : undefined
+    throw usage('usage: doop asset upload <file or URL>…', hint)
+  }
   const canvasId = context.canvasId()
   const uploaded: (Uploaded & { source: string })[] = []
   /* one at a time: uploads are rate-limited per account */

@@ -380,6 +380,7 @@ export type AppIconBrand =
   | 'codex'
   | 'cursor'
   | 'mistral'
+  | 'opencode'
   | 'mcp'
   | 'headless'
   | 'github'
@@ -467,6 +468,8 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
       </>
     ),
   },
+  /* opencode's frame reversed out of its near-black */
+  opencode: { tile: '#131010', art: (side) => <OpenCode size={Math.round(side * 0.56)} color="#fff" /> },
   /* any other MCP client: no brand of its own, so a plain tile */
   mcp: { tile: '#fff', art: chromeGlyph(PuzzleIcon, '#111') },
   /* a headless agent or server: a plain tile, like any other MCP client */

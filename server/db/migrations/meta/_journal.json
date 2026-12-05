@@ -470,6 +470,13 @@
       "when": 1796250113560,
       "tag": "0067_oauth_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1796293126019,
+      "tag": "0068_cli_agent_preferences",
+      "breakpoints": true
     }
   ]
 }

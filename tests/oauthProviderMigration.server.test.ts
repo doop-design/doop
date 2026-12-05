@@ -2,6 +2,7 @@ import path from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
+import journal from '../server/db/migrations/meta/_journal.json' with { type: 'json' }
 
 /* Migration 0067 carries what better-auth 1.6's MCP plugin stored over to the tables of
    @better-auth/oauth-provider. An agent connected before the upgrade holds an access token, a
@@ -11,6 +12,8 @@ import { Client, startServer, type Server } from './harness.ts'
    The database here is one a 1.6 server left: the new tables and the migration's journal row
    are taken away again, the old tables filled, and the server booted on it, so the migration
    runs the way it will on an instance that upgrades. */
+
+const OAUTH_PROVIDER_MIGRATION = journal.entries.find((entry) => entry.tag === '0067_oauth_provider')!
 
 const NEW_TABLES = [
   'oauth_opaque_access_token',
@@ -22,6 +25,11 @@ const NEW_TABLES = [
   'oauth_client',
   'jwks',
 ]
+
+/* What the migrations after 0067 made. Taking 0067 back takes them back too (the server
+   applies every migration newer than the journal's last row), so each must be undone here:
+   a migration added after 0067 that creates a table lists it. */
+const LATER_TABLES = ['cli_agent_preferences']
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
@@ -44,10 +52,8 @@ beforeAll(async () => {
 
   const pg = new PGlite(path.join(first.dataDir, 'data', 'pg'))
   try {
-    for (const table of NEW_TABLES) await pg.exec(`DROP TABLE "${table}" CASCADE`)
-    await pg.exec(
-      'DELETE FROM drizzle.__drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM drizzle.__drizzle_migrations)',
-    )
+    for (const table of [...NEW_TABLES, ...LATER_TABLES]) await pg.exec(`DROP TABLE "${table}" CASCADE`)
+    await pg.query('DELETE FROM drizzle.__drizzle_migrations WHERE created_at >= $1', [OAUTH_PROVIDER_MIGRATION.when])
     const application = `INSERT INTO oauth_application (id, name, client_id, client_secret, redirect_urls, type, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`
     await pg.query(application, [
       'app-1',

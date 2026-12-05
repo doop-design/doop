@@ -518,6 +518,19 @@ describe('the doop CLI', () => {
     expect((await doop(['push'])).stdout).toContain('nothing to push')
   })
 
+  it('explains how to recover when the asset upload subcommand is omitted', async () => {
+    const plain = await doop(['asset', 'dot.png'])
+    expect(plain.code).toBe(2)
+    expect(plain.stderr).toContain('put the `upload` subcommand before the file or URL')
+
+    const structured = await doop(['asset', 'dot.png', '--json'])
+    expect(structured.code).toBe(2)
+    expect(JSON.parse(structured.stdout)).toMatchObject({
+      ok: false,
+      hint: 'put the `upload` subcommand before the file or URL',
+    })
+  })
+
   it('uploads a local image and prints its URL', async () => {
     const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',

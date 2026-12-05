@@ -5,7 +5,15 @@ import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
 import { frameSource } from './frameCompose'
 import type { StackWrite } from '../../shared/frameStack'
-import type { LocalAgentPreference, LocalAgentJob, LocalAgentResult } from '../../shared/localAgent'
+import type {
+  CliAgentId,
+  CliAgentPreference,
+  LocalAgentKind,
+  LocalAgentPreference,
+  LocalAgentJob,
+  LocalAgentResult,
+  LocalProvider,
+} from '../../shared/localAgent'
 import type { ImageDescriptionMode, ImageDescriptionPreference } from '../../shared/imageDescriptions'
 import type { AgentRunners, RunnerPick, RunnerProvider } from '../../shared/agentRunner'
 import type { CustomProviderConfig, CustomProviderKind } from '../../shared/customProvider'
@@ -278,6 +286,9 @@ export interface DiscoveredSite {
   truncated: boolean
 }
 
+/** A CLI agent as the account has it set, and whether a desktop that can run it is polling. */
+export type CliAgentStatus = CliAgentPreference & { online: boolean }
+
 /** The Doop Agent's free-task meter for the signed-in user. */
 export interface Allowance {
   used: number
@@ -286,7 +297,7 @@ export interface Allowance {
   connected: boolean
   /** connected a model account the Doop Agent itself can run on */
   byoModel: boolean
-  byoKind?: ModelAccountKind | 'claude-local' | 'gemini-cloud'
+  byoKind?: ModelAccountKind | LocalProvider | 'gemini-cloud'
   byoEmail?: string
   /** a custom provider's name, when that is the default */
   byoName?: string
@@ -580,11 +591,16 @@ export const api = {
   localAgent: () => req<LocalAgentPreference>('/api/local-agent'),
   setLocalAgent: (preference: LocalAgentPreference) =>
     req<LocalAgentPreference>('/api/local-agent', { method: 'PUT', body: JSON.stringify(preference) }),
-  pollLocalAgent: (deviceId: string) =>
+  /** `agents`: what this desktop can run right now */
+  pollLocalAgent: (deviceId: string, agents: LocalAgentKind[]) =>
     req<{ job: LocalAgentJob | null; enabled: boolean }>('/api/local-agent/poll', {
       method: 'POST',
-      body: JSON.stringify({ deviceId }),
+      body: JSON.stringify({ deviceId, agents }),
     }),
+  cliAgents: () => req<Record<CliAgentId, CliAgentStatus>>('/api/local-agent/cli'),
+  /** Changes only what is given; the rest stays as the account has it. */
+  setCliAgent: (agent: CliAgentId, preference: { enabled?: boolean; model?: string; models?: string[] }) =>
+    req<CliAgentStatus>(`/api/local-agent/cli/${agent}`, { method: 'PUT', body: JSON.stringify(preference) }),
   finishLocalAgent: (id: string, deviceId: string, result: LocalAgentResult) =>
     req<{ ok: boolean }>(`/api/local-agent/finish/${id}`, {
       method: 'POST',

@@ -41,7 +41,9 @@ type PressedKey = Record<KeyField, unknown> & {
 }
 
 function relayKey(ev: KeyboardEvent): void {
-  if (!runtimePort) return
+  /* a playing screen's port carries its side buttons alone: the player takes
+     its keys from its own window and `doop:proto-key` */
+  if (!runtimePort || protoOn) return
   if (!isTrusted(ev)) return
   const read = {} as Record<KeyField, unknown>
   /* indexed, not for…of: the array iterator is the design's to patch */
@@ -49,8 +51,8 @@ function relayKey(ev: KeyboardEvent): void {
   const k = read as PressedKey
   /* ⌘1…⌘9 switch the desktop shell's tabs, ⌘, opens Settings and ⌘N makes
      a canvas (desktop.ts), so they travel from text being edited and a field
-     too: nothing in here types with them. The prototype player hands its
-     screens no port, so a playing prototype keeps them (it is modal) */
+     too: nothing in here types with them. A playing prototype keeps them
+     (it is modal) */
   const plainMod = (k.metaKey || k.ctrlKey) && !k.altKey && !k.shiftKey
   /* ⌃N is "next line" in a Mac's text: there only ⌘ makes N the shell's */
   const newCanvas = plainMod && String(k.key).toLowerCase() === 'n' && (!IS_MAC || (k.metaKey && !k.ctrlKey))
@@ -62,7 +64,7 @@ function relayKey(ev: KeyboardEvent): void {
     sendToEditor({ event: 'edited', html: serialize() })
   }
   if (!shellChord) {
-    if (editing || protoOn) return
+    if (editing) return
     const t = apply(readTarget, ev, []) as EventTarget | null
     if (t && apply(readNodeType, t, []) === 1) {
       if (apply(elementMatches, t, ['input, textarea, select'])) return

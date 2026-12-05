@@ -987,6 +987,12 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
 
   return {
     start,
+    /** the press under way, to end later with `cancel` */
+    press: () => cleanup.current,
+    /** ends `press` if it is still the one under way, so a hit test it waits on picks nothing */
+    cancel: (press: (() => void) | null) => {
+      if (press && cleanup.current === press) press()
+    },
     moving: movingOwner !== null,
     preview: (
       <>

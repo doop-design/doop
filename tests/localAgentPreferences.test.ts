@@ -2,7 +2,15 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import express from 'express'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-const mocks = vi.hoisted(() => ({ wake: vi.fn(), online: vi.fn(), poll: vi.fn(), cancel: vi.fn(), save: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  wake: vi.fn(),
+  online: vi.fn(),
+  poll: vi.fn(),
+  cancel: vi.fn(),
+  save: vi.fn(),
+  cli: vi.fn(),
+  saveCli: vi.fn(),
+}))
 vi.mock('../server/auth.ts', () => ({ isBanned: async () => false }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: mocks.wake }))
 vi.mock('../server/access.ts', () => ({ canEditCanvas: () => true }))
@@ -10,6 +18,10 @@ vi.mock('../server/store.ts', () => ({ store: { canvases: new Map([['canvas', { 
 vi.mock('../server/localAgentPreferences.ts', () => ({
   getLocalAgentPreference: async () => ({ enabled: true, model: 'claude-sonnet-5' }),
   saveLocalAgentPreference: mocks.save,
+}))
+vi.mock('../server/cliAgentPreferences.ts', () => ({
+  getCliAgentPreferences: mocks.cli,
+  saveCliAgentPreference: mocks.saveCli,
 }))
 vi.mock('../server/localAgentRuns.ts', () => ({ localAgentRuns: mocks }))
 import { localAgentRouter } from '../server/localAgent.ts'
@@ -35,6 +47,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.online.mockReturnValue(true)
   mocks.poll.mockReturnValue(null)
+  mocks.cli.mockResolvedValue({ opencode: { enabled: false, model: 'default', models: ['openai/gpt-5.6'] } })
+  mocks.saveCli.mockImplementation(async (_user: string, _agent: string, preference: unknown) => preference)
 })
 const poll = () =>
   fetch(`${origin}/poll`, {
@@ -64,12 +78,81 @@ it('preserves an in-flight run when changing the selected model', async () => {
   expect(mocks.save).toHaveBeenCalledExactlyOnceWith('alice', { enabled: true, model: 'claude-opus-5' })
   expect(mocks.cancel).not.toHaveBeenCalled()
 })
-it('cancels an in-flight run when local execution is explicitly disabled', async () => {
+it("ends Claude Code's runs, and no other agent's, when the Plan is switched off", async () => {
   const response = await fetch(origin, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled: false, model: 'claude-opus-5' }),
   })
   expect(response.status).toBe(200)
-  expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith('alice')
+  expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith('alice', 'claude')
+})
+
+const deviceId = '12345678-1234-4234-8234-123456789abc'
+const post = (path: string, body: unknown, method = 'POST') =>
+  fetch(`${origin}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+it('polls only for the agents the account has switched on', async () => {
+  await post('/poll', { deviceId, agents: ['claude', 'opencode'] })
+  expect(mocks.poll).toHaveBeenLastCalledWith('alice', deviceId, expect.any(Number), ['claude'])
+  mocks.cli.mockResolvedValue({ opencode: { enabled: true, model: 'default', models: [] } })
+  await post('/poll', { deviceId, agents: ['opencode'] })
+  expect(mocks.poll).toHaveBeenLastCalledWith('alice', deviceId, expect.any(Number), ['opencode'])
+})
+
+it('answers a desktop whose agents are all off without polling', async () => {
+  const response = await post('/poll', { deviceId, agents: ['opencode'] })
+  expect(await response.json()).toEqual({ job: null, enabled: false })
+  expect(mocks.poll).not.toHaveBeenCalled()
+})
+
+it('refuses a poll naming an agent Doop does not know', async () => {
+  expect((await post('/poll', { deviceId, agents: ['rm'] })).status).toBe(400)
+})
+
+it('saves a CLI agent, keeping its stored models when none are sent', async () => {
+  const response = await post('/cli/opencode', { enabled: true, model: 'openai/gpt-5.6' }, 'PUT')
+  expect(await response.json()).toEqual({
+    enabled: true,
+    model: 'openai/gpt-5.6',
+    models: ['openai/gpt-5.6'],
+    online: true,
+  })
+  expect(mocks.cancel).not.toHaveBeenCalled()
+})
+
+it("stops a CLI agent's runs when it is switched off, and no other agent's", async () => {
+  await post('/cli/opencode', { enabled: false, model: 'default' }, 'PUT')
+  expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith('alice', 'opencode')
+})
+
+it('changes only the CLI agent settings a request sends', async () => {
+  mocks.cli.mockResolvedValue({ opencode: { enabled: false, model: 'openai/gpt-5.6', models: [] } })
+  await post('/cli/opencode', { models: ['anthropic/claude-sonnet-5'] }, 'PUT')
+  expect(mocks.saveCli).toHaveBeenLastCalledWith('alice', 'opencode', {
+    enabled: false,
+    model: 'openai/gpt-5.6',
+    models: ['anthropic/claude-sonnet-5'],
+  })
+  expect(mocks.cancel).not.toHaveBeenCalled()
+  await post('/cli/opencode', { enabled: true }, 'PUT')
+  expect(mocks.saveCli).toHaveBeenLastCalledWith('alice', 'opencode', {
+    enabled: true,
+    model: 'openai/gpt-5.6',
+    models: [],
+  })
+})
+
+it('refuses an unknown CLI agent and a model that is no id', async () => {
+  expect((await post('/cli/agy', { enabled: true, model: 'default' }, 'PUT')).status).toBe(400)
+  expect((await post('/cli/opencode', { enabled: true, model: '--help' }, 'PUT')).status).toBe(400)
+  expect(mocks.saveCli).not.toHaveBeenCalled()
+})
+
+it('lists the CLI agents with whether a desktop can run each now', async () => {
+  mocks.online.mockReturnValue(false)
+  const response = await fetch(`${origin}/cli`)
+  expect(await response.json()).toEqual({
+    opencode: { enabled: false, model: 'default', models: ['openai/gpt-5.6'], online: false },
+  })
 })

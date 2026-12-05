@@ -74,11 +74,42 @@ function isOwnSheet(sheet: CSSStyleSheet): boolean {
    <canvas>, the source the browser picked for each <img>, and the rules
    of every stylesheet as the CSSOM holds them (insertRule, adopted
    sheets), and an image at an object URL as its bytes, which only this
-   document can read. Resolves null when a canvas will not give up its
-   pixels (tainted) or a blob cannot be read, so the parent lets the
-   server render instead. Live and clone are walked by the same
+   document can read. Images still loading are waited for first, since
+   they have no picked source yet. Resolves null when a canvas will not
+   give up its pixels (tainted) or a blob cannot be read, so the parent
+   lets the server render instead. Live and clone are walked by the same
    selectors, so they pair by index. */
 export function exportSnapshot(): Promise<string | null> {
+  return imagesSettled().then(snapshotNow)
+}
+
+/* Resolves once no image is still on its way. Until an image's bytes are
+   in, the browser reports no source for it (`currentSrc` is empty), so a
+   snapshot taken then carried a srcset image with no src at all, and an
+   object URL as the bare `blob:` address, which the parent cannot fetch. An
+   image that failed has settled too: the parent finds that out for itself.
+   A lazy image may be waiting to be scrolled to, which no export waits on. */
+function imagesSettled(): Promise<unknown> {
+  const waits: Promise<void>[] = []
+  for (const img of document.querySelectorAll('img')) {
+    if (img.complete || img.loading === 'lazy') continue
+    waits.push(
+      new Promise((resolve) => {
+        const settled = (): void => {
+          img.removeEventListener('load', settled)
+          img.removeEventListener('error', settled)
+          resolve()
+        }
+        img.addEventListener('load', settled)
+        img.addEventListener('error', settled)
+      }),
+    )
+  }
+  /* a design's own load handler may have added another image: look again */
+  return waits.length ? Promise.all(waits).then(imagesSettled) : Promise.resolve()
+}
+
+function snapshotNow(): Promise<string | null> {
   const live = document.documentElement
   const root = live.cloneNode(true) as HTMLElement
   const reads: Promise<void>[] = []

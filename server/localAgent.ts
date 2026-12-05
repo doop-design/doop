@@ -1,4 +1,12 @@
-import { CLAUDE_EFFORTS, isClaudeModel } from '../shared/localAgent.ts'
+import {
+  CLAUDE_EFFORTS,
+  CLI_AGENTS,
+  MAX_CLI_MODELS,
+  isClaudeModel,
+  isCliAgentId,
+  isCliModel,
+  type LocalAgentKind,
+} from '../shared/localAgent.ts'
 import { Router, type Request, type Response } from 'express'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -6,6 +14,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type ContentBlock } from
 import { z } from 'zod'
 import { localAgentRuns } from './localAgentRuns.ts'
 import { getLocalAgentPreference, saveLocalAgentPreference } from './localAgentPreferences.ts'
+import { getCliAgentPreferences, saveCliAgentPreference } from './cliAgentPreferences.ts'
 import { store } from './store.ts'
 import { canEditCanvas } from './access.ts'
 import { isBanned } from './auth.ts'
@@ -20,6 +29,21 @@ const preferenceSchema = z.object({
   effort: z.enum(CLAUDE_EFFORTS).optional(),
 })
 const deviceSchema = z.object({ deviceId: z.uuid() })
+/* what this desktop can run right now; a page from before CLI agents names
+   none and runs Claude Code */
+const pollSchema = deviceSchema.extend({
+  agents: z
+    .array(z.enum(['claude', ...CLI_AGENTS]))
+    .max(8)
+    .optional(),
+})
+/* Only what is sent changes, so a write of one setting (the list the CLI gave
+   the desktop, say) never puts back an older value of another. */
+const cliPreferenceSchema = z.object({
+  enabled: z.boolean().optional(),
+  model: z.string().max(200).refine(isCliModel, 'Invalid model').optional(),
+  models: z.array(z.string().max(200)).max(MAX_CLI_MODELS).optional(),
+})
 
 localAgentRouter.get('/', (req, res, next) => {
   getLocalAgentPreference(req.user!.id)
@@ -35,9 +59,46 @@ localAgentRouter.put('/', (req, res, next) => {
   }
   const userId = req.user!.id
   void (async () => {
-    if (!parsed.data.enabled) await localAgentRuns.cancel(userId)
+    /* the Plan's switch ends Claude Code's runs, not another agent's */
+    if (!parsed.data.enabled) await localAgentRuns.cancel(userId, 'claude')
     await saveLocalAgentPreference(userId, parsed.data)
     res.json(await getLocalAgentPreference(userId))
+    wake(userId)
+  })().catch(next)
+})
+
+/** The CLI agents as this person set them up, and whether their desktop can
+ *  run each right now. */
+localAgentRouter.get('/cli', (req, res, next) => {
+  const userId = req.user!.id
+  getCliAgentPreferences(userId)
+    .then((preferences) =>
+      res.json(
+        Object.fromEntries(
+          CLI_AGENTS.map((agent) => [agent, { ...preferences[agent], online: localAgentRuns.online(userId, agent) }]),
+        ),
+      ),
+    )
+    .catch(next)
+})
+
+localAgentRouter.put('/cli/:agent', (req, res, next) => {
+  const agent = req.params.agent
+  const parsed = cliPreferenceSchema.safeParse(req.body)
+  if (!isCliAgentId(agent) || !parsed.success) {
+    res.status(400).json({ error: 'Invalid agent preference' })
+    return
+  }
+  const userId = req.user!.id
+  void (async () => {
+    if (parsed.data.enabled === false) await localAgentRuns.cancel(userId, agent)
+    const { [agent]: stored } = await getCliAgentPreferences(userId)
+    const saved = await saveCliAgentPreference(userId, agent, {
+      enabled: parsed.data.enabled ?? stored.enabled,
+      model: parsed.data.model ?? stored.model,
+      models: parsed.data.models ?? stored.models,
+    })
+    res.json({ ...saved, online: localAgentRuns.online(userId, agent) })
     wake(userId)
   })().catch(next)
 })
@@ -50,22 +111,25 @@ export function wake(userId: string) {
 
 // POST: polling claims a run and is prohibited in read-only impersonation sessions.
 localAgentRouter.post('/poll', (req, res, next) => {
-  const parsed = deviceSchema.safeParse(req.body)
+  const parsed = pollSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid device' })
     return
   }
   void (async () => {
     const userId = req.user!.id
-    const preference = await getLocalAgentPreference(userId)
-    if (!preference.enabled) {
+    const [plan, cli] = await Promise.all([getLocalAgentPreference(userId), getCliAgentPreferences(userId)])
+    /* the desktop says what it can run; the account says what is switched on */
+    const on = (agent: LocalAgentKind) => (agent === 'claude' ? plan.enabled : cli[agent].enabled)
+    const agents = (parsed.data.agents ?? ['claude']).filter(on)
+    if (agents.length === 0) {
       res.json({ job: null, enabled: false })
       return
     }
-    const wasOnline = localAgentRuns.online(userId)
-    const job = localAgentRuns.poll(userId, parsed.data.deviceId)
+    const cameOnline = agents.some((agent) => !localAgentRuns.online(userId, agent))
+    const job = localAgentRuns.poll(userId, parsed.data.deviceId, Date.now(), agents)
     res.json({ job, enabled: true })
-    if (!wasOnline) wake(userId)
+    if (cameOnline) wake(userId)
   })().catch(next)
 })
 

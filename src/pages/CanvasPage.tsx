@@ -2,6 +2,7 @@ import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
 import { followPageInUrl } from '../lib/pageUrl'
+import { takeSideButtons } from '../lib/sideButtons'
 import { MOD_KEY, PRESENT_SHORTCUT_HINT, isControlTarget, isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
 import { dispatchActionKey, isCanvasChord, setActionHost, type ActionHost } from '../lib/actions/registry'
@@ -363,6 +364,8 @@ export function CanvasPage({
 
   /* the open page rides in the URL (?page=), so a reload or a shared link lands on it */
   useEffect(() => followPageInUrl(canvasId), [canvasId])
+  /* a mouse's Back and Forward buttons do nothing on a canvas, as in Figma */
+  useEffect(() => takeSideButtons(), [])
 
   useEffect(() => {
     connect(canvasId, guest)

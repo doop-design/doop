@@ -9,12 +9,12 @@
      with the request's reqId (frameBridge's `askFrameWindow`).
    - FrameCommands: the editor tells the runtime, nothing comes back.
    - FrameEvents: the runtime tells the editor on its own.
-   - RuntimePortMessage: keys, wheels and saves, which travel over the
+   - RuntimePortMessage: keys, wheels, saves and a mouse's side buttons, which travel over the
      private port (channel.ts), never as window messages.
 
    Types only: nothing here is in the runtime's bundle. */
 
-import type { Interaction } from '../../shared/prototype'
+import type { Interaction, SideButtonStep } from '../../shared/prototype'
 import type {
   ElementInfo,
   ElementMeasure,
@@ -239,5 +239,7 @@ export type RuntimePortMessage =
   | WheelRelay
   /** the edited document; `edit` counts the runtime's edits, `discrete` keeps it out of a typing run */
   | { event: 'edited'; html: string; discrete?: boolean; edit?: number }
+  /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
+  | { event: 'side-button'; direction: SideButtonStep }
   /** `doop:settle` answered, after the saves it waited for */
   | { event: 'settled'; reqId: ReqId | undefined }

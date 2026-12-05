@@ -56,8 +56,10 @@ use tauri::Emitter;
 mod app_menu;
 #[cfg(target_os = "linux")]
 mod appimage;
+mod acp;
 mod claude;
 mod claude_extension;
+mod cli_agents;
 mod codex;
 mod external;
 mod fonts;
@@ -327,6 +329,7 @@ fn main() {
     // the deep-link plugin through the `deep-link` feature.
     let builder = builder
         .manage(claude::ClaudeState::default())
+        .manage(cli_agents::CliAgentState::default())
         .manage(fonts::LocalFonts::default())
         .manage(app_menu::AppMenu::default())
         .invoke_handler(tauri::generate_handler![
@@ -340,6 +343,10 @@ fn main() {
             claude::claude_run,
             claude::claude_stop,
             claude_extension::claude_add_extension,
+            cli_agents::cli_agent_status,
+            cli_agents::cli_agent_connect,
+            cli_agents::cli_agent_run,
+            cli_agents::cli_agent_stop,
             codex::codex_add_mcp,
             vibe::vibe_add_mcp,
             external::open_external,
@@ -443,12 +450,14 @@ fn main() {
             // (traffic-light inset arrived with the overlay title bar, 0.1.2)
             // and the platform tells it which window framing it lives under.
             let desktop_marker = format!(
-                "window.__DOOP_DESKTOP__ = '{}'; window.__DOOP_DESKTOP_PLATFORM__ = '{}'; window.__DOOP_CLAUDE_CLI__ = true; window.__DOOP_CLAUDE_INSTALL__ = true; window.__DOOP_CLAUDE_CHOOSE__ = true; window.__DOOP_CLAUDE_LOGIN__ = true; window.__DOOP_CLAUDE_EXTENSION__ = {}; window.__DOOP_CODEX_SETUP__ = true; window.__DOOP_VIBE_SETUP__ = true; window.__DOOP_VIEW_MENU__ = true; window.__DOOP_APP_MENU__ = {}; window.__DOOP_LOCAL_FONTS__ = true; window.__DOOP_UPDATE_CARD__ = true; window.__DOOP_SERVER_CHOOSE__ = true; window.__DOOP_OPEN_EXTERNAL__ = true;",
+                "window.__DOOP_DESKTOP__ = '{}'; window.__DOOP_DESKTOP_PLATFORM__ = '{}'; window.__DOOP_CLAUDE_CLI__ = true; window.__DOOP_CLAUDE_INSTALL__ = true; window.__DOOP_CLAUDE_CHOOSE__ = true; window.__DOOP_CLAUDE_LOGIN__ = true; window.__DOOP_CLAUDE_EXTENSION__ = {}; window.__DOOP_CODEX_SETUP__ = true; window.__DOOP_VIBE_SETUP__ = true; window.__DOOP_VIEW_MENU__ = true; window.__DOOP_APP_MENU__ = {}; window.__DOOP_LOCAL_FONTS__ = true; window.__DOOP_UPDATE_CARD__ = true; window.__DOOP_SERVER_CHOOSE__ = true; window.__DOOP_OPEN_EXTERNAL__ = true; window.__DOOP_CLI_AGENTS__ = {};",
                 app.package_info().version,
                 std::env::consts::OS,
                 cfg!(any(target_os = "macos", target_os = "windows")),
                 // only macOS has a menu bar for the page to build (app_menu.rs)
-                cfg!(target_os = "macos")
+                cfg!(target_os = "macos"),
+                // the CLIs this shell can run tasks on over ACP (cli_agents.rs)
+                serde_json::json!(cli_agents::ids())
             );
             // macOS never reports the saved path on `Finished`, so remember
             // the destinations chosen on `Requested`, keyed by URL. The same
@@ -573,6 +582,7 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 claude::shutdown(&app.state::<claude::ClaudeState>());
+                cli_agents::shutdown(&app.state::<cli_agents::CliAgentState>());
                 updates::install_on_quit(app);
             }
         });

@@ -373,6 +373,39 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   current one is online and running a job, so a reloaded page takes over an idle one at once and a
   reload mid-run still ends that run as disconnected (`poll` in `server/localAgentRuns.ts`).
   Tests: `runFailure.test.ts`, `localAgentRuns.test.ts`, `result_event_reads_is_error_and_errors` in `claude.rs`.
+- CLI agents on the desktop (`desktop/src-tauri/src/acp.rs`, `desktop/src-tauri/src/cli_agents.rs`,
+  `shared/localAgent.ts`, `server/cliAgentPreferences.ts`, `src/lib/cliAgents.ts`,
+  `src/components/CliAgentRow.tsx`): the desktop app also runs tasks on OpenCode (`opencode-local`), with whatever
+  providers and logins that CLI is set up with; no credential of it reaches Doop. Unlike Claude Code it is driven
+  over the Agent Client Protocol: `acp.rs` is a blocking client for newline-delimited JSON-RPC on the CLI's
+  stdin/stdout (`initialize`, `session/new` with Doop's run-scoped MCP server and its token, which is sent on
+  stdin and never written to disk, `session/prompt`, `session/update` text as progress), generic over the agent;
+  `cli_agents.rs` holds one `Agent` entry per CLI (where it installs, the version floor, arguments, environment
+  and the config a run gets), so another ACP agent is an entry, not a runner. A run is locked down to Doop's
+  tools: OpenCode gets a config of its own (`OPENCODE_CONFIG`, a `doop-canvas` agent whose permissions deny
+  everything but `doop_*`, the system prompt as the agent's prompt), project config, Claude Code compatibility
+  and external skills off, the variables that outrank that config removed, and an empty working directory; the
+  client answers every permission request with a refusal and fails a run in which a tool outside `doop_*`
+  completes. OpenCode retries a provider error forever without telling its client, so the runner reads its error
+  log: five provider errors in a row, five idle minutes or thirty minutes in all end the run. The floor is OpenCode
+  1.19.6, the version this was checked against. The person agrees per account and computer in a native dialog
+  (`cli_agent_connect`); shells advertise the agents they run with `__DOOP_CLI_AGENTS__`. The account's side is
+  `cli_agent_preferences` (migration 0068: on/off, model, and the models `opencode models` listed on the desktop,
+  so a browser's menus match), `GET /api/local-agent/cli` and `PUT /api/local-agent/cli/:agent`, which changes
+  only the settings sent (the desktop's model-list refresh sends the list alone, so it never undoes a switch made
+  meanwhile). The relay is the
+  Plan's (`server/localAgentRuns.ts`): a job carries `agent` (absent is Claude Code, which older shells read), a
+  desktop's poll names the agents it can run now and is handed only work for those, `online(userId, agent)` is per
+  agent, and switching an agent off, the Plan included, stops its runs alone. The desktop names every agent
+  connected on that computer (`readyCliAgents`) and the server keeps those the account has on, so one switched on
+  from a browser is picked up at the next poll. `acp.rs` writes to the CLI from a thread of its own, so a CLI that
+  stops reading cannot hold up Stop or the time limits. `resolveDefault` takes a CLI agent as a marked default,
+  and as the fallback only after the Plan and every account, since it runs only while the desktop is open; like
+  the Plan it never hands work on while the desktop is away. Not there yet: a file panel for a CLI Doop did not
+  find, an installer, an effort dial, and Antigravity's `agy`, which has no ACP mode. Tests: the unit tests in
+  `acp.rs` and `cli_agents.rs` (an ignored one drives a real OpenCode), `localAgentRuns.test.ts`,
+  `localAgentRouting.test.ts`, `localAgentPreferences.test.ts`, `agentRunners.test.ts`,
+  `cliAgentPreferences.test.ts`, `cliAgents.test.ts`, `cliAgentRow.test.tsx`.
 - Checked work (`server/changeChecks.ts`, its header has the rules): a resident run on a card must have
   looked at what it changed before it finishes. Tests: `residentChecks.test.ts`.
 - Model menus (`server/modelCatalog.ts`, `GET /api/model-account/models`): the connected
@@ -852,7 +885,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   runtime answers `doop:snapshot` with its live document (`exportSnapshot`: what an HTML copy
   loses is captured first, every `<canvas>` as its pixels, each `<img>` at the source the
   browser picked, a `blob:` image as its bytes, every stylesheet as the CSSOM holds it, adopted
-  sheets included; `html: null` when a canvas is tainted, and the export goes to the server; `snapshotFrame` in
+  sheets included; an image still loading, lazy ones apart, is waited for first, since it has no picked source yet; `html: null` when a canvas is tainted, and the export goes to the server; `snapshotFrame` in
   `frameBridge.ts`, the store's HTML only when the frame is not mounted: a mounted frame that
   does not answer within its 15s is unreadable, and the server renders), `inlineDocument` turns it
   into one SVG sized to the frame, every image, stylesheet (both `@import` forms, cycles cut)
@@ -1789,6 +1822,17 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   selected; with one selected, or an element picked in it, only the links into and out of it, as
   Figma does); MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototypeBrowser.test.ts` drives the player in Chromium.
+- A mouse's Back and Forward buttons (`src/lib/sideButtons.ts`, `sideButtonStep` in `shared/prototype.ts`) never
+  move the browser's history on a canvas, as in Figma: there it is the pages opened before (in the desktop app,
+  the last tab). `CanvasPage` and the player refuse the step in the page's document (`takeSideButtons`), and the
+  frame runtime in a frame's own (`proto.ts`: a text edit, a playing screen), on `mousedown`, `mouseup` and
+  `auxclick` alike. In the player Back steps the prototype (closes an overlay, else one screen back)
+  and Forward does nothing; on the full-page route Forward is the history's, and Back is too while an earlier
+  screen is behind (by the entry's depth, which a reload and Restart keep, not the player's stack), leaving from
+  the first screen in a browser but not in the desktop shell (`sideButtonMove` in `src/lib/prototypePlayer.ts`).
+  A screen sends the step over a private port the player hands its runtime (`side-button`, as the editor's keys
+  travel), never as a window message, so a design's script cannot move the page's history. Tests: `sideButtons.browser.test.ts`, the Back
+  button cases in `prototype.browser.test.ts`, the side-button case in `prototype.test.ts`.
 
 ## 5. Security and Secrets
 
@@ -2025,7 +2069,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   itself (`process.exit` in a worker ends only the worker). It writes with `fs.writeSync(2)`: a
   worker's console goes through the blocked main thread. Debounced frame writes cannot be flushed
   in that exit. `[slow-op]` lines file any operation over `SLOW_OP_LOG_MS` (2 s) with the worst
-  event-loop delay (`monitorEventLoopDelay`) while it ran; event streams are left out. Tests:
+  event-loop delay (`monitorEventLoopDelay`) while it ran; event streams are left out. A room `join` and `page:load` are named in both too (`room join`,
+  with the frame count when the whole canvas is sent), though their parsing stays unscoped work. Tests:
   `stallWatchdog.test.ts`.
 
 - Docker - `Dockerfile` + `docker-compose.yml`; `docker compose up` runs the app container
