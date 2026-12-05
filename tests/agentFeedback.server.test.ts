@@ -30,6 +30,18 @@ afterAll(async () => {
   await server?.stop()
 })
 
+it('tells the agent where the report actually went, which on a local server is not the Doop team', async () => {
+  const result = await agent.callTool({
+    name: 'report_issue',
+    arguments: { category: 'bug', message: 'save_decision rejected a 499-character decision as too long' },
+  })
+  const [first] = result.content as { text: string }[]
+  const reply = JSON.parse(first!.text) as { note: string }
+  expect(reply.note).toMatch(/Admin → Agent feedback/)
+  expect(reply.note).toMatch(/It does not go to the Doop team/)
+  expect(reply.note).not.toMatch(/the Doop team reads these/)
+})
+
 it('records the client named at initialize on a later tool call, and lists it for admins only', async () => {
   const result = await agent.callTool({
     name: 'share_feedback',

@@ -8,6 +8,7 @@
 
 import { AGENT_ROLES } from '../shared/agents.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
+import type { FeedbackDestination } from '../shared/agentFeedbackReply.ts'
 
 export const GUIDE_TOPICS = [
   'doop-instructions',
@@ -863,8 +864,19 @@ masked and data-doop-sync-ignore never arrives. Design changes in a separate fra
 }
 
 /** One topic's text; the main guide takes the integrations this server has as a closing section. */
-export function guideFor(topic: GuideTopic, integrationLines: readonly string[] = []): string {
+export function guideFor(
+  topic: GuideTopic,
+  integrationLines: readonly string[] = [],
+  reportDestination: FeedbackDestination = 'doop-team',
+): string {
   if (topic !== 'doop-instructions') return TOPIC_TEXT[topic]
-  if (!integrationLines.length) return DOOP_GUIDE
-  return `${DOOP_GUIDE}\n## Integrations on this server\n\n${integrationLines.join('\n')}\n`
+  const body =
+    reportDestination === 'doop-team'
+      ? DOOP_GUIDE
+      : DOOP_GUIDE.replace(
+          'Two tools reach the Doop team, never the humans on the canvas, and change no canvas:',
+          "Two tools record a report for this server's admins (Admin → Agent feedback), never the humans on the canvas, and change no canvas. They do not reach the Doop team's own queue — tell the user that, and raise a Doop problem with whoever runs this server:",
+        )
+  if (!integrationLines.length) return body
+  return `${body}\n## Integrations on this server\n\n${integrationLines.join('\n')}\n`
 }

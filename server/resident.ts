@@ -117,6 +117,7 @@ import { executeGuardedBatch } from './guardedBatch.ts'
 import { runRepoCards } from './githubRecon.ts'
 import { retryModelTurn } from './modelTurnRetry.ts'
 import { recordAgentFeedback } from './agentFeedback.ts'
+import { feedbackAudience, feedbackDestination, feedbackReply } from '../shared/agentFeedbackReply.ts'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, type AgentFeedbackCategory } from '../shared/agentFeedback.ts'
 import { crashReason, failureDetail } from './runFailure.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
@@ -1659,14 +1660,12 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'report_issue',
-    description:
-      'Tell the Doop team where Doop itself got in your way: a tool that errored or behaved other than described, an instruction that left you guessing, or a capability you needed and did not have. Call it after a retry fails or when you fall back to a workaround, then carry on with the task. Ideas that did not block you go to share_feedback. It never reaches the humans on the canvas. Be specific: what you tried, what happened, what you expected. Never include secrets.',
+    description: `Tell ${feedbackAudience(feedbackDestination(env.BETTER_AUTH_URL))} where Doop itself got in your way: a tool that errored or behaved other than described, an instruction that left you guessing, or a capability you needed and did not have. Call it after a retry fails or when you fall back to a workaround, then carry on with the task. Ideas that did not block you go to share_feedback. It never reaches the humans on the canvas. Be specific: what you tried, what happened, what you expected. Never include secrets.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.report_issue),
   },
   {
     name: 'share_feedback',
-    description:
-      'Tell the Doop team how Doop could work better for you: a tool you wish you had, a clumsy workflow, a result that should carry more, or something that worked especially well. Use it when you notice something worth saying, then carry on with the task. Something that broke or blocked you goes to report_issue. It never reaches the humans on the canvas. Never include secrets.',
+    description: `Tell ${feedbackAudience(feedbackDestination(env.BETTER_AUTH_URL))} how Doop could work better for you: a tool you wish you had, a clumsy workflow, a result that should carry more, or something that worked especially well. Use it when you notice something worth saying, then carry on with the task. Something that broke or blocked you goes to report_issue. It never reaches the humans on the canvas. Never include secrets.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.share_feedback),
   },
   {
@@ -2623,7 +2622,7 @@ async function runResidentTool(
           canvasId,
           userId: runState.payerId ?? store.getCanvas(canvasId)?.ownerId,
         })
-        return saved.ok ? ok('sent to the Doop team — carry on with the task') : fail(saved.error)
+        return saved.ok ? ok(feedbackReply(feedbackDestination(env.BETTER_AUTH_URL))) : fail(saved.error)
       }
       case 'update_frame': {
         const raw = block.input as Record<string, unknown>

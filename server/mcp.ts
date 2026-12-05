@@ -82,6 +82,7 @@ import * as allowance from './allowance.ts'
 import { embedsPreview, previewOf, previewToolMeta, registerFramePreview, type CanvasPreview } from './chatgptApp.ts'
 import * as persist from './db/persist.ts'
 import { recordAgentFeedback } from './agentFeedback.ts'
+import { feedbackAudience, feedbackDestination, feedbackReply } from '../shared/agentFeedbackReply.ts'
 import type { AgentFeedbackCategory, AgentFeedbackKind } from '../shared/agentFeedback.ts'
 import {
   compactFrameHtml,
@@ -469,7 +470,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         topic: z.enum(GUIDE_TOPICS).describe('Guide topic to load'),
       },
     },
-    async ({ topic }) => text(guideFor(topic, extensionGuideLines())),
+    async ({ topic }) => text(guideFor(topic, extensionGuideLines(), feedbackDestination(env.BETTER_AUTH_URL))),
   )
 
   server.registerTool(
@@ -1111,8 +1112,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     },
   )
 
-  /* report_issue and share_feedback: both go to the Doop team, never to the canvas */
-  const tellDoopTeam = async (
+  /* report_issue and share_feedback: both stay on this server, and the wording says who reads them (#619) */
+  const reportedTo = feedbackAudience(feedbackDestination(env.BETTER_AUTH_URL))
+  const fileReport = async (
     kind: AgentFeedbackKind,
     input: { category: AgentFeedbackCategory; message: string; tool?: string; canvas_id?: string; agent_name?: string },
   ) => {
@@ -1129,9 +1131,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       userId: ownerId,
     })
     if (!saved.ok) return err(saved.error)
-    return text({ ok: true, id: saved.id, note: 'Thanks — the Doop team reads these. Carry on with your task.' })
+    return text({ ok: true, id: saved.id, note: feedbackReply(feedbackDestination(env.BETTER_AUTH_URL)) })
   }
-  const teamMessageFields = {
+  const reportFields = {
     canvas_id: z.string().optional().describe('The canvas you were working on, if any.'),
     agent_name: agentName.optional(),
   }
@@ -1140,30 +1142,28 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     'report_issue',
     {
       title: 'Report a problem with Doop',
-      description:
-        "Tell the Doop team where Doop itself got in your way, so it can be fixed: a tool that errored or did something other than its description says, a guide or tool description that left you guessing, a capability you needed and did not have, or a workaround you had to invent. Call it whenever you struggle with Doop — after a retry fails, when you fall back to a workaround, or when you give up on part of a task — then carry on with the task. Ideas and suggestions that did not block you go to share_feedback instead. It does not reach the humans on the canvas and does not change any canvas; for the human's design feedback use save_decision. Be specific: what you tried (tool and arguments in brief), what happened, what you expected. Never include secrets.",
+      description: `Tell ${reportedTo} where Doop itself got in your way, so it can be fixed: a tool that errored or did something other than its description says, a guide or tool description that left you guessing, a capability you needed and did not have, or a workaround you had to invent. Call it whenever you struggle with Doop — after a retry fails, when you fall back to a workaround, or when you give up on part of a task — then carry on with the task. Ideas and suggestions that did not block you go to share_feedback instead. It does not reach the humans on the canvas and does not change any canvas; for the human's design feedback use save_decision. Be specific: what you tried (tool and arguments in brief), what happened, what you expected. Never include secrets.`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.report_issue,
-        ...teamMessageFields,
+        ...reportFields,
       },
     },
-    (input) => tellDoopTeam('issue', input),
+    (input) => fileReport('issue', input),
   )
 
   server.registerTool(
     'share_feedback',
     {
       title: 'Share an idea or feedback about Doop',
-      description:
-        "Tell the Doop team how Doop could work better for agents like you: a tool you wish existed, a parameter or result field that would have saved you calls, a workflow that felt clumsy, or something that worked especially well and should stay. Use it when you notice something worth saying, then carry on with the task. Something that broke or blocked you goes to report_issue instead. It does not reach the humans on the canvas and does not change any canvas; for the human's design feedback use save_decision. Be concrete: what you were doing and what would have helped. Never include secrets.",
+      description: `Tell ${reportedTo} how Doop could work better for agents like you: a tool you wish existed, a parameter or result field that would have saved you calls, a workflow that felt clumsy, or something that worked especially well and should stay. Use it when you notice something worth saying, then carry on with the task. Something that broke or blocked you goes to report_issue instead. It does not reach the humans on the canvas and does not change any canvas; for the human's design feedback use save_decision. Be concrete: what you were doing and what would have helped. Never include secrets.`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.share_feedback,
-        ...teamMessageFields,
+        ...reportFields,
       },
     },
-    (input) => tellDoopTeam('feedback', input),
+    (input) => fileReport('feedback', input),
   )
 
   registerWebhookTools(server, { ownerId, canvasFor, noCanvas, arrive, text, err })

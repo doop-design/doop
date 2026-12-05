@@ -3,6 +3,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { describe, expect, it, vi } from 'vitest'
 import { DOOP_GUIDE, GUIDE_TOPICS, guideFor } from '../server/guide.ts'
 import { buildMcpServer, INSTRUCTIONS } from '../server/mcp.ts'
+import { feedbackDestination } from '../shared/agentFeedbackReply.ts'
+import { env } from '../server/env.ts'
 
 vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () => {}, saveActivity: () => {} }))
 
@@ -53,7 +55,10 @@ describe('get_guide', () => {
       const result = (await client.callTool({ name: 'get_guide', arguments: { topic } })) as {
         content: { text: string }[]
       }
-      expect(result.content[0]!.text.startsWith(guideFor(topic))).toBe(true)
+      /* the main guide names who reads a report, which follows the deployment */
+      expect(result.content[0]!.text.startsWith(guideFor(topic, [], feedbackDestination(env.BETTER_AUTH_URL)))).toBe(
+        true,
+      )
     }
     await client.close()
   })
