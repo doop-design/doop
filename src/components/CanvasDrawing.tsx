@@ -327,7 +327,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       ))}
     </>
   )
-  const penZoom = useStore((s) => s.viewport.zoom)
+  const penZoom = useStore((s) => (draft?.drawing.tool === 'path' ? s.viewport.zoom : 1))
   /* what the pen's badge says a press would do: close the path, land on an
      anchor it already placed, or just add the next point */
   const penCursor = (() => {

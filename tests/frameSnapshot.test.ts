@@ -46,3 +46,13 @@ it('treats a mounted frame that never answers as unreadable, not unmounted', asy
   await vi.advanceTimersByTimeAsync(15_000)
   expect(await snapshot).toEqual({ html: null })
 })
+
+it('releases a cancelled preview without waiting for an unresponsive frame', async () => {
+  vi.useFakeTimers()
+  registerFrameWindow('mounted', window)
+  vi.spyOn(window, 'postMessage').mockImplementation(() => {})
+  const controller = new AbortController()
+  const result = snapshotFrame('mounted', true, controller.signal)
+  controller.abort()
+  expect(await result).toEqual({ html: null })
+})

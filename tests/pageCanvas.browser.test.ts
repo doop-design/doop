@@ -107,6 +107,48 @@ describe.skipIf(!findBrowserPath())('page camera and snapping', { timeout: 30_00
     await (await item.asElement()!.toElement('div')).click()
   }
 
+  it('bounds large wheel zoom steps even when several arrive before a paint', async () => {
+    await load(canvas([frame('left', 'first', 0), frame('right', 'first', 6000)]))
+    const { start, burst, reversed, fineRoundTrip } = await page.evaluate(async () => {
+      const stage = document.querySelector('.stage')!
+      async function wheel(...deltas: number[]) {
+        for (const deltaY of deltas) stage.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY }))
+        await new Promise(requestAnimationFrame)
+        return window.pageState().viewport.zoom
+      }
+      const start = window.pageState().viewport.zoom
+      const burst = await wheel(-100, -100, -100, -100)
+      const reversed = await wheel(100)
+      await wheel(-8)
+      await wheel(4)
+      return { start, burst, reversed, fineRoundTrip: await wheel(4) }
+    })
+    expect(burst / start).toBeGreaterThan(1)
+    expect(burst / start).toBeLessThanOrEqual(1.100001)
+    expect(reversed).toBeCloseTo(start, 6)
+    expect(fineRoundTrip).toBeCloseTo(reversed, 6)
+  })
+
+  it('keeps a smoothed Command-wheel turn controllable across paints', async () => {
+    await load(canvas([frame('left', 'first', 0), frame('right', 'first', 6000)]))
+    const { start, peak, end } = await page.evaluate(async () => {
+      const stage = document.querySelector('.stage')!
+      const turn = [0, 3, 8, 11, 13, 14, 14, 14, 13, 12, 11, 10, 9, 8, 7, 6, 6, 5, 4, 4, 3, 3, 2, 2, 2]
+      async function scroll(direction: number) {
+        for (const delta of turn) {
+          stage.dispatchEvent(new WheelEvent('wheel', { metaKey: true, deltaY: direction * delta }))
+          await new Promise(requestAnimationFrame)
+        }
+        return window.pageState().viewport.zoom
+      }
+      const start = window.pageState().viewport.zoom
+      return { start, peak: await scroll(-1), end: await scroll(1) }
+    })
+    expect(peak / start).toBeGreaterThan(1.05)
+    expect(peak / start).toBeLessThan(1.2)
+    expect(end).toBeCloseTo(start, 6)
+  })
+
   it('restores pan and zoom when returning to a page', async () => {
     await load(canvas([frame('directory', 'first', 0), frame('target', 'second', 3000)]))
     const initial = await page.evaluate(() => window.pageState().viewport)

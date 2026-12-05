@@ -9,6 +9,7 @@ import app from '../vite.config.ts'
    reads them, and the build stays about a second. */
 const pages: UserConfig = {
   logLevel: 'error',
+  define: { 'import.meta.env.DOOP_PREVIEW_FIXTURE': 'true' },
   envDir: false,
   build: {
     emptyOutDir: true,

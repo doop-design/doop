@@ -12,6 +12,7 @@ import {
 import { createPortal, flushSync } from 'react-dom'
 import type { ElementComment, Frame } from '../../shared/types'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { queuePreviewWork, trackPreviewZoom, wheelPreviewEnabled } from '../lib/wheelPreviewQueue'
 import { isCanvasElement } from '../lib/drawing'
 import { isLayerLocked, standaloneSelector } from '../lib/layerEdits'
 import { documentRect } from '../lib/frameBleed'
@@ -376,12 +377,14 @@ const ephemeralFrames = new Set<string>()
 export const FrameView = memo(function FrameView({
   frame,
   stack,
+  deferDocument = false,
   layoutZoom,
   onFollowLink,
 }: {
   frame: Frame
   /** its place in the page's paint order (the Stage's z-index), front highest */
   stack?: number
+  deferDocument?: boolean
   layoutZoom: number
   onFollowLink?: (source: Frame, href: string) => void
 }) {
@@ -428,6 +431,31 @@ export const FrameView = memo(function FrameView({
     setCropEdit(null)
   }, [])
   const selected = useStore((s) => s.selectedIds.includes(frame.id))
+  const [firstPreviewReady, setFirstPreviewReady] = useState(false)
+  const [documentMounted, setDocumentMounted] = useState(!deferDocument)
+  useEffect(() => {
+    if (documentMounted) return
+    if (selected || !deferDocument) {
+      const raf = requestAnimationFrame(() => setDocumentMounted(true))
+      return () => cancelAnimationFrame(raf)
+    }
+    const surface = surfaceRef.current
+    if (!surface) return
+    let cancel: (() => void) | undefined
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        cancel?.()
+        if (entry?.isIntersecting) cancel = queuePreviewWork('mount', frame, () => setDocumentMounted(true))
+      },
+      { rootMargin: '128px' },
+    )
+    observer.observe(surface)
+    return () => {
+      observer.disconnect()
+      cancel?.()
+    }
+  }, [deferDocument, documentMounted, selected, frame])
+
   const contextMenuOpen = useStore((s) => s.ctxMenu?.frameId === frame.id)
   /* space held: the shield stays up even in edit mode, so the press reaches
      the Stage and pans instead of vanishing into the editable iframe */
@@ -1342,21 +1370,123 @@ export const FrameView = memo(function FrameView({
     const request = ++htmlRequest.current
     noteFrameDocument(frame.id, null)
     let cancelled = false
-    void requestFrame(frame.id, 'doop:html', { html: composed, basis }).then((reply) => {
-      /* outdated: the runtime has edited since; that edit's save comes back instead */
-      if (!reply || reply.outdated) return
-      /* the runtime shows documents in the order they were posted: a crop
+    void requestFrame(frame.id, 'doop:html', { html: composed, basis, previewBackground: wheelPreviewEnabled }).then(
+      (reply) => {
+        /* outdated: the runtime has edited since; that edit's save comes back instead */
+        if (!reply || reply.outdated) {
+          if (wheelPreviewEnabled && !cancelled && request === htmlRequest.current) setFirstPreviewReady(true)
+          return
+        }
+        /* the runtime shows documents in the order they were posted: a crop
          being dragged follows each one, even one a newer post overtakes */
-      setShownHtml(html)
-      if (request !== htmlRequest.current) return
-      /* the runtime shows it whether or not this effect is still current */
-      noteFrameDocument(frame.id, html)
-      if (!cancelled) setRuntimeDocument({ html, request })
-    })
+        setShownHtml(html)
+        if (request !== htmlRequest.current) return
+        if (wheelPreviewEnabled) {
+          surfaceRef.current?.style.setProperty('--preview-page-color', reply.background ?? 'transparent')
+          if (!reply.background && !cancelled) setFirstPreviewReady(true)
+        }
+        /* the runtime shows it whether or not this effect is still current */
+        noteFrameDocument(frame.id, html)
+        if (!cancelled) setRuntimeDocument({ html, request })
+      },
+    )
     return () => {
       cancelled = true
     }
   }, [runtimeReady, html, composed, shared, frame.html, frame.id, editing, suspendPost])
+
+  useEffect(() => {
+    if (!wheelPreviewEnabled) return
+    const iframe = iframeRef.current
+    if (!iframe || editing || stream || runtimeDocument?.html !== frame.html || isCanvasElement(frame.html)) return
+    const wrapper = iframe.parentElement
+    if (!wrapper) return
+    const controller = new AbortController()
+    const maxScale = Math.min(2, 2048 / Math.max(frame.width, frame.height))
+    let url: string | undefined
+    let preparedScale = 0
+    let stopZoom: (() => void) | undefined
+    let pending = false
+    let cancelQueued: (() => void) | undefined
+
+    function desiredScale(zoom: number) {
+      return Math.min(maxScale, Math.max(0.5, devicePixelRatio * zoom))
+    }
+
+    const prepare = async (scale: number) => {
+      const { rasterizeFrame } = await import('../lib/frameRaster')
+      if (controller.signal.aborted) return
+      const blob = await rasterizeFrame(frame, {
+        type: 'png',
+        scale,
+        opaqueOnly: true,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+      })
+      if (controller.signal.aborted) return
+      const nextUrl = URL.createObjectURL(blob)
+      try {
+        const image = new Image()
+        image.src = nextUrl
+        await image.decode()
+        if (controller.signal.aborted) return
+        iframe.style.background = `white url("${nextUrl}") center / 100% 100% no-repeat`
+        wrapper.style.setProperty('--wheel-preview-height', frame.height + 'px')
+        wrapper.style.setProperty('--wheel-preview', iframe.style.backgroundImage)
+        wrapper.setAttribute('data-wheel-preview', '')
+        if (url) URL.revokeObjectURL(url)
+        url = nextUrl
+        preparedScale = scale
+      } finally {
+        if (url !== nextUrl) URL.revokeObjectURL(nextUrl)
+      }
+    }
+
+    const setThumbnail = (zoom: number) => {
+      const small = frame.width * zoom <= 220 && frame.height * zoom <= 160
+      if (wrapper.hasAttribute('data-wheel-thumbnail') !== small) wrapper.toggleAttribute('data-wheel-thumbnail', small)
+    }
+    const scheduleCapture = (refine: boolean) => {
+      if (pending) return
+      pending = true
+      cancelQueued = queuePreviewWork('capture', frame, async () => {
+        try {
+          const scale = desiredScale(useStore.getState().viewport.zoom)
+          if (refine && scale <= preparedScale * 1.5) return
+          await prepare(scale)
+          if (controller.signal.aborted) return
+          setThumbnail(useStore.getState().viewport.zoom)
+          stopZoom ??= trackPreviewZoom(frame, (zoom, sharpen) => {
+            setThumbnail(zoom)
+            if (sharpen && desiredScale(zoom) > preparedScale * 1.5) scheduleCapture(true)
+          })
+        } catch {
+          // An unreadable initial capture stays live. A failed refinement keeps the decoded preview.
+        } finally {
+          pending = false
+          if (!controller.signal.aborted) setFirstPreviewReady(true)
+        }
+      })
+    }
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return
+      observer.disconnect()
+      scheduleCapture(false)
+    })
+    observer.observe(iframe)
+    return () => {
+      controller.abort()
+      cancelQueued?.()
+      observer.disconnect()
+      stopZoom?.()
+      wrapper.removeAttribute('data-wheel-thumbnail')
+      wrapper.removeAttribute('data-wheel-preview')
+      wrapper.style.removeProperty('--wheel-preview-height')
+      wrapper.style.removeProperty('--wheel-preview')
+      iframe.style.removeProperty('background')
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [runtimeDocument, frame, editing, stream])
 
   /* ---- element comments ---- */
   const frameComments = useStore((s) => s.comments).filter((c) => c.frameId === frame.id)
@@ -2267,6 +2397,9 @@ export const FrameView = memo(function FrameView({
         <div
           /* the Stage reads this: a press on a locked frame is a press on the canvas */
           data-frame-locked={frame.locked ? '' : undefined}
+          data-preview-artboard={
+            wheelPreviewEnabled && !selected && !editing && !stream && !isCanvasElement(frame.html) ? '' : undefined
+          }
           className={cn(
             'group absolute',
             stream &&
@@ -2458,6 +2591,14 @@ export const FrameView = memo(function FrameView({
             )}
           <div
             data-frame-surface=""
+            data-preview-starting={
+              (wheelPreviewEnabled &&
+                !!frame.html &&
+                !isCanvasElement(frame.html) &&
+                !firstPreviewReady &&
+                (shownHtml === null || (!editing && !stream))) ||
+              undefined
+            }
             ref={surfaceRef}
             className={cn(
               /* a standalone shape's stroke spills past its box */
@@ -2472,6 +2613,7 @@ export const FrameView = memo(function FrameView({
                  point at, not a handle. The Hand tool's grab and the Comment
                  tool's bubble come from the Stage, which overrides every
                  cursor under it. */
+              wheelPreviewEnabled && !isCanvasElement(frame.html) && '[filter:opacity(1)]',
               elementMove.moving ? 'cursor-move' : 'cursor-default',
               /* no edge at rest, as in Figma: the artwork meets the canvas
                  directly. A hovered frame wears a soft one-screen-pixel brand ring
@@ -2609,15 +2751,16 @@ export const FrameView = memo(function FrameView({
                  belong to the canvas, so neither this box nor the iframe takes them */
               style={{ left: -bleed, top: -bleed, ...(bleed ? { pointerEvents: 'none' } : null) }}
             >
-              <iframe
-                ref={iframeRef}
-                className="relative block border-none bg-transparent"
-                data-bleed={bleed || undefined}
-                title={frame.name}
-                {...{ [DOOP_ATTR.frame]: '' }}
-                sandbox="allow-scripts"
-                srcDoc={FRAME_BOOTSTRAP}
-                /* The world is laid out at CSS zoom k (Stage), which an iframe
+              {documentMounted && (
+                <iframe
+                  ref={iframeRef}
+                  className="relative block border-none bg-transparent"
+                  data-bleed={bleed || undefined}
+                  title={frame.name}
+                  {...{ [DOOP_ATTR.frame]: '' }}
+                  sandbox="allow-scripts"
+                  srcDoc={FRAME_BOOTSTRAP}
+                  /* The world is laid out at CSS zoom k (Stage), which an iframe
                  passes into its document. Chromium takes it as pixel density:
                  the document keeps its design-px viewport and rasterizes at
                  k×, even out of process, where a transform on this element
@@ -2625,24 +2768,25 @@ export const FrameView = memo(function FrameView({
                  document out at the zoomed width, so there the zoom is undone
                  here (keeping viewport, vh/vw, media queries and runtime rects
                  in design px) and the scale restores the box. */
-                style={{
-                  width: frame.width + 2 * bleed,
-                  height: frame.height + 2 * bleed,
-                  ...(imageShown ? { opacity: 0 } : null),
-                  /* while editing, the document takes the pointer back */
-                  ...(bleed ? { pointerEvents: editing ? 'auto' : 'none' } : null),
-                  ...(FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
-                    ? null
-                    : { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }),
-                  transformOrigin: '0 0',
-                  /* Chromium paints an opaque backdrop behind an iframe whose
+                  style={{
+                    width: frame.width + 2 * bleed,
+                    height: frame.height + 2 * bleed,
+                    ...(imageShown ? { opacity: 0 } : null),
+                    /* while editing, the document takes the pointer back */
+                    ...(bleed ? { pointerEvents: editing ? 'auto' : 'none' } : null),
+                    ...(FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
+                      ? null
+                      : { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }),
+                    transformOrigin: '0 0',
+                    /* Chromium paints an opaque backdrop behind an iframe whose
                    colour scheme differs from its document's; the page's dark
                    scheme reaches this element by inheritance while a
                    standalone element's document is light, so a shape on the
                    dark canvas sat on a white square */
-                  ...(isCanvasElement(frame.html) ? { colorScheme: 'light' } : null),
-                }}
-              />
+                    ...(isCanvasElement(frame.html) ? { colorScheme: 'light' } : null),
+                  }}
+                />
+              )}
             </div>
             {/* a standalone element is see-through: the paper's grid shows */}
             {!isCanvasElement(frame.html) && <PixelGrid layoutZoom={layoutZoom} />}
