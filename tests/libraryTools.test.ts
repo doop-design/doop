@@ -126,6 +126,36 @@ describe('workspace library tools', () => {
     expect(listed.data.workspace_libraries).toBeUndefined()
   })
 
+  it('caps what a consumer is offered when the library publishes hundreds of names', async () => {
+    const workspace = createWorkspace('Team', OWNER)
+    const library = workspaceCanvas('Icons', workspace.id)
+    const consumer = workspaceCanvas('Landing', workspace.id)
+    for (let at = 0; at < 240; at += 12) {
+      await call('create_components', {
+        canvas_id: library.id,
+        components: Array.from({ length: 12 }, (_, i) => ({
+          name: `A very long icon component name number ${at + i}`,
+          description: 'An icon with a long name, published for every screen to reuse instead of redrawing it.',
+          html: '<div class="i"><svg><path d="M0 0h4v4H0z"></path></svg></div>',
+        })),
+      })
+    }
+    expect((await call('publish_library', { canvas_id: library.id })).isError).toBe(false)
+
+    const listed = await call('list_components', { canvas_id: consumer.id, compact: true })
+    const data = listed.data as {
+      workspace_libraries?: { components: string[] }[]
+      workspace_library_total?: number
+      note?: string
+    }
+    const shown = data.workspace_libraries?.reduce((sum, entry) => sum + entry.components.length, 0) ?? 0
+    /* 240 long names is ~24k characters: the same spill the compact cap exists for */
+    expect(shown).toBe(200)
+    expect(data.workspace_library_total).toBe(240)
+    expect(data.note).toMatch(/Showing 200 of 240 published components/)
+    expect(JSON.stringify(listed.data).length).toBeLessThan(20_000)
+  })
+
   it("refuses to publish or withdraw for someone the workspace's setting leaves out", async () => {
     const workspace = createWorkspace('Team', OWNER)
     const library = workspaceCanvas('Design system', workspace.id)

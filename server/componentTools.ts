@@ -3,9 +3,11 @@ import { keyed } from '../shared/schemaFields.ts'
 import { activeComponents, PROP_TYPES, USE_TAG, type ComponentDef } from '../shared/components.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
 import type { ToolShape } from './agentToolShapes.ts'
+import { usageByComponent } from './componentUsage.ts'
 import {
   catalog,
   catalogEntry,
+  compactCatalogEntry,
   changeInstances,
   componentDetail,
   ComponentError,
@@ -154,6 +156,9 @@ function inferredNote(names: string[]): string {
   return ` Props inferred from the markup: ${names.join(', ')}. To name one yourself, write data-doop-prop on its element (now: update_component with find + replace on the template, before instances set it); pass props to give one a type or description.`
 }
 
+/** Compact lists stop here: more names is the file spill they exist to avoid (#616). */
+const COMPACT_LIST_CAP = 200
+
 export const COMPONENT_TOOLS: ComponentTool[] = [
   {
     name: 'list_components',
@@ -164,43 +169,68 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     shape: {
       query: z.string().optional().describe('Only components whose name or description contains this'),
       libraries: z.boolean().optional().describe('Also list importable components from other canvases'),
+      compact: z
+        .boolean()
+        .optional()
+        .describe(
+          'Names, ids and instance counts only. Read one with get_component (or list_components with query) when you need its props and usage',
+        ),
     },
-    run({ query, libraries }, { canvas, readableCanvases }) {
+    run({ query, libraries, compact }, { canvas, readableCanvases }) {
       const wanted = typeof query === 'string' ? query.toLowerCase() : ''
-      const matches = (def: ComponentDef) =>
-        !wanted || def.name.toLowerCase().includes(wanted) || def.description.toLowerCase().includes(wanted)
-      const components = catalog(canvas, activeComponents(canvas.components).filter(matches))
+      const matches = (name: string, description = '') =>
+        !wanted || name.toLowerCase().includes(wanted) || description.toLowerCase().includes(wanted)
+      const usage = usageByComponent(canvas)
+      const found = activeComponents(canvas.components).filter((def) => matches(def.name, def.description))
+      const components = compact
+        ? found.slice(0, COMPACT_LIST_CAP).map((def) => compactCatalogEntry(def, usage.get(def.id)))
+        : catalog(canvas, found, usage)
+
+      /* a published library spills the same way, so it gets its own cap and reports the total */
+      let budget = COMPACT_LIST_CAP
+      let publishedTotal = 0
       const shared = libraryCatalog(canvas)
-        .map((library) => ({
-          ...library,
-          components: library.components.filter(
-            (entry) =>
-              !wanted ||
-              entry.name.toLowerCase().includes(wanted) ||
-              (entry.description ?? '').toLowerCase().includes(wanted),
-          ),
-        }))
+        .map((library) => {
+          const entries = library.components.filter((entry) => matches(entry.name, entry.description))
+          publishedTotal += entries.length
+          const all = compact ? entries.map((entry) => entry.name) : entries
+          const kept = all.slice(0, budget)
+          budget -= kept.length
+          return { ...library, components: kept, ...(kept.length < all.length ? { component_total: all.length } : {}) }
+        })
         .filter((library) => library.components.length)
+      const sharedShown = COMPACT_LIST_CAP - budget
+      const capped = compact && found.length > COMPACT_LIST_CAP
+      const note = capped
+        ? `Showing ${COMPACT_LIST_CAP} of ${found.length} components. Narrow with query, or read one with get_component.`
+        : sharedShown < publishedTotal
+          ? `Showing ${sharedShown} of ${publishedTotal} published components. Narrow with query.`
+          : components.length || shared.length
+            ? undefined
+            : 'No components match. If a block repeats, make it one with create_component.'
       return {
         data: {
           components,
           ...(shared.length ? { workspace_libraries: shared } : {}),
+          ...(capped ? { component_total: found.length } : {}),
+          ...(sharedShown < publishedTotal ? { workspace_library_total: publishedTotal } : {}),
           ...(libraries
             ? {
                 libraries: readableCanvases()
                   .filter((other) => other.id !== canvas.id && activeComponents(other.components).length)
-                  .map((other) => ({
-                    canvas_id: other.id,
-                    canvas_name: other.name,
-                    components: activeComponents(other.components).filter(matches).map(importableEntry),
-                  })),
+                  .map((other) => {
+                    const entries = activeComponents(other.components).filter((def) =>
+                      matches(def.name, def.description),
+                    )
+                    return {
+                      canvas_id: other.id,
+                      canvas_name: other.name,
+                      components: compact ? entries.map((def) => def.name) : entries.map(importableEntry),
+                    }
+                  }),
               }
             : {}),
-          ...(components.length || shared.length
-            ? {}
-            : {
-                note: 'No components match. If a block repeats, make it one with create_component.',
-              }),
+          ...(note ? { note } : {}),
         },
       }
     },

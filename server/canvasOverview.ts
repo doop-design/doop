@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import * as actions from './actions.ts'
 import type { TOOL_SHAPES } from './agentToolShapes.ts'
 import { imagesForFrames } from './assets.ts'
-import { catalog, deletedComponentsInUse, libraryCatalog } from './componentActions.ts'
+import { catalog, compactCatalogEntry, deletedComponentsInUse, libraryCatalog } from './componentActions.ts'
 import { usageByComponent } from './componentUsage.ts'
 import { customAgentsForCanvas } from './customAgents.ts'
 import { env } from './env.ts'
@@ -174,6 +174,12 @@ export async function canvasOverview(
               'deletedComponents lists components that were deleted while instances of them remain: those instances keep their look, follow nothing and read back as full markup. Leave them as they are unless asked; restore_component brings one back.',
             ]
           : []),
+        /* one page's frames do not need the library's props, which was ~245k characters on a 131-component canvas (#616) */
+        ...(page_id && activeComponents(c.components).length
+          ? [
+              'components is names and instance counts when you read one page: call list_components for each one’s props, usage and description, or get_component for one in full.',
+            ]
+          : []),
       ]
   return {
     ok: true,
@@ -197,7 +203,11 @@ export async function canvasOverview(
         pinnedBy: r.pinnedBy,
       })),
       ...(activeComponents(c.components).length
-        ? { components: catalog(c, activeComponents(c.components), componentUsage) }
+        ? {
+            components: page_id
+              ? activeComponents(c.components).map((def) => compactCatalogEntry(def, componentUsage.get(def.id)))
+              : catalog(c, activeComponents(c.components), componentUsage),
+          }
         : {}),
       ...(deletedInUse.length ? { deletedComponents: deletedInUse } : {}),
       ...(sharedLibraries.length ? { workspaceLibraries: sharedLibraries } : {}),
