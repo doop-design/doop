@@ -14,6 +14,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { store } from './store.ts'
+import { searchAnswer, searchCanvas } from './canvasSearch.ts'
 import { composedHtml, stampRender } from './frameCompose.ts'
 import { TOOL_SHAPES, type SharedToolName } from './agentToolShapes.ts'
 import { sharedToolHandler } from './sharedToolHandlers.ts'
@@ -626,6 +627,32 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         canvas_id,
         overview.shown,
       )
+    },
+  )
+
+  server.registerTool(
+    'search_canvas',
+    {
+      title: 'Search a canvas',
+      description:
+        "Find where a string appears anywhere on a canvas, without reading every frame. Searches the text people read, attribute values (an input's value or placeholder, an image's alt, a link's href), an instance's own props and part overrides (stored as JSON, so a search for an initials value with quotes finds what the JSON holds), and component templates and prop defaults. Each match names the frame or component, the page, the element's data-doop-id and the field, so the edit is a call away. Use it before a rename or a copy sweep across screens; it is read-only. Replacing many matches is still edit_frame_html or update_component, per frame and per component.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        ...TOOL_SHAPES.search_canvas,
+        agent_name: agentName.optional(),
+      },
+    },
+    async ({ canvas_id, query, match_case, page_id, limit, agent_name }) => {
+      const c = canvasFor(canvas_id, 'view')
+      if (!c) return noCanvas(canvas_id)
+      if (page_id && !canvasPages(c).some((page) => page.id === page_id))
+        return err(`No page ${page_id} on this canvas. Its pages are listed by get_canvas.`)
+      const canvas = await store.load(c.id)
+      if (!canvas) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name)
+      const found = searchCanvas(canvas, { query, matchCase: match_case, pageId: page_id, limit: limit ?? 50 })
+      return withFeedbackNotice(text(searchAnswer(found)), canvas_id, agent_name ? actorFrom(agent_name) : undefined)
     },
   )
 

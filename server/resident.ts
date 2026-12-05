@@ -4,6 +4,7 @@ import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { isAgentsTask } from '../shared/agentIdentity.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from './store.ts'
+import { searchAnswer, searchCanvas } from './canvasSearch.ts'
 import { wholeDocument } from './frameCompose.ts'
 import { layerExport } from './layerExport.ts'
 import { fontsForCanvas } from './fonts.ts'
@@ -1391,6 +1392,7 @@ const OTHER_CANVAS = z
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
   set_status: residentParameters(TOOL_SHAPES.set_status),
+  search_canvas: residentParameters(TOOL_SHAPES.search_canvas),
   get_canvas: residentParameters(TOOL_SHAPES.get_canvas, { extend: { canvas_id: OTHER_CANVAS } }),
   create_frame: residentParameters(TOOL_SHAPES.create_frame, {
     required: ['width', 'height'],
@@ -1496,6 +1498,12 @@ const TOOLS: Anthropic.Tool[] = [
     description:
       "Get a canvas: its name, its pages and its frames with page, position, size and approval (not the HTML), and what it designs with: tokens, components, fonts, style guide summaries and pinned references. Your request already lists this canvas's pages and frames; call it to see them again, or pass canvas_id to read another canvas the person you work for can view, such as one they point you at as the style to follow. Another canvas is read-only: look at its frames with screenshot_frame and inspect_frame, and read its tokens and references with get_tokens and get_reference given its canvas_id. Its tokens and components belong to it, so match its look with this canvas's own rather than naming them in a frame here.",
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_canvas),
+  },
+  {
+    name: 'search_canvas',
+    description:
+      "Find where a string appears anywhere on this canvas, without reading every frame: the text people read, attribute values (an input's value or placeholder, an image's alt, a link's href), an instance's own props and part overrides (stored as JSON, so `initials=\"Ada\"` finds what `initials\":\"Ada` holds), and component templates and prop defaults. Each match names the frame or component, the page, the element's data-doop-id and the field. Use it before a rename or a copy sweep; the change itself is edit_frame_html per frame and update_component per component.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_canvas),
   },
   {
     name: 'create_frame',
@@ -2108,6 +2116,21 @@ async function runResidentTool(
             approval: f.approval ?? null,
           }),
         )
+      }
+      case 'search_canvas': {
+        const raw = block.input as { query?: unknown; match_case?: unknown; page_id?: unknown; limit?: unknown }
+        /* the query is literal: trimming it would search different text than
+           MCP does for the same call */
+        const query = typeof raw.query === 'string' ? raw.query : ''
+        if (!query.trim()) return fail('search_canvas needs a query')
+        const canvas = await store.load(canvasId)
+        if (!canvas) return fail('canvas not found')
+        const pageId = typeof raw.page_id === 'string' && raw.page_id.trim() ? raw.page_id.trim() : undefined
+        if (pageId && !canvasPages(canvas).some((page) => page.id === pageId))
+          return fail(`No page ${pageId} on this canvas. Its pages are listed by get_canvas.`)
+        const limit = Math.max(1, Math.min(Number(raw.limit) || 50, 200))
+        const found = searchCanvas(canvas, { query, matchCase: raw.match_case === true, pageId, limit })
+        return ok(JSON.stringify(searchAnswer(found)))
       }
       case 'get_frame_html': {
         const f = readableFrame(input.frame_id)

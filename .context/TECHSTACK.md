@@ -568,6 +568,14 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   have a handler on each surface. Tests: `agentToolParity.test.ts` (names, then each parameter's type, bounds and
   requiredness, with the exceptions listed), `residentPageTools.test.ts` (the check), `sharedToolHandlers.test.ts`
   (both surfaces answer alike), `zodWording.test.ts`.
+- Searching a canvas (`search_canvas`): one call answers "where does this string appear?" over text
+  nodes, readable attribute values, an instance's decoded `data-doop-props`/`data-doop-overrides` JSON,
+  and each component's template and prop defaults, without `get_frame` over every frame.
+  A component's main element is skipped inside its frame so a match is reported once; only that
+  subtree, never the whole frame. `limit` caps the list while `total` stays exact, and a document
+  whose raw source cannot hold the query is not parsed (every spelling of a space is modelled, so an
+  encoded form is never missed). `SEARCH_BUDGET_MS` (8 s) bounds frames and templates together: past
+  it the answer is `complete: false` with `skipped` counts, never a hang.
 - Pages over MCP (`server/mcp.ts`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`; `create_canvas_page` adds an
   empty page at the end (`actions.createCanvasPage`, a server-minted id, `MAX_PAGES` enforced)
