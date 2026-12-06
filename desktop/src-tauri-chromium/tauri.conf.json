@@ -34,7 +34,10 @@
     "active": true,
     "targets": [
       "app",
-      "dmg"
+      "dmg",
+      "deb",
+      "rpm",
+      "appimage"
     ],
     "category": "Productivity",
     "icon": [

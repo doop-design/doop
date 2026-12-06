@@ -95,23 +95,22 @@ bun run dev    # opens the shell against the local vite server (localhost:4300)
 
 `bun run dev` expects the dev server in the repo root to be running.
 
-On macOS, use `bun run dev:chromium` and `bun run build:chromium` instead
-(see [Chromium shell](#chromium-shell-the-macos-app)). `dev` and `build` run the
-Tauri 2 shell in `src-tauri/`, which ships only on Windows and Linux and quits
+On macOS and Linux, use `bun run dev:chromium` and `bun run build:chromium` instead
+(see [Chromium shell](#chromium-shell-the-macos-and-linux-apps)). `dev` and `build` run the
+Tauri 2 shell in `src-tauri/`, which ships only on Windows and quits
 at launch on macOS.
 
-On Linux, also install the WebKitGTK build dependencies from
-[Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/#linux), e.g. on
-Debian/Ubuntu:
+On Linux, the Chromium shell needs GTK 4.14 or newer and the tools that build
+CEF's C++ wrapper, e.g. on Debian/Ubuntu:
 
 ```sh
-sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf file
+sudo apt install libgtk-4-dev cmake ninja-build libssl-dev libxdo-dev patchelf file
 ```
 
 or on Fedora:
 
 ```sh
-sudo dnf install webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel libxdo-devel
+sudo dnf install gtk4-devel cmake ninja-build openssl-devel libxdo-devel
 ```
 
 ## Add to Claude
@@ -257,14 +256,8 @@ policy; an existing CLI login is not a promise of unlimited usage.
 ## Build
 
 ```sh
-bun run build  # Windows: NSIS .exe; Linux: AppImage, .deb, .rpm (in src-tauri/target/release/bundle/); macOS: use build:chromium
+bun run build  # Windows: NSIS .exe; macOS and Linux: use build:chromium
 ```
-
-On Linux, finish the AppImage with
-`bash scripts/appimage-drop-wayland.sh src-tauri/target/release/bundle/appimage/*.AppImage`,
-as CI does: it repacks the AppImage without the `libwayland-*` copied from the build
-machine, which are older than the Mesa on current distros and make WebKitGTK abort
-with `EGL_BAD_PARAMETER` (an empty window).
 
 An AppImage started from a download folder has no installed `.desktop` file, so
 GNOME and KDE would show its window as "doop-desktop" with a generic icon. On
@@ -282,15 +275,15 @@ Code and the login shell it is found through) goes through `src-tauri/src/host_e
 which takes the bundle back out of that environment. To see the failure, extract the
 AppImage (`--appimage-extract`) and run `LD_LIBRARY_PATH=squashfs-root/usr/lib gio --version`.
 
-## Chromium shell (the macOS app)
+## Chromium shell (the macOS and Linux apps)
 
 `src-tauri-chromium/` builds the same shell on Chromium instead of the system
 WebKit, through Tauri 3's CEF runtime (`tauri-runtime-cef`). The canvas runs
 every frame in a sandboxed iframe: WKWebView renders all of them in the
 editor's process, Chromium in a renderer process of their own, which is the
 difference between ~14 and ~58 fps when panning a 49-frame canvas (headless
-WebKit and Chromium under Playwright). On macOS it is the app that ships;
-Windows and Linux stay on the WebKit build in `src-tauri/`.
+WebKit and Chromium under Playwright). On macOS and Linux it is the app that ships;
+Windows stays on the system-webview build in `src-tauri/`.
 
 There is no second copy of the code: the crate's `[[bin]]` and build script
 are `src-tauri/src/main.rs` and `src-tauri/build.rs`, and it reads the
@@ -300,9 +293,9 @@ Everything else (menus, View-menu events, downloads, deep links, the desktop
 markers, the Claude / Codex / fonts commands, self-update) is shared.
 
 ```sh
-brew install cmake ninja   # cef-dll-sys builds CEF's C++ wrapper
+brew install cmake ninja   # cef-dll-sys builds CEF's C++ wrapper (Linux: cmake, ninja-build, libgtk-4-dev 4.14+)
 bun run dev:chromium       # against localhost:4300
-bun run build:chromium     # src-tauri-chromium/target/release/bundle/{macos,dmg}
+bun run build:chromium     # src-tauri-chromium/target/release/bundle/{macos,dmg}; Linux: --bundles deb,rpm,appimage
 ```
 
 The first build downloads the CEF binary distribution (Chromium 154, about

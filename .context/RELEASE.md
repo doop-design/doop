@@ -65,14 +65,13 @@ in `.github/actions/setup-desktop`:
   hand) -> `dmg-macos` builds a universal (Apple Silicon + Intel) DMG
   of the Chromium shell with `desktop/scripts/macos-universal.sh` (below), `nsis-windows` builds
   `doop_<version>_x64-setup.exe` with `bunx tauri build --bundles nsis`, `linux` builds the
-  x64 AppImage, .deb and .rpm on Ubuntu 22.04 (`blacksmith-4vcpu-ubuntu-2204`, the oldest image, for a low glibc floor) with
-  `bunx tauri build --bundles deb,rpm,appimage`, and a final `release` job (`needs` all three)
+  x64 AppImage, .deb and .rpm of the Chromium shell on Ubuntu 24.04 (`blacksmith-4vcpu-ubuntu-2404`) with
+  `bun run build:chromium --bundles deb,rpm,appimage`, and a final `release` job (`needs` all three)
   attaches them to one GitHub Release - so a tag is never published with an installer missing.
-- The AppImage is repacked after the build by `desktop/scripts/appimage-drop-wayland.sh` (pinned
-  `appimagetool` and type2 runtime, both checksummed), which drops the bundled `libwayland-*`: copies from the 22.04 runner are older
-  than current distros' Mesa and make WebKitGTK abort with `EGL_BAD_PARAMETER`. Tauri passes
-  linuxdeploy no extra flags, so `--exclude-library` cannot do it. The script re-signs the
-  updater `.sig` when the key is set.
+- The Linux packages are the Chromium shell (below). Its runtime needs GTK 4.14, so the job runs on Ubuntu 24.04 and
+  the .deb and .rpm install on distros of that generation on (Ubuntu 24.04, Debian 13, Fedora 40), not on Ubuntu 22.04
+  or Debian 12 as the WebKitGTK packages did. The Tauri 3 bundler packs the AppImage with sharun, from a
+  `quick-sharun.sh` it downloads at build time; it is not pinned.
 - Self-update (`tauri-plugin-updater`, `desktop/src-tauri/src/updates.rs`): with the
   `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets set, every build also
   emits signed updater packages, and the `release` job writes `latest.json`, attaches it and copies
@@ -123,6 +122,12 @@ in `.github/actions/setup-desktop`:
   `server.rs`, `serverSettings.test.tsx`.
 - The shell tells the page its platform via `window.__DOOP_DESKTOP_PLATFORM__` (read in
   `src/lib/shell.ts`); only macOS gets the overlay title bar / traffic-light inset.
+- Touchpad pinch: the Chromium shells (macOS, Linux) hand the page a pinch as Ctrl+wheel, which the canvas zooms on.
+  WebKitGTK kept it for a zoom of the whole page, one reason Linux moved to Chromium. On Windows (`main.rs`) the window is built with `zoom_hotkeys_enabled(true)`, since wry ties
+  WebView2's `IsPinchZoomEnabled` to that flag and, off, WebView2 drops a pinch before the page hears of it. On, the
+  pinch reaches the page as Ctrl+wheel, which the canvas zooms on and cancels. The flag also turns WebView2's own zoom
+  on (Ctrl+wheel, Ctrl+plus / minus / 0), so a page that does not cancel those zooms as it would in a browser. Needs
+  a desktop release; not covered by a test (it takes a Windows machine with a touchpad).
 - Tab shortcuts (`TAB_SHORTCUTS` / `tabShortcutTarget` in `src/lib/desktop.ts`), shell only: ⌘1
   (Ctrl+1 elsewhere) opens Home and ⌘2…⌘9 the open canvas tabs in strip order, as in Figma's
   desktop app; ⌘, (Ctrl+,) opens Settings (`SETTINGS_SHORTCUT`, `shellShortcutTarget`); read
@@ -142,9 +147,11 @@ in `.github/actions/setup-desktop`:
   release needed. Tests: `desktopNewCanvasShortcut.test.ts`, `createCanvasBeside.test.ts`.
 - Desktop app version is tracked separately from the root `package.json` and bumped by
   release-please (see above); merging its release PR tags `desktop-vX.Y.Z` and builds it.
-- The macOS app is the Chromium (CEF) build in `desktop/src-tauri-chromium`; Windows and Linux
-  stay on the system-webview build in `desktop/src-tauri` (Tauri 2: WebView2, itself Chromium, on
-  Windows; WebKitGTK on Linux), which these notes call the WebKit build after its old macOS engine. It ships as `doop` / `design.doop.desktop` with the executable
+- The macOS and Linux apps are the Chromium (CEF) build in `desktop/src-tauri-chromium`; Windows
+  stays on the system-webview build in `desktop/src-tauri` (Tauri 2: WebView2, itself Chromium), which these
+  notes call the WebKit build after its old macOS and Linux engines. On Linux the profile is
+  `~/.local/share/design.doop.desktop/cef` (`XDG_DATA_HOME`), and nothing is brought over from the WebKitGTK
+  app: its people sign in once more after the update. It ships as `doop` / `design.doop.desktop` with the executable
   `doop-desktop`, exactly as the WebKit app did, so the updater swaps the bundle in place and
   relaunches it by its old path. The Tauri 3 CLI bundles CEF for one architecture at a time
   (its universal target ships one architecture's framework), so `dmg-macos` runs
