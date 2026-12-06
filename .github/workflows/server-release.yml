@@ -105,6 +105,10 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    # one upload per tag at a time, so a tarball and its .sha256 always come from the same build
+    concurrency:
+      group: server-release-${{ inputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
