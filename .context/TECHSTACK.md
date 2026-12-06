@@ -1811,10 +1811,22 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `data-doop-action` (or the JSON `data-doop-interactions`) attributes in frame HTML, parsed by
   `shared/prototype.ts`, whose parser the frame runtime bundles too (`src/frame-runtime/proto.ts`). `PrototypePlayer.tsx`
   (Play, and the full-page `/c/<id>/proto`) runs them with Web Animations transitions, under the
-  desktop tab strip (`--app-inset`), its controls in a bar above the screens (never over the design), scaled by the viewer's pick (actual size, responsive, fit width,
-  fit, fill; `screenLayout`, remembered under `doop:proto-scaling`; Fit, the default, only ever
-  shrinks, as Figma's "Fit width and height" does, so a phone screen on a big monitor stays at its
-  design size, while Fit width and Fill still enlarge). A screen larger than the player scrolls
+  desktop tab strip (`--app-inset`), its controls in a bar above the screens and a pager below (never over the design; they
+  keep their room), which behave as Figma's: shown as the player opens, faded out `CHROME_LINGER_MS` after nothing
+  holds them (a pointer over their strip, the focus on one of their buttons, an open menu, comment mode), and brought
+  back by a pointer where they sit or a click around the screens (`data-proto-chrome` on the player says which).
+  Scaled by the viewer's pick (actual size, responsive, fit width,
+  fit, fill; `screenLayout`, remembered under `doop:proto-scaling`; Fit, the default, and Fit width only ever
+  shrink, as Figma's do, so a phone screen on a big monitor stays at its
+  design size, while Fill still enlarges). The player's own keys (`playerShortcut` in `shared/prototype.ts`): the
+  arrows step through the page's frames as the pager does, R restarts, Z steps the scaling (fit, fill, actual size)
+  and F goes full screen. A screen's own `key:` interaction for the key goes first: pressed on the player it is
+  offered to the screen (`doop:proto-key`), pressed in a screen the runtime passes on only what nothing there took
+  or prevented, outside fields (`doop:proto-shortcut`). On a phone or tablet (`TOUCH_PLAYER_QUERY`: touch, no
+  hovering pointer, any width) the player is Figma's there: no bar or pager, the width always filled, enlarged
+  too (`playerScaling`, `fill-width`), what is taller scrolling, and a floating ✕ when presenting over the editor.
+  A prototype link takes Figma's `hide-ui=1` (no bar or pager) and `hotspot-hints=0` (`readPlayerOptions`), kept in
+  the URL as the flow moves on (`keepPlayerOptions`). A screen larger than the player scrolls
   in the player's own scroller, and a wheel no box of the screen can take is handed to it
   (`doop:proto-wheel`, `wheelRelay.ts`), since a gesture that began on the screen's document (one
   a little longer than its frame) stays there and the screen stopped; the

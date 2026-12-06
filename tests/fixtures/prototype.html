@@ -2,6 +2,7 @@
 <html>
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <style>
       html,
       body,
@@ -52,6 +53,7 @@
         })
       /* the full-page route's player: each navigation is a browser history entry */
       window.playSynced = (startFrameId) => mountPlayer({ startFrameId, syncUrl: true })
+      window.playBare = (startFrameId) => mountPlayer({ startFrameId, hideUi: true, hotspotHints: false })
       /* a bare frame document, as the canvas mounts one: prototype mode stays
          off unless a test turns it on */
       window.addRawFrame = () => {

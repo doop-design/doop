@@ -4,17 +4,22 @@ import { useEffect, useState } from 'react'
    rails for sheets and the dashboard hides its sidebar. Change both together. */
 export const MOBILE_QUERY = '(max-width: 900px)'
 
-/** One shared breakpoint for the dashboard rail and canvas workspace. */
-export function useIsMobile(): boolean {
-  const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_QUERY).matches)
+/** Whether a media query matches now, followed as the window changes. */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
 
   useEffect(() => {
-    const query = window.matchMedia(MOBILE_QUERY)
-    const sync = () => setMobile(query.matches)
+    const list = window.matchMedia(query)
+    const sync = () => setMatches(list.matches)
     sync()
-    query.addEventListener('change', sync)
-    return () => query.removeEventListener('change', sync)
-  }, [])
+    list.addEventListener('change', sync)
+    return () => list.removeEventListener('change', sync)
+  }, [query])
 
-  return mobile
+  return matches
+}
+
+/** One shared breakpoint for the dashboard rail and canvas workspace. */
+export function useIsMobile(): boolean {
+  return useMediaQuery(MOBILE_QUERY)
 }

@@ -1,5 +1,6 @@
 import {
   parseInteractions,
+  playerShortcut,
   PROTO_SELECTOR,
   readInteractionAttrs,
   sideButtonStep,
@@ -301,6 +302,23 @@ export function installProto(): void {
     },
     true,
   )
+
+  /* The player's own keys (arrows, R, Z, F) pressed with the focus in this
+     screen: the player only hears the ones nothing here took. A design's
+     scripts register after this listener, on the window too (a carousel
+     taking the arrows), so the check waits until the whole dispatch is over,
+     as the Escape relay does, and passes over a key an interaction or a
+     script prevented, and one typed into a field. */
+  window.addEventListener('keydown', (ev) => {
+    if (!protoActive() || ev.repeat) return
+    if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || !playerShortcut(ev.key)) return
+    const target = ev.target instanceof Element ? ev.target : null
+    if (target?.closest('input, textarea, select, [contenteditable]')) return
+    const key = ev.key
+    setTimeout(() => {
+      if (!ev.defaultPrevented) postToEditor({ type: 'doop:proto-shortcut', key })
+    }, 0)
+  })
 
   window.addEventListener('message', (ev) => {
     if (ev.source !== parent) return

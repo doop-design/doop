@@ -11,6 +11,7 @@ import {
   scanInteractions,
   remapFrameTargets,
   type Interaction,
+  playerShortcut,
 } from '../shared/prototype'
 import {
   historyStep,
@@ -20,6 +21,10 @@ import {
   readProtoHistory,
   sanitizeInteraction,
   sanitizeRect,
+  keepPlayerOptions,
+  nextProtoScaling,
+  playerScaling,
+  readPlayerOptions,
   screenLayout,
   transitionFrames,
   pagerPlace,
@@ -418,7 +423,9 @@ describe('player helpers', () => {
     const viewport = { w: 800, h: 300 }
     expect(screenLayout(frame, viewport, 'actual')).toEqual({ width: 400, height: 300, scale: 1 })
     expect(screenLayout(frame, viewport, 'responsive')).toEqual({ width: 800, height: 300, scale: 1 })
-    expect(screenLayout(frame, viewport, 'fit-width')).toEqual({ width: 400, height: 300, scale: 2 })
+    expect(screenLayout(frame, viewport, 'fit-width')).toEqual({ width: 400, height: 300, scale: 1 })
+    expect(screenLayout(frame, { w: 200, h: 300 }, 'fit-width').scale).toBe(0.5)
+    expect(screenLayout(frame, viewport, 'fill-width')).toEqual({ width: 400, height: 300, scale: 2 })
     expect(screenLayout(frame, viewport, 'fit')).toEqual({ width: 400, height: 300, scale: 1 })
     expect(screenLayout(frame, viewport, 'fill')).toEqual({ width: 400, height: 300, scale: 2 })
     expect(screenLayout({ width: 0, height: 300 }, viewport, 'fill').scale).toBe(1)
@@ -428,8 +435,47 @@ describe('player helpers', () => {
     const phone = { width: 375, height: 812 }
     const monitor = { w: 2560, h: 1300 }
     expect(screenLayout(phone, monitor, 'fit')).toEqual({ width: 375, height: 812, scale: 1 })
-    /* Fit width still fills the width, as Figma's does */
-    expect(screenLayout(phone, monitor, 'fit-width').scale).toBeCloseTo(2560 / 375)
+    /* nor does Fit width, as Figma's does not; only the touch player fills the width */
+    expect(screenLayout(phone, monitor, 'fit-width').scale).toBe(1)
+    expect(screenLayout(phone, monitor, 'fill-width').scale).toBeCloseTo(2560 / 375)
+  })
+
+  it('fills the width on a phone or tablet, whatever was picked', () => {
+    expect(playerScaling('fit', true)).toBe('fill-width')
+    expect(playerScaling('actual', true)).toBe('fill-width')
+    expect(playerScaling('fit', false)).toBe('fit')
+    expect(playerScaling('fill', false)).toBe('fill')
+  })
+
+  it('steps the scaling with Z through fit, fill and actual size', () => {
+    expect(nextProtoScaling('fit')).toBe('fill')
+    expect(nextProtoScaling('fill')).toBe('actual')
+    expect(nextProtoScaling('actual')).toBe('fit')
+    expect(nextProtoScaling('responsive')).toBe('fit')
+    expect(nextProtoScaling('fit-width')).toBe('fit')
+  })
+
+  it("names the player's own keys and no others", () => {
+    expect(playerShortcut('ArrowRight')).toBe('next')
+    expect(playerShortcut('ArrowLeft')).toBe('previous')
+    expect(playerShortcut('r')).toBe('restart')
+    expect(playerShortcut('R')).toBe('restart')
+    expect(playerShortcut('z')).toBe('scaling')
+    expect(playerShortcut('f')).toBe('fullscreen')
+    expect(playerShortcut('ArrowDown')).toBeNull()
+    expect(playerShortcut('Enter')).toBeNull()
+    expect(playerShortcut(' ')).toBeNull()
+  })
+
+  it("reads a link's player options and keeps them as the flow moves on", () => {
+    expect(readPlayerOptions('')).toEqual({ hideUi: false, hotspotHints: true })
+    expect(readPlayerOptions('?frame=a&hide-ui=1&hotspot-hints=0')).toEqual({ hideUi: true, hotspotHints: false })
+    expect(readPlayerOptions('?hide-ui=0&hotspot-hints=1')).toEqual({ hideUi: false, hotspotHints: true })
+    expect(keepPlayerOptions('/c/x/proto?frame=b', '?frame=a&hide-ui=1&hotspot-hints=0&page=p')).toBe(
+      '/c/x/proto?frame=b&hide-ui=1&hotspot-hints=0',
+    )
+    expect(keepPlayerOptions('/c/x/proto?frame=b', '?frame=a')).toBe('/c/x/proto?frame=b')
+    expect(keepPlayerOptions('/c/x/proto', '')).toBe('/c/x/proto')
   })
 
   it('shrinks a screen larger than the player to fit it whole', () => {

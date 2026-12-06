@@ -525,6 +525,29 @@ export function prototypeLinks(canvas: Canvas): PrototypeLink[] {
 
 export type SideButtonStep = 'back' | 'forward'
 
+/** what a key does in the player when the screen has no interaction for it */
+export type PlayerShortcut = 'next' | 'previous' | 'restart' | 'scaling' | 'fullscreen'
+
+/** The player's own keys, Figma's: the arrows step through the page's frames,
+ *  R restarts, Z changes the scaling and F goes full screen. Null for any
+ *  other key. A screen's own `key:` interaction for the same key goes first. */
+export function playerShortcut(key: string): PlayerShortcut | null {
+  switch (key.length === 1 ? key.toLowerCase() : key) {
+    case 'ArrowRight':
+      return 'next'
+    case 'ArrowLeft':
+      return 'previous'
+    case 'r':
+      return 'restart'
+    case 'z':
+      return 'scaling'
+    case 'f':
+      return 'fullscreen'
+    default:
+      return null
+  }
+}
+
 /** which way a mouse's side button steps: its Back (3) and Forward (4) buttons, null for any other */
 export function sideButtonStep(button: number): SideButtonStep | null {
   return button === 3 ? 'back' : button === 4 ? 'forward' : null
