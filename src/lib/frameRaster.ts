@@ -27,6 +27,7 @@ export interface ClipRect {
 }
 
 export interface RasterOptions {
+  opaqueOnly?: boolean
   /** output pixel density; 2 for a retina export */
   scale: number
   type: RasterType
@@ -44,13 +45,17 @@ const RESOURCE_FETCH_MS = 15_000
 
 export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise<Blob> {
   const signal = opts.signal ?? AbortSignal.timeout(RESOURCE_FETCH_MS)
-  const snapshot = await snapshotFrame(frame.id)
-  /* an unmounted frame renders from its saved HTML; a mounted one whose
-     pixels cannot all be read is for the server */
+  const snapshot = await snapshotFrame(frame.id, opts.opaqueOnly, signal)
+  if (!snapshot && opts.opaqueOnly) throw new Error('the frame is not mounted')
   if (snapshot && snapshot.html === null) throw new Error('the frame cannot be drawn here')
   const html = snapshot?.html ?? (await savedHtml(frame))
   const svg = await inlineDocument(html, { width: frame.width, height: frame.height, signal })
-  return drawSvg(svg, { width: frame.width, height: frame.height, ...opts })
+  return drawSvg(svg, {
+    width: frame.width,
+    height: frame.height,
+    ...opts,
+    background: opts.opaqueOnly ? snapshot?.background : undefined,
+  })
 }
 
 /** The HTML of a frame that is not on screen: read with its page first when
@@ -468,6 +473,7 @@ function toDataUrl(blob: Blob): Promise<string> {
 }
 
 interface DrawOptions extends RasterOptions {
+  background?: string
   width: number
   height: number
 }
@@ -486,7 +492,7 @@ async function drawSvg(svg: string, opts: DrawOptions): Promise<Blob> {
   canvas.height = Math.max(1, Math.round(clip.height * opts.scale))
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('no 2d canvas')
-  ctx.fillStyle = '#fff'
+  ctx.fillStyle = opts.background ?? '#fff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   /* the whole frame is drawn at scale, shifted so the clip lands at the origin */
   ctx.drawImage(

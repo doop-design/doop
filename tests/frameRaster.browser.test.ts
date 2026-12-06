@@ -43,6 +43,15 @@ describe.skipIf(!findBrowserPath())('rasterizing a frame in the browser', () => 
     expect(out.paper).toEqual([255, 255, 255, 255])
   })
 
+  it('keeps the live page background below short content in a zoom preview', async () => {
+    const out = await render({
+      live: true,
+      opaqueOnly: true,
+      liveHtml: '<style>body{margin:0;background:rgb(20,60,30)}</style><p>Short content</p>',
+    })
+    expect(out.paper).toEqual([20, 60, 30, 255])
+  })
+
   it('renders at 2x for a retina export', async () => {
     const out = await render({ scale: 2 })
     expect([out.width, out.height]).toEqual([600, 600])

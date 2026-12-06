@@ -673,7 +673,7 @@ export function ImageCropEditor({
         createPortal(
           <div
             data-crop-editor=""
-            className="absolute bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-control bg-surface py-1.5 pr-1.5 pl-3 text-label text-ink shadow-pop"
+            className="absolute bottom-24 left-1/2 z-40 flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control bg-surface py-1.5 pr-1.5 pl-3 text-label text-ink shadow-pop"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <span className="pr-1 font-medium">{saving ? t('stage.saving') : t('inspector.cropImage')}</span>

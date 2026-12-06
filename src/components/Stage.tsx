@@ -2,10 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
-import { onViewCommand } from '../lib/viewMenu'
+import { onViewCommand, runViewCommand } from '../lib/viewMenu'
 import type { Frame } from '../../shared/types'
 import { usePageCanvas, currentPageCanvas, usePageLoading } from '../lib/pages'
 import { sendWs } from '../lib/ws'
+import { notePreviewWheel, previewInputDelay, syncPreviewZoom, wheelPreviewEnabled } from '../lib/wheelPreviewQueue'
 import { wheelScrollUnder } from '../lib/wheelScroll'
 import { throttle } from '../lib/throttle'
 import { FrameFailed, FrameView, HiddenFrameView } from './FrameView'
@@ -67,7 +68,7 @@ import { layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, fitColumnStart, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
-import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
+import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, nextZoomStop, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
 
 const MIN_ZOOM = 0.08
 /* The settled world is laid out at up to this zoom too (layoutZoomFor), so
@@ -76,6 +77,7 @@ const MIN_ZOOM = 0.08
    viewport rather than the zoom, and frame documents never re-lay out (each
    iframe undoes the zoom). Mirrored by FOLLOW_MAX_ZOOM. */
 const MAX_ZOOM = 16
+const MAX_WHEEL_LOG_STEP = Math.log(1.1)
 const MAX_PAGE_CAMERAS = 64
 
 /* The Comment tool's cursor wins over everything under the stage — frames
@@ -260,7 +262,6 @@ export function Stage({
   const pixelGridRef = useRef<HTMLDivElement>(null)
   const [labelLayer, setLabelLayer] = useState<HTMLDivElement | null>(null)
   const [threadLayer, setThreadLayer] = useState<HTMLDivElement | null>(null)
-  const zoomLabelRef = useRef<HTMLSpanElement>(null)
   const setViewport = useStore((s) => s.setViewport)
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
@@ -296,10 +297,6 @@ export function Stage({
   const dismissCompose = useCallback(() => setComposeAt(null), [])
   /* where the background menu opened, so Paste drops the frame there */
   const bgAt = useRef({ x: 0, y: 0 })
-  /* the world's layout zoom (see worldTransform) — caught up with the camera
-     only once the zoom settles, and never below 1, where scaling down a 1×
-     raster stays sharp and nothing needs a relayout; the ref serves the
-     per-frame viewport writes */
   const [layoutZoom, setLayoutZoom] = useState(1)
   const layoutZoomRef = useRef(1)
   const pageCameras = useRef(new Map<string, Viewport>())
@@ -316,20 +313,21 @@ export function Stage({
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
-  /* Viewport → DOM without React: no component subscribes to the viewport, so
-     pan/zoom never renders anything. A store subscription writes the world
-     transform, the pixel grid, the --zoom variable (which counter-scales
-     labels/pins/cursors from CSS), and the zoom pill's % directly. */
   useLayoutEffect(() => {
+    let detailZoom = 0
     function apply(vp: { x: number; y: number; zoom: number }) {
       const world = worldRef.current
       const stage = ref.current
       if (!world || !stage) return
       world.style.transform = worldTransform(vp, layoutZoomRef.current)
       stage.style.setProperty('--zoom', String(vp.zoom))
+      if (wheelPreviewEnabled && (vp.zoom >= detailZoom * 2 || vp.zoom <= detailZoom / 2)) {
+        detailZoom = vp.zoom
+        stage.style.setProperty('--wheel-detail-zoom', String(detailZoom))
+      }
       /* the camera's offset, for chrome drawn in screen px (FrameLabelLayer) */
-      stage.style.setProperty('--vx', `${vp.x}px`)
-      stage.style.setProperty('--vy', `${vp.y}px`)
+      labelLayer?.style.setProperty('--vx', `${vp.x}px`)
+      labelLayer?.style.setProperty('--vy', `${vp.y}px`)
       const pixels = pixelGridRef.current
       if (pixels) {
         const opacity = useStore.getState().viewOptions.pixelGrid ? pixelGridOpacity(vp.zoom) : 0
@@ -337,19 +335,25 @@ export function Stage({
         pixels.style.opacity = String(opacity)
         /* the frames' own grids read the same fade */
         stage.style.setProperty('--pixel-grid', String(opacity))
+        if (opacity === 0) return
         pixels.style.backgroundSize = `${vp.zoom}px ${vp.zoom}px`
         const px = (((vp.x % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
         const py = (((vp.y % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
         pixels.style.transform = `translate(${px}px, ${py}px)`
       }
-      /* only on a change: rewriting the text replaces its node on every pan
-         tick, and a node inserted anywhere re-runs `body:has(…)` rules */
-      const zoomText = `${Math.round(vp.zoom * 100)}%`
-      if (zoomLabelRef.current && zoomLabelRef.current.textContent !== zoomText)
-        zoomLabelRef.current.textContent = zoomText
     }
     apply(useStore.getState().viewport)
     let settle = 0
+    function refine() {
+      const delay = wheelPreviewEnabled ? previewInputDelay() : 0
+      if (delay) {
+        settle = window.setTimeout(refine, delay)
+        return
+      }
+      settle = 0
+      setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_ZOOM))
+    }
+    let refinementAnchor = 1
     const unsub = useStore.subscribe((s, prev) => {
       const sameCanvas = s.canvas?.id === prev.canvas?.id
       if (!sameCanvas) pageCameras.current.clear()
@@ -372,16 +376,19 @@ export function Stage({
       if (s.viewport === prev.viewport) return
       apply(s.viewport)
       if (ref.current) sendViewport(s.viewport, ref.current)
+      const zoom = s.viewport.zoom
+      if (zoom === prev.viewport.zoom) return
+      if (wheelPreviewEnabled && !ref.current?.hasAttribute('data-wheel-zoom')) syncPreviewZoom(zoom)
+      if (settle && zoom >= refinementAnchor / Math.SQRT2 && zoom <= refinementAnchor * Math.SQRT2) return
       window.clearTimeout(settle)
-      settle = window.setTimeout(() => {
-        setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_ZOOM))
-      }, 250)
+      refinementAnchor = zoom
+      settle = window.setTimeout(refine, 250)
     })
     return () => {
       unsub()
       window.clearTimeout(settle)
     }
-  }, [])
+  }, [labelLayer])
 
   /* a new layout zoom lands in the same commit as the frames' counter-zoom
      (FrameView), so no paint sees one without the other */
@@ -714,30 +721,32 @@ export function Stage({
     let raf = 0
     let panX = 0
     let panY = 0
-    let zoomDelta = 0
-    let pivotX = 0
-    let pivotY = 0
+    const preview = wheelPreviewEnabled
+    let resume = 0
+    function resumeFrames() {
+      window.clearTimeout(resume)
+      if (!el?.hasAttribute('data-wheel-zoom')) return
+      const zoom = useStore.getState().viewport.zoom
+      syncPreviewZoom(zoom, true)
+      el.removeAttribute('data-wheel-zoom')
+    }
+    let pendingLogScale = 0
+    let clientX = 0
+    let clientY = 0
 
     function flush() {
       raf = 0
-      const vp = useStore.getState().viewport
-      let { x, y, zoom } = vp
-      if (zoomDelta !== 0) {
-        /* exp(-deltaY/100) is the browser's own pinch↔wheel mapping, so the
-           zoom tracks the finger spread 1:1 like Figma; per-event clamping
-           (below) keeps discrete mouse-wheel notches from over-jumping */
-        const factor = Math.exp(-zoomDelta * 0.01)
-        const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor))
-        const scale = next / zoom
-        x = pivotX - (pivotX - x) * scale
-        y = pivotY - (pivotY - y) * scale
-        zoom = next
-        zoomDelta = 0
+      let vp = useStore.getState().viewport
+      if (pendingLogScale !== 0) {
+        const factor = Math.exp(Math.max(-MAX_WHEEL_LOG_STEP, Math.min(MAX_WHEEL_LOG_STEP, pendingLogScale)))
+        const rect = el!.getBoundingClientRect()
+        const pivot = { x: clientX - rect.left, y: clientY - rect.top }
+        if (preview) notePreviewWheel(pivot.x, pivot.y)
+        vp = zoomAtPoint(vp, pivot, factor, { min: MIN_ZOOM, max: MAX_ZOOM })
+        pendingLogScale = 0
       }
-      x -= panX
-      y -= panY
+      useStore.getState().setViewport({ x: vp.x - panX, y: vp.y - panY, zoom: vp.zoom })
       panX = panY = 0
-      useStore.getState().setViewport({ x, y, zoom })
     }
 
     function onWheel(e: WheelEvent) {
@@ -752,10 +761,16 @@ export function Stage({
       }
       e.preventDefault()
       if (zooming) {
-        const rect = el!.getBoundingClientRect()
-        pivotX = e.clientX - rect.left
-        pivotY = e.clientY - rect.top
-        zoomDelta += Math.max(-40, Math.min(40, e.deltaY))
+        if (preview) {
+          if (!el!.hasAttribute('data-wheel-zoom')) el!.setAttribute('data-wheel-zoom', '')
+          window.clearTimeout(resume)
+          resume = window.setTimeout(resumeFrames, 400)
+        }
+        clientX = e.clientX
+        clientY = e.clientY
+        /* Chromium encodes trackpad pinch scale in Ctrl+wheel deltas. */
+        const logScale = e.metaKey && !e.ctrlKey ? MAX_WHEEL_LOG_STEP : 1
+        pendingLogScale -= (e.deltaY / 100) * logScale
       } else if (e.shiftKey && e.deltaX === 0) {
         panX += e.deltaY
       } else {
@@ -764,8 +779,11 @@ export function Stage({
       }
       if (!raf) raf = requestAnimationFrame(flush)
     }
+    if (preview) el.addEventListener('pointerdown', resumeFrames, true)
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => {
+      el.removeEventListener('pointerdown', resumeFrames, true)
+      resumeFrames()
       el.removeEventListener('wheel', onWheel)
       if (raf) cancelAnimationFrame(raf)
     }
@@ -848,8 +866,8 @@ export function Stage({
         const el = ref.current
         if (!el) return
         const zoom = useStore.getState().viewport.zoom
-        if (command === 'zoom-in') zoomCentered(el, zoom * 1.25)
-        else if (command === 'zoom-out') zoomCentered(el, zoom / 1.25)
+        if (command === 'zoom-in') zoomCentered(el, nextZoomStop(zoom, 'in'))
+        else if (command === 'zoom-out') zoomCentered(el, nextZoomStop(zoom, 'out'))
         else if (command === 'zoom-reset') zoomCentered(el, 1)
         else if (command === 'zoom-fit') fit()
         else if (command === 'zoom-selection') fitSelection()
@@ -1233,6 +1251,7 @@ export function Stage({
            attached to it — everything visual is in the utilities beside it. */
             className={cn(
               'stage absolute inset-0 touch-none',
+              docked && 'overflow-clip',
               panning
                 ? 'cursor-grabbing! [&_*]:cursor-grabbing!'
                 : panMode || tool === 'hand'
@@ -1405,10 +1424,9 @@ export function Stage({
         </div>
 
         <ZoomControls
-          labelRef={zoomLabelRef}
           hidden={uiHidden || hideTools}
-          onZoomIn={() => ref.current && zoomCentered(ref.current, useStore.getState().viewport.zoom * 1.25)}
-          onZoomOut={() => ref.current && zoomCentered(ref.current, useStore.getState().viewport.zoom / 1.25)}
+          onZoomIn={() => runViewCommand('zoom-in')}
+          onZoomOut={() => runViewCommand('zoom-out')}
           onZoomTo={(zoom) => ref.current && zoomCentered(ref.current, zoom)}
           onFit={fit}
           onFitSelection={fitSelection}
@@ -1532,7 +1550,13 @@ function FrameStack({
             resetKey={f}
             fallback={(retry) => <FrameFailed frame={f} stack={rank.get(f.id)} retry={retry} />}
           >
-            <FrameView frame={f} stack={rank.get(f.id)} layoutZoom={layoutZoom} onFollowLink={onFollowLink} />
+            <FrameView
+              deferDocument={wheelPreviewEnabled && mounted.length > 16 && mounted[0] !== f}
+              frame={f}
+              stack={rank.get(f.id)}
+              layoutZoom={layoutZoom}
+              onFollowLink={onFollowLink}
+            />
           </ErrorBoundary>
         ),
       )}

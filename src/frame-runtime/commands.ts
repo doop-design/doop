@@ -199,6 +199,15 @@ function locate(d: EditorMessageOf<'doop:locate'>): void {
   })
 }
 
+function opaquePageBackground() {
+  const root = getComputedStyle(document.documentElement)
+  const body = getComputedStyle(document.body)
+  const canvas = root.backgroundColor === 'rgba(0, 0, 0, 0)' && root.backgroundImage === 'none' ? body : root
+  return canvas.backgroundColor.startsWith('rgb(') && canvas.opacity === '1' && root.opacity === '1'
+    ? canvas.backgroundColor
+    : undefined
+}
+
 /** Answer the request named `K` with its reply's fields (protocol.ts). */
 function answer<K extends FrameRequestType>(
   type: `${K}-result`,
@@ -298,7 +307,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     render(d.html)
     notifyFrameUpdated()
     protoHtmlChanged()
-    if (d.reqId) answer('doop:html-result', d.reqId, {})
+    if (d.reqId) answer('doop:html-result', d.reqId, d.previewBackground ? { background: opaquePageBackground() } : {})
   },
   'doop:text-format': (d) => {
     if (Array.isArray(d.selectors))
@@ -370,8 +379,16 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'doop:snapshot': (d) => {
     /* the document as it stands, script-made elements included, for an
        export of what the person sees */
-    const reply = (html: string | null): void => answer('doop:snapshot-result', d.reqId, { html })
+    let background: string | undefined
+    const reply = (html: string | null): void => answer('doop:snapshot-result', d.reqId, { html, background })
     try {
+      if (d.opaqueOnly) {
+        background = opaquePageBackground()
+        if (!background) {
+          reply(null)
+          return
+        }
+      }
       exportSnapshot().then(reply, () => {
         reply(null)
       })

@@ -365,10 +365,11 @@ export function requestFrame<K extends FrameRequestType>(
   type: K,
   payload: FrameRequests[K]['send'],
   timeoutMs = REPLY_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<FrameReply<K> | null> {
   const win = windows.get(frameId)
   if (!win) return Promise.resolve(null)
-  return askFrameWindow(win, type, payload, timeoutMs)
+  return askFrameWindow(win, type, payload, timeoutMs, signal)
 }
 
 /** `requestFrame` to a window the caller holds itself (its own iframe, a
@@ -380,19 +381,25 @@ export function askFrameWindow<K extends FrameRequestType>(
   type: K,
   payload: FrameRequests[K]['send'],
   timeoutMs = REPLY_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<FrameReply<K> | null> {
+  if (signal?.aborted) return Promise.resolve(null)
   listen()
   nextReq += 1
   const reqId = nextReq
   return new Promise((resolve) => {
-    /* resolved only with a message of this request's reply type (finishRequest checks it) */
-    pending.set(reqId, { win, replyType: `${type}-result`, resolve: resolve as (reply: FrameMessage) => void })
-    /* TypeScript cannot follow one `K` through the spread; `payload` is K's own fields */
+    const cancel = () => {
+      if (pending.delete(reqId)) finish(null)
+    }
+    const timer = window.setTimeout(cancel, timeoutMs)
+    function finish(reply: FrameReply<K> | null) {
+      window.clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
+      resolve(reply)
+    }
+    pending.set(reqId, { win, replyType: `${type}-result`, resolve: finish as (reply: FrameMessage) => void })
+    signal?.addEventListener('abort', cancel, { once: true })
     postToFrame(win, { ...payload, type, reqId } as EditorMessage)
-    /* a frame that unloads mid-request would leave the promise hanging */
-    window.setTimeout(() => {
-      if (pending.delete(reqId)) resolve(null)
-    }, timeoutMs)
   })
 }
 
@@ -401,6 +408,7 @@ export function askFrameWindow<K extends FrameRequestType>(
 const SNAPSHOT_TIMEOUT_MS = 15_000
 
 export interface FrameSnapshot {
+  background?: string
   /** the live document with what an image export needs captured in (canvas
    *  pixels, picked image sources, CSSOM rules); null when the runtime
    *  could not read it all (a tainted canvas) */
@@ -411,10 +419,20 @@ export interface FrameSnapshot {
  *  is not mounted. A mounted frame that does not answer in time counts as
  *  one that could not be read, never as unmounted: its saved HTML would
  *  render without what the runtime shows. */
-export async function snapshotFrame(frameId: string): Promise<FrameSnapshot | null> {
+export async function snapshotFrame(
+  frameId: string,
+  opaqueOnly = false,
+  signal?: AbortSignal,
+): Promise<FrameSnapshot | null> {
   if (!windows.has(frameId)) return null
-  const reply = await requestFrame(frameId, 'doop:snapshot', {}, SNAPSHOT_TIMEOUT_MS)
-  return { html: typeof reply?.html === 'string' ? reply.html : null }
+  const reply = await requestFrame(
+    frameId,
+    'doop:snapshot',
+    opaqueOnly ? { opaqueOnly } : {},
+    SNAPSHOT_TIMEOUT_MS,
+    signal,
+  )
+  return { html: typeof reply?.html === 'string' ? reply.html : null, background: reply?.background }
 }
 
 /* the runtime's replies carry the element summary under `info` */

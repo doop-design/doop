@@ -299,6 +299,15 @@
 @utility corner-squircle {
   corner-shape: superellipse(1.4);
 }
+@utility zoom-digits {
+  --digit-width: calc(2em / 3);
+  line-height: 1.333333;
+  @supports (width: round(up, 1ch, 2px)) {
+    --digit-width: round(up, 1ch, 2px);
+    line-height: round(nearest, 1.4em, 2px);
+  }
+}
+
 /* The Comment tool's cursor: a small copy of the comment pin in the viewer's
    own colour, built by src/lib/commentCursor.ts and set as --comment-cursor
    on the surface that shows it; crosshair where it is not set. */
@@ -1252,4 +1261,51 @@ body[data-panel-resizing] * {
   [data-icon-motion] svg.lucide * {
     animation: none !important;
   }
+}
+
+[data-wheel-zoom] .world {
+  will-change: transform;
+}
+
+[data-wheel-zoom] [data-preview-artboard] {
+  --zoom: var(--wheel-detail-zoom, 1);
+}
+
+@keyframes wheel-preview-handoff {
+  from,
+  to {
+    background: white var(--wheel-preview) center / 100% 100% no-repeat;
+  }
+}
+
+[data-wheel-preview] {
+  animation: wheel-preview-handoff 120ms;
+}
+
+[data-wheel-thumbnail],
+[data-wheel-zoom] [data-wheel-preview] {
+  content-visibility: hidden;
+  contain-intrinsic-height: auto var(--wheel-preview-height);
+  animation: none;
+  background: white var(--wheel-preview) center / 100% 100% no-repeat;
+}
+
+[data-wheel-preview] > iframe {
+  transition: opacity 100ms ease-in;
+}
+
+[data-wheel-thumbnail] > iframe,
+[data-wheel-zoom] [data-wheel-preview] > iframe {
+  visibility: hidden;
+  opacity: 0.01;
+  transition: none;
+}
+
+[data-frame-surface][data-preview-starting] {
+  background-color: var(--preview-page-color, transparent);
+}
+
+[data-frame-surface][data-preview-starting]::before,
+[data-preview-starting] > div:has(> iframe) {
+  opacity: 0;
 }

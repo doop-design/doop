@@ -18,6 +18,11 @@ export interface ZoomLimits {
 /** one click's step: in doubles the zoom, out halves it */
 export const ZOOM_TOOL_STEP = 2
 
+export function nextZoomStop(zoom: number, direction: 'in' | 'out'): number {
+  const exponent = Math.round(Math.log2(zoom) * 1e9) / 1e9
+  return 2 ** (direction === 'in' ? Math.floor(exponent) + 1 : Math.ceil(exponent) - 1)
+}
+
 /** a drag shorter than this (screen px, either axis) is a click */
 export const ZOOM_DRAG_MIN = 4
 

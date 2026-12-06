@@ -96,4 +96,52 @@ describe.skipIf(!findBrowserPath())('zoom to selection with the panels open', ()
     const stage = await page.$eval('.stage', (el) => el.getBoundingClientRect().right)
     expect(frame).toBeLessThan(stage)
   })
+
+  it('clips a panned frame at the docked sidebar', async () => {
+    await page.evaluate(() => localStorage.setItem('doop:panel-layout', 'docked'))
+    await showCanvasPage(page, [WIDE])
+    const edge = await page.$eval('.stage', (el) => el.getBoundingClientRect().right)
+    await page.mouse.move(edge - 10, 500)
+    await page.mouse.wheel({ deltaX: -350 })
+    await page.waitForFunction(
+      (edge) => document.querySelector('[data-frame-surface]')!.getBoundingClientRect().right > edge + 10,
+      {},
+      edge,
+    )
+    const hits = await page.evaluate(
+      (edge) =>
+        [edge - 10, edge + 10].map((x) =>
+          document.elementsFromPoint(x, 500).some((el) => el.closest('[data-frame-surface]')),
+        ),
+      edge,
+    )
+    expect(hits).toEqual([true, false])
+  })
+
+  it('keeps the crop actions reachable on a narrow docked stage', async () => {
+    await page.setViewport({ width: 1000, height: 800 })
+    await page.evaluate(() => {
+      localStorage.setItem('doop:panel-layout', 'docked')
+      localStorage.setItem('doop:onboarding', JSON.stringify({ dismissed: true }))
+    })
+    const photo =
+      'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>')
+    await showCanvasPage(page, [
+      {
+        ...WIDE,
+        width: 400,
+        height: 300,
+        html: `<body style="margin:0"><img width="400" height="300" src="${photo}"></body>`,
+      },
+    ])
+    await page.click('[data-frame-title]')
+    const surface = (await page.waitForSelector('[data-frame-surface]'))!
+    await surface.click({ count: 2, offset: { x: 45, y: 45 } })
+    const save = (await page.waitForSelector('[data-crop-editor] button::-p-text(Save)'))!
+    const edge = await page.$eval('.stage', (el) => el.getBoundingClientRect().right)
+    const button = (await save.boundingBox())!
+    expect(button.x + button.width).toBeLessThanOrEqual(edge)
+    await save.click()
+    await page.waitForSelector('[data-crop-editor]', { hidden: true })
+  })
 })

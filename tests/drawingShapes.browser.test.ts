@@ -751,7 +751,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.keyboard.down(mod)
     await page.keyboard.press('Equal')
     await page.keyboard.up(mod)
-    await expect.poll(() => page.evaluate(() => window.drawingHarness.camera().zoom)).toBe(1.25)
+    await expect.poll(() => page.evaluate(() => window.drawingHarness.camera().zoom)).toBe(2)
     expect(await iframe.evaluate(() => document.body.dataset.prevented)).toBe('true')
     /* a design's own script cannot forge a key: not by posting the relay's
        shape, not by a synthetic event in its document, and a relayed ⌫ is
