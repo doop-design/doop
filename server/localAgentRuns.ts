@@ -7,6 +7,8 @@ import {
   type LocalAgentResult,
 } from '../shared/localAgent.ts'
 
+import type { AcpEvent } from '../shared/acp.ts'
+
 export interface LocalHarnessRequest {
   canvasId: string
   prompt: string
@@ -18,7 +20,8 @@ export interface LocalHarnessRequest {
   /** fires when the run's work is stopped, so the run ends now rather than
    *  on the next expiry sweep */
   signal?: AbortSignal
-  execute: (block: Anthropic.ToolUseBlockParam) => Promise<Anthropic.ToolResultBlockParam>
+  onProgress?: (event: AcpEvent) => void
+  execute: (block: Anthropic.ToolUseBlockParam, closing?: AbortSignal) => Promise<Anthropic.ToolResultBlockParam>
 }
 
 interface Run {
