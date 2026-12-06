@@ -31,7 +31,7 @@ import { isDesktopShell } from '../lib/shell'
  * the prompt bar's allowance meter — not here.
  */
 
-type AgentId = 'claude-code' | 'claude' | 'chatgpt' | 'codex' | 'vibe' | 'cursor' | 'mcp' | 'headless'
+type AgentId = 'claude-code' | 'claude' | 'chatgpt' | 'codex' | 'opencode' | 'vibe' | 'cursor' | 'mcp' | 'headless'
 type View = 'agents' | AgentId
 type ClaudeConnection = 'desktop' | 'web'
 /** how a generic MCP client signs in: a person approves it in a browser, or it sends an agent key */
@@ -50,6 +50,7 @@ const AGENTS: AgentOption[] = [
   { id: 'claude', name: 'Claude', blurb: 'connect.blurbClaude', icon: 'claude' },
   { id: 'chatgpt', name: 'ChatGPT', blurb: 'connect.blurbChatgpt', icon: 'openai' },
   { id: 'codex', name: 'Codex', blurb: 'connect.blurbCodex', icon: 'codex' },
+  { id: 'opencode', name: 'OpenCode', blurb: 'connect.blurbOpenCode', icon: 'opencode' },
   { id: 'vibe', name: 'Mistral Vibe', blurb: 'connect.blurbVibe', icon: 'mistral' },
   { id: 'cursor', name: 'Cursor', blurb: 'connect.blurbCursor', icon: 'cursor' },
   { id: 'mcp', nameKey: 'connect.otherClientName', blurb: 'connect.blurbOtherClient', icon: 'mcp' },
@@ -349,6 +350,36 @@ function agentSteps(
             title: t('connect.codexSignInTitle'),
             body: t('connect.codexSignInBody'),
             code: 'codex mcp login doop',
+          },
+          pointAt,
+        ],
+      }
+    case 'opencode':
+      return {
+        lede: t('connect.openCodeLede'),
+        steps: [
+          {
+            title: t('connect.openCodeAddTitle'),
+            body: (
+              <>
+                {t('connect.openCodeAddBefore')}
+                <strong>--global</strong>
+                {t('connect.openCodeAddAfter')}
+              </>
+            ),
+            code: `opencode mcp add doop --global --url "${mcpUrl}"`,
+          },
+          {
+            title: t('connect.openCodeSignInTitle'),
+            body: (
+              <>
+                {t('connect.openCodeSignInBefore')}
+                <code>/mcps</code>
+                {t('connect.openCodeSignInPick')}
+                <strong>doop</strong>
+                {t('connect.openCodeSignInAfter')}
+              </>
+            ),
           },
           pointAt,
         ],
