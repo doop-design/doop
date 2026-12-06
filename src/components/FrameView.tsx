@@ -12,6 +12,7 @@ import {
 import { createPortal, flushSync } from 'react-dom'
 import type { ElementComment, Frame } from '../../shared/types'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { FrameBacking } from './FrameBacking'
 import { isCanvasElement } from '../lib/drawing'
 import { isLayerLocked, standaloneSelector } from '../lib/layerEdits'
 import { documentRect } from '../lib/frameBleed'
@@ -375,11 +376,13 @@ const ephemeralFrames = new Set<string>()
 
 export const FrameView = memo(function FrameView({
   frame,
+  backingPixels = 0,
   stack,
   layoutZoom,
   onFollowLink,
 }: {
   frame: Frame
+  backingPixels?: number
   /** its place in the page's paint order (the Stage's z-index), front highest */
   stack?: number
   layoutZoom: number
@@ -1173,7 +1176,11 @@ export const FrameView = memo(function FrameView({
   // A posted document is not ready for hit testing until the iframe has
   // acknowledged it. Inline edits already live there and set this on save.
   const htmlRequest = useRef(0)
-  const [runtimeDocument, setRuntimeDocument] = useState<{ html: string; request: number } | null>(null)
+  const [runtimeDocument, setRuntimeDocument] = useState<{
+    html: string
+    shared: string | null
+    request: number
+  } | null>(null)
   /* the markup the document last showed, superseded posts included */
   const [shownHtml, setShownHtml] = useState<string | null>(null)
   /* the dragged image's stand-in: while dragging, then until the document
@@ -1351,7 +1358,7 @@ export const FrameView = memo(function FrameView({
       if (request !== htmlRequest.current) return
       /* the runtime shows it whether or not this effect is still current */
       noteFrameDocument(frame.id, html)
-      if (!cancelled) setRuntimeDocument({ html, request })
+      if (!cancelled) setRuntimeDocument({ html, shared, request })
     })
     return () => {
       cancelled = true
@@ -2120,7 +2127,7 @@ export const FrameView = memo(function FrameView({
       // The runtime already has this document. Echoing it through the HTML
       // throttle can overwrite a newer style edit still waiting to save.
       localHtml.current = edited
-      setRuntimeDocument({ html: edited, request: ++htmlRequest.current })
+      setRuntimeDocument({ html: edited, shared: shownShared.current, request: ++htmlRequest.current })
       setShownHtml(edited)
       noteFrameDocument(frame.id, edited)
       /* a newly used library font brings its @font-face along, a hosted one
@@ -2584,6 +2591,17 @@ export const FrameView = memo(function FrameView({
               leaveHover()
             }}
           >
+            {backingPixels > 0 &&
+              !editing &&
+              !stream &&
+              !remoteEditor &&
+              !imageShown &&
+              !isCanvasElement(frame.html) &&
+              frame.html &&
+              runtimeDocument?.html === frame.html &&
+              runtimeDocument.shared === shared && (
+                <FrameBacking key={runtimeDocument.request} frame={frame} pixelBudget={backingPixels} />
+              )}
             {imageShown && (
               /* a resized image drawn here while its own document waits: the same
                  picture in the same box, laid out by the surface at once */

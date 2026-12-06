@@ -133,7 +133,7 @@ export interface FrameRequests {
     reply: { selector: string; rect: Rect | null; sizable: boolean; rotation: number; box: Size | null }
   }
   /** the live document with what an image export needs captured in; null when it could not be read */
-  'doop:snapshot': { send: NoFields; reply: { html: string | null } }
+  'doop:snapshot': { send: { opaqueOnly?: boolean }; reply: { html: string | null; backgroundColor?: string } }
   /** the prototype player's switch; answered once it has taken */
   'doop:proto': { send: { on: boolean; hints?: boolean }; reply: { on: boolean } }
   /** a key offered to the screen's own key interactions */

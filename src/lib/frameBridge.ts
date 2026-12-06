@@ -401,6 +401,7 @@ export function askFrameWindow<K extends FrameRequestType>(
 const SNAPSHOT_TIMEOUT_MS = 15_000
 
 export interface FrameSnapshot {
+  backgroundColor?: string
   /** the live document with what an image export needs captured in (canvas
    *  pixels, picked image sources, CSSOM rules); null when the runtime
    *  could not read it all (a tainted canvas) */
@@ -411,10 +412,10 @@ export interface FrameSnapshot {
  *  is not mounted. A mounted frame that does not answer in time counts as
  *  one that could not be read, never as unmounted: its saved HTML would
  *  render without what the runtime shows. */
-export async function snapshotFrame(frameId: string): Promise<FrameSnapshot | null> {
+export async function snapshotFrame(frameId: string, opaqueOnly = false): Promise<FrameSnapshot | null> {
   if (!windows.has(frameId)) return null
-  const reply = await requestFrame(frameId, 'doop:snapshot', {}, SNAPSHOT_TIMEOUT_MS)
-  return { html: typeof reply?.html === 'string' ? reply.html : null }
+  const reply = await requestFrame(frameId, 'doop:snapshot', { opaqueOnly }, SNAPSHOT_TIMEOUT_MS)
+  return { html: typeof reply?.html === 'string' ? reply.html : null, backgroundColor: reply?.backgroundColor }
 }
 
 /* the runtime's replies carry the element summary under `info` */

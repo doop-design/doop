@@ -11,6 +11,7 @@ import {
   runtimePort,
   sendToEditor,
 } from './channel'
+import { colorAlphaOf } from './cssValues'
 import { isLocked, styleTarget } from './dom'
 import { layerPlacement, moveTarget, placementOrigin } from './drop'
 import { activate, activeEl, candidate, deactivate, editing, editsSent, selectAllIn, setEdit } from './edit'
@@ -370,8 +371,18 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'doop:snapshot': (d) => {
     /* the document as it stands, script-made elements included, for an
        export of what the person sees */
-    const reply = (html: string | null): void => answer('doop:snapshot-result', d.reqId, { html })
+    let backgroundColor: string | undefined
+    const reply = (html: string | null): void => answer('doop:snapshot-result', d.reqId, { html, backgroundColor })
     try {
+      if (d.opaqueOnly) {
+        // The body supplies the document canvas's background only when the root has none.
+        const root = getComputedStyle(document.documentElement)
+        backgroundColor =
+          colorAlphaOf(root.backgroundColor) === 0 && root.backgroundImage === 'none'
+            ? getComputedStyle(document.body).backgroundColor
+            : root.backgroundColor
+        if (colorAlphaOf(backgroundColor) !== 1) return reply(null)
+      }
       exportSnapshot().then(reply, () => {
         reply(null)
       })

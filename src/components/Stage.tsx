@@ -1517,6 +1517,11 @@ function FrameStack({
   layoutZoom: number
   onFollowLink: (source: Frame, href: string) => void
 }) {
+  // Bound the combined decoded backings even when zoom-to-fit exposes every frame.
+  const backingPixels =
+    new URLSearchParams(window.location.search).get('frameBackings') === '1'
+      ? Math.floor((32 * 1024 * 1024) / Math.max(1, frames.length))
+      : 0
   const mounted = useMemo(() => [...frames].sort(byCreation), [frames])
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
   return (
@@ -1532,7 +1537,13 @@ function FrameStack({
             resetKey={f}
             fallback={(retry) => <FrameFailed frame={f} stack={rank.get(f.id)} retry={retry} />}
           >
-            <FrameView frame={f} stack={rank.get(f.id)} layoutZoom={layoutZoom} onFollowLink={onFollowLink} />
+            <FrameView
+              frame={f}
+              backingPixels={backingPixels}
+              stack={rank.get(f.id)}
+              layoutZoom={layoutZoom}
+              onFollowLink={onFollowLink}
+            />
           </ErrorBoundary>
         ),
       )}

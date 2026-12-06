@@ -27,6 +27,8 @@ export interface ClipRect {
 }
 
 export interface RasterOptions {
+  /** A background behind the live iframe needs an opaque, mounted document. */
+  liveBacking?: boolean
   /** output pixel density; 2 for a retina export */
   scale: number
   type: RasterType
@@ -42,20 +44,30 @@ export interface RasterOptions {
 
 const RESOURCE_FETCH_MS = 15_000
 
-export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise<Blob> {
+export async function rasterizeFrame(
+  frame: Pick<Frame, 'id' | 'width' | 'height' | 'html'>,
+  opts: RasterOptions,
+): Promise<Blob> {
   const signal = opts.signal ?? AbortSignal.timeout(RESOURCE_FETCH_MS)
-  const snapshot = await snapshotFrame(frame.id)
+  const snapshot = await snapshotFrame(frame.id, opts.liveBacking)
+  signal.throwIfAborted()
+  if (opts.liveBacking && !snapshot) throw new Error('frame is not mounted')
   /* an unmounted frame renders from its saved HTML; a mounted one whose
      pixels cannot all be read is for the server */
   if (snapshot && snapshot.html === null) throw new Error('the frame cannot be drawn here')
   const html = snapshot?.html ?? (await savedHtml(frame))
-  const svg = await inlineDocument(html, { width: frame.width, height: frame.height, signal })
-  return drawSvg(svg, { width: frame.width, height: frame.height, ...opts })
+  const svg = await inlineDocument(html, {
+    width: frame.width,
+    height: frame.height,
+    signal,
+    credentials: opts.liveBacking ? 'omit' : 'same-origin',
+  })
+  return drawSvg(svg, { width: frame.width, height: frame.height, ...opts }, snapshot?.backgroundColor)
 }
 
 /** The HTML of a frame that is not on screen: read with its page first when
  *  this browser has not loaded that page, so it never draws a blank or old copy. */
-async function savedHtml(frame: Frame): Promise<string> {
+async function savedHtml(frame: Pick<Frame, 'id' | 'html'>): Promise<string> {
   await loadFramePages([frame.id])
   /* the store's source, as a document of its own: the canvas's styles composed in */
   return composeFrame(useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.html ?? frame.html)
@@ -114,6 +126,7 @@ export async function cropRaster(
 }
 
 interface InlineOptions {
+  credentials?: RequestCredentials
   width: number
   height: number
   signal: AbortSignal
@@ -268,7 +281,7 @@ export async function inlineDocument(html: string, opts: InlineOptions): Promise
   const base = new URL(doc.querySelector('base[href]')?.getAttribute('href') ?? '', document.baseURI).href
   const viewport = opts.standalone ? new FrameViewport(opts) : null
   try {
-    return await inlineInto(doc, base, new ResourceCache(opts.signal, viewport), viewport, opts)
+    return await inlineInto(doc, base, new ResourceCache(opts.signal, viewport, opts.credentials), viewport, opts)
   } finally {
     viewport?.dispose()
   }
@@ -422,7 +435,14 @@ class ResourceCache {
   /** settles each imported stylesheet as `inlineDocument` does the page's */
   private readonly viewport: FrameViewport | null
 
-  constructor(signal: AbortSignal, viewport: FrameViewport | null = null) {
+  private readonly credentials: RequestCredentials
+
+  constructor(
+    signal: AbortSignal,
+    viewport: FrameViewport | null = null,
+    credentials: RequestCredentials = 'same-origin',
+  ) {
+    this.credentials = credentials
     this.signal = signal
     this.viewport = viewport
   }
@@ -430,7 +450,7 @@ class ResourceCache {
   private blob(url: string): Promise<Blob> {
     let pending = this.pending.get(url)
     if (!pending) {
-      pending = fetch(url, { signal: this.signal, credentials: 'same-origin' }).then((res) => {
+      pending = fetch(url, { signal: this.signal, credentials: this.credentials }).then((res) => {
         if (!res.ok) throw new Error(`${res.status} fetching ${url}`)
         return res.blob()
       })
@@ -476,7 +496,7 @@ interface DrawOptions extends RasterOptions {
  *  or the `clip` of it. The canvas is painted white first, as the server's
  *  renderer paints a frame with no background, and a JPEG has no alpha to
  *  keep. */
-async function drawSvg(svg: string, opts: DrawOptions): Promise<Blob> {
+async function drawSvg(svg: string, opts: DrawOptions, backgroundColor = '#fff'): Promise<Blob> {
   /* a data: URL, not a blob: one — Chromium taints the canvas for a
      foreignObject SVG drawn from a blob URL, and the export needs toBlob */
   const image = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, opts.signal)
@@ -486,7 +506,7 @@ async function drawSvg(svg: string, opts: DrawOptions): Promise<Blob> {
   canvas.height = Math.max(1, Math.round(clip.height * opts.scale))
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('no 2d canvas')
-  ctx.fillStyle = '#fff'
+  ctx.fillStyle = backgroundColor
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   /* the whole frame is drawn at scale, shifted so the clip lands at the origin */
   ctx.drawImage(
