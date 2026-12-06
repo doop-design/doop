@@ -1,0 +1,28 @@
+name: Documentation
+description: A page, a command or a config snippet that is wrong or missing
+labels: ['type: docs', 'status: needs triage']
+body:
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: A URL, a file, or the README section heading.
+      placeholder: README.md → Connect an AI agent → OpenCode
+    validations:
+      required: true
+
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What it says
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: right
+    attributes:
+      label: What it should say
+      description: If you know the correction, this is most of the fix.
+    validations:
+      required: false
