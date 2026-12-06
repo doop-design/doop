@@ -125,12 +125,10 @@ Or skip the build: every release carries prebuilt server tarballs for Linux x64 
 
 ```bash
 tar -xzf doop-v0.17.0-linux-x64.tar.gz && cd doop-v0.17.0-linux-x64
-NODE_ENV=production CHROME_PATH=/usr/bin/chromium \
-  BETTER_AUTH_URL=https://doop.example.com BETTER_AUTH_SECRET=$(openssl rand -hex 32) \
+NODE_ENV=production CHROME_PATH=/usr/bin/chromium CHROME_NO_SANDBOX=1 \
+  BETTER_AUTH_URL=http://doop.lan:4400 BETTER_AUTH_SECRET=$(openssl rand -hex 32) \
   node server/index.ts
 ```
-
-`BETTER_AUTH_URL` is the address people open. Serve it over HTTPS (a reverse proxy in front of :4400): on plain HTTP outside localhost, browsers hold back features the editor uses. Add `CHROME_NO_SANDBOX=1` only where Chromium's sandbox cannot start (most containers, an unprivileged LXC), as the Docker image does.
 
 Uploads and the PGlite database live in `data/` beside it; keep that directory when you unpack a newer release, or set `DATABASE_URL` and object storage ([Environment variables](#environment-variables)).
 
