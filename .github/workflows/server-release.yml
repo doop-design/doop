@@ -1,0 +1,123 @@
+# Prebuilt server tarballs for installs without Docker (an LXC, a VM, bare metal).
+#
+# Builds the same tree the Dockerfile's runtime stage copies (dist/, server/,
+# shared/, package.json and production node_modules), once per CPU architecture,
+# since sharp ships a native binary per platform. Each tarball runs with
+# `node server/index.ts` on the Node in .node-version, with no Bun and no build
+# step on the target. Chromium for screenshots and exports comes from the
+# target's package manager (CHROME_PATH), as the Dockerfile installs it.
+#
+#   doop-vX.Y.Z-linux-x64.tar.gz     doop-vX.Y.Z-linux-x64.tar.gz.sha256
+#   doop-vX.Y.Z-linux-arm64.tar.gz   doop-vX.Y.Z-linux-arm64.tar.gz.sha256
+#
+# release-please.yml calls this when it cuts a web release; a manual run builds
+# any existing vX.Y.Z tag. The assets go onto that tag's GitHub Release, which is
+# created when the tag has none yet. Before it uploads, each tarball is unpacked
+# into an empty directory and started there on PGlite until /healthz answers.
+name: Server Release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to build, vX.Y.Z
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, vX.Y.Z
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ inputs.tag }}
+      NAME: doop-${{ inputs.tag }}-linux-${{ matrix.arch }}
+    steps:
+      - name: Check the tag
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag must be vX.Y.Z, got '$TAG'"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: bun install --frozen-lockfile
+      # as CI and the Dockerfile's build stage run it
+      - run: bun run --bun build
+      - name: Install production dependencies only
+        run: |
+          rm -rf node_modules
+          bun install --frozen-lockfile --production
+      - name: Pack
+        run: |
+          mkdir -p "out/$NAME"
+          cp -R dist server shared node_modules package.json .node-version LICENSE "out/$NAME/"
+          tar -C out -czf "$NAME.tar.gz" "$NAME"
+          sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+      - name: Start the unpacked tarball
+        run: |
+          dir=$(mktemp -d)
+          tar -C "$dir" -xzf "$NAME.tar.gz"
+          cd "$dir/$NAME"
+          NODE_ENV=production PORT=4400 BETTER_AUTH_URL=http://localhost:4400 \
+            BETTER_AUTH_SECRET=server-release-smoke-test-not-a-secret node server/index.ts > "$dir/server.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 90); do
+            if curl -fsS http://localhost:4400/healthz; then
+              echo
+              kill "$pid"
+              exit 0
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          cat "$dir/server.log"
+          echo "::error::$NAME did not answer /healthz"
+          exit 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.NAME }}
+          path: |
+            ${{ env.NAME }}.tar.gz
+            ${{ env.NAME }}.tar.gz.sha256
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Attach the tarballs to the release
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes ""
+          fi
+          gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber

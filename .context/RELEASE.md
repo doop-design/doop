@@ -7,8 +7,7 @@ per package, driven by conventional commits (`release-please-config.json`,
 `.release-please-manifest.json`):
 
 - `.` (the web app) -> "chore(main): release x.y.z" bumps `package.json` + `CHANGELOG.md`;
-  merging it creates the `vX.Y.Z` tag and a GitHub Release. Tag, notes and a Discord post
-  (below) only - nothing is built or deployed from it.
+  merging it creates the `vX.Y.Z` tag and a GitHub Release, a Discord post (below) and the prebuilt server tarballs (Self-hosted server, below). Nothing is deployed from it.
 - `desktop/` -> "chore(main): release desktop x.y.z" bumps `desktop/package.json`,
   `src-tauri/tauri.conf.json`, `Cargo.toml` + `desktop/CHANGELOG.md`. It cannot bump
   `Cargo.lock`, so `desktop.yml` copies the shell's version line from `Cargo.toml` into the
@@ -45,7 +44,7 @@ the message and post nothing. To preview a post, or to announce a release by han
 `node scripts/discord-release.ts --title 'Doop v0.15.0' --url <release page> --changelog CHANGELOG.md
 --version 0.15.0`, with the variable set to post. Tests: `discordRelease.test.ts`.
 
-## Self-hosted server (Docker)
+## Self-hosted server (Docker and prebuilt tarballs)
 
 No container release pipeline for the server app. Self-hosting is
 `docker compose up` (`docker-compose.yml` + `Dockerfile`) - builds the app image locally, runs it
@@ -55,6 +54,8 @@ format:check, build, test) but does not build or push a container image.
 The CI build uses `bun run --bun build` to match the `oven/bun` Docker build stage,
 where `node` commands run with Bun. Extension tests also build with both runtimes
 and run the Bun-built archive under Node, including its nested runtime dependencies.
+
+For installs without Docker (an LXC, a VM), `.github/workflows/server-release.yml` attaches prebuilt server tarballs to every web release: `doop-vX.Y.Z-linux-x64.tar.gz` and `-linux-arm64`, each with a `.sha256`. Each holds what the Dockerfile's runtime stage copies (`dist/`, `server/`, `shared/`, `package.json`, production `node_modules`, built on that architecture since `sharp` is native) plus `.node-version` and `LICENSE`, and runs with `node server/index.ts`; Chromium comes from the target (`CHROME_PATH`). The `release-please` workflow calls it with the tag it cut; a manual run builds any existing `vX.Y.Z` tag and creates the tag's GitHub Release if it has none. Each tarball is unpacked into an empty directory and started on PGlite until `/healthz` answers before anything is uploaded.
 
 ## Desktop app (Tauri: macOS DMG + Windows NSIS installer + Linux AppImage/.deb/.rpm)
 
