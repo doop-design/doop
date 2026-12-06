@@ -6,6 +6,7 @@ import type { CanvasRole } from '../shared/canvasRole.ts'
 import type { PullStep, SlackStep, LinearStep } from '../shared/automations.ts'
 import { linearExtension } from './linear/extension.ts'
 import { slackExtension } from './slack/extension.ts'
+import { canvaExtension } from './canva/extension.ts'
 import { storybookExtension } from './storybook/extension.ts'
 
 /**
@@ -130,4 +131,4 @@ export interface ServerExtension {
   ): Promise<{ summary: string; url?: string }>
 }
 
-export const extensions: ServerExtension[] = [linearExtension, slackExtension, storybookExtension]
+export const extensions: ServerExtension[] = [linearExtension, slackExtension, storybookExtension, canvaExtension]

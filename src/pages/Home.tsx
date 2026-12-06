@@ -19,7 +19,7 @@ import { HomeHero } from '../components/HomeHero'
 import { IosAppPrompt } from '../components/NativeAppPromo'
 import { StarCard } from '../components/StarCard'
 import { SourcePicker } from '../components/ImportSources'
-import { importSources } from '../components/importSourceList'
+import { useImportSources } from '../components/importSourceList'
 import { Modal, ModalActions, ModalTitle } from '../components/ui/modal'
 import { Input } from '../components/ui/input'
 import { ShareModal } from '../components/ShareModal'
@@ -100,6 +100,7 @@ export function Home() {
   )
   const [showConnect, setShowConnect] = useState(false)
   const [importing, setImporting] = useState(false)
+  const { sources: importSources } = useImportSources(importing)
   /* the upgrade wall, aimed at one workspace, with what they were doing */
   const [upgrade, setUpgrade] = useState<{ workspaceId: string; reason?: string } | null>(null)
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
@@ -542,7 +543,7 @@ export function Home() {
       {showConnect && <ConnectModal onClose={() => setShowConnect(false)} />}
       {importing && (
         <Modal size="lg" showClose onClose={() => setImporting(false)}>
-          <SourcePicker sources={importSources()} onPick={(id) => void importInto(id)} />
+          <SourcePicker sources={importSources} onPick={(id) => void importInto(id)} />
         </Modal>
       )}
       {shareCanvas && (

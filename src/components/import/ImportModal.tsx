@@ -14,7 +14,7 @@ import { RepoAgentGuide, type RepoGuideState } from '../RepoAgentGuide'
 import type { GithubImportRunner } from '../../../shared/types'
 import { clientIntegrations } from '../../integrations'
 import { ImportStepFooter, ImportStepHeader, SourcePicker } from '../ImportSources'
-import { importSources } from '../importSourceList'
+import { useImportSources } from '../importSourceList'
 import { posthog } from '../../lib/posthog'
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/button'
@@ -57,6 +57,7 @@ export function ImportModal({
   /* which source's screen is open — null is the picker; landing back from
      GitHub's install flow jumps straight to that screen */
   const t = useT()
+  const { sources, status } = useImportSources()
   const [source, setSource] = useState<string | null>(installPass || installError ? 'github' : initialSource)
   const [url, setUrl] = useState('')
   const [wholeSite, setWholeSite] = useState(false)
@@ -421,7 +422,7 @@ export function ImportModal({
         ) : !discovery ? (
           <>
             {source === null ? (
-              <SourcePicker onPick={setSource} sources={importSources()} />
+              <SourcePicker onPick={setSource} sources={sources} />
             ) : source === 'website' ? (
               <>
                 <ImportStepHeader
@@ -504,6 +505,8 @@ export function ImportModal({
                       key={integration.id}
                       canvasId={canvasId}
                       setReview={setIntegrationReview}
+                      status={status}
+                      onDone={onDone}
                       onImporting={onImporting}
                       onClose={onClose}
                       onBack={() => setSource(null)}

@@ -1,6 +1,8 @@
 import type { ComponentType, ReactNode } from 'react'
+import type { Frame } from '../../shared/types'
 import type { IntegrationsStatus } from '../lib/api'
-import type { PlainMessageKey } from '../lib/i18n'
+import type { PlainMessageKey, Translate } from '../lib/i18n'
+import { canvaIntegration } from './canva'
 import { linearIntegration } from './linear'
 import { slackIntegration } from './slack'
 import { storybookIntegration } from './storybook'
@@ -25,6 +27,9 @@ export interface SettingsCardProps {
 
 export interface ImportSectionProps {
   canvasId: string
+  status: IntegrationsStatus | null
+  /** a synchronous import finished and the canvas can select its new frames */
+  onDone(frameIds: string[], failedCount: number): void
   /** swap the modal to a review view (null returns to this screen) */
   setReview(view: ReactNode | null): void
   /** the import started and runs on as a task — close the modal */
@@ -34,6 +39,10 @@ export interface ImportSectionProps {
   onBack(): void
 }
 
+export interface ExportSectionProps {
+  frames: Frame[]
+}
+
 interface ClientIntegrationBase {
   id: string
   name: string
@@ -41,13 +50,15 @@ interface ClientIntegrationBase {
   Tile?: ComponentType<{ size?: number; className?: string }>
   /** its row in the import modal's source picker (with `ImportSection`);
    *  `icon` is its `AppIcon` at the list's 32px */
-  importSource?: { title: string; blurb: string; icon: ReactNode }
+  importSource?: (t: Translate) => { title: string; blurb: string; icon: ReactNode }
+  available?: (status: IntegrationsStatus) => boolean
   /** body copy of the shared disconnect confirm dialog, translated where it shows */
   disconnectCopy: PlainMessageKey
   isConnected(status: IntegrationsStatus): boolean
   disconnect(): Promise<IntegrationsStatus>
   SettingsCard: ComponentType<SettingsCardProps>
   ImportSection?: ComponentType<ImportSectionProps>
+  ExportSection?: ComponentType<ExportSectionProps>
 }
 
 /** An automation-capable integration must bring its own tile — step chains
@@ -67,4 +78,9 @@ export type ClientIntegration =
       }
     })
 
-export const clientIntegrations: ClientIntegration[] = [linearIntegration, slackIntegration, storybookIntegration]
+export const clientIntegrations: ClientIntegration[] = [
+  linearIntegration,
+  slackIntegration,
+  storybookIntegration,
+  canvaIntegration,
+]

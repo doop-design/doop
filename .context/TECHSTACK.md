@@ -2169,9 +2169,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 ## OSS integration scope
 
-The integration registries currently register Linear only. Canvas imports offer websites, live-app
-sync and GitHub repositories; frame exports offer PNG/JPG with progress feedback and desktop saving.
-Figma, Canva and PSD are deferred. Migration 0019 is reserved for the deferred Figma integration;
+The open-source canvas imports websites, live-app sync and GitHub repositories. On a loopback
+listener, a configured local account can also transfer designs through the Canva CLI and the
+editable PowerPoint converter (see `docs/canva.md`). Figma and PSD are Cloud-only. Migration 0019 is reserved for the deferred Figma integration;
 the OSS journal skips it while retaining the shared migration tags and timestamps for 0020–0022.
 Gemini cloud workers remain an operator-managed, opt-in pilot; see `docs/gemini-cloud-pilot.md`.
 

@@ -12,6 +12,8 @@ import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
 import { SelectionBar, SelectionBarAction } from './ui/selection-bar'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import { clientIntegrations } from '../integrations'
+import { useIntegrationsStatus } from '../integrations/useIntegrationsStatus'
 import { trackExport } from '../lib/exportEvents'
 
 /**
@@ -43,6 +45,8 @@ export function ExportModal({
   const overPdfLimit = chosen.length > MAX_PDF_FRAMES
   const extra = chosen.length - MAX_PDF_FRAMES
   const t = useT()
+  const status = useIntegrationsStatus(frames.length > 0)
+  const destinations = status ? clientIntegrations.filter((i) => i.ExportSection && i.available?.(status)) : []
 
   function toggle(frameId: string) {
     setSelected((current) => {
@@ -79,8 +83,8 @@ export function ExportModal({
     <Modal size="lg" onClose={onClose}>
       <ImportStepHeader
         icon={<AppIcon brand="pdf" size={40} />}
-        title={t('panels.exportPdfTitle')}
-        lede={t('panels.exportPdfLede')}
+        title={t(destinations.length ? 'panels.exportFramesTitle' : 'panels.exportPdfTitle')}
+        lede={t(destinations.length ? 'panels.exportFramesLede' : 'panels.exportPdfLede')}
       />
       <SelectionBar
         className="mt-5"
@@ -123,6 +127,7 @@ export function ExportModal({
           ? `${t('panels.exportPdfMax', { count: MAX_PDF_FRAMES })} ${t('panels.exportUncheck', { count: extra })}`
           : t('panels.exportPdfHint')}
       </p>
+      {destinations.map(({ id, ExportSection }) => ExportSection && <ExportSection key={id} frames={chosen} />)}
       <ModalActions>
         <Button variant="ghost" onClick={onClose}>
           {t('common.cancel')}

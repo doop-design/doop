@@ -224,8 +224,8 @@ render; the desktop app opens its native save panel. Every frame also has a publ
 `/i/<frameId>.png?scale=2` (or `.jpg`) that re-renders when the design changes, handy as an
 `og:image` or in docs.
 
-Figma, Canva and Photoshop (PSD) import and export are currently available in
-[Doop Cloud](https://doop.design) and not part of the open source.
+This fork supports editable [Canva import and export](docs/canva.md) on a local instance.
+Figma and Photoshop (PSD) transfers are available on [Doop Cloud](https://doop.design).
 
 ## Integrations
 
@@ -237,10 +237,8 @@ Figma, Canva and Photoshop (PSD) import and export are currently available in
 | Slack       | Mention `@Doop` with a brief; it designs a canvas and posts the result in the thread ([setup](docs/slack.md))                              |
 | Meta Ads    | Pull ad creatives onto a canvas on a schedule with an [automation](#automations)                                                           |
 
-The Figma integration (import frames as editable HTML, export frames back to Figma) and the Canva
-integration (import designs as editable frames, send frames back with live text) are currently
-available in [Doop Cloud](https://doop.design) and not part of the open source. A self-hosted
-Integrations page shows Linear, Slack and Meta Ads.
+For a local instance, the [Canva CLI integration](docs/canva.md) imports Canva designs into Doop
+and sends Doop frames to new Canva designs.
 
 <p align="center">
   <img src=".github/assets/integrations.png" alt="The Integrations page on Doop Cloud with cards for Figma, Canva, Linear, Slack and Meta Ads" width="100%">

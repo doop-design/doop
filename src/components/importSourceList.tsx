@@ -1,21 +1,28 @@
 import { clientIntegrations } from '@/integrations'
 import { AppIcon } from './ui/brand-mark'
 import type { ImportSource } from './ImportSources'
-import { t as translate, type Translate } from '@/lib/i18n'
+import { useT } from '@/lib/i18n'
+import { useIntegrationsStatus } from '@/integrations/useIntegrationsStatus'
 
 /** The sources the import picker offers, in order — the canvas page's modal
  *  and Home's Import button show the same list, so it lives once. */
-export function importSources(t: Translate = translate): ImportSource[] {
-  return [
+export function useImportSources(enabled = true): {
+  sources: ImportSource[]
+  status: ReturnType<typeof useIntegrationsStatus>
+} {
+  const t = useT()
+  const status = useIntegrationsStatus(enabled)
+  const sources: ImportSource[] = [
     {
       id: 'website',
       title: t('panels.importWebsite'),
       blurb: t('panels.importWebsiteBlurb'),
       icon: <AppIcon brand="website" />,
     },
-    ...clientIntegrations
-      .filter((i) => i.ImportSection && i.importSource)
-      .map((i) => ({ id: i.id, ...i.importSource! })),
+    ...clientIntegrations.flatMap((i) => {
+      if (!i.ImportSection || !i.importSource || (i.available && (!status || !i.available(status)))) return []
+      return [{ id: i.id, ...i.importSource(t) }]
+    }),
     {
       id: 'liveapp',
       title: t('panels.importLiveApp'),
@@ -29,4 +36,5 @@ export function importSources(t: Translate = translate): ImportSource[] {
       icon: <AppIcon brand="github" />,
     },
   ]
+  return { sources, status }
 }

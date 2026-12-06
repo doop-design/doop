@@ -16,6 +16,8 @@ import { ChoiceList, ChoiceRow } from './ui/choice-list'
 import { ImportIcon } from './ui/icons'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
 import { useT } from '@/lib/i18n'
+import { clientIntegrations } from '../integrations'
+import { useIntegrationsStatus } from '../integrations/useIntegrationsStatus'
 import { trackExport } from '../lib/exportEvents'
 
 /** A frame's own export, or one element's: the scale to render at, then
@@ -36,6 +38,8 @@ export function FrameExportModal({
 }) {
   const t = useT()
   const settings = useExportSettings()
+  const status = useIntegrationsStatus(!element)
+  const destinations = status ? clientIntegrations.filter((i) => i.ExportSection && i.available?.(status)) : []
 
   /* the row picked is remembered as the format, so the Inspector's Export
      starts from it too */
@@ -117,6 +121,9 @@ export function FrameExportModal({
           />
         )}
       </ChoiceList>
+      {destinations.map(
+        ({ id, ExportSection }) => ExportSection && <ExportSection key={id} frames={readingOrder(groupFrames)} />,
+      )}
       <ModalActions>
         <Button variant="ghost" onClick={onClose}>
           {t('common.cancel')}

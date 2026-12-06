@@ -34,11 +34,11 @@ export const storybookIntegration: ClientIntegration = {
   id: 'storybook',
   name: 'Storybook',
   Tile: StorybookTile,
-  importSource: {
+  importSource: () => ({
     title: 'Storybook',
     blurb: 'Your real components, kept in sync.',
     icon: <AppIcon brand="storybook" />,
-  },
+  }),
   disconnectCopy: 'automations.disconnect',
   /* nothing to connect: always ready */
   isConnected: () => true,

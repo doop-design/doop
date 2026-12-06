@@ -429,6 +429,7 @@ export interface AutomationInput {
  *  server has no app credentials for reports `enabled: false`. */
 export interface IntegrationsStatus {
   [integration: string]: unknown
+  canva?: { configured: boolean; connected: boolean }
   meta: {
     enabled: boolean
     connected: boolean
