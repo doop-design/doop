@@ -241,13 +241,14 @@ initAuth()
 await syncAdmins() // ADMIN_EMAILS -> user.role, for accounts that already exist
 await hydrateCustomAgents() // before the logs: an interrupted claim is told apart by its agent's name
 await hydrateSkills()
+/* boot reads no canvas: each is read when something opens it (store.open), and leaves memory
+   again once idle */
 let data = await persist.hydrate()
-if (data.canvases.length === 0 && (await persist.importLegacyJson())) {
-  data = await persist.hydrate()
-}
+/* a first run: no canvas anywhere, so the pre-DB store.json is imported, or the welcome canvas made */
+const firstRun = !(await persist.anyCanvas())
+const imported = firstRun && (await persist.importLegacyJson()) !== null
+if (imported) data = await persist.hydrate()
 store.init(data.canvases)
-/* a canvas leaves memory once idle and is read again when opened (store.open); off, every canvas stays */
-if (env.CANVASES_ON_DEMAND) store.loadOnDemand()
 /* reading a canvas's components reaches into its libraries and the canvases its linked
    components come from: read into memory with it */
 store.setContentReach(contentReachOf, openWorkspaceLibraries)
@@ -262,7 +263,7 @@ billing.reportBillingConfig()
 await persist.settleInterruptedWork()
 /* a canvas's tasks, feedback, decisions and proposals are read when it opens, and let go when it is left alone */
 store.keepPerCanvas(actions.logsKeeper)
-seed()
+if (firstRun && !imported) seed()
 
 /* Never-attempted queued cards get their first pickup after boot. Interrupted
    claimed cards were failed above, so they are excluded until a human
@@ -1503,7 +1504,7 @@ function withComposedFrames(body: unknown, depth = 0): unknown {
    opening and editing one page of a large canvas never reads the others.
    Behind the session gate, so only a signed-in request can bring a canvas
    into memory. Every load opens the canvas first (store.open), reading it from
-   the database when it is not in memory (CANVASES_ON_DEMAND). */
+   the database when it is not in memory. */
 /** What a route reads: loaded before it runs, and held (`scope`, worked out once it is
  *  loaded) until its response is done. A route that reads no frame HTML holds the canvas and
  *  none of its pages (`NO_PAGES`), so it stays in memory however long the route waits. */
