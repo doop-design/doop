@@ -120,7 +120,8 @@ export interface FrameRequests {
   /** the crop editor draws its own copy: hide the underlying image/background while cropping */
   'doop:crop-editing': { send: { selector: string | null; kind?: 'img' | 'background' }; reply: NoFields }
   'doop:drawing-moving': { send: { selector: string | null }; reply: NoFields }
-  'doop:hover': { send: { x: number; y: number } & Picked; reply: { hit: HoverHit | null } }
+  /** `text`: the Text tool's hover, text layers only */
+  'doop:hover': { send: { x: number; y: number; text?: boolean } & Picked; reply: { hit: HoverHit | null } }
   'doop:measure': {
     send: { selector: string; x: number; y: number; selected: string[] }
     reply: { measure: ElementMeasure | null }
@@ -151,7 +152,8 @@ interface FrameCommands {
   /** the canvas tool's cursor, worn over the document */
   'doop:cursor': { cursor: string }
   /** text editing on or off; on at a point starts there with its text selected */
-  'doop:edit': { on: boolean; x?: number; y?: number }
+  /** `caret`: put the caret at the point rather than select the whole text */
+  'doop:edit': { on: boolean; x?: number; y?: number; caret?: boolean }
   /** a ⌘-clicked #link: scroll to the element it names */
   'doop:anchor': { id: string }
   /** the player's missed click: flash where the hotspots are */

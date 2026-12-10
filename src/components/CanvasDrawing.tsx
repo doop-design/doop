@@ -13,6 +13,7 @@ import { currentPageCanvas } from '../lib/pages'
 import { commentsVerdict, htmlVerdict, shapesInside } from '../lib/canvasGroups'
 import { isDrawingTool, resolvePointerAction, type DrawingTool } from '../lib/tools'
 import { gesture } from '../lib/gesture'
+import { endOpenTextEdit, textEditAt } from '../lib/textToolTarget'
 import { visibleGuides } from '../lib/guides'
 import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
@@ -175,6 +176,16 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     e.stopPropagation()
     if (draftRef.current?.typing) {
       finish()
+      return
+    }
+    /* a press outside the text being edited ends the edit, and nothing more */
+    if (tool === 'text' && endOpenTextEdit()) return
+    /* the Text tool on a text layer edits it rather than
+       drawing a new text over it */
+    const editText = tool === 'text' ? textEditAt(e.clientX, e.clientY) : null
+    if (editText) {
+      cancel()
+      editText()
       return
     }
     const start = snappedWorld(e)
