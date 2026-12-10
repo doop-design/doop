@@ -13,7 +13,7 @@ import { currentPageCanvas } from '../lib/pages'
 import { commentsVerdict, htmlVerdict, shapesInside } from '../lib/canvasGroups'
 import { isDrawingTool, resolvePointerAction, type DrawingTool } from '../lib/tools'
 import { gesture } from '../lib/gesture'
-import { endOpenTextEdit, textEditAt } from '../lib/textToolTarget'
+import { endOpenTextEdit, textEditAt, textEditUnder } from '../lib/textToolTarget'
 import { visibleGuides } from '../lib/guides'
 import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
@@ -53,12 +53,15 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const draftRef = useRef<Draft | null>(null)
   const cleanup = useRef<(() => void) | null>(null)
   const lastPathPress = useRef(0)
+  /* the press a Text tool click's question to its frame belongs to */
+  const textPress = useRef(0)
   const [hover, setHover] = useState<(Point & { unsnapped?: boolean }) | null>(null)
   const setDraft = useCallback((value: Draft | null) => {
     draftRef.current = value
     renderDraft(value)
   }, [])
   const cancel = useCallback(() => {
+    textPress.current += 1
     cleanup.current?.()
     cleanup.current = null
     lastPathPress.current = 0
@@ -259,6 +262,11 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     }
     cancel()
     const drawTool: DrawingTool = tool
+    /* no hover has outlined a text layer here yet (a first tap, a click
+       quicker than the hover's reply): the frame under the press is asked
+       now, and a click waits on its answer before drawing */
+    const press = textPress.current
+    const textUnder = tool === 'text' ? textEditUnder(e.clientX, e.clientY).catch(() => null) : Promise.resolve(null)
     setDraft({
       target,
       drawing: drawingBounds(tool, start, start),
@@ -285,6 +293,15 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       cleanup.current?.()
       cleanup.current = null
       if (drawing.width < 1 || drawing.height < 1) return cancel()
+      if (drawTool === 'text' && clicked) {
+        void textUnder.then((editText) => {
+          if (textPress.current !== press) return
+          if (!editText) return setDraft({ target: target!, drawing, typing: true, wrap: false })
+          cancel()
+          editText()
+        })
+        return
+      }
       setDraft({ target: target!, drawing, typing: tool === 'text', wrap: !clicked })
       if (tool !== 'text') finish()
     }

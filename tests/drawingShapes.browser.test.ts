@@ -796,6 +796,24 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(saved).toHaveLength(1)
   })
 
+  it('edits a text layer tapped with the Text tool, with no hover before the press', async () => {
+    await page.setViewport({ width: 800, height: 600, hasTouch: true })
+    // Changing touch emulation reloads the page in Chromium.
+    await page.waitForFunction(() => !!window.drawingHarness)
+    await seedFrames([layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await page.keyboard.press('t')
+    /* a tap moves no pointer first: no hover has outlined the text */
+    await page.touchscreen.tap(text.x + 20, text.y + 10)
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    await iframe.waitForSelector('#text[contenteditable]')
+    expect(await page.$('textarea[data-drawing-input]')).toBeNull()
+    expect(await iframe.evaluate(() => getSelection()?.isCollapsed)).toBe(true)
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+  })
+
   it('ends a Text tool edit on a press outside the frame, without starting a new text', async () => {
     const source = layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')
     await seedFrames([source])

@@ -59,7 +59,7 @@ import {
 import { snapFrame } from '../lib/snap'
 import { visibleGuides } from '../lib/guides'
 import { gesture } from '../lib/gesture'
-import { clearTextTarget, setOpenTextEdit, setTextTarget } from '../lib/textToolTarget'
+import { clearTextTarget, setOpenTextEdit, setTextEditor, setTextTarget } from '../lib/textToolTarget'
 import { resolvePointerAction } from '../lib/tools'
 import { FrameContextMenu } from './FrameContextMenu'
 import { FrameApprovalBadge } from './FrameApproval'
@@ -1988,6 +1988,12 @@ export const FrameView = memo(function FrameView({
     })
     return () => clearTextTarget(frame.id)
   }, [textRectKey, frame.id, frame.rotation])
+  /* a Text tool press no hover answered yet asks the frame itself */
+  useEffect(() => {
+    if (!textTool || !canEdit) return
+    setTextEditor(frame.id, (at) => enterEditRef.current(at, true))
+    return () => setTextEditor(frame.id, null)
+  }, [textTool, canEdit, frame.id])
 
   /* `selected`: the picked layers to go in from, the ones picked now unless given */
   async function enterGroup(at: { x: number; y: number }, selected = pickedHere()): Promise<boolean> {

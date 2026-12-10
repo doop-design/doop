@@ -1330,7 +1330,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   precedence over drawing. The Text tool outlines only text layers on hover (`doop:hover`
   with `text`, the layer a text edit there would open) and a press on the outlined one
   edits it instead of drawing a new text, the caret where it landed (`src/lib/textToolTarget.ts`: the frame
-  names the layer, the Stage's press asks). The tool stays Text while the text is edited; the edit's end (Esc, a
+  names the layer, the Stage's press asks; a click no hover answered yet, such as a first tap, asks the
+  frame under it, `textEditUnder`, before it draws). The tool stays Text while the text is edited; the edit's end (Esc, a
   click on nothing, a press outside the frame, which draws nothing) goes back to Select. Tests: the Text tool cases in `drawingShapes.browser.test.ts`.
 - Zoom tool (Z, keyboard only; math in `src/lib/zoomTool.ts`): a click doubles the
   zoom about the pointer, ⌥-click halves it (the cursor turns to zoom-out while ⌥ is down), and a
