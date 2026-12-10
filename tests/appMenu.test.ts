@@ -112,8 +112,25 @@ describe('nativeMenus', () => {
 
   it('marks toggles as checkable', () => {
     const view = nativeMenus().find((m) => m.id === 'view')!
-    expect(items(view).find((i) => i.id === 'rulers')).toMatchObject({ checkable: true, accelerator: 'Shift+KeyR' })
+    expect(items(view).find((i) => i.id === 'rulers')).toMatchObject({ checkable: true })
     expect(items(view).find((i) => i.id === 'zoom-in')).toMatchObject({ checkable: false })
+  })
+
+  /* the menu fires a key equivalent whenever the page leaves the key alone,
+     and the page takes every shortcut it runs: one that types (N, ⇧N, ⌫)
+     could only fire while someone types, and N typed fast into a frame's
+     text flew to the next frame */
+  it('gives no key equivalent to a chord that types', () => {
+    const view = nativeMenus().find((m) => m.id === 'view')!
+    expect(items(view).find((i) => i.id === 'zoom-next-frame')).toMatchObject({ accelerator: null })
+    expect(items(view).find((i) => i.id === 'zoom-previous-frame')).toMatchObject({ accelerator: null })
+    expect(items(view).find((i) => i.id === 'rulers')).toMatchObject({ accelerator: null })
+    expect(items(view).find((i) => i.id === 'zoom-in')!.accelerator).toMatch(/Cmd/)
+    const typing = nativeMenus()
+      .flatMap(items)
+      .filter((i) => i.accelerator && !/(^|\+)(Cmd|Ctrl|Alt)\+/.test(i.accelerator))
+      .map((i) => `${i.id}: ${i.accelerator}`)
+    expect(typing).toEqual([])
   })
 })
 

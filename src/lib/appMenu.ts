@@ -102,12 +102,22 @@ export function nativeAccelerator(chord: Chord): string | null {
   return [...modifiers.filter(Boolean), code].join('+')
 }
 
+/* A key equivalent fires whenever the page leaves its key alone, and the page
+   takes every shortcut it runs. One with no ⌘, ⌃ or ⌥ (N, ⇧N, ⌫, an arrow)
+   types or edits text, so the menu could only ever fire it while someone is
+   typing: N typed fast into a frame's text flew to the next frame, the pick
+   arriving as a click. Such items get no key equivalent; the canvas runs the
+   key itself, and the menu shows no hint for it. */
+function typesText(chord: Chord): boolean {
+  return !chord.mod && !chord.ctrl && !chord.alt
+}
+
 function item(action: CanvasAction): NativeMenuItem {
   const chord = firstChord(action.keys, true)
   return {
     id: action.id,
     label: t(action.label),
-    accelerator: chord && nativeAccelerator(chord),
+    accelerator: chord && !typesText(chord) ? nativeAccelerator(chord) : null,
     checkable: !!action.checked,
   }
 }
