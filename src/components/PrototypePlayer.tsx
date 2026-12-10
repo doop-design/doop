@@ -71,6 +71,15 @@ import {
 } from './ui/dropdown-menu'
 import { t as translate, useT } from '@/lib/i18n'
 
+type Point = { x: number; y: number }
+
+interface OverlayAnchor {
+  id?: number
+  senderKey: number
+  trigger: Point
+  initial: Point
+}
+
 /* One screen on the player's history stack: the frame it shows and how it
    arrived, so Back can play that transition in reverse. The key is unique per
    visit — going back mounts a fresh document, as a reload of that page would.
@@ -85,8 +94,7 @@ interface Entry {
   depth: number
   /** an overlay: where it opens and how it closes */
   overlay?: OverlaySettings
-  /** an anchored overlay: its top-left in the base screen's design px */
-  anchor?: { x: number; y: number }
+  anchor?: OverlayAnchor
 }
 
 /* a navigation in flight: both screens are mounted until it settles */
@@ -161,6 +169,11 @@ export function PrototypePlayer({
   const focusHandoff = useRef(false)
   const setOverlays = (next: Entry[]) => {
     if (next.length < overlaysRef.current.length && screenHasFocus()) focusHandoff.current = true
+    for (const entry of overlaysRef.current) {
+      if (!entry.anchor || !anchorPoints.current.has(entry.key) || next.some(({ key }) => key === entry.key)) continue
+      anchorPoints.current.delete(entry.key)
+      postToFrame(windows.current.get(entry.anchor.senderKey), { type: 'doop:proto-track-anchor', anchorId: null })
+    }
     overlaysRef.current = next
     setOverlaysState(next)
   }
@@ -171,6 +184,8 @@ export function PrototypePlayer({
   const running = useRef<Animation[]>([])
   const wrappers = useRef(new Map<number, HTMLDivElement>())
   const windows = useRef(new Map<number, Window>())
+  const anchorPoints = useRef(new Map<number, Point>())
+  const anchorPlacementFrame = useRef<number | null>(null)
   /* what letting go of a press undoes: the overlay or the navigation it
      opened, by the key of the entry it made — once the flow has moved past
      that entry there is nothing left to undo */
@@ -305,21 +320,29 @@ export function PrototypePlayer({
 
   /* swap: the new overlay takes the top one's place (or opens, with none
      up), and the focus the replaced one held moves into it */
-  function openOverlay(i: Interaction, anchor: { x: number; y: number } | undefined, swap = false) {
+  function openOverlay(i: Interaction, anchor: OverlayAnchor | undefined, swap = false) {
     if (!frameById(i.target!)) return flash(translate('panels.protoOverlayGone'))
     const entry: Entry = {
       ...entryFor(i.target!, nextKey(), i.transition, i.duration),
       overlay: overlaySettings(i),
       ...(anchor ? { anchor } : {}),
     }
-    const below = swap ? overlaysRef.current.slice(0, -1) : overlaysRef.current
-    if (swap && overlaysRef.current.length && screenHasFocus()) focusHandoff.current = true
+    const replacing = swap && overlaysRef.current.length > 0
+    const below = replacing ? overlaysRef.current.slice(0, -1) : overlaysRef.current
+    if (replacing && screenHasFocus()) focusHandoff.current = true
     setOverlays([...below, entry])
+    if (!replacing && anchor?.id !== undefined) {
+      anchorPoints.current.set(entry.key, anchor.trigger)
+      postToFrame(windows.current.get(anchor.senderKey), {
+        type: 'doop:proto-track-anchor',
+        anchorId: anchor.id,
+        overlayKey: entry.key,
+      })
+    }
   }
 
-  /* The base screen's box on the stage, as its wrapper lays it out: centred,
-     or from the top-left when it is larger than the stage and scrolls (a
-     scroll is not followed: nothing scrolls it while an overlay covers it) */
+  /* The base screen's box before its wrapper scrolls. Edge overlays use this
+     box, while trigger-anchored overlays read their source iframe. */
   function baseGeometry(): { box: StageBox; scale: number } | null {
     const frame = frameById(stackRef.current.at(-1)!.frameId)
     if (!frame || !viewport) return null
@@ -332,26 +355,72 @@ export function PrototypePlayer({
     return { box: { left, top, width, height }, scale: layout.scale }
   }
 
-  /* An anchored overlay's top-left in the base screen's design px: the
-     trigger's top-left in the screen that sent it (the base screen, or an
-     overlay), plus the offset. Undefined when it cannot be placed, and the
-     overlay opens centred */
-  function anchorFor(i: Interaction, rawRect: unknown, senderKey: number) {
-    if (!opensOverlay(i.action) || overlaySettings(i).position !== 'anchor') return undefined
-    const rect = sanitizeRect(rawRect)
-    const iframe = wrappers.current.get(senderKey)?.querySelector('iframe')
-    const stageEl = stageRef.current
-    const base = baseGeometry()
-    if (!rect || !iframe || !stageEl || !base || !base.scale) return undefined
+  function stageOrigin(stage: HTMLDivElement): Point {
+    const rect = stage.getBoundingClientRect()
+    return { x: rect.left - stage.scrollLeft, y: rect.top - stage.scrollTop }
+  }
+
+  function triggerPosition(
+    source: HTMLDivElement | undefined,
+    trigger: Point,
+    offset: Point,
+    origin: Point,
+  ): Point | undefined {
+    const iframe = source?.querySelector('iframe')
+    if (!iframe) return undefined
     const r = iframe.getBoundingClientRect()
-    const s = stageEl.getBoundingClientRect()
     const scale = iframe.offsetWidth ? r.width / iframe.offsetWidth : 1
-    const { offset } = overlaySettings(i)
     return {
-      x: (r.left - s.left + (rect.x + offset.x) * scale - base.box.left) / base.scale,
-      y: (r.top - s.top + (rect.y + offset.y) * scale - base.box.top) / base.scale,
+      x: r.left - origin.x + (trigger.x + offset.x) * scale,
+      y: r.top - origin.y + (trigger.y + offset.y) * scale,
     }
   }
+
+  function anchorFor(i: Interaction, rawRect: unknown, senderKey: number, id?: number): OverlayAnchor | undefined {
+    if (!opensOverlay(i.action)) return undefined
+    const settings = overlaySettings(i)
+    if (settings.position !== 'anchor') return undefined
+    const rect = sanitizeRect(rawRect)
+    const stageEl = stageRef.current
+    const base = baseGeometry()
+    if (!rect || !stageEl || !base || !base.scale) return undefined
+    const position = triggerPosition(wrappers.current.get(senderKey), rect, settings.offset, stageOrigin(stageEl))
+    if (!position) return undefined
+    return {
+      id: Number.isSafeInteger(id) ? id : undefined,
+      senderKey,
+      trigger: rect,
+      initial: { x: (position.x - base.box.left) / base.scale, y: (position.y - base.box.top) / base.scale },
+    }
+  }
+
+  function placeAnchoredOverlays() {
+    const stage = stageRef.current
+    if (!stage || !anchorPoints.current.size) return
+    const origin = stageOrigin(stage)
+    let sourceIsAnimating = false
+    // A submenu reads the iframe position of the overlay placed before it.
+    for (const { key, anchor, overlay } of overlaysRef.current) {
+      const trigger = anchorPoints.current.get(key)
+      const wrapper = wrappers.current.get(key)
+      if (!anchor || !overlay || !trigger || !wrapper?.querySelector('iframe')) continue
+      const source = wrappers.current.get(anchor.senderKey)
+      if (!source) continue
+      const position = triggerPosition(source, trigger, overlay.offset, origin)
+      if (!position) continue
+      wrapper.style.left = `${position.x}px`
+      wrapper.style.top = `${position.y}px`
+      sourceIsAnimating ||= source.getAnimations().some(({ playState }) => playState === 'running')
+    }
+    if (sourceIsAnimating && anchorPlacementFrame.current === null) {
+      anchorPlacementFrame.current = requestAnimationFrame(() => {
+        anchorPlacementFrame.current = null
+        placeAnchoredOverlays()
+      })
+    }
+  }
+
+  useLayoutEffect(placeAnchoredOverlays)
 
   function closeOverlay() {
     setOverlays(overlaysRef.current.slice(0, -1))
@@ -367,19 +436,19 @@ export function PrototypePlayer({
     if (syncUrl) history.replaceState(protoHistoryState(startFrameId, depth), '', prototypeUrl(startFrameId))
   }
 
-  function run(raw: unknown, press: boolean, rect: unknown, senderKey: number) {
-    const interaction = sanitizeInteraction(raw)
+  function run(data: Extract<FrameMessage, { type: 'doop:proto-action' }>, senderKey: number) {
+    const interaction = sanitizeInteraction(data.interaction)
     if (!interaction) return
     /* any other interaction leaves a held press pending: release checks the
        entry it opened is still on top, so it cannot undo a different screen */
-    perform(interaction, anchorFor(interaction, rect, senderKey))
+    perform(interaction, anchorFor(interaction, data.rect, senderKey, data.anchorId))
     const overlay = opensOverlay(interaction.action)
-    if (!press || (!overlay && interaction.action !== 'navigate')) return
+    if (!data.press || (!overlay && interaction.action !== 'navigate')) return
     const opened = overlay ? overlaysRef.current.at(-1) : stackRef.current.at(-1)
     if (opened) pressRevert.current = { action: overlay ? 'overlay' : 'navigate', key: opened.key }
   }
 
-  function perform(i: Interaction, anchor?: { x: number; y: number }) {
+  function perform(i: Interaction, anchor?: OverlayAnchor) {
     switch (i.action) {
       case 'navigate':
         return navigate(i.target!, i.transition, i.duration)
@@ -522,6 +591,8 @@ export function PrototypePlayer({
   useEffect(
     () => () => {
       if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
+      if (anchorPlacementFrame.current !== null) cancelAnimationFrame(anchorPlacementFrame.current)
+      anchorPlacementFrame.current = null
     },
     [],
   )
@@ -600,7 +671,14 @@ export function PrototypePlayer({
       /* a covered screen is switched off, but an action it sent before the
          switch reached it must not act over the screen on top */
       if (data.type === 'doop:proto-action') {
-        if (topEntry()?.key === entry.key) run(data.interaction, !!data.press, data.rect, entry.key)
+        if (topEntry()?.key === entry.key) run(data, entry.key)
+      } else if (data.type === 'doop:proto-anchor') {
+        const overlay = overlaysRef.current.find(({ key }) => key === data.overlayKey)
+        if (overlay?.anchor?.senderKey !== entry.key || !anchorPoints.current.has(overlay.key)) return
+        const rect = sanitizeRect(data.rect)
+        if (!rect) return
+        anchorPoints.current.set(overlay.key, rect)
+        placeAnchoredOverlays()
       } else if (data.type === 'doop:proto-release') release()
       /* a wheel the screen had no use for scrolls the screen itself, where it
          is larger than the player: a gesture that began on the screen's own
@@ -707,6 +785,7 @@ export function PrototypePlayer({
           ref={stageRef}
           className="relative min-h-0 flex-1 overflow-hidden"
           data-proto-stage=""
+          onScroll={placeAnchoredOverlays}
           onClick={(e) => {
             /* only the empty space around the screens: a click in a screen
                stays in its iframe, and comment threads sit in their own layer */
@@ -730,6 +809,7 @@ export function PrototypePlayer({
                 className={`absolute inset-0 grid ${screenPlacement}`}
                 data-proto-screen={entry.frameId}
                 data-proto-role={role}
+                onScroll={placeAnchoredOverlays}
                 style={{
                   zIndex: role === 'from' ? (outgoingOnTop ? 2 : 1) : role === 'to' ? (outgoingOnTop ? 1 : 2) : 1,
                   /* the incoming screen stays hidden until its document has rendered */
@@ -766,7 +846,7 @@ export function PrototypePlayer({
                   settings.position === 'anchor' ? baseBox : visibleBase,
                   baseScale,
                   size,
-                  entry.anchor,
+                  entry.anchor?.initial,
                 )
               : null
             return (

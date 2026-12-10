@@ -917,6 +917,136 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await page.waitForFunction(() => !document.querySelector('[data-proto-overlay]'))
     })
 
+    it.each(['document', 'panel'])('keeps an open dropdown aligned as its %s scrolls', async (scroller) => {
+      await page.evaluate(
+        (html) => (window as unknown as Fixture).editFrame('home', html),
+        doc(`<div id="scroller" ${scroller === 'panel' ? 'style="overflow:auto;height:250px"' : ''}>
+          <div style="height:140px"></div>
+          <button id="scroll-trigger" data-doop-on="click" data-doop-action="overlay:dropmenu"
+            data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">Menu</button>
+          <div style="height:500px"></div>
+        </div>`),
+      )
+      const home = await screen('home')
+      await home.waitForSelector('#scroll-trigger')
+      const scrollTo = (top: number) =>
+        home.evaluate(
+          (scroller, top) => {
+            const el = scroller === 'panel' ? document.querySelector('#scroller')! : document.scrollingElement!
+            el.scrollTop = top
+            return el.scrollTop
+          },
+          scroller,
+          top,
+        )
+      expect(await scrollTo(40)).toBe(40)
+      const menuSelector = '[data-proto-overlay="dropmenu"]'
+      await clickUntil(home, '#scroll-trigger', async () => !!(await page.$(menuSelector)))
+      await screen('dropmenu')
+      const gap = async () => {
+        const { top } = await box('iframe[data-doop-proto-frame="home"]')
+        const bottom = await home.$eval('#scroll-trigger', (el) => el.getBoundingClientRect().bottom)
+        return Math.round((await box(menuSelector)).top - top - bottom)
+      }
+      expect(await gap()).toBe(0)
+      expect(await scrollTo(120)).toBe(120)
+      await expect.poll(gap, { timeout: 3_000 }).toBe(0)
+    })
+
+    it('keeps a submenu attached when its parent overlay and trigger move at half scale', async () => {
+      await page.setViewport({ width: 200, height: 700 })
+      await page.evaluate(
+        (home, menu) => {
+          const fixture = window as unknown as Fixture
+          fixture.editFrame('home', home)
+          fixture.editFrame('dropmenu', menu)
+        },
+        doc(`<div style="height:100px"></div>
+          <button id="parent-trigger" data-doop-on="click" data-doop-action="overlay:dropmenu"
+            data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">Menu</button>
+          <div style="height:500px"></div>`),
+        doc(`<button id="submenu-trigger" data-doop-on="click" data-doop-action="overlay:other"
+          data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">Submenu</button>`),
+      )
+      const home = await screen('home')
+      await home.waitForSelector('#parent-trigger')
+      await clickUntil(home, '#parent-trigger', async () => !!(await page.$('[data-proto-overlay="dropmenu"]')))
+      const menuFrame = await screen('dropmenu')
+      await clickUntil(menuFrame, '#submenu-trigger', async () => !!(await page.$('[data-proto-overlay="other"]')))
+      await screen('other')
+      const menu = () => box('[data-proto-overlay="dropmenu"]')
+      const submenu = () => box('[data-proto-overlay="other"]')
+      const start = (await menu()).top
+      expect((await submenu()).top - start).toBeCloseTo(30, 0)
+
+      await home.evaluate(() => window.scrollTo(0, 40))
+      await expect.poll(async () => Math.round((await menu()).top - start), { timeout: 3_000 }).toBe(-20)
+      expect((await submenu()).top - (await menu()).top).toBeCloseTo(30, 0)
+
+      await menuFrame.$eval('#submenu-trigger', (el) => ((el as HTMLElement).style.marginTop = '24px'))
+      await expect.poll(async () => Math.round((await submenu()).top - (await menu()).top)).toBe(42)
+    })
+
+    it('keeps the last position while the dropdown trigger is hidden', async () => {
+      const home = await screen('home')
+      const menuSelector = '[data-proto-overlay="dropmenu"]'
+      await clickUntil(home, '#sticky', async () => !!(await page.$(menuSelector)))
+      await screen('dropmenu')
+      const start = (await box(menuSelector)).top
+      await home.$eval('#sticky', async (el) => {
+        const button = el as HTMLElement
+        button.style.display = 'none'
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      })
+      await nextFrames(page)
+      expect((await box(menuSelector)).top).toBeCloseTo(start, 0)
+
+      await home.$eval('#sticky', (el) => {
+        Object.assign((el as HTMLElement).style, { display: '', marginTop: '24px' })
+      })
+      await expect.poll(async () => Math.round((await box(menuSelector)).top - start)).toBe(24)
+    })
+
+    it('keeps a submenu attached while the parent overlay slides into place', async () => {
+      await page.evaluate(
+        (home, menu) => {
+          const fixture = window as unknown as Fixture
+          fixture.editFrame('home', home)
+          fixture.editFrame('dropmenu', menu)
+        },
+        doc(`<button id="sliding-trigger" data-doop-on="click" data-doop-action="overlay:dropmenu"
+          data-doop-transition="slide-left" data-doop-duration="3000">Menu</button>`),
+        doc(`<button id="sliding-submenu" data-doop-on="click" data-doop-action="overlay:other"
+          data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">Submenu</button>`),
+      )
+      const home = await screen('home')
+      await home.waitForSelector('#sliding-trigger')
+      const menuSelector = '[data-proto-overlay="dropmenu"]'
+      const submenuSelector = '[data-proto-overlay="other"]'
+      await clickUntil(home, '#sliding-trigger', async () => !!(await page.$(menuSelector)))
+      const menu = await screen('dropmenu')
+      await page.waitForFunction(
+        (selector) => document.querySelector(selector)?.getAnimations().length,
+        {},
+        menuSelector,
+      )
+      await clickUntil(menu, '#sliding-submenu', async () => !!(await page.$(submenuSelector)))
+      await screen('other')
+      const animationWasRunning = await page.$eval(menuSelector, async (el) => {
+        const animation = el.getAnimations()[0]
+        const running = animation?.playState === 'running'
+        animation?.finish()
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        return running
+      })
+      expect(animationWasRunning).toBe(true)
+      await expect
+        .poll(async () => Math.round((await box(submenuSelector)).left - (await box(menuSelector)).left), {
+          timeout: 3_000,
+        })
+        .toBe(0)
+    })
+
     it('swaps the top overlay instead of stacking another', async () => {
       const home = await screen('home')
       await clickUntil(home, '#drop', async () => !!(await page.$('[data-proto-overlay="dropmenu"]')))

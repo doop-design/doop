@@ -1,4 +1,5 @@
 import {
+  opensOverlay,
   parseInteractions,
   PROTO_SELECTOR,
   readInteractionAttrs,
@@ -11,7 +12,7 @@ import { isTrusted, postToEditor, runtimePort, sendToEditor } from './channel'
 import { cssPath, designRect } from './geometry'
 import { editing } from './edit'
 import type { EditorMessage, EditorMessageOf } from './protocol'
-import { clearTimeout, setTimeout } from './timers'
+import { cancelAnimationFrame, clearTimeout, requestAnimationFrame, setTimeout } from './timers'
 
 /* Prototype triggers. Inert until the parent turns prototype mode on with
    `doop:proto`: the canvas never does, so a click while editing still only
@@ -22,7 +23,7 @@ import { clearTimeout, setTimeout } from './timers'
 
 /** what the editor sends the prototype runtime (commands.ts hears the rest) */
 export type ProtoMessageType = EditorMessageOf<
-  'doop:proto' | 'doop:proto-hotspots' | 'doop:proto-key' | 'doop:proto-scan'
+  'doop:proto' | 'doop:proto-hotspots' | 'doop:proto-key' | 'doop:proto-scan' | 'doop:proto-track-anchor'
 >['type']
 
 interface ProtoHit {
@@ -40,6 +41,10 @@ let protoFlashTimer: number | null = null
 export let protoSheet: CSSStyleSheet | null = null
 /* a press this screen reported and whose release it still owes the player */
 let protoPressing = false
+const anchorIds = new WeakMap<Element, number>()
+let nextAnchorId = 0
+let lastAnchor: Element | null = null
+let anchorFrame: number | undefined
 
 function protoList(el: Element): Interaction[] {
   return parseInteractions(readInteractionAttrs((name) => el.getAttribute(name)))
@@ -75,7 +80,41 @@ function protoFire(interaction: Interaction, el: Element, press?: boolean): void
     return
   }
   if (press) protoPressing = true
-  postToEditor({ type: 'doop:proto-action', interaction, press: !!press, rect: designRect(el) })
+  let anchorId: number | undefined
+  if (opensOverlay(interaction.action) && interaction.overlay?.position === 'anchor') {
+    anchorId = anchorIds.get(el) ?? ++nextAnchorId
+    anchorIds.set(el, anchorId)
+    lastAnchor = el
+  }
+  postToEditor({ type: 'doop:proto-action', interaction, press: !!press, rect: designRect(el), anchorId })
+}
+
+function trackAnchor(message: EditorMessageOf<'doop:proto-track-anchor'>): void {
+  if (anchorFrame !== undefined) cancelAnimationFrame(anchorFrame)
+  anchorFrame = undefined
+  if (message.anchorId === null) return
+  const { anchorId, overlayKey } = message
+
+  // A second action can fire before the player switches the covered screen off.
+  const el =
+    lastAnchor && anchorIds.get(lastAnchor) === anchorId
+      ? lastAnchor
+      : Array.from(document.querySelectorAll(PROTO_SELECTOR)).find((candidate) => anchorIds.get(candidate) === anchorId)
+  lastAnchor = null
+  if (!el) return
+
+  let previous: ReturnType<typeof designRect> | undefined
+  const sample = () => {
+    if (!el.isConnected) return
+    const rect = designRect(el)
+    const hasBox = rect.width > 0 || rect.height > 0 || el.getClientRects().length > 0
+    if (hasBox && (!previous || rect.x !== previous.x || rect.y !== previous.y)) {
+      postToEditor({ type: 'doop:proto-anchor', overlayKey, rect })
+      previous = rect
+    }
+    anchorFrame = requestAnimationFrame(sample)
+  }
+  sample()
 }
 
 function protoActive(): boolean {
@@ -314,6 +353,7 @@ export function installProto(): void {
       if (d.reqId) postToEditor({ type: 'doop:proto-result', reqId: d.reqId, on: protoOn })
     }
     if (d.type === 'doop:proto-hotspots') protoFlash()
+    if (d.type === 'doop:proto-track-anchor') trackAnchor(d)
     if (d.type === 'doop:proto-key') {
       const handled = protoActive() && protoKey(d.key)
       postToEditor({ type: 'doop:proto-key-result', reqId: d.reqId, handled })

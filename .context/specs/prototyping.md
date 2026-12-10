@@ -88,10 +88,11 @@ shrunk to fit but never enlarged past its design size, and stays live (each scre
   part of the base screen in view, at the base screen's scale (`overlayPlacement`). `anchor` puts
   the overlay's top-left at the trigger's top-left plus the offset: the runtime sends the
   trigger's design-space rect with `doop:proto-action` (`rect`, re-checked by `sanitizeRect`),
-  and the player maps it through the sending screen's iframe (the base screen or an overlay)
-  into the base screen's design px, so the overlay keeps its place when the stage resizes and
-  may run past the screen's edges. Behind each overlay a layer covers the stage: the scrim when
-  the backdrop is on, else clear. A click on it closes the top overlay when close-outside is
+  and the player maps it through the sending screen's iframe (the base screen or an overlay).
+  The runtime reports position changes while the overlay is open, including while its screen is
+  covered. A swap retains its opening position when it replaces the screen that sent it.
+  An anchored overlay may run past the screen's edges. Behind each overlay a layer covers the
+  stage: the scrim when the backdrop is on, else clear. A click on it closes the top overlay when close-outside is
   on and does nothing otherwise; either way it never reaches the covered screen. A
   `close-overlay` closes the top one; `swap-overlay` replaces the top one (opening one when none
   is up), and the focus the replaced overlay held moves into the new one; navigating closes
