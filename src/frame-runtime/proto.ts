@@ -43,8 +43,9 @@ let protoFlashTimer: number | null = null
 export let protoSheet: CSSStyleSheet | null = null
 /* a press this screen reported and whose release it still owes the player */
 let protoPressing = false
-const anchors = new WeakMap<Element, { id: number; selector: string | null }>()
+const anchors = new WeakMap<Element, { id: number; selector: string | null; htmlRevision: number }>()
 let nextAnchorId = 0
+let protoHtmlRevision = 0
 let lastAnchor: Element | null = null
 let anchorFrame: number | undefined
 
@@ -87,7 +88,7 @@ function protoFire(interaction: Interaction, el: Element, press?: boolean): void
     anchorId = anchors.get(el)?.id ?? ++nextAnchorId
     const elementId = el.getAttribute(DOOP_ATTR.id)
     const selector = isElementId(elementId) ? elementIdSelector(elementId) : el.id ? `#${CSS.escape(el.id)}` : null
-    anchors.set(el, { id: anchorId, selector })
+    anchors.set(el, { id: anchorId, selector, htmlRevision: protoHtmlRevision })
     lastAnchor = el
   }
   postToEditor({ type: 'doop:proto-action', interaction, press: !!press, rect: designRect(el), anchorId })
@@ -108,13 +109,16 @@ function trackAnchor(message: EditorMessageOf<'doop:proto-track-anchor'>): void 
         )
   lastAnchor = null
   if (!el) return
+  const anchor = anchors.get(el)
+  if (!anchor) return
 
-  const selector = anchors.get(el)?.selector
+  const { selector, htmlRevision } = anchor
   let previous: ReturnType<typeof designRect> | undefined
   const sample = () => {
-    if (selector && (!el?.isConnected || !el.matches(selector))) el = document.querySelector(selector) ?? undefined
-    if (!el?.isConnected) return
-    if (protoShown(el)) {
+    if (selector) {
+      if (!el?.isConnected || !el.matches(selector)) el = document.querySelector(selector) ?? undefined
+    } else if (htmlRevision !== protoHtmlRevision || !el?.isConnected) return
+    if (el && protoShown(el)) {
       const rect = designRect(el)
       if (!previous || rect.x !== previous.x || rect.y !== previous.y) {
         postToEditor({ type: 'doop:proto-anchor', overlayKey, rect })
@@ -230,6 +234,7 @@ function setProto(on: boolean, hints: boolean): void {
 /* a live edit replaced the document: its delays are the new HTML's, timed
    from now, as on a reload of the screen */
 export function protoHtmlChanged(): void {
+  protoHtmlRevision++
   protoHoverEl = null
   protoStopDelays()
   if (protoActive()) protoStartDelays()

@@ -969,6 +969,33 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await edit(button('second', 'second') + button('renamed-first', 'first1'))
       await home.waitForSelector('#renamed-first')
       await expect.poll(async () => Math.round((await box(menuSelector)).top - start), { timeout: 3_000 }).toBe(60)
+
+      await edit(button('second', 'second'))
+      await home.waitForSelector('#renamed-first', { hidden: true })
+      await frameBarrier(page, 'iframe[data-doop-proto-frame="home"]')
+      await edit(button('first', 'first1') + button('second', 'second'))
+      await home.waitForSelector('#first')
+      await expect.poll(async () => Math.round((await box(menuSelector)).top - start), { timeout: 3_000 }).toBe(0)
+    })
+
+    it('keeps the last position when a live edit replaces an unkeyed trigger', async () => {
+      const first = `<button class="first" data-doop-on="click" data-doop-action="overlay:dropmenu"
+        data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">First</button>`
+      const second = '<button class="second" style="margin-top:24px">Second</button>'
+      const edit = (html: string) =>
+        page.evaluate((html) => (window as unknown as Fixture).editFrame('home', html), doc(html))
+      await edit(first + second)
+      const home = await screen('home')
+      await home.waitForSelector('.first')
+      const menuSelector = '[data-proto-overlay="dropmenu"]'
+      await clickUntil(home, '.first', async () => !!(await page.$(menuSelector)))
+      await screen('dropmenu')
+      const start = (await box(menuSelector)).top
+
+      await edit(second + first)
+      await home.waitForSelector('body > :first-child.second')
+      await frameBarrier(page, 'iframe[data-doop-proto-frame="home"]')
+      expect((await box(menuSelector)).top).toBeCloseTo(start, 0)
     })
 
     it('keeps a submenu attached when its parent overlay and trigger move at half scale', async () => {

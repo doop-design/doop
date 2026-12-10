@@ -91,8 +91,9 @@ shrunk to fit but never enlarged past its design size, and stays live (each scre
   and the player maps it through the sending screen's iframe (the base screen or an overlay).
   The runtime reports position changes while the overlay is open, including while its screen is
   covered. It follows the trigger's `data-doop-id` or HTML `id` through live reordering and keeps
-  the last position while the trigger is hidden. A swap retains its opening position when it
-  replaces the screen that sent it.
+  the last position while the trigger is hidden. An overlay with an unkeyed trigger keeps its last
+  position after a live HTML edit, when the old DOM node may represent a different element. A swap retains its
+  opening position when it replaces the screen that sent it.
   An anchored overlay may run past the screen's edges. Behind each overlay a layer covers the
   stage: the scrim when the backdrop is on, else clear. A click on it closes the top overlay when close-outside is
   on and does nothing otherwise; either way it never reaches the covered screen. A
