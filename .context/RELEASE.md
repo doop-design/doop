@@ -105,13 +105,17 @@ in `.github/actions/setup-desktop`:
   0.2.1 already deliver any `doop://` link, and older shells open Integrations in the browser.
 - The macOS menu bar is the page's (`desktop/src-tauri/src/app_menu.rs`, `src/lib/appMenu.ts`, gated
   on `window.__DOOP_APP_MENU__`, macOS only): the page sends File, Edit, View, Object, Text, Arrange
-  and Help from the action registry (`app_menu_set`, labels in its language, each chord with ⌘, ⌃ or ⌥
-  as the key equivalent; one without, such as N or ⇧N, types text, and the menu would fire it only
-  while someone types, so it gets none and shows no hint) and then only changed enabled/checked
-  state (`app_menu_state`); the shell keeps the app menu, Close Tab, the system
-  Undo/Cut/Copy/Paste/Select All that text fields need, Full Screen and Window. A pick returns as
-  `app-menu` `{ id, key }`; the webview sees a key before the menu, and a key the menu does get
-  keeps the canvas keyboard's rules (nothing while typing or presenting).
+  and Help from the action registry (`app_menu_set`, labels in its language, each chord as the key
+  equivalent) and then only changed enabled/checked state (`app_menu_state`); the shell keeps the
+  app menu, Close Tab, the system Undo/Cut/Copy/Paste/Select All that text fields need, Full Screen
+  and Window. A pick returns as `app-menu` `{ id, key }`; the webview sees a key before the menu, and
+  a key the menu does get keeps the canvas keyboard's rules (nothing while typing or presenting).
+  On the Chromium shell the menu gets a key only after the page has answered it, when AppKit may be
+  handling another event, so the shell hears every key press itself (`hear_keys`, an `NSEvent` local
+  monitor) and a pick within a second of one is that key. A chord without ⌘, ⌃ or ⌥ (N, ⇧N, `[`)
+  types text, so the menu fires it only mid-typing: it is a key equivalent only for a shell that
+  advertises `__DOOP_MENU_KEYS__`; an older one gets none and shows no hint, since it often called
+  such a pick a click (N typed fast into a frame's text flew to the next frame).
   Until a page sets it the bar is the old fixed one, whose View menu (`view_menu.rs`,
   `src/lib/viewMenu.ts`, `__DOOP_VIEW_MENU__`) an older page still drives. Needs a desktop release.
 - Server choice (`desktop/src-tauri/src/server.rs`, `src/components/ServerSettings.tsx`): the

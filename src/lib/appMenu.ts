@@ -103,11 +103,12 @@ export function nativeAccelerator(chord: Chord): string | null {
 }
 
 /* A key equivalent fires whenever the page leaves its key alone, and the page
-   takes every shortcut it runs. One with no ⌘, ⌃ or ⌥ (N, ⇧N, ⌫, an arrow)
-   types or edits text, so the menu could only ever fire it while someone is
-   typing: N typed fast into a frame's text flew to the next frame, the pick
-   arriving as a click. Such items get no key equivalent; the canvas runs the
-   key itself, and the menu shows no hint for it. */
+   takes every shortcut it runs. One with no ⌘, ⌃ or ⌥ (N, ⇧N, [, ⌫) types or
+   edits text, so the menu fires it only while someone is typing, and the page
+   refuses it there only when it knows a key fired the pick. A shell from before
+   `__DOOP_MENU_KEYS__` often said a typed key was a click (N typed fast into a
+   frame's text flew to the next frame): it gets no key equivalent for these,
+   and its menu shows no hint for them. The canvas runs the keys either way. */
 function typesText(chord: Chord): boolean {
   return !chord.mod && !chord.ctrl && !chord.alt
 }
@@ -117,7 +118,7 @@ function item(action: CanvasAction): NativeMenuItem {
   return {
     id: action.id,
     label: t(action.label),
-    accelerator: chord && !typesText(chord) ? nativeAccelerator(chord) : null,
+    accelerator: chord && (!typesText(chord) || shellNamesKeys()) ? nativeAccelerator(chord) : null,
     checkable: !!action.checked,
   }
 }
@@ -193,10 +194,17 @@ type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknow
 type Listen = <T>(event: string, handler: (e: { payload: T }) => void) => Promise<unknown>
 type AppMenuBridge = {
   __DOOP_APP_MENU__?: boolean
+  /** the shell's `key` is reliable: it hears every key press itself (app_menu.rs) */
+  __DOOP_MENU_KEYS__?: boolean
   __TAURI__?: { core?: { invoke?: Invoke }; event?: { listen?: Listen } }
 }
 
 const bridge = globalThis as AppMenuBridge
+
+/* whether the shell can tell a typed key's pick from a click */
+function shellNamesKeys(): boolean {
+  return bridge.__DOOP_MENU_KEYS__ === true
+}
 
 /** Whether this shell builds its menu bar from the page. */
 export function hasAppMenu(): boolean {
