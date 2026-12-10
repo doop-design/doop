@@ -77,7 +77,7 @@ interface OverlayAnchor {
   id?: number
   senderKey: number
   trigger: Point
-  initial: Point
+  initialBasePoint: Point
 }
 
 /* One screen on the player's history stack: the frame it shows and how it
@@ -341,8 +341,6 @@ export function PrototypePlayer({
     }
   }
 
-  /* The base screen's box before its wrapper scrolls. Edge overlays use this
-     box, while trigger-anchored overlays read their source iframe. */
   function baseGeometry(): { box: StageBox; scale: number } | null {
     const frame = frameById(stackRef.current.at(-1)!.frameId)
     if (!frame || !viewport) return null
@@ -360,7 +358,7 @@ export function PrototypePlayer({
     return { x: rect.left - stage.scrollLeft, y: rect.top - stage.scrollTop }
   }
 
-  function triggerPosition(
+  function overlayStagePosition(
     source: HTMLDivElement | undefined,
     trigger: Point,
     offset: Point,
@@ -384,13 +382,13 @@ export function PrototypePlayer({
     const stageEl = stageRef.current
     const base = baseGeometry()
     if (!rect || !stageEl || !base || !base.scale) return undefined
-    const position = triggerPosition(wrappers.current.get(senderKey), rect, settings.offset, stageOrigin(stageEl))
+    const position = overlayStagePosition(wrappers.current.get(senderKey), rect, settings.offset, stageOrigin(stageEl))
     if (!position) return undefined
     return {
       id: Number.isSafeInteger(id) ? id : undefined,
       senderKey,
       trigger: rect,
-      initial: { x: (position.x - base.box.left) / base.scale, y: (position.y - base.box.top) / base.scale },
+      initialBasePoint: { x: (position.x - base.box.left) / base.scale, y: (position.y - base.box.top) / base.scale },
     }
   }
 
@@ -399,14 +397,13 @@ export function PrototypePlayer({
     if (!stage || !anchorPoints.current.size) return
     const origin = stageOrigin(stage)
     let sourceIsAnimating = false
-    // A submenu reads the iframe position of the overlay placed before it.
     for (const { key, anchor, overlay } of overlaysRef.current) {
       const trigger = anchorPoints.current.get(key)
       const wrapper = wrappers.current.get(key)
       if (!anchor || !overlay || !trigger || !wrapper?.querySelector('iframe')) continue
       const source = wrappers.current.get(anchor.senderKey)
       if (!source) continue
-      const position = triggerPosition(source, trigger, overlay.offset, origin)
+      const position = overlayStagePosition(source, trigger, overlay.offset, origin)
       if (!position) continue
       wrapper.style.left = `${position.x}px`
       wrapper.style.top = `${position.y}px`
@@ -846,7 +843,7 @@ export function PrototypePlayer({
                   settings.position === 'anchor' ? baseBox : visibleBase,
                   baseScale,
                   size,
-                  entry.anchor?.initial,
+                  entry.anchor?.initialBasePoint,
                 )
               : null
             return (

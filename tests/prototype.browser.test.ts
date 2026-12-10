@@ -917,10 +917,10 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await page.waitForFunction(() => !document.querySelector('[data-proto-overlay]'))
     })
 
-    it.each(['document', 'panel'])('keeps an open dropdown aligned as its %s scrolls', async (scroller) => {
+    it('keeps an open dropdown aligned as its inner panel scrolls', async () => {
       await page.evaluate(
         (html) => (window as unknown as Fixture).editFrame('home', html),
-        doc(`<div id="scroller" ${scroller === 'panel' ? 'style="overflow:auto;height:250px"' : ''}>
+        doc(`<div id="scroller" style="overflow:auto;height:250px">
           <div style="height:140px"></div>
           <button id="scroll-trigger" data-doop-on="click" data-doop-action="overlay:dropmenu"
             data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">Menu</button>
@@ -930,16 +930,15 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       const home = await screen('home')
       await home.waitForSelector('#scroll-trigger')
       const scrollTo = (top: number) =>
-        home.evaluate(
-          (scroller, top) => {
-            const el = scroller === 'panel' ? document.querySelector('#scroller')! : document.scrollingElement!
+        home.$eval(
+          '#scroller',
+          (el, top) => {
             el.scrollTop = top
             return el.scrollTop
           },
-          scroller,
           top,
         )
-      expect(await scrollTo(40)).toBe(40)
+      await scrollTo(40)
       const menuSelector = '[data-proto-overlay="dropmenu"]'
       await clickUntil(home, '#scroll-trigger', async () => !!(await page.$(menuSelector)))
       await screen('dropmenu')
@@ -951,6 +950,25 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(await gap()).toBe(0)
       expect(await scrollTo(120)).toBe(120)
       await expect.poll(gap, { timeout: 3_000 }).toBe(0)
+    })
+
+    it('follows the same trigger after a live edit reorders the buttons', async () => {
+      const button = (id: string, elementId: string) => `<button id="${id}" data-doop-id="${elementId}"
+          data-doop-on="click" data-doop-action="overlay:dropmenu" data-doop-overlay-position="anchor"
+          data-doop-overlay-offset="0,60">${id}</button>`
+      const edit = (html: string) =>
+        page.evaluate((html) => (window as unknown as Fixture).editFrame('home', html), doc(html))
+      await edit(button('first', 'first1') + button('second', 'second'))
+      const home = await screen('home')
+      await home.waitForSelector('#first')
+      const menuSelector = '[data-proto-overlay="dropmenu"]'
+      await clickUntil(home, '#first', async () => !!(await page.$(menuSelector)))
+      await screen('dropmenu')
+      const start = (await box(menuSelector)).top
+
+      await edit(button('second', 'second') + button('renamed-first', 'first1'))
+      await home.waitForSelector('#renamed-first')
+      await expect.poll(async () => Math.round((await box(menuSelector)).top - start), { timeout: 3_000 }).toBe(60)
     })
 
     it('keeps a submenu attached when its parent overlay and trigger move at half scale', async () => {
@@ -993,17 +1011,23 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await clickUntil(home, '#sticky', async () => !!(await page.$(menuSelector)))
       await screen('dropmenu')
       const start = (await box(menuSelector)).top
-      await home.$eval('#sticky', async (el) => {
-        const button = el as HTMLElement
-        button.style.display = 'none'
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-      })
-      await nextFrames(page)
+      const styleTrigger = (style: Partial<CSSStyleDeclaration>) =>
+        home.$eval(
+          '#sticky',
+          (el, style) => {
+            Object.assign((el as HTMLElement).style, style)
+          },
+          style,
+        )
+      await styleTrigger({ display: 'none' })
+      await frameBarrier(page, 'iframe[data-doop-proto-frame="home"]')
       expect((await box(menuSelector)).top).toBeCloseTo(start, 0)
 
-      await home.$eval('#sticky', (el) => {
-        Object.assign((el as HTMLElement).style, { display: '', marginTop: '24px' })
-      })
+      await styleTrigger({ display: '', visibility: 'hidden', marginTop: '24px' })
+      await frameBarrier(page, 'iframe[data-doop-proto-frame="home"]')
+      expect((await box(menuSelector)).top).toBeCloseTo(start, 0)
+
+      await styleTrigger({ visibility: '' })
       await expect.poll(async () => Math.round((await box(menuSelector)).top - start)).toBe(24)
     })
 

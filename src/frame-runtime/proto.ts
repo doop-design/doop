@@ -1,3 +1,5 @@
+import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { elementIdSelector, isElementId } from '../../shared/elementId'
 import {
   opensOverlay,
   parseInteractions,
@@ -41,7 +43,7 @@ let protoFlashTimer: number | null = null
 export let protoSheet: CSSStyleSheet | null = null
 /* a press this screen reported and whose release it still owes the player */
 let protoPressing = false
-const anchorIds = new WeakMap<Element, number>()
+const anchors = new WeakMap<Element, { id: number; selector: string | null }>()
 let nextAnchorId = 0
 let lastAnchor: Element | null = null
 let anchorFrame: number | undefined
@@ -82,8 +84,10 @@ function protoFire(interaction: Interaction, el: Element, press?: boolean): void
   if (press) protoPressing = true
   let anchorId: number | undefined
   if (opensOverlay(interaction.action) && interaction.overlay?.position === 'anchor') {
-    anchorId = anchorIds.get(el) ?? ++nextAnchorId
-    anchorIds.set(el, anchorId)
+    anchorId = anchors.get(el)?.id ?? ++nextAnchorId
+    const elementId = el.getAttribute(DOOP_ATTR.id)
+    const selector = isElementId(elementId) ? elementIdSelector(elementId) : el.id ? `#${CSS.escape(el.id)}` : null
+    anchors.set(el, { id: anchorId, selector })
     lastAnchor = el
   }
   postToEditor({ type: 'doop:proto-action', interaction, press: !!press, rect: designRect(el), anchorId })
@@ -95,22 +99,27 @@ function trackAnchor(message: EditorMessageOf<'doop:proto-track-anchor'>): void 
   if (message.anchorId === null) return
   const { anchorId, overlayKey } = message
 
-  // A second action can fire before the player switches the covered screen off.
-  const el =
-    lastAnchor && anchorIds.get(lastAnchor) === anchorId
+  // The player can accept an action before its cover message reaches the frame.
+  let el =
+    lastAnchor && anchors.get(lastAnchor)?.id === anchorId
       ? lastAnchor
-      : Array.from(document.querySelectorAll(PROTO_SELECTOR)).find((candidate) => anchorIds.get(candidate) === anchorId)
+      : Array.from(document.querySelectorAll(PROTO_SELECTOR)).find(
+          (candidate) => anchors.get(candidate)?.id === anchorId,
+        )
   lastAnchor = null
   if (!el) return
 
+  const selector = anchors.get(el)?.selector
   let previous: ReturnType<typeof designRect> | undefined
   const sample = () => {
-    if (!el.isConnected) return
-    const rect = designRect(el)
-    const hasBox = rect.width > 0 || rect.height > 0 || el.getClientRects().length > 0
-    if (hasBox && (!previous || rect.x !== previous.x || rect.y !== previous.y)) {
-      postToEditor({ type: 'doop:proto-anchor', overlayKey, rect })
-      previous = rect
+    if (selector && (!el?.isConnected || !el.matches(selector))) el = document.querySelector(selector) ?? undefined
+    if (!el?.isConnected) return
+    if (protoShown(el)) {
+      const rect = designRect(el)
+      if (!previous || rect.x !== previous.x || rect.y !== previous.y) {
+        postToEditor({ type: 'doop:proto-anchor', overlayKey, rect })
+        previous = rect
+      }
     }
     anchorFrame = requestAnimationFrame(sample)
   }
