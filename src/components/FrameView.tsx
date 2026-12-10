@@ -1984,14 +1984,18 @@ export const FrameView = memo(function FrameView({
         const inside = at.x >= x && at.x <= x + width && at.y >= y && at.y <= y + height
         return inside ? at : null
       },
-      edit: (at) => enterEditRef.current(at, true),
+      edit: (at) => {
+        if (canEditRef.current) enterEditRef.current(at, true)
+      },
     })
     return () => clearTextTarget(frame.id)
   }, [textRectKey, frame.id, frame.rotation])
   /* a Text tool press no hover answered yet asks the frame itself */
   useEffect(() => {
     if (!textTool || !canEdit) return
-    setTextEditor(frame.id, (at) => enterEditRef.current(at, true))
+    setTextEditor(frame.id, (at) => {
+      if (canEditRef.current) enterEditRef.current(at, true)
+    })
     return () => setTextEditor(frame.id, null)
   }, [textTool, canEdit, frame.id])
 

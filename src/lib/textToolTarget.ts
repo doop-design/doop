@@ -76,9 +76,10 @@ export async function textEditUnder(clientX: number, clientY: number): Promise<(
   if (!s.canvas) return null
   const world = clientToWorld(clientX, clientY)
   const frame = frameAtPoint(s.canvas, s.activePageId ?? null, world)
-  const edit = frame && editors.get(frame.id)
-  if (!frame || !edit) return null
+  if (!frame || !editors.has(frame.id)) return null
   const at = frameDesignPoint(world, frame)
   const reply = await requestFrame(frame.id, 'doop:hover', { ...at, selected: [], text: true }, ASK_TIMEOUT_MS)
-  return reply?.hit ? () => edit(at) : null
+  /* the frame is looked up again when the edit runs: one locked, made
+     read-only or gone since the press has taken its word back */
+  return reply?.hit ? () => editors.get(frame.id)?.(at) : null
 }

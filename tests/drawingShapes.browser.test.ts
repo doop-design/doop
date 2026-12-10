@@ -814,6 +814,28 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
   })
 
+  it('does not open a tapped text whose frame was locked while the finger was down', async () => {
+    await page.setViewport({ width: 800, height: 600, hasTouch: true })
+    // Changing touch emulation reloads the page in Chromium.
+    await page.waitForFunction(() => !!window.drawingHarness)
+    const source = layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await page.keyboard.press('t')
+    await page.touchscreen.touchStart(text.x + 20, text.y + 10)
+    /* the frame has answered the press's question before the lock lands */
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await seedFrames([{ ...source, locked: true }])
+    await page.waitForFunction(() => window.drawingHarness.state().frames[0]?.locked === true)
+    await page.touchscreen.touchEnd()
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    expect(await iframe.$('#text[contenteditable]')).toBeNull()
+    expect(await iframe.$('style[data-v-edit]')).toBeNull()
+  })
+
   it('ends a Text tool edit on a press outside the frame, without starting a new text', async () => {
     const source = layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')
     await seedFrames([source])
