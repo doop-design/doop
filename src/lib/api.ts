@@ -775,10 +775,12 @@ export const api = {
     canvasId: string,
     pages: import('../../shared/types').CanvasPageInfo[],
     expectedPages: import('../../shared/types').CanvasPageInfo[],
+    /** the dividers between the new list's pages (shared/pageLook.ts slots); left out, they stay in their gaps */
+    dividers?: number[],
   ) =>
     req<import('../../shared/types').CanvasPageInfo[]>(`/api/canvases/${canvasId}/pages`, {
       method: 'PUT',
-      body: JSON.stringify({ pages, expectedPages }),
+      body: JSON.stringify({ pages, expectedPages, ...(dividers ? { dividers } : {}) }),
     }),
   setFlowStart: (canvasId: string, pageId: string, frameId: string | null) =>
     req<import('../../shared/types').CanvasPageInfo[]>(
@@ -790,6 +792,17 @@ export const api = {
       `/api/canvases/${canvasId}/pages/${encodeURIComponent(pageId)}/background`,
       { method: 'PUT', body: JSON.stringify({ color }) },
     ),
+  setPageIcon: (canvasId: string, pageId: string, icon: import('../../shared/pageLook').PageIconName | null) =>
+    req<import('../../shared/types').CanvasPageInfo[]>(
+      `/api/canvases/${canvasId}/pages/${encodeURIComponent(pageId)}/icon`,
+      { method: 'PUT', body: JSON.stringify({ icon }) },
+    ),
+  /** `slots` laid against `pageIds`, the list as this client sees it (a 409 when it has moved on) */
+  setPageDividers: (canvasId: string, pageIds: string[], slots: number[]) =>
+    req<import('../../shared/types').CanvasPageInfo[]>(`/api/canvases/${canvasId}/page-dividers`, {
+      method: 'PUT',
+      body: JSON.stringify({ pageIds, slots }),
+    }),
   putGuide: (canvasId: string, guide: import('../../shared/types').CanvasGuide) =>
     req<import('../../shared/types').CanvasGuide>(`/api/canvases/${canvasId}/guides/${guide.id}`, {
       method: 'PUT',

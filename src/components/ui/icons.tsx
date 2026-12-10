@@ -149,6 +149,20 @@ import {
   Mail,
   Star,
   Megaphone,
+  ArrowBigRight,
+  ChartColumn,
+  ChartLine,
+  ChartPie,
+  CircleCheck,
+  CircleX,
+  DraftingCompass,
+  FileX,
+  Images,
+  Info,
+  Presentation,
+  Spline,
+  SwatchBook,
+  Table,
 } from 'lucide-react'
 
 type SvgProps = Omit<SVGProps<SVGSVGElement>, 'ref'>
@@ -415,3 +429,18 @@ export const LayoutTemplateIcon = icon(LayoutTemplate)
 /* the plan and upgrade surfaces */
 export const RocketIcon = icon(Rocket)
 export const MailIcon = icon(Mail)
+/* the page icons of the Pages panel (src/components/pageIcons.tsx) */
+export const ArrowBigRightIcon = icon(ArrowBigRight)
+export const CircleCheckIcon = icon(CircleCheck)
+export const CircleXIcon = icon(CircleX)
+export const InfoIcon = icon(Info)
+export const SplineIcon = icon(Spline)
+export const ImagesIcon = icon(Images)
+export const TableIcon = icon(Table)
+export const PresentationIcon = icon(Presentation)
+export const DraftingCompassIcon = icon(DraftingCompass)
+export const SwatchBookIcon = icon(SwatchBook)
+export const BarChartIcon = icon(ChartColumn)
+export const LineChartIcon = icon(ChartLine)
+export const PieChartIcon = icon(ChartPie)
+export const DiscardedIcon = icon(FileX)

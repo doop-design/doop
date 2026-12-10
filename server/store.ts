@@ -4,6 +4,14 @@ import * as persist from './db/persist.ts'
 import type { CanvasRole, LinkAccess } from '../shared/canvasRole.ts'
 import { isCanvasElementHtml, pickPreviewFrame } from '../shared/canvasPreview.ts'
 import { MAX_GUIDES } from '../shared/guides.ts'
+import {
+  carryDividerSlots,
+  dividerSlots,
+  slotsWithCopyBelow,
+  withDividerSlots,
+  withPageIcon,
+  type PageIconName,
+} from '../shared/pageLook.ts'
 import { remapFrameTargets } from '../shared/prototype.ts'
 import {
   MAX_COMPONENT_HISTORY,
@@ -70,6 +78,15 @@ type PageCopy = {
 }
 
 const names = (pages: CanvasPageInfo[]) => pages.map((page) => page.name)
+const ids = (pages: readonly CanvasPageInfo[]) => pages.map((page) => page.id)
+
+/** The page list with `page` put right below the page at `index`, the
+ *  dividers below that page moved below it (shared/pageLook.ts). */
+function withCopyBelow(pages: readonly CanvasPageInfo[], index: number, page: CanvasPageInfo): CanvasPageInfo[] {
+  const list = [...pages]
+  list.splice(index + 1, 0, page)
+  return withDividerSlots(list, slotsWithCopyBelow(dividerSlots(pages), index))
+}
 
 /** A frame as it stands, to put back if the write about to change it is undone. Its html
  *  is read only when loaded: an unloaded frame goes back to unloaded. */
@@ -982,6 +999,9 @@ class Store {
       name: copyPageName(source.name, names(pages)),
       ...(start ? { startFrameId: start } : {}),
       ...(source.background ? { background: source.background } : {}),
+      /* the copy lands right after its source, in the same group, so it
+         takes the icon (and, by carryDividerSlots, no divider of its own) */
+      ...(source.icon ? { icon: source.icon } : {}),
     }
     /* links within the page follow the copy; links to other pages stay */
     const frames: Frame[] = sourceFrames.map((frame) => ({
@@ -1000,8 +1020,7 @@ class Store {
       .map((guide) => ({ ...guide, id: nanoid(10), pageId: page.id }))
     /* the copy's guides count against the canvas like any other */
     if ((canvas.guides?.length ?? 0) + guides.length > MAX_GUIDES) throw new GuideLimitError()
-    const next = [...pages]
-    next.splice(pages.indexOf(source) + 1, 0, page)
+    const next = withCopyBelow(pages, pages.indexOf(source), page)
     await persist.savePageCopy(
       { ...canvas, pages: next, guides: [...(canvas.guides ?? []), ...guides], updatedAt: now },
       frames,
@@ -1013,8 +1032,7 @@ class Store {
     const live = canvasPages(canvas)
     if (names(live).includes(page.name)) page.name = copyPageName(source.name, names(live))
     const at = live.findIndex((candidate) => candidate.id === pageId)
-    canvas.pages = [...live]
-    canvas.pages.splice(at === -1 ? live.length : at + 1, 0, page)
+    canvas.pages = withCopyBelow(live, at === -1 ? live.length - 1 : at, page)
     canvas.frames.push(...frames)
     canvas.frames.sort(byStack)
     for (const frame of frames) this.frameIndex.set(frame.id, canvasId)
@@ -1036,6 +1054,7 @@ class Store {
   setPages(
     canvasId: string,
     pages: import('../shared/types.ts').CanvasPageInfo[],
+    dividers?: readonly number[],
   ): { pages: import('../shared/types.ts').CanvasPageInfo[]; dropped: CanvasGuide[] } | undefined {
     const canvas = this.canvases.get(canvasId)
     if (!canvas) return undefined
@@ -1052,17 +1071,33 @@ class Store {
       }
     }
     /* a page-list save renames, reorders, adds or deletes pages — it never
-       moves a flow start or recolours a page, which only setFlowStart and
-       setPageBackground change */
+       moves a flow start, recolours a page or changes its icon, which only
+       setFlowStart, setPageBackground and setPageIcon change; and dividers
+       stay in their gaps between pages (setPageDividers moves them) */
     const current = canvasPages(canvas)
-    const merged = pages.map(({ startFrameId: _start, background: _background, ...page }) => {
-      const kept = current.find((p) => p.id === page.id)
-      return {
-        ...page,
-        ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),
-        ...(kept?.background ? { background: kept.background } : {}),
-      }
-    })
+    const listed = pages.map(
+      ({
+        startFrameId: _start,
+        background: _background,
+        icon: _icon,
+        dividersAbove: _a,
+        dividersBelow: _b,
+        ...page
+      }) => {
+        const kept = current.find((p) => p.id === page.id)
+        return {
+          ...page,
+          ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),
+          ...(kept?.background ? { background: kept.background } : {}),
+          ...(kept?.icon ? { icon: kept.icon } : {}),
+        }
+      },
+    )
+    const slots =
+      dividers?.length === listed.length + 1
+        ? dividers
+        : carryDividerSlots(dividerSlots(current), ids(current), ids(listed))
+    const merged = withDividerSlots(listed, slots)
     canvas.pages = merged
     /* a deleted page takes its guides with it */
     const kept = (guide: CanvasGuide) => merged.some((page) => page.id === guide.pageId)
@@ -1104,6 +1139,35 @@ class Store {
       const { background: _previous, ...rest } = page
       return background ? { ...rest, background } : rest
     })
+    canvas.updatedAt = Date.now()
+    this.saveCanvasLater(canvas)
+    return canvas.pages
+  }
+
+  /** Give a page its icon in the Pages panel, or take it off (null). */
+  setPageIcon(canvasId: string, pageId: string, icon: PageIconName | null) {
+    const canvas = this.canvases.get(canvasId)
+    if (!canvas) return undefined
+    const pages = canvasPages(canvas)
+    if (!pages.some((p) => p.id === pageId)) return undefined
+    requireBoundary('store.setPageIcon')
+    this.remember(canvas, ['pages', 'updatedAt'])
+    canvas.pages = pages.map((page) => (page.id === pageId ? withPageIcon(page, icon) : page))
+    canvas.updatedAt = Date.now()
+    this.saveCanvasLater(canvas)
+    return canvas.pages
+  }
+
+  /** Lay out the dividers between pages: `slots` as `dividerSlots` reads
+   *  them, one more than there are pages (checked by the caller). */
+  setPageDividers(canvasId: string, slots: readonly number[]) {
+    const canvas = this.canvases.get(canvasId)
+    if (!canvas) return undefined
+    const pages = canvasPages(canvas)
+    if (slots.length !== pages.length + 1) return undefined
+    requireBoundary('store.setPageDividers')
+    this.remember(canvas, ['pages', 'updatedAt'])
+    canvas.pages = withDividerSlots(pages, slots)
     canvas.updatedAt = Date.now()
     this.saveCanvasLater(canvas)
     return canvas.pages

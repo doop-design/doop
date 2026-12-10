@@ -6,6 +6,7 @@ import type { ComponentDef, WireComponentDef } from './components.ts'
 import type { AgentRole } from './agents.ts'
 import type { DesignToken } from './designTokens.ts'
 import type { RunnerPick } from './agentRunner.ts'
+import type { PageIconName } from './pageLook.ts'
 
 export interface Frame {
   id: string
@@ -142,6 +143,17 @@ export interface CanvasPageInfo {
    *  background route or MCP tool; page-list saves keep it, as they keep
    *  the flow start. */
   background?: string
+  /** the page's icon in the Pages panel (shared/pageLook.ts); unset shows
+   *  the plain page glyph. Set only through the look route or MCP tool;
+   *  page-list saves keep it, as they keep the background. */
+  icon?: PageIconName
+  /** how many divider rows sit right above the page in the Pages panel
+   *  (shared/pageLook.ts: the canvas's divider slots, stored on its pages).
+   *  Set only through the dividers route or MCP tool; a page-list save keeps
+   *  dividers in their gaps (`carryDividerSlots`), not on their page. */
+  dividersAbove?: number
+  /** on the last page only: how many divider rows end the list. */
+  dividersBelow?: number
 }
 
 /** A ruler guide: an infinite line on one page of a canvas, in world px.

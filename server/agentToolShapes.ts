@@ -5,6 +5,7 @@ import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { MAX_TOKEN_DESCRIPTION, TOKEN_TYPES } from '../shared/designTokens.ts'
 import { MAX_LAYER_SELECTOR_CHARS } from '../shared/elementId.ts'
 import { DEFAULT_EXPORT_SCALE, MAX_EXPORT_SCALE, MIN_EXPORT_SCALE } from '../shared/exportScale.ts'
+import { MAX_DIVIDERS, PAGE_ICONS } from '../shared/pageLook.ts'
 import { MAX_CANVAS_NAME, MAX_PAGE_NAME } from '../shared/pages.ts'
 import { MAX_GUIDELINE_CHARS, MAX_GUIDELINE_TITLE_CHARS } from './actions.ts'
 import { BACKGROUND_SLOTS, BACKGROUND_STYLES, BACKGROUND_TONES } from './backgrounds.ts'
@@ -169,6 +170,28 @@ export const TOOL_SHAPES = {
   },
   create_canvas_page: {
     name: z.string().trim().min(1).max(MAX_PAGE_NAME).describe('The page name shown in the Pages panel'),
+  },
+  set_page_look: {
+    page_id: pageId('Page ID from get_canvas; defaults to the first page'),
+    icon: z
+      .enum(PAGE_ICONS)
+      .nullable()
+      .optional()
+      .describe('The icon beside the page name, or null for the plain page glyph'),
+    dividers_above: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_DIVIDERS)
+      .optional()
+      .describe('How many divider rows sit right above the page: 1 starts a new group there, 0 removes them'),
+    dividers_below: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_DIVIDERS)
+      .optional()
+      .describe('Last page only: how many divider rows end the list below it, 0 removes them'),
   },
   get_prototype: {},
   set_canvas_thumbnail: {

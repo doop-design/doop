@@ -1486,6 +1486,9 @@ const SHARED_PARAMETERS = {
   set_canvas_pages: residentParameters(TOOL_SHAPES.set_canvas_pages, {
     describe: { expectedPages: 'The ordered pages as you last saw them' },
   }),
+  set_page_look: residentParameters(TOOL_SHAPES.set_page_look, {
+    describe: { page_id: 'The page, from the page list; defaults to the first page' },
+  }),
   get_prototype: residentParameters(TOOL_SHAPES.get_prototype),
   set_canvas_thumbnail: residentParameters(TOOL_SHAPES.set_canvas_thumbnail),
   set_prototype_start: residentParameters(TOOL_SHAPES.set_prototype_start, {
@@ -1735,6 +1738,12 @@ const TOOLS: Anthropic.Tool[] = [
     description:
       'Rename, reorder or delete pages by sending the complete ordered page list. expectedPages is the list as you last saw it (the kickoff, or the last page tool result); if a collaborator changed it since, the call is refused with the current list. A page that still holds frames cannot be deleted: move its frames with update_frame first. To add a page, use create_canvas_page.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_canvas_pages),
+  },
+  {
+    name: 'set_page_look',
+    description:
+      "Change how one page shows in the Pages panel: an icon beside its name, and divider rows right above it, which split a long page list into groups (Read me and rules, then the product pages, then explorations, then an archive). Pass icon null for the plain page glyph, dividers_above 0 to take the dividers above the page away; leave a field out to keep it. dividers_below, on the last page only, sets the dividers that end the list. Nothing on the page changes. get_canvas reports each page's `icon` and `dividersAbove` (and the last page's `dividersBelow`). Dividers stay in their gaps when set_canvas_pages reorders pages.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_page_look),
   },
   {
     name: 'get_prototype',

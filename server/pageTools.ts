@@ -2,6 +2,7 @@ import { normalizeRotation } from '../shared/frameRotation.ts'
 import * as actions from './actions.ts'
 import { PageLimitError } from './store.ts'
 import { canvasPages, framePageId, samePages } from '../shared/pages.ts'
+import { dividerSlots, readDividerSlots, type PageIconName } from '../shared/pageLook.ts'
 import type { Actor, Canvas, CanvasPageInfo, Frame } from '../shared/types.ts'
 
 /**
@@ -62,6 +63,47 @@ export function savePages(
       error: `Move frames before deleting their page: "${stranded.name}" (${stranded.id}) is still on it — move it with update_frame's pageId`,
     }
   return { ok: true, value: actions.setCanvasPages(canvas.id, pages, actor) }
+}
+
+/** What set_page_look changes on one page; a field left out stays as it is. */
+export interface PageLookPatch {
+  page_id?: string
+  icon?: PageIconName | null
+  dividers_above?: number
+  dividers_below?: number
+}
+
+/** Give a page an icon, and lay out the dividers right above it (and, on the
+ *  last page, the ones that end the list), as the Pages panel does. */
+export function setPageLook(
+  canvas: Canvas,
+  { page_id, icon, dividers_above, dividers_below }: PageLookPatch,
+  actor: Actor,
+): PageToolResult<CanvasPageInfo[]> {
+  const pages = canvasPages(canvas)
+  const pageId = page_id || pages[0]!.id
+  const index = pages.findIndex((p) => p.id === pageId)
+  if (index < 0)
+    return { ok: false, error: `no page ${pageId} on canvas ${canvas.id}. Its pages are: ${pageListText(canvas)}` }
+  if (icon === undefined && dividers_above === undefined && dividers_below === undefined)
+    return { ok: false, error: 'pass icon, dividers_above or dividers_below' }
+  if (dividers_below !== undefined && index !== pages.length - 1)
+    return {
+      ok: false,
+      error: `dividers_below is for the last page only (${pages.at(-1)!.id}); to put dividers below ${pageId}, set dividers_above on the page after it`,
+    }
+  let slots: number[] | null = null
+  if (dividers_above !== undefined || dividers_below !== undefined) {
+    const next = dividerSlots(pages)
+    if (dividers_above !== undefined) next[index] = dividers_above
+    if (dividers_below !== undefined) next[pages.length] = dividers_below
+    slots = readDividerSlots(next, pages.length)
+    if (!slots) return { ok: false, error: 'that is more dividers than a canvas holds' }
+  }
+  let saved = pages
+  if (icon !== undefined) saved = actions.setPageIcon(canvas.id, pageId, icon, actor) ?? saved
+  if (slots) saved = actions.setPageDividers(canvas.id, slots, actor) ?? saved
+  return { ok: true, value: saved }
 }
 
 /** A frame metadata patch as the store takes it: unset fields dropped, the

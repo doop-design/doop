@@ -1,6 +1,7 @@
 import { stackOf, type StackWrite } from '../../shared/frameStack'
 import { applyPageChanges, canvasPages, samePages } from '../../shared/pages'
 import { pageBackground } from '../../shared/pageBackground'
+import { dividerSlots, sameSlots, type PageIconName } from '../../shared/pageLook'
 import type { ClientCanvas, CanvasGuide, CanvasPageInfo, Frame } from '../../shared/types'
 import { api } from './api'
 import { requestFrame, settleFrames } from './frameBridge'
@@ -57,6 +58,10 @@ type Entry =
   | { type: 'guide'; canvasId: string; before: CanvasGuide | null; after: CanvasGuide | null }
   /* a page's canvas colour set (after), changed or cleared (after null) */
   | { type: 'page-background'; canvasId: string; pageId: string; before: string | null; after: string | null }
+  /* a page's icon in the Pages panel set (after), changed or taken off (after null) */
+  | { type: 'page-icon'; canvasId: string; pageId: string; before: PageIconName | null; after: PageIconName | null }
+  /* the dividers between pages laid out again, against the page list `pageIds` */
+  | { type: 'page-dividers'; canvasId: string; pageIds: string[]; before: number[]; after: number[] }
   | { type: 'delete'; frameId: string; snapshot: Snapshot; version?: number }
   /* Destination first, then source removal; reverse that order on undo so
      a failed request can never remove the only copy of a drawing. */
@@ -289,6 +294,9 @@ function rememberBackgrounds(e: Extract<Entry, { type: 'pages' }>, current: Canv
       if (!copy) continue
       delete copy.background
       if (page.background) copy.background = page.background
+      /* and the icon it wears now, for the same reason */
+      delete copy.icon
+      if (page.icon) copy.icon = page.icon
     }
   }
 }
@@ -361,6 +369,19 @@ export function recordGuide(canvasId: string, before: CanvasGuide | null, after:
 export function recordPageBackground(canvasId: string, pageId: string, before: string | null, after: string | null) {
   if (before === after) return
   push({ type: 'page-background', canvasId, pageId, before, after })
+}
+
+export function recordPageIcon(
+  canvasId: string,
+  pageId: string,
+  before: PageIconName | null,
+  after: PageIconName | null,
+) {
+  push({ type: 'page-icon', canvasId, pageId, before, after })
+}
+
+export function recordPageDividers(canvasId: string, pageIds: string[], before: number[], after: number[]) {
+  push({ type: 'page-dividers', canvasId, pageIds, before, after })
 }
 
 export type HistoryEntry = Entry
@@ -619,7 +640,14 @@ function remapId(oldId: string, newId: string) {
     if (e.type === 'group' || e.type === 'transfer') e.entries.forEach(visit)
     else if (e.type === 'stack') {
       for (const w of [...e.before, ...e.after]) if (w.id === oldId) w.id = newId
-    } else if (e.type !== 'pages' && e.type !== 'guide' && e.type !== 'page-background' && e.frameId === oldId)
+    } else if (
+      e.type !== 'pages' &&
+      e.type !== 'guide' &&
+      e.type !== 'page-background' &&
+      e.type !== 'page-icon' &&
+      e.type !== 'page-dividers' &&
+      e.frameId === oldId
+    )
       e.frameId = newId
   }
   for (const e of [...undoStack, ...redoStack]) visit(e)
@@ -672,7 +700,15 @@ const changedNotice = (direction: 'undo' | 'redo') =>
    so undo/redo displays the page where the affected designs now live. */
 function selectionIds(e: Entry, direction: 'undo' | 'redo'): string[] {
   if (e.type === 'group' || e.type === 'transfer') return e.entries.flatMap((child) => selectionIds(child, direction))
-  if (e.type === 'pages' || e.type === 'guide' || e.type === 'page-background' || e.type === 'stack') return []
+  if (
+    e.type === 'pages' ||
+    e.type === 'guide' ||
+    e.type === 'page-background' ||
+    e.type === 'page-icon' ||
+    e.type === 'page-dividers' ||
+    e.type === 'stack'
+  )
+    return []
   if (e.type === 'update' && 'pageId' in (direction === 'redo' ? e.after : e.before)) return [e.frameId]
   const recreated = e.type === (direction === 'redo' ? 'create' : 'delete')
   return recreated ? [e.frameId] : []
@@ -787,10 +823,20 @@ async function apply(e: Entry, direction: 'undo' | 'redo', guarded = false): Pro
     const expected = canvasPages(canvas)
     const next = applyPageChanges(expected, forward ? e.before : e.after, forward ? e.after : e.before)
     const leaving = guidesLeaving(canvas, next)
-    /* the colours the departing pages wear now, so the way back brings
-       those, not the ones remembered when the step was recorded */
+    /* the colours and looks the departing pages wear now, so the way back
+       brings those, not the ones remembered when the step was recorded */
     rememberBackgrounds(e, expected, next)
-    const saved = await api.setPages(canvas.id, next, expected)
+    /* the list as the step left it, in the same order, while nobody has
+       moved a divider since the step: its dividers go back with it, where
+       they were, rather than staying in their gaps; otherwise they stay,
+       and a teammate's layout is kept */
+    const target = forward ? e.after : e.before
+    const left = forward ? e.before : e.after
+    const sameIds = (a: CanvasPageInfo[], b: CanvasPageInfo[]) =>
+      a.length === b.length && a.every((page, i) => page.id === b[i]!.id)
+    const exact =
+      sameIds(next, target) && sameIds(expected, left) && sameSlots(dividerSlots(expected), dividerSlots(left))
+    const saved = await api.setPages(canvas.id, next, expected, exact ? dividerSlots(target) : undefined)
     const departing = expected.filter((page) => !next.some((p) => p.id === page.id)).map((page) => page.id)
     if (departing.length) e.guides = rememberGuides(e.guides, departing, leaving)
     const current = useStore.getState()
@@ -803,12 +849,17 @@ async function apply(e: Entry, direction: 'undo' | 'redo', guarded = false): Pro
     const restored = saved.filter((page) => !expected.some((p) => p.id === page.id))
     if (restored.length) {
       await restoreBackgrounds(canvas.id, forward ? e.after : e.before, restored)
+      await restoreIcons(canvas.id, forward ? e.after : e.before, restored)
       if (e.guides?.length) await restoreGuides(canvas.id, e.guides, restored)
     }
   } else if (e.type === 'guide') {
     await applyGuide(e, forward ? e.after : e.before)
   } else if (e.type === 'page-background') {
     await applyPageBackground(e, forward ? e.after : e.before)
+  } else if (e.type === 'page-icon') {
+    await applyPageIcon(e, forward ? e.after : e.before)
+  } else if (e.type === 'page-dividers') {
+    await applyPageDividers(e, forward ? e.after : e.before)
   } else if (e.type === 'stack') {
     if (useStore.getState().canvas?.id !== e.canvasId) throw new Error('ClientCanvas changed')
     await saveStack(e.canvasId, forward ? e.before : e.after, forward ? e.after : e.before)
@@ -914,6 +965,70 @@ async function applyPageBackground(e: Extract<Entry, { type: 'page-background' }
     if (page && pageBackground(page) === target) s.setPageBackgroundLocal(e.pageId, current)
     throw err
   }
+}
+
+async function applyPageIcon(e: Extract<Entry, { type: 'page-icon' }>, target: PageIconName | null) {
+  const canvas = useStore.getState().canvas
+  if (!canvas || canvas.id !== e.canvasId) throw new Error('ClientCanvas changed')
+  const page = canvasPages(canvas).find((p) => p.id === e.pageId)
+  if (!page) throw new Error('Page removed')
+  const current = page.icon ?? null
+  useStore.getState().setPageIconLocal(e.pageId, target)
+  const started = epoch
+  try {
+    await api.setPageIcon(canvas.id, e.pageId, target)
+  } catch (err) {
+    /* the icon goes back only where this step's is still showing */
+    const s = useStore.getState()
+    const shown =
+      s.canvas?.id === canvas.id && epoch === started && canvasPages(s.canvas).find((p) => p.id === e.pageId)
+    if (shown && (shown.icon ?? null) === target) s.setPageIconLocal(e.pageId, current)
+    throw err
+  }
+}
+
+/* Dividers are laid against a page list: once pages were added, removed or
+   moved since, the slots would land in other gaps, so the step refuses. */
+async function applyPageDividers(e: Extract<Entry, { type: 'page-dividers' }>, target: number[]) {
+  const canvas = useStore.getState().canvas
+  if (!canvas || canvas.id !== e.canvasId) throw new Error('ClientCanvas changed')
+  const pages = canvasPages(canvas)
+  if (pages.length !== e.pageIds.length || pages.some((page, i) => page.id !== e.pageIds[i]))
+    throw new Error('Pages changed')
+  const current = dividerSlots(pages)
+  useStore.getState().setPageDividersLocal(target)
+  const started = epoch
+  try {
+    await api.setPageDividers(canvas.id, e.pageIds, target)
+  } catch (err) {
+    const s = useStore.getState()
+    if (s.canvas?.id === canvas.id && epoch === started && sameSlots(dividerSlots(canvasPages(s.canvas)), target))
+      s.setPageDividersLocal(current)
+    throw err
+  }
+}
+
+/* Put back the icons of pages that just came back: a page-list save never
+   carries one, as it never carries a background. */
+async function restoreIcons(canvasId: string, remembered: CanvasPageInfo[], restored: CanvasPageInfo[]) {
+  const icons = restored.flatMap((page) => {
+    const icon = remembered.find((p) => p.id === page.id)?.icon
+    return icon ? [{ id: page.id, icon }] : []
+  })
+  const s = useStore.getState()
+  if (s.canvas?.id !== canvasId || !icons.length) return
+  for (const { id, icon } of icons) s.setPageIconLocal(id, icon)
+  const started = epoch
+  const results = await Promise.allSettled(icons.map(({ id, icon }) => api.setPageIcon(canvasId, id, icon)))
+  const failed = icons.filter((_, i) => results[i]!.status === 'rejected')
+  if (!failed.length) return
+  const current = useStore.getState()
+  if (current.canvas?.id !== canvasId || epoch !== started) return
+  for (const { id, icon } of failed) {
+    const page = canvasPages(current.canvas).find((p) => p.id === id)
+    if (page?.icon === icon) current.setPageIconLocal(id, null)
+  }
+  current.pushNotice(`${failed.length === 1 ? 'A page’s icon' : `${failed.length} pages’ icons`} could not be put back`)
 }
 
 async function step(direction: 'undo' | 'redo') {

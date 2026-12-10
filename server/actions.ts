@@ -35,6 +35,7 @@ import {
 } from '../shared/agents.ts'
 import { rosterFor, teamOfCanvas } from './customAgents.ts'
 import { canvasPages } from '../shared/pages.ts'
+import type { PageIconName } from '../shared/pageLook.ts'
 import { FRAME_COMMENT_SELECTOR, isCanvasComment, type CommentAnchorInput } from '../shared/comments.ts'
 import { isElementId } from '../shared/elementId.ts'
 import { parseRunnerPick, runnerKey, type RunnerPick } from '../shared/agentRunner.ts'
@@ -3050,8 +3051,9 @@ export const setCanvasPages = atomic(function setCanvasPages(
   canvasId: string,
   pages: import('../shared/types.ts').CanvasPageInfo[],
   actor: Actor,
+  dividers?: readonly number[],
 ) {
-  const saved = store.setPages(canvasId, pages)
+  const saved = store.setPages(canvasId, pages, dividers)
   const next = saved?.pages ?? pages
   broadcast(canvasId, { type: 'canvas:pages', pages: next, actor })
   for (const guide of saved?.dropped ?? []) broadcast(canvasId, { type: 'guide', id: guide.id, guide: null, actor })
@@ -3079,6 +3081,21 @@ export function setFlowStart(canvasId: string, pageId: string, frameId: string |
 /** Paint a page's canvas a colour of its own (or clear it); peers get the page list. */
 export function setPageBackground(canvasId: string, pageId: string, background: string | null, actor: Actor) {
   const pages = store.setPageBackground(canvasId, pageId, background)
+  if (pages) broadcast(canvasId, { type: 'canvas:pages', pages, actor })
+  return pages
+}
+
+/** Give a page an icon in the Pages panel (null takes it off); peers get the page list. */
+export function setPageIcon(canvasId: string, pageId: string, icon: PageIconName | null, actor: Actor) {
+  const pages = store.setPageIcon(canvasId, pageId, icon)
+  if (pages) broadcast(canvasId, { type: 'canvas:pages', pages, actor })
+  return pages
+}
+
+/** Lay out the dividers between the Pages panel's pages (shared/pageLook.ts
+ *  divider slots, already checked against the list); peers get the page list. */
+export function setPageDividers(canvasId: string, slots: readonly number[], actor: Actor) {
+  const pages = store.setPageDividers(canvasId, slots)
   if (pages) broadcast(canvasId, { type: 'canvas:pages', pages, actor })
   return pages
 }

@@ -5,7 +5,7 @@ import { canvasOverview } from './canvasOverview.ts'
 import { runCanvasWrite } from './canvasWrites.ts'
 import { captureFeature, captureTokenResults } from './featureEvents.ts'
 import type { Surface } from './inlineData.ts'
-import { addPage, pageList, savePages } from './pageTools.ts'
+import { addPage, pageList, savePages, setPageLook } from './pageTools.ts'
 import { prototypeReport, prototypeUrl, setPrototypeStart } from './prototypeTools.ts'
 import { store } from './store.ts'
 import { agentKeyOf } from '../shared/agentIdentity.ts'
@@ -92,6 +92,20 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
       const saved = savePages(canvas, expectedPages, pages, actor)
       if (!saved.ok) return saved
       return { ok: true, data: { ok: true, pages: saved.value }, arranged: !samePages(before, saved.value) }
+    },
+  },
+  set_page_look: {
+    access: 'edit',
+    run(input, { canvas, actor, userId, surface }) {
+      const saved = setPageLook(canvas, input, actor)
+      if (!saved.ok) return saved
+      captureFeature(userId, 'page_look_changed', surface, {
+        canvas_id: canvas.id,
+        icon: input.icon,
+        dividers: input.dividers_above,
+        dividers_below: input.dividers_below,
+      })
+      return { ok: true, data: { ok: true, pages: saved.value }, arranged: true }
     },
   },
   get_prototype: {

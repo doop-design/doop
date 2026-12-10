@@ -501,3 +501,55 @@ describe.skipIf(!findBrowserPath())('fit_to_content', () => {
     expect(String(result.content)).toContain('fit_to_content was not applied')
   }, 60_000)
 })
+
+describe('the resident agent sets page icons and dividers', () => {
+  const look = () =>
+    canvasPages(canvas()).map(({ id, icon, dividersAbove, dividersBelow }) => ({
+      id,
+      icon,
+      dividersAbove,
+      dividersBelow,
+    }))
+
+  it('gives a page an icon and groups the list with dividers, the end of the list too', async () => {
+    const first = pages()[0]!.id
+    const second = await addPage('Explorations')
+    const runState = newRunState()
+    const grouped = await execTool(
+      call('set_page_look', { page_id: second, icon: 'design', dividers_above: 1, dividers_below: 2 }),
+      canvasId,
+      actor(),
+      runState,
+    )
+    expect(grouped.is_error).toBeUndefined()
+    expect(deliveredWork(runState)).toBe(true)
+    expect(look()).toEqual([
+      { id: first, icon: undefined, dividersAbove: undefined, dividersBelow: undefined },
+      { id: second, icon: 'design', dividersAbove: 1, dividersBelow: 2 },
+    ])
+
+    const cleared = await execTool(
+      call('set_page_look', { page_id: second, icon: null, dividers_above: 0 }),
+      canvasId,
+      actor(),
+      run(),
+    )
+    expect(cleared.is_error).toBeUndefined()
+    expect(look()[1]).toEqual({ id: second, icon: undefined, dividersAbove: undefined, dividersBelow: 2 })
+  })
+
+  it('refuses an unknown icon, an unknown page, an empty call and end dividers on a page that is not last', async () => {
+    const first = pages()[0]!.id
+    await addPage('Archive')
+    const refused = async (input: unknown) => {
+      const result = await execTool(call('set_page_look', input), canvasId, actor(), run())
+      expect(result.is_error).toBe(true)
+      return String(result.content)
+    }
+    await refused({ page_id: first, icon: 'star' })
+    expect(await refused({ page_id: 'nope', icon: 'check' })).toContain('no page nope')
+    expect(await refused({ page_id: first })).toContain('pass icon')
+    expect(await refused({ page_id: first, dividers_below: 1 })).toContain('last page only')
+    expect(look().every((p) => !p.icon && !p.dividersAbove && !p.dividersBelow)).toBe(true)
+  })
+})

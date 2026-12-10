@@ -345,6 +345,8 @@ it('undoes only the copied page, keeping a page a collaborator added meanwhile',
     'c',
     [pages[0]!, { ...pages[1]!, name: 'Renamed' }, theirs],
     [pages[0]!, copyPage, { ...pages[1]!, name: 'Renamed' }, theirs],
+    /* not the list the step left (a collaborator's page is in it): its dividers stay in their gaps */
+    undefined,
   )
   expect(useStore.getState().canvas!.pages!.map((p) => p.id)).toEqual(['first', 'second', 'theirs'])
 })

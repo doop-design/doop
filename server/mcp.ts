@@ -1304,6 +1304,22 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   )
 
   server.registerTool(
+    'set_page_look',
+    {
+      title: 'Set a page icon or dividers',
+      description:
+        "Change how one page shows in the Pages panel, as Paper's page list does: an icon beside its name, and divider rows right above it, which split the list into groups (Read me and rules, then the product pages, then explorations, then people's working pages, then an archive). Pass icon null to go back to the plain page glyph, dividers_above 0 to take the dividers above the page away; leave a field out to keep it. dividers_below, on the last page only, sets the dividers that end the list. Nothing on the page changes. get_canvas reports a page's `icon` and `dividersAbove` (and the last page's `dividersBelow`). Dividers belong to the gaps between pages: reordering pages with set_canvas_pages leaves them where they are.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        ...TOOL_SHAPES.set_page_look,
+        agent_name: agentName,
+      },
+    },
+    sharedHandler('set_page_look'),
+  )
+
+  server.registerTool(
     'get_prototype',
     {
       title: 'Read a canvas prototype',

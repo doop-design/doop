@@ -139,6 +139,7 @@ describe('human feedback on read-only MCP tools', () => {
       },
     ],
     ['set_page_background', { canvas_id: CANVAS.id, color: '#1e1e1e', agent_name: 'Claude' }],
+    ['set_page_look', { canvas_id: CANVAS.id, icon: 'check', dividers_above: 1, agent_name: 'Claude' }],
     ['set_prototype_start', { canvas_id: CANVAS.id, frame_id: FRAME.id, agent_name: 'Claude' }],
   ])('%s claims and delivers feedback like every other write', async (tool, args) => {
     const page = { id: 'c1:page2', name: 'Mobile' }
@@ -146,6 +147,8 @@ describe('human feedback on read-only MCP tools', () => {
     vi.spyOn(actions, 'setCanvasPages').mockImplementation((_id, pages) => pages)
     vi.spyOn(actions, 'renameCanvas').mockReturnValue(CANVAS)
     vi.spyOn(actions, 'setPageBackground').mockReturnValue([{ id: 'c1:page1', name: 'Page 1' }])
+    vi.spyOn(actions, 'setPageIcon').mockReturnValue([{ id: 'c1:page1', name: 'Page 1', icon: 'check' }])
+    vi.spyOn(actions, 'setPageDividers').mockReturnValue([{ id: 'c1:page1', name: 'Page 1', dividersAbove: 1 }])
     vi.spyOn(actions, 'setFlowStart').mockReturnValue([{ id: 'c1:page1', name: 'Page 1', startFrameId: FRAME.id }])
     const take = vi.spyOn(actions, 'takeFeedbackFor').mockResolvedValue([FEEDBACK])
     const { client, close } = await connect()

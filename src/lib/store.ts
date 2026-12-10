@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { canvasPages, framePageId } from '../../shared/pages'
+import { withDividerSlots, withPageIcon } from '../../shared/pageLook'
 import { openingPageId } from './pageLink'
 import { sortByStack } from '../../shared/frameStack'
 import { sourceOf, type SharedComponent } from '../../shared/frameCompose'
@@ -209,6 +210,10 @@ export interface State {
   setPages(pages: import('../../shared/types').CanvasPageInfo[], canvasId?: string): void
   /** paint one page locally (this client's own edit, before or after its save) */
   setPageBackgroundLocal(pageId: string, background: string | null): void
+  /** change one page's icon locally (this client's own edit, before or after its save) */
+  setPageIconLocal(pageId: string, icon: import('../../shared/pageLook').PageIconName | null): void
+  /** lay out the dividers between pages locally (this client's own edit); slots that do not fit the list are ignored */
+  setPageDividersLocal(slots: readonly number[]): void
   pageBackgroundPreview: { canvasId: string; pageId: string; color: string } | null
   setPageBackgroundPreview(preview: State['pageBackgroundPreview']): void
   /** `loadedPageIds`: the pages whose frames carry their HTML (every other
@@ -546,6 +551,19 @@ export const useStore = create<State>((set, get) => ({
         return background ? { ...rest, background } : rest
       })
       return { canvas: { ...s.canvas, pages } }
+    }),
+  setPageIconLocal: (pageId, icon) =>
+    set((s) => {
+      if (!s.canvas) return {}
+      const pages = canvasPages(s.canvas).map((page) => (page.id === pageId ? withPageIcon(page, icon) : page))
+      return { canvas: { ...s.canvas, pages } }
+    }),
+  setPageDividersLocal: (slots) =>
+    set((s) => {
+      if (!s.canvas) return {}
+      const pages = canvasPages(s.canvas)
+      if (slots.length !== pages.length + 1) return {}
+      return { canvas: { ...s.canvas, pages: withDividerSlots(pages, slots) } }
     }),
   setPageBackgroundPreview: (pageBackgroundPreview) => set({ pageBackgroundPreview }),
   setPages: (pages, canvasId) =>

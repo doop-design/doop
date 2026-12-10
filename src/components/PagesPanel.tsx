@@ -3,13 +3,24 @@ import { nanoid } from 'nanoid'
 import { canvasPages } from '../../shared/pages'
 import type { CanvasPageInfo } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
-import { savePages, duplicatePage, moveFramesToPage } from '../lib/pageEdits'
+import { savePages, duplicatePage, moveFramesToPage, setPageDividers, setPageIcon } from '../lib/pageEdits'
 import { copyPageLink } from '../lib/pageUrl'
 import { ApiError } from '../lib/api'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
-import { PageIcon, PlusIcon } from './ui/icons'
+import { CheckIcon, PageIcon, PlusIcon } from './ui/icons'
+import {
+  PAGE_ICON_GROUPS,
+  addDivider,
+  listOfRows,
+  moveRow,
+  pageListRows,
+  removeDivider,
+  type PageIconName,
+  type PageListRow,
+} from '../../shared/pageLook'
+import { PAGE_ICON_GLYPHS, pageGlyph } from './pageIcons'
 import { cn } from '../lib/utils'
 import {
   clampPagesPx,
@@ -20,7 +31,16 @@ import {
   pagesPxAfterKey,
   usePagesPct,
 } from '../lib/pagesSplit'
-import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './ui/context-menu'
+import {
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from './ui/context-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useT } from '@/lib/i18n'
 
@@ -46,7 +66,8 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   const renameSettled = useRef(false)
   const renameInput = useRef<HTMLInputElement>(null)
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve())
-  const [drag, setDrag] = useState<{ id: string; targetId: string | null; after: boolean } | null>(null)
+  /* the row being dragged, and the row whose top or bottom edge it would drop on */
+  const [drag, setDrag] = useState<{ row: number; target: number | null; after: boolean } | null>(null)
   const didDrag = useRef(false)
   const stopDrag = useRef<(() => void) | null>(null)
   useEffect(() => () => stopDrag.current?.(), [])
@@ -74,16 +95,20 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
    *  previous one left them: a rename committed by the press that starts a
    *  drag must not race the reorder that drag drops. Resolves to whether the
    *  edit saved. */
-  function save(edit: (pages: CanvasPageInfo[]) => CanvasPageInfo[] | null, selectId?: string) {
+  function save(
+    edit: (pages: CanvasPageInfo[]) => CanvasPageInfo[] | { pages: CanvasPageInfo[]; dividers: number[] } | null,
+    selectId?: string,
+  ) {
     const canvasId = canvas?.id
     const task = saveQueue.current.then(async () => {
       const current = useStore.getState().canvas
       if (!current || current.id !== canvasId) return false
-      const next = edit(canvasPages(current))
-      if (!next) return false
+      const edited = edit(canvasPages(current))
+      if (!edited) return false
+      const { pages: next, dividers } = Array.isArray(edited) ? { pages: edited, dividers: undefined } : edited
       setBusy(true)
       try {
-        await savePages(current, next, selectId)
+        await savePages(current, next, selectId, dividers)
         return true
       } catch (error) {
         if (useStore.getState().canvas?.id === canvasId) {
@@ -122,15 +147,19 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
     else renameSettled.current = false
   }
 
-  function startDrag(e: ReactPointerEvent<HTMLButtonElement>, id: string) {
+  /** Drag a row (a page or a divider) to another gap in the list, Paper's
+   *  way: dividers are rows of their own, so a page dropped between two of
+   *  them lands there, and a divider can go anywhere, the top and the end too. */
+  function startDrag(e: ReactPointerEvent<HTMLElement>, row: number) {
     if (busy || e.button !== 0 || e.detail > 1) return
     stopDrag.current?.()
+    const dragged = rowKey(rows[row])
     const startY = e.clientY
     const startX = e.clientX
     const pointerId = e.pointerId
     const controller = new AbortController()
     let moving = false
-    let drop: { targetId: string; after: boolean } | null = null
+    let gap: number | null = null
     const cleanup = () => {
       controller.abort()
       stopDrag.current = null
@@ -143,13 +172,18 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
       moving = true
       didDrag.current = true
       event.preventDefault()
-      const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-page-id]')
-      const targetId = row?.dataset.pageId
-      if (targetId && row && targetId !== id) {
-        const box = row.getBoundingClientRect()
-        drop = { targetId, after: event.clientY >= box.y + box.height / 2 }
-      } else drop = null
-      setDrag({ id, targetId: drop?.targetId ?? null, after: drop?.after ?? false })
+      const over = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-row]')
+      const target = over ? Number(over.dataset.row) : NaN
+      let after = false
+      gap = null
+      if (over && Number.isInteger(target)) {
+        const box = over.getBoundingClientRect()
+        after = event.clientY >= box.y + box.height / 2
+        const at = target + (after ? 1 : 0)
+        /* the gaps on either side of the row itself leave it where it is */
+        if (at !== row && at !== row + 1) gap = at
+      }
+      setDrag({ row, target: gap === null ? null : target, after })
     }
     window.addEventListener('pointermove', move, { signal: controller.signal, passive: false })
     window.addEventListener(
@@ -157,20 +191,33 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
       (event) => {
         if (event.pointerId !== pointerId) return
         cleanup()
-        if (!moving || !drop) return
-        const { targetId, after } = drop
-        void save((current) => {
-          const page = current.find((p) => p.id === id)
-          const next = current.filter((p) => p.id !== id)
-          const target = next.findIndex((p) => p.id === targetId)
-          if (!page || target < 0) return null
-          next.splice(target + (after ? 1 : 0), 0, page)
-          return next
-        })
+        if (!moving || gap === null) return
+        const into = gap
+        void dropRow(dragged, into)
       },
       { signal: controller.signal },
     )
     window.addEventListener('pointercancel', cleanup, { signal: controller.signal })
+  }
+
+  /** Move the row `key` names into gap `gap` of the list as it is when the
+   *  drop runs: a divider moved, or a page moved along with the dividers it
+   *  now sits between. */
+  function dropRow(key: string, gap: number) {
+    const shown = useStore.getState().canvas
+    if (!shown) return
+    const before = canvasPages(shown)
+    const list = pageListRows(before)
+    const from = list.findIndex((row) => rowKey(row) === key)
+    if (from < 0 || gap > list.length) return
+    const moved = listOfRows(moveRow(list, from, gap))
+    const reordered = moved.pages.some((page, i) => page.id !== before[i]!.id)
+    if (!reordered) return changeDividers(() => moved.slots)
+    return save((current) =>
+      current.length === before.length && current.every((page, i) => page.id === before[i]!.id)
+        ? { pages: moved.pages.map((page) => current.find((p) => p.id === page.id)!), dividers: moved.slots }
+        : null,
+    )
   }
 
   function duplicate(pageId: string) {
@@ -198,6 +245,32 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
     return task
   }
 
+  /** A page's icon: not a page-list edit, so it saves on its own
+   *  (lib/pageEdits), shown at once and undoable. */
+  function changeIcon(pageId: string, icon: PageIconName | null) {
+    if (!canvas) return
+    const canvasId = canvas.id
+    setPageIcon(canvas, pageId, icon).catch(() => {
+      if (useStore.getState().canvas?.id === canvasId) useStore.getState().pushNotice(t('panels.pagesLookFailed'))
+    })
+  }
+
+  /** Lay the dividers out again, after the page-list edits queued before it. */
+  function changeDividers(edit: (slots: number[]) => number[] | null) {
+    const canvasId = canvas?.id
+    const task = saveQueue.current.then(async () => {
+      const current = useStore.getState().canvas
+      if (!current || current.id !== canvasId) return
+      try {
+        await setPageDividers(current, edit)
+      } catch {
+        if (useStore.getState().canvas?.id === canvasId) useStore.getState().pushNotice(t('panels.pagesLookFailed'))
+      }
+    })
+    saveQueue.current = task
+    return task
+  }
+
   const addPage = (
     <Button
       variant="bare"
@@ -214,112 +287,170 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
     </Button>
   )
 
-  const list = (
-    <>
-      {pages.map((page) => (
-        <ContextMenu key={page.id}>
-          <ContextMenuTrigger asChild>
-            <div
-              data-page-id={page.id}
+  const rows = pageListRows(pages)
+  const dropLine = (row: number) =>
+    drag?.target === row && (
+      <div className={`pointer-events-none absolute inset-x-0 h-0.5 bg-brand ${drag.after ? 'bottom-0' : 'top-0'}`} />
+    )
+
+  const list = rows.map((row, at) => {
+    if (row.kind === 'divider') {
+      const divider = (
+        <div
+          data-row={at}
+          data-slot="page-divider"
+          role="separator"
+          aria-label={t('panels.pagesDivider')}
+          className={cn(
+            'relative flex h-[27px] touch-none items-center pr-2.5 pl-3.5',
+            !readOnly && (drag ? 'cursor-grabbing' : 'cursor-grab'),
+            drag?.row === at && 'opacity-40',
+          )}
+          onPointerDown={(e) => {
+            didDrag.current = false
+            if (!readOnly) startDrag(e, at)
+          }}
+        >
+          {dropLine(at)}
+          <div className="h-px w-full bg-line" />
+        </div>
+      )
+      /* a viewer gets the line alone: a divider has nothing to link or open */
+      if (readOnly) return <div key={rowKey(row)}>{divider}</div>
+      return (
+        <ContextMenu key={rowKey(row)}>
+          <ContextMenuTrigger asChild>{divider}</ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem
+              disabled={busy}
+              onSelect={() => void changeDividers((slots) => addDivider(slots, row.slot))}
+            >
+              {t('panels.pagesDividerDuplicate')}
+            </ContextMenuItem>
+            <ContextMenuItem
+              tone="danger"
+              disabled={busy}
+              onSelect={() => void changeDividers((slots) => removeDivider(slots, row.slot))}
+            >
+              {t('panels.pagesDividerDelete')}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      )
+    }
+    const { page, index } = row
+    const Glyph = pageGlyph(page.icon)
+    return (
+      <ContextMenu key={rowKey(row)}>
+        <ContextMenuTrigger asChild>
+          <div
+            data-row={at}
+            data-page-id={page.id}
+            className={cn(
+              'group relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
+              page.id === activePageId && 'bg-paper-deep text-ink hover:bg-paper-deep',
+              drag?.row === at && 'opacity-40',
+            )}
+          >
+            {dropLine(at)}
+            <span
               className={cn(
-                'group relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
-                page.id === activePageId && 'bg-paper-deep text-ink hover:bg-paper-deep',
-                drag?.id === page.id && 'opacity-40',
+                'grid size-4 flex-none place-items-center pl-2.5 pr-0 box-content text-ink-faint',
+                page.id === activePageId && 'text-ink',
               )}
             >
-              {drag?.targetId === page.id && (
-                <div
-                  className={`pointer-events-none absolute inset-x-0 h-0.5 bg-brand ${drag.after ? 'bottom-0' : 'top-0'}`}
-                />
-              )}
-              <span
-                className={cn(
-                  'grid size-4 flex-none place-items-center pl-2.5 pr-0 box-content text-ink-faint',
-                  page.id === activePageId && 'text-ink',
-                )}
+              <Glyph className="size-3.5" />
+            </span>
+            {renaming === page.id ? (
+              <form
+                className="min-w-0 flex-1"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void commitRename(page)
+                }}
               >
-                <PageIcon className="size-3.5" />
-              </span>
-              {renaming === page.id ? (
-                <form
-                  className="min-w-0 flex-1"
-                  onSubmit={(e) => {
+                <Input
+                  ref={renameInput}
+                  variant="bare"
+                  inputSize="auto"
+                  autoFocus
+                  aria-label={t('panels.pagesName')}
+                  maxLength={100}
+                  disabled={busy}
+                  onFocus={(e) => e.target.select()}
+                  className="rounded-row bg-surface px-2 py-1 text-label shadow-elevation-1-focus md:text-label"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onBlur={() => void commitRename(page)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Escape') return
+                    renameSettled.current = true
+                    setRenaming(null)
+                  }}
+                />
+              </form>
+            ) : (
+              <Pressable
+                className={cn(
+                  'min-w-0 flex-1 touch-none select-none truncate py-1.5 pl-0.5 text-label',
+                  drag ? 'cursor-grabbing' : 'cursor-grab',
+                  page.id === activePageId && 'font-medium',
+                )}
+                aria-current={page.id === activePageId ? 'page' : undefined}
+                onPointerDown={(e) => {
+                  didDrag.current = false
+                  if (!readOnly) startDrag(e, at)
+                }}
+                onClick={(e) => {
+                  if (didDrag.current) {
                     e.preventDefault()
-                    void commitRename(page)
-                  }}
-                >
-                  <Input
-                    ref={renameInput}
-                    variant="bare"
-                    inputSize="auto"
-                    autoFocus
-                    aria-label={t('panels.pagesName')}
-                    maxLength={100}
-                    disabled={busy}
-                    onFocus={(e) => e.target.select()}
-                    className="rounded-row bg-surface px-2 py-1 text-label shadow-elevation-1-focus md:text-label"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onBlur={() => void commitRename(page)}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Escape') return
-                      renameSettled.current = true
-                      setRenaming(null)
-                    }}
-                  />
-                </form>
-              ) : (
-                <Pressable
-                  className={cn(
-                    'min-w-0 flex-1 touch-none select-none truncate py-1.5 pl-0.5 text-label',
-                    drag ? 'cursor-grabbing' : 'cursor-grab',
-                    page.id === activePageId && 'font-medium',
-                  )}
-                  aria-current={page.id === activePageId ? 'page' : undefined}
-                  onPointerDown={(e) => {
-                    didDrag.current = false
-                    if (!readOnly) startDrag(e, page.id)
-                  }}
-                  onClick={(e) => {
-                    if (didDrag.current) {
-                      e.preventDefault()
-                      return
-                    }
-                    useStore.getState().setActivePage(page.id)
-                  }}
-                  onDoubleClick={() => {
-                    if (busy || readOnly || didDrag.current) return
-                    startRename(page)
-                  }}
-                >
-                  {page.name}
-                </Pressable>
-              )}
-            </div>
-          </ContextMenuTrigger>
-          <ContextMenuContent
-            onCloseAutoFocus={(e) => {
-              if (renaming !== page.id) return
-              /* the menu held focus when the field mounted, so autoFocus missed it */
-              e.preventDefault()
-              renameInput.current?.focus()
-            }}
-          >
-            {!readOnly && (
-              <>
-                <ContextMenuItem disabled={busy} onSelect={() => startRename(page)}>
-                  {t('panels.pagesRename')}
-                </ContextMenuItem>
-                <ContextMenuItem disabled={busy || pages.length >= 100} onSelect={() => void duplicate(page.id)}>
-                  {t('panels.pagesDuplicate')}
-                </ContextMenuItem>
-              </>
+                    return
+                  }
+                  useStore.getState().setActivePage(page.id)
+                }}
+                onDoubleClick={() => {
+                  if (busy || readOnly || didDrag.current) return
+                  startRename(page)
+                }}
+              >
+                {page.name}
+              </Pressable>
             )}
-            {/* the one entry a viewer has too: a link changes nothing */}
-            <ContextMenuItem onSelect={() => void copyPageLink(canvas.id, page.id)}>
-              {t('panels.pagesCopyLink')}
-            </ContextMenuItem>
-            {!readOnly && (
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent
+          onCloseAutoFocus={(e) => {
+            if (renaming !== page.id) return
+            /* the menu held focus when the field mounted, so autoFocus missed it */
+            e.preventDefault()
+            renameInput.current?.focus()
+          }}
+        >
+          {/* the one entry a viewer has too: a link changes nothing */}
+          <ContextMenuItem onSelect={() => void copyPageLink(canvas.id, page.id)}>
+            {t('panels.pagesCopyLink')}
+          </ContextMenuItem>
+          {!readOnly && (
+            <>
+              <ContextMenuItem disabled={busy} onSelect={() => startRename(page)}>
+                {t('panels.pagesRename')}
+              </ContextMenuItem>
+              <ContextMenuItem disabled={busy || pages.length >= 100} onSelect={() => void duplicate(page.id)}>
+                {t('panels.pagesDuplicate')}
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              {/* right below the page, above any dividers already there */}
+              <ContextMenuItem
+                disabled={busy}
+                onSelect={() => void changeDividers((slots) => addDivider(slots, index + 1))}
+              >
+                {t('panels.pagesDividerAdd')}
+              </ContextMenuItem>
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>{t('panels.pagesIcon')}</ContextMenuSubTrigger>
+                <PageIconPicker current={page.icon} onPick={(icon) => changeIcon(page.id, icon)} />
+              </ContextMenuSub>
+              <ContextMenuSeparator />
               <ContextMenuItem
                 tone="danger"
                 disabled={busy || pages.length === 1}
@@ -329,12 +460,12 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
               >
                 {t('panels.pagesDelete')}
               </ContextMenuItem>
-            )}
-          </ContextMenuContent>
-        </ContextMenu>
-      ))}
-    </>
-  )
+            </>
+          )}
+        </ContextMenuContent>
+      </ContextMenu>
+    )
+  })
 
   return (
     <div
@@ -375,6 +506,50 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
       )}
       <PagesSplitHandle minPx={minPx} onChange={setPagesPct} />
     </div>
+  )
+}
+
+/** A row's identity across renders and drags: a page by its id, a divider
+ *  by its gap and place in it (dividers in one gap are alike). */
+function rowKey(row: PageListRow | undefined): string {
+  if (!row) return ''
+  return row.kind === 'page' ? `page:${row.page.id}` : `divider:${row.slot}:${row.nth}`
+}
+
+/** The Page icon submenu, as Paper lists it: the plain page first, then each
+ *  group of icons, every one named, the page's own checked. */
+function PageIconPicker({
+  current,
+  onPick,
+}: {
+  current: CanvasPageInfo['icon']
+  onPick: (icon: PageIconName | null) => void
+}) {
+  const t = useT()
+  const check = (on: boolean) => on && <CheckIcon size="rail" className="ml-auto text-ink-faint" />
+  return (
+    <ContextMenuSubContent className="w-[180px]" aria-label={t('panels.pagesIcon')}>
+      <ContextMenuItem data-page-icon="none" onSelect={() => onPick(null)}>
+        <PageIcon size="rail" />
+        {t('panels.pagesPlainIcon')}
+        {check(!current)}
+      </ContextMenuItem>
+      {PAGE_ICON_GROUPS.map((group) => (
+        <div key={group[0]} role="group">
+          <ContextMenuSeparator />
+          {group.map((name) => {
+            const { Glyph, label } = PAGE_ICON_GLYPHS[name]
+            return (
+              <ContextMenuItem key={name} data-page-icon={name} onSelect={() => onPick(name)}>
+                <Glyph size="rail" />
+                {t(label)}
+                {check(current === name)}
+              </ContextMenuItem>
+            )
+          })}
+        </div>
+      ))}
+    </ContextMenuSubContent>
   )
 }
 
