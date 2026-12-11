@@ -40,22 +40,21 @@ import {
   DashSectionLabel,
   DashSidebar,
   DashSidebarBrand,
-  DashSubtitle,
   DashTitle,
 } from '../components/ui/dash'
 
 type Pane = 'general' | 'account' | 'plan' | 'appearance' | 'agent' | 'keys' | 'webhooks' | 'fonts'
 
-/* the heading over each pane, and the line under it */
-const panes: Record<Pane, { title: PlainMessageKey; blurb: PlainMessageKey }> = {
-  general: { title: 'settings.generalTitle', blurb: 'settings.generalBlurb' },
-  agent: { title: 'settings.agentTitle', blurb: 'settings.agentBlurb' },
-  fonts: { title: 'settings.fontsTitle', blurb: 'settings.fontsBlurb' },
-  keys: { title: 'settings.keysTitle', blurb: 'settings.keysBlurb' },
-  webhooks: { title: 'settings.webhooksTitle', blurb: 'settings.webhooksBlurb' },
-  account: { title: 'settings.accountTitle', blurb: 'settings.accountBlurb' },
-  plan: { title: 'plans.settingsTitle', blurb: 'plans.settingsBlurb' },
-  appearance: { title: 'settings.appearanceTitle', blurb: 'settings.appearanceBlurb' },
+/* the heading over each pane */
+const panes: Record<Pane, { title: PlainMessageKey }> = {
+  general: { title: 'settings.generalTitle' },
+  agent: { title: 'settings.agentTitle' },
+  fonts: { title: 'settings.fontsTitle' },
+  keys: { title: 'settings.keysTitle' },
+  webhooks: { title: 'settings.webhooksTitle' },
+  account: { title: 'settings.accountTitle' },
+  plan: { title: 'plans.settingsTitle' },
+  appearance: { title: 'settings.appearanceTitle' },
 }
 
 function isPane(value: string | null): value is Pane {
@@ -194,10 +193,7 @@ export function Settings() {
 
         <DashContent className="pt-2 md:pt-7">
           <div className="flex items-start gap-4 md:items-end">
-            <div>
-              <DashTitle>{t(panes[pane].title)}</DashTitle>
-              <DashSubtitle>{t(panes[pane].blurb)}</DashSubtitle>
-            </div>
+            <DashTitle>{t(panes[pane].title)}</DashTitle>
           </div>
 
           <Tabs value={pane} onValueChange={(next) => setPane(next as Pane)} className="mt-4 flex md:hidden">

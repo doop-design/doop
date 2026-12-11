@@ -14,7 +14,6 @@ export const models = {
   chatgptName: 'ChatGPT',
   connectedTitle: 'Connected',
   addConnection: 'Add an agent',
-  noConnections: 'Nothing connected yet. Connect one below and the Doop Agent runs on it.',
   chatgptShort: 'Your ChatGPT subscription',
   chatgptSignedOut: 'Signed out — OpenAI ended this sign-in. Reconnect to use it again.',
   reconnect: 'Reconnect',
@@ -181,12 +180,10 @@ export const models = {
   lastTaskFailed: 'Last task failed',
 
   /* ImageModelCard */
-  imageNeedsOpenai:
-    'Needs a ChatGPT subscription or OpenAI API key connected above, or a custom provider that serves it (or a server key).',
-  imageNeedsOpenaiKey:
-    'Needs an OpenAI API key or a custom provider that serves it. A ChatGPT subscription can’t choose its image model.',
-  imageNeedsGemini: 'Needs a Gemini API key connected above, or a custom provider that serves it (or a server key).',
-  imageNeedsArk: 'Needs a custom provider that serves it, or a server key (its operator sets ARK_API_KEY).',
+  imageNeedsOpenai: 'Needs ChatGPT or an OpenAI key',
+  imageNeedsOpenaiKey: 'Needs an OpenAI key',
+  imageNeedsGemini: 'Needs a Gemini key',
+  imageNeedsArk: 'Needs your own image provider',
   imageVia: 'Draws through {name}, your custom provider.',
   imageGptBlurb: 'ChatGPT picks the model (GPT Image 2 today). Also runs on an OpenAI API key.',
   imageFamilyChatgpt: 'GPT Image via ChatGPT subscription',

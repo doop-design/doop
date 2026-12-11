@@ -8,7 +8,7 @@ import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Note } from './ui/note'
 import { CodeBlock } from './ui/code-block'
-import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
+import { CardRow, SettingsCard } from './ui/card'
 import { TrashIcon } from './ui/icons'
 
 /* same fixed-column-on-desktop rhythm as the other settings cards */
@@ -85,11 +85,6 @@ export function AgentKeys() {
 
   return (
     <SettingsCard>
-      <CardHeader>
-        <CardTitle>{t('agentKeys.title')}</CardTitle>
-        <CardDescription>{t('agentKeys.description')}</CardDescription>
-      </CardHeader>
-
       <CardRow
         label={t('agentKeys.newKeyRow')}
         action={
@@ -147,11 +142,7 @@ export function AgentKeys() {
           </Note>
         </CardRow>
       ))}
-      {keys && keys.length === 0 && !minted && (
-        <CardRow label={t('agentKeys.noKeysRow')}>
-          <Note>{t('agentKeys.noKeysNote')}</Note>
-        </CardRow>
-      )}
+      {keys && keys.length === 0 && !minted && <CardRow label={t('agentKeys.noKeysRow')} />}
       <ConfirmDialog
         open={!!confirmRevoke}
         onOpenChange={(open) => !open && setConfirmRevoke(null)}

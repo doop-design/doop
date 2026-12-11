@@ -10,7 +10,7 @@ import { Input } from './ui/input'
 import { Note } from './ui/note'
 import { Checkbox } from './ui/checkbox'
 import { CodeBlock } from './ui/code-block'
-import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
+import { CardRow, SettingsCard } from './ui/card'
 import { TrashIcon } from './ui/icons'
 
 function hostOf(url: string): string {
@@ -199,15 +199,6 @@ export function Webhooks() {
 
   return (
     <SettingsCard>
-      <CardHeader>
-        <CardTitle>{t('webhooks.title')}</CardTitle>
-        <CardDescription>
-          {t('webhooks.descriptionBefore')}
-          <code className="font-mono text-label">X-Doop-Signature</code>
-          {t('webhooks.descriptionAfter')}
-        </CardDescription>
-      </CardHeader>
-
       <CardRow
         label={t('webhooks.newWebhookRow')}
         action={
@@ -291,11 +282,7 @@ export function Webhooks() {
           </CardRow>
         )
       })}
-      {hooks && hooks.length === 0 && !secret && (
-        <CardRow label={t('webhooks.noWebhooksRow')}>
-          <Note>{t('webhooks.noWebhooksNote')}</Note>
-        </CardRow>
-      )}
+      {hooks && hooks.length === 0 && !secret && <CardRow label={t('webhooks.noWebhooksRow')} />}
       <ConfirmDialog
         open={!!confirming}
         onOpenChange={(open) => !open && setConfirming(null)}

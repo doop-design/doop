@@ -1,13 +1,7 @@
 /** The agent team card (Settings → Doop Agent, Workspace → Agents). */
 export const agents = {
   title: 'Agent team',
-  descriptionWorkspace: 'The Doop Agent team on every canvas in this workspace.',
-  descriptionPersonal: 'The Doop Agent team on the canvases in your personal space.',
-  descriptionRest:
-    'Switch off the built-in agents you do not need, change how they work, or add your own. People reach an agent by @mentioning it in a comment or in the prompt box, and automations can hand it a step.',
   builtIn: 'Built in',
-  builtInNote:
-    'An agent that is off leaves the mention list and the automation steps; work waiting on it goes to Doop.',
   off: 'Off',
   edited: 'Edited',
   toggle: 'Use {name}',
@@ -23,11 +17,9 @@ export const agents = {
   edit: 'Edit',
   remove: 'Remove',
   emptyTitle: 'No custom agents yet',
-  emptyPersonal:
-    'Add a specialist the built-in team does not have, such as an SEO reviewer or your brand’s voice, and @mention it on your personal canvases.',
-  emptyWorkspace:
-    'Add a specialist the built-in team does not have, such as an SEO reviewer or your brand’s voice, and everyone in the workspace can @mention it.',
-  reviewerBadge: 'Review pass: may finish without changing anything',
+  emptyPersonal: 'Add a specialist, like an SEO reviewer, and @mention it.',
+  emptyWorkspace: 'Add a specialist, like an SEO reviewer, and @mention it.',
+  reviewerBadge: 'Reviewer',
   loadFailed: 'The custom agents could not be loaded.',
   removeFailed: 'The agent could not be removed. Try again.',
   saveFailed: 'The agent could not be saved. Try again.',

@@ -94,7 +94,6 @@ export const plans: Catalog['plans'] = {
   prioritySupport: 'Suporte prioritário',
 
   settingsTitle: 'Plano',
-  settingsBlurb: 'O plano em que você está e o que o Pro adiciona.',
   currentPlan: 'Plano atual',
   freeSummary: 'Canvases e agentes ilimitados. Uploads de até {size}, {fonts} na sua biblioteca de fontes.',
   proSummary: 'Pelo workspace {name}. Uploads de até {size} e fontes ilimitadas.',
@@ -104,6 +103,5 @@ export const plans: Catalog['plans'] = {
   comparePlans: 'Comparar planos',
   supportLine: 'Escreva para nós e uma pessoa responde logo, antes da fila.',
   emailSupport: 'Enviar e-mail ao suporte',
-  billingIncluded: 'A cobrança não está configurada neste servidor, então tudo está incluído.',
   fontLimitAction: 'Fazer upgrade para fontes ilimitadas',
 }

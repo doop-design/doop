@@ -43,7 +43,6 @@ export function PlanSettings() {
       <SettingsCard>
         <CardHeader>
           <CardTitle>{t('plans.currentPlan')}</CardTitle>
-          {!me.billing && <CardDescription>{t('plans.billingIncluded')}</CardDescription>}
         </CardHeader>
         <CardRow
           label={

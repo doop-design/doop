@@ -17,7 +17,7 @@ import { Input } from './ui/input'
 import { Note } from './ui/note'
 import { EmptyState } from './ui/empty-state'
 import { cn } from '../lib/utils'
-import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
+import { CardRow, SettingsCard } from './ui/card'
 import { DesktopIcon, RocketIcon, TrashIcon, UploadIcon } from './ui/icons'
 import { openUpgrade } from '../lib/upgrade'
 
@@ -221,13 +221,6 @@ export function FontLibrary({ workspaceId }: { workspaceId?: string }) {
         else setError(t('fonts.dropNotFonts'))
       }}
     >
-      <CardHeader>
-        <CardTitle>{t('fonts.title')}</CardTitle>
-        <CardDescription>
-          {workspaceId ? t('fonts.descriptionWorkspace') : t('fonts.descriptionPersonal')} {t('fonts.descriptionRest')}
-        </CardDescription>
-      </CardHeader>
-
       <Input
         ref={input}
         type="file"
@@ -249,7 +242,7 @@ export function FontLibrary({ workspaceId }: { workspaceId?: string }) {
             /* a 1px hairline: the 1.5px default reads heavy inside a card */
             className="border"
             title={t('fonts.emptyTitle')}
-            description={workspaceId ? t('fonts.emptyWorkspace') : t('fonts.emptyPersonal')}
+            description={t('fonts.fileRules')}
             action={uploadButton}
           />
           {error && <Note tone="error">{error}</Note>}

@@ -9,7 +9,7 @@ import { Input } from './ui/input'
 import { Field } from './ui/field'
 import { Note } from './ui/note'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
-import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
+import { CardRow, SettingsCard } from './ui/card'
 
 /** After the account is gone the session is too: leave for the signed-out
  *  page the way logging out does (the desktop shell opens on /auth). */
@@ -43,10 +43,6 @@ export function DeleteAccountCard() {
 
   return (
     <SettingsCard>
-      <CardHeader>
-        <CardTitle>{t('account.deleteTitle')}</CardTitle>
-        <CardDescription>{t('account.deleteDescription')}</CardDescription>
-      </CardHeader>
       <CardRow
         label={t('account.deleteRow')}
         action={
@@ -55,7 +51,7 @@ export function DeleteAccountCard() {
           </Button>
         }
       >
-        {error ? <Note tone="error">{error}</Note> : <Note>{t('account.deleteHint')}</Note>}
+        {error && <Note tone="error">{error}</Note>}
       </CardRow>
       {asking && <DeleteAccountDialog askPassword={asking.password} onClose={() => setAsking(null)} />}
     </SettingsCard>

@@ -2,16 +2,13 @@ import type { Catalog } from '..'
 
 export const skills: Catalog['skills'] = {
   title: 'Skills',
-  descriptionWorkspace: 'Instruções que todos neste workspace podem pedir pelo nome, em qualquer um dos seus canvases.',
-  descriptionPersonal: 'Suas próprias instruções para pedir pelo nome, nos canvases do seu espaço pessoal.',
-  usage: 'Escreva /handle em um pedido para usá-la.',
   yours: 'Skills',
   loading: 'Carregando…',
   count: { one: '{count} skill', other: '{count} skills' },
   full: 'Há espaço para {count} skills. Remova uma para adicionar outra.',
   emptyTitle: 'Nenhuma skill ainda',
-  emptyWorkspace: 'Escreva uma vez as instruções que sua equipe repete e peça por elas com /handle.',
-  emptyPersonal: 'Escreva uma vez as instruções que você repete e peça por elas com /handle.',
+  emptyWorkspace: 'Escreva uma vez e peça com /handle.',
+  emptyPersonal: 'Escreva uma vez e peça com /handle.',
   add: 'Nova skill',
   edit: 'Editar',
   remove: 'Remover',

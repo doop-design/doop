@@ -2,13 +2,7 @@ import type { Catalog } from '..'
 
 export const agents: Catalog['agents'] = {
   title: 'Equipe de agentes',
-  descriptionWorkspace: 'A equipe do Doop Agent em todos os canvases deste workspace.',
-  descriptionPersonal: 'A equipe do Doop Agent nos canvases do seu espaço pessoal.',
-  descriptionRest:
-    'Desligue os agentes padrão de que você não precisa, mude como eles trabalham ou adicione os seus. As pessoas chamam um agente com @menção em um comentário ou na caixa de prompt, e automações podem entregar uma etapa a ele.',
   builtIn: 'Padrão',
-  builtInNote:
-    'Um agente desligado sai da lista de menções e das etapas de automação; o trabalho que esperava por ele vai para o Doop.',
   off: 'Desligado',
   edited: 'Editado',
   toggle: 'Usar {name}',
@@ -24,11 +18,9 @@ export const agents: Catalog['agents'] = {
   edit: 'Editar',
   remove: 'Remover',
   emptyTitle: 'Nenhum agente personalizado ainda',
-  emptyPersonal:
-    'Adicione um especialista que a equipe padrão não tem, como um revisor de SEO ou a voz da sua marca, e mencione-o com @ nos seus canvases pessoais.',
-  emptyWorkspace:
-    'Adicione um especialista que a equipe padrão não tem, como um revisor de SEO ou a voz da sua marca, e todos no workspace podem mencioná-lo com @.',
-  reviewerBadge: 'Revisão: pode terminar sem mudar nada',
+  emptyPersonal: 'Adicione um especialista, como um revisor de SEO, e mencione-o com @.',
+  emptyWorkspace: 'Adicione um especialista, como um revisor de SEO, e mencione-o com @.',
+  reviewerBadge: 'Revisor',
   loadFailed: 'Não foi possível carregar os agentes personalizados.',
   removeFailed: 'Não foi possível remover o agente. Tente de novo.',
   saveFailed: 'Não foi possível salvar o agente. Tente de novo.',

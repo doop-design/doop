@@ -6,7 +6,7 @@ import { t as translate, useT } from '../lib/i18n'
 import { ConfirmDialog } from './ui/alert-dialog'
 import { Button } from './ui/button'
 import { Note } from './ui/note'
-import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
+import { CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
 import { UnplugIcon } from './ui/icons'
 
 /** The "Connected agents" card of /settings?pane=keys: the MCP clients this
@@ -42,7 +42,6 @@ export function ConnectedAgents() {
     <SettingsCard>
       <CardHeader>
         <CardTitle>{t('agentKeys.connectedTitle')}</CardTitle>
-        <CardDescription>{t('agentKeys.connectedDescription')}</CardDescription>
       </CardHeader>
 
       {error && (
@@ -74,11 +73,7 @@ export function ConnectedAgents() {
           </Note>
         </CardRow>
       ))}
-      {connections && connections.length === 0 && (
-        <CardRow label={t('agentKeys.noConnectedRow')}>
-          <Note>{t('agentKeys.noConnectedNote')}</Note>
-        </CardRow>
-      )}
+      {connections && connections.length === 0 && <CardRow label={t('agentKeys.noConnectedRow')} />}
       <ConfirmDialog
         open={!!confirming}
         onOpenChange={(open) => !open && setConfirming(null)}

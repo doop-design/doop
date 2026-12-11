@@ -14,7 +14,6 @@ export const models: Catalog['models'] = {
   chatgptName: 'ChatGPT',
   connectedTitle: 'Conectadas',
   addConnection: 'Adicionar um agente',
-  noConnections: 'Nada conectado ainda. Conecte uma abaixo e o Doop Agent roda nela.',
   chatgptShort: 'Sua assinatura do ChatGPT',
   chatgptSignedOut: 'Desconectado — a OpenAI encerrou este login. Reconecte para usar de novo.',
   reconnect: 'Reconectar',
@@ -184,14 +183,10 @@ export const models: Catalog['models'] = {
   lastTaskFailed: 'A última tarefa falhou',
 
   /* ImageModelCard */
-  imageNeedsOpenai:
-    'Precisa de uma assinatura do ChatGPT ou de uma chave de API da OpenAI conectada acima, ou de um provedor personalizado que o ofereça (ou de uma chave do servidor).',
-  imageNeedsOpenaiKey:
-    'Precisa de uma chave de API da OpenAI ou de um provedor personalizado que o ofereça. Uma assinatura do ChatGPT não pode escolher o modelo de imagem.',
-  imageNeedsGemini:
-    'Precisa de uma chave de API do Gemini conectada acima, ou de um provedor personalizado que o ofereça (ou de uma chave do servidor).',
-  imageNeedsArk:
-    'Precisa de um provedor personalizado que o ofereça, ou de uma chave do servidor (o operador define ARK_API_KEY).',
+  imageNeedsOpenai: 'Precisa do ChatGPT ou de uma chave da OpenAI',
+  imageNeedsOpenaiKey: 'Precisa de uma chave da OpenAI',
+  imageNeedsGemini: 'Precisa de uma chave do Gemini',
+  imageNeedsArk: 'Precisa do seu próprio provedor de imagens',
   imageVia: 'Desenha pelo {name}, seu provedor personalizado.',
   imageGptBlurb: 'O ChatGPT escolhe o modelo (hoje o GPT Image 2). Também funciona com uma chave de API da OpenAI.',
   imageFamilyChatgpt: 'GPT Image pela assinatura do ChatGPT',
