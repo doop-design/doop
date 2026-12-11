@@ -568,6 +568,15 @@ export const api = {
       body: file,
     }),
   removeAvatar: () => req<{ ok: boolean }>('/api/me/avatar', { method: 'DELETE' }),
+  /* a team's picture: raw bytes in, the team as it now stands out */
+  uploadWorkspaceImage: (workspaceId: string, file: File) =>
+    req<WorkspaceSummary>(`/api/workspaces/${workspaceId}/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    }),
+  removeWorkspaceImage: (workspaceId: string) =>
+    req<WorkspaceSummary>(`/api/workspaces/${workspaceId}/image`, { method: 'DELETE' }),
   canvasFonts: (canvasId: string) => req<CustomFont[]>(`/api/canvases/${canvasId}/fonts`),
   /** custom agents: a workspace's, or without one the signed-in person's own */
   listCustomAgents: (workspaceId?: string) => req<CustomAgent[]>(`/api/agents${agentScope(workspaceId)}`),

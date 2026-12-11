@@ -39,6 +39,9 @@ import type { ApprovalPolicy, PersonalCanvasPolicy } from '../../shared/folders'
 import { DashContent, DashHeader, DashLayout, DashMain, DashSubtitle, DashTitle } from '../components/ui/dash'
 import { timeAgo } from '../lib/time'
 import { getLocale, t as translate, useT, type PlainMessageKey } from '../lib/i18n'
+import { TeamAvatar } from '../components/TeamAvatar'
+import { patchTeam } from '../lib/teams'
+import { AVATAR_ACCEPT, MAX_AVATAR_BYTES } from '../../shared/avatar'
 
 type Pane = WorkspacePane
 
@@ -71,7 +74,7 @@ const ROLE_LABEL = {
   member: 'workspace.roleMember',
 } as const satisfies Record<WorkspaceRole, PlainMessageKey>
 
-/* the phone's pane switcher, where billing has room for one word */
+/* the page's pane switcher (the rail has one Team settings row), where billing has room for one word */
 const TAB_LABEL = {
   members: 'workspace.people',
   groups: 'folders.groupsTitle',
@@ -215,7 +218,7 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
 
   return (
     <DashLayout className={railLayout}>
-      {/* the app rail, lit on this workspace, with its panes open under its row */}
+      {/* the app rail, lit on this workspace, its Team settings row lit on every pane */}
       <AppRail active={`ws:${workspaceId}`} workspaces={spaces} workspacePane={pane} onWorkspacePane={setPane} />
 
       <DashMain className="[background:var(--paper)]">
@@ -248,7 +251,7 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
             </div>
           </div>
 
-          <Tabs value={pane} onValueChange={(next) => setPane(next as Pane)} className="mt-4 flex md:hidden">
+          <Tabs value={pane} onValueChange={(next) => setPane(next as Pane)} className="mt-4 flex">
             <TabsList variant="card">
               {panes.map((p) => (
                 <TabsTrigger key={p} value={p}>
@@ -695,6 +698,79 @@ function BillingPane({
 
 /* ---- general ---- */
 
+/** The team's picture: what its switcher row and its group of desktop tabs
+ *  show. Owners and admins upload or remove it; everyone sees it. */
+function TeamPictureRow({
+  ws,
+  admin,
+  onChange,
+  onToast,
+}: {
+  ws: WorkspaceDetail
+  admin: boolean
+  onChange: () => void
+  onToast: (message: string) => void
+}) {
+  const t = useT()
+  const input = useRef<HTMLInputElement>(null)
+  const [saving, setSaving] = useState(false)
+
+  async function save(change: () => Promise<WorkspaceSummary>) {
+    setSaving(true)
+    try {
+      patchTeam(await change())
+      onChange()
+    } catch (caught) {
+      onToast(errorMessage(caught, t('workspace.pictureFailed')))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <CardRow
+      label={t('workspace.picture')}
+      action={
+        admin ? (
+          <>
+            <Button size="sm" disabled={saving} onClick={() => input.current?.click()}>
+              {saving
+                ? t('workspace.pictureSaving')
+                : t(ws.image ? 'workspace.pictureChange' : 'workspace.pictureUpload')}
+            </Button>
+            {ws.image && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={saving}
+                onClick={() => void save(() => api.removeWorkspaceImage(ws.id))}
+              >
+                {t('workspace.pictureRemove')}
+              </Button>
+            )}
+          </>
+        ) : undefined
+      }
+    >
+      <TeamAvatar team={ws} size={40} />
+      <Input
+        ref={input}
+        type="file"
+        accept={AVATAR_ACCEPT}
+        aria-label={t('workspace.pictureChoose')}
+        className="hidden"
+        onChange={(event) => {
+          const [file] = event.currentTarget.files ?? []
+          event.currentTarget.value = ''
+          if (!file) return
+          if (file.size > MAX_AVATAR_BYTES) return onToast(t('workspace.pictureTooLarge'))
+          void save(() => api.uploadWorkspaceImage(ws.id, file))
+        }}
+      />
+    </CardRow>
+  )
+}
+
 function GeneralPane({
   ws,
   admin,
@@ -806,6 +882,7 @@ function GeneralPane({
           <CardTitle>{t('workspace.general')}</CardTitle>
           <CardDescription>{t('workspace.generalDescription')}</CardDescription>
         </CardHeader>
+        <TeamPictureRow ws={ws} admin={admin} onChange={onChange} onToast={onToast} />
         <CardRow
           label={t('workspace.name')}
           action={

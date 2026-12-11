@@ -55,14 +55,16 @@ function DashSidebar({
   )
 }
 
-/** The rail's top row: the Disc-D as the way home, and room after it for the
- *  rail's own controls (search, hide). */
+/** The rail's top row: the Disc-D as the way home, or `lead` in its place
+ *  (the app rail's team switcher), and room after it for the rail's own
+ *  controls (search, hide). */
 function DashSidebarBrand({
   onHome = () => navigate('/'),
+  lead,
   className,
   children,
   ...props
-}: React.ComponentProps<'div'> & { onHome?: () => void }) {
+}: React.ComponentProps<'div'> & { onHome?: () => void; lead?: React.ReactNode }) {
   const t = useT()
   return (
     <div
@@ -70,13 +72,15 @@ function DashSidebarBrand({
       className={cn('mb-2.5 flex h-[30px] flex-none items-center gap-2 px-1.5', className)}
       {...props}
     >
-      <IconButton
-        aria-label={t('ui.doopHome')}
-        className="size-[26px] rounded-row hover:bg-transparent"
-        onClick={onHome}
-      >
-        <Logo className="size-[26px] rounded-row" />
-      </IconButton>
+      {lead ?? (
+        <IconButton
+          aria-label={t('ui.doopHome')}
+          className="size-[26px] rounded-row hover:bg-transparent"
+          onClick={onHome}
+        >
+          <Logo className="size-[26px] rounded-row" />
+        </IconButton>
+      )}
       {children}
     </div>
   )

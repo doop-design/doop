@@ -141,6 +141,9 @@ export const workspaces = pgTable('workspaces', {
   /** 'off': no canvas in it may be shared by link or listed in the Community
    *  gallery; null allows both (each canvas's owner decides) */
   linkSharing: text('link_sharing'),
+  /** the team's picture (an `/a/` asset URL), shown in the team switcher and on
+   *  its group of desktop tabs; null shows its initial */
+  image: text('image'),
   /** 'approvers': only folder approvers and the owner/admins mark frames
    *  approved; null is everyone who can edit the canvas */
   approvals: text('approvals'),

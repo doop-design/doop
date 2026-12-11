@@ -17,7 +17,8 @@ import { notifyUsers } from './userEvents.ts'
 import * as folders from './folders.ts'
 import { accessWrite, workspaceCanvasIds } from './accessReads.ts'
 import { countWorkspaceCanvases } from './canvasRows.ts'
-import { avatarUrl } from '../shared/avatar.ts'
+import { MAX_AVATAR_BYTES, avatarUrl } from '../shared/avatar.ts'
+import { AvatarInputError, storeFaceImage } from './avatars.ts'
 import { billedSeats, isBillingInterval, isWorkspaceActive, parseSeats } from '../shared/billing.ts'
 import type { BillingInterval, WorkspaceStatus } from '../shared/billing.ts'
 import { isLibraryPublishPolicy, isLinkSharingPolicy, isWorkspaceRole } from '../shared/types.ts'
@@ -75,6 +76,8 @@ export interface WorkspaceRecord {
   approvals: ApprovalPolicy
   /** may its members keep personal canvases; stored null for 'allowed' */
   personalCanvases: PersonalCanvasPolicy
+  /** the team's picture, an `/a/` asset URL; null shows its initial */
+  image: string | null
   createdAt: number
   updatedAt: number
 }
@@ -119,6 +122,7 @@ export async function hydrateWorkspaces(): Promise<void> {
       linkSharing: r.linkSharing === 'off' ? 'off' : 'allowed',
       approvals: r.approvals === 'approvers' ? 'approvers' : 'editors',
       personalCanvases: r.personalCanvases === 'off' ? 'off' : 'allowed',
+      image: r.image,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     })
@@ -217,6 +221,7 @@ function summaryWith(ws: WorkspaceRecord, viewerId: string, canvasCount: number)
     linkSharing: ws.linkSharing,
     approvals: ws.approvals,
     personalCanvases: ws.personalCanvases,
+    ...(avatarUrl(ws.image) ? { image: avatarUrl(ws.image) } : {}),
     createdAt: ws.createdAt,
     updatedAt: ws.updatedAt,
   }
@@ -277,6 +282,7 @@ async function createWorkspace(name: string, ownerId: string): Promise<Workspace
     linkSharing: 'allowed',
     approvals: 'editors',
     personalCanvases: 'allowed',
+    image: null,
     createdAt: now,
     updatedAt: now,
   }
@@ -293,6 +299,21 @@ async function createWorkspace(name: string, ownerId: string): Promise<Workspace
   )
   records.set(ws.id, ws)
   membersOf(ws.id).set(ownerId, { role: 'owner', addedAt: now })
+  return ws
+}
+
+/* every member's open pages read the workspace list again (a new picture, say) */
+function notifyMembers(id: string) {
+  notifyUsers([...(members.get(id)?.keys() ?? [])], { type: 'canvases' })
+}
+
+/** Give the team a picture (an `/a/` asset URL) or take it off (null). */
+function setWorkspaceImage(id: string, image: string | null): WorkspaceRecord | undefined {
+  const ws = records.get(id)
+  if (!ws) return undefined
+  ws.image = image
+  ws.updatedAt = Date.now()
+  swallow(db.update(t.workspaces).set({ image, updatedAt: ws.updatedAt }).where(eq(t.workspaces.id, id)))
   return ws
 }
 
@@ -878,6 +899,34 @@ workspacesRouter.patch('/:id', async (req, res) => {
   }
   if (personalCanvases !== undefined && personalCanvases !== ws.personalCanvases)
     setPersonalCanvases(ws.id, personalCanvases)
+  res.json(await summaryFor(ws, req.user!.id))
+})
+
+/* the team's picture: raw image bytes in, the summary with its URL out */
+workspacesRouter.post(
+  '/:id/image',
+  express.raw({ type: () => true, limit: MAX_AVATAR_BYTES + 1024 }),
+  async (req, res) => {
+    const ws = requireWorkspace(req, res, req.params.id, 'admin')
+    if (!ws) return
+    try {
+      const image = await storeFaceImage(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), req.user!.id)
+      setWorkspaceImage(ws.id, image)
+      notifyMembers(ws.id)
+      res.json(await summaryFor(ws, req.user!.id))
+    } catch (e) {
+      if (e instanceof AvatarInputError) return res.status(400).json({ error: e.message })
+      reportError(e, { where: 'workspace.image', req })
+      res.status(500).json({ error: 'the picture could not be saved — try again' })
+    }
+  },
+)
+
+workspacesRouter.delete('/:id/image', async (req, res) => {
+  const ws = requireWorkspace(req, res, req.params.id, 'admin')
+  if (!ws) return
+  setWorkspaceImage(ws.id, null)
+  notifyMembers(ws.id)
   res.json(await summaryFor(ws, req.user!.id))
 })
 

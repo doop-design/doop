@@ -899,8 +899,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   MCP `upload_asset`; imports and generated images keep `MAX_ASSET_BYTES`), and font libraries past
   `FREE_FONT_FAMILIES` (2; a new family over it is a 402 `{ upgrade: 'fonts' }`, more faces of a family
   already there always pass). Billing off, nothing is limited. `/api/me` carries `billing`; with it on
-  and the account on Free, the rail shows "Upgrade to Pro", the account menu an Upgrade item (Pro
-  gets Priority support, `PRIORITY_SUPPORT`), Settings → Plan the current plan and the full
+  and the account on Free, the rail shows "Upgrade to Pro", the team switcher an Upgrade item and a Free
+  badge that opens it (Pro gets Priority support in the account menu, `PRIORITY_SUPPORT`), Settings → Plan the current plan and the full
   comparison, the canvas Help menu and ⌘K an `upgrade` action, and `?upgrade` on any URL opens it.
   All of them call `openUpgrade({ source })` (`upgrade_opened` in PostHog), which the one
   `UpgradeHost` in `App` shows as `UpgradeModal` with no workspace: it pays for the person's unpaid
@@ -2301,9 +2301,31 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   name and an up/down chevron, all one trigger for the account menu (`AccountMenu named`; the narrow
   rail keeps the face alone).
   From another page the rail sends scope picks home as `/?scope=` and new workspaces as
-  `/?workspace=new`. The workspace in view opens under its row: All canvases, People, Fonts, Libraries, and for its owner and admins Plan & billing and Settings (`workspacePanesFor`); on the Workspace page
-  they switch its pane in place, elsewhere they go to `/w/<id>?pane=…`, and the page keeps the
-  pane in its URL. The rail keeps the last lists it drew (`lastLists`), so a page change does not
+  `/?workspace=new`.
+  Teams (`src/components/TeamSwitcher.tsx`): to the person a workspace is a team, and the rail opens with
+  the team in view, its picture in the Doop logo's place (26px, `DashSidebarBrand`'s `lead`; the name on
+  hover and for screen readers) the trigger of a menu that upgrades it (where the server bills; its Free or
+  Pro badge sits beside the picture, and a Free one opens the upgrade too), opens Team settings, switches to
+  another team or to Personal (whose All canvases is what is outside their teams, `isPersonalCanvas`), makes
+  a new team (the account menu no longer carries the plan or the upgrade). The team in view is the page's
+  workspace, Personal on All canvases, else the last one picked (`readLastTeam`, `doop-team`). A team has a picture
+  (`workspaces.image`, migration `0074_workspace_image`; `POST`/`DELETE /api/workspaces/:id/image`, owners
+  and admins, stored like a profile photo through `storeFaceImage` and admitted by `avatarUrl`), shown
+  as an app-icon square (`TeamAvatar`, `Avatar shape="square"`), else its initial; the Workspace page's
+  Settings pane uploads it. `src/lib/teams.ts` holds the list the switcher and the tab strip share; while the strip groups tabs it
+  reads the list again on every `canvases` ping, so a team's new picture shows without a reload (the page's
+  listeners share one `/api/me/events` stream, `useUserEvents`). An upgrade from the switcher names its team.
+  Desktop tabs are grouped by team (`src/lib/tabGroups.ts`): a tab remembers its canvas's team (`team`,
+  null for a personal canvas), one team's tabs always sit together in the order each team was first
+  opened, and once tabs of two teams are open each run is led by a chip with the team's picture and name
+  in its colour, as Chrome's tab groups are; a click collapses the group behind its chip as Chrome does
+  (collapsing the one you are in moves you to the next tab showing, else the dashboard; opening one of its
+  canvases expands it; `readCollapsed`, kept across restarts), and a tab drags within its group. Tests: `tabGroups.test.tsx`, `teamSwitcher.test.tsx`,
+  `teamPicture.server.test.ts`.
+  The rail has three groups: the canvases (All canvases, then Owned by me and Shared with me, which reach
+  across teams), the team's Folders, and Explore. Team settings opens the team's first pane
+  (`workspacePanesFor`: People, Fonts, Libraries, and for its owner and admins Groups, Plan & billing and
+  Settings), which the Workspace page shows as tabs at every width and keeps in its URL. The rail keeps the last lists it drew (`lastLists`), so a page change does not
   blink its rows out, and fades only when collapsed or expanded. Home warms the Workspace page's
   detail while a workspace's canvases are in view (`src/lib/workspaceCache.ts`), so its panes draw on
   the first frame instead of a skeleton; the page refetches on arrival.

@@ -10,12 +10,14 @@ import { posthog } from './posthog'
  */
 
 /** Where the ask came from, for the `upgrade_opened` event. */
-type UpgradeSource = 'rail' | 'account-menu' | 'settings' | 'canvas-menu' | 'link' | 'font-limit'
+type UpgradeSource = 'rail' | 'team-switcher' | 'settings' | 'canvas-menu' | 'link' | 'font-limit'
 
 export interface UpgradeRequest {
   source: UpgradeSource
   /** what they were doing, shown as the modal's first line */
   reason?: string
+  /** the team to upgrade, when the ask came from one (the team switcher) */
+  workspaceId?: string
 }
 
 /** The query parameter that opens the modal on arrival: /?upgrade */

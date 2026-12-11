@@ -46,6 +46,8 @@ export interface AvatarProps extends Omit<React.ComponentProps<'span'>, 'color' 
   glazeDelay?: number
   /** one of an overlapping row */
   stacked?: boolean
+  /** `square`: a team, not a person: an app-icon square (corners 22% of its size) and no collar */
+  shape?: 'round' | 'square'
   /** replaces the initials (the "+2" overflow disc) */
   children?: React.ReactNode
 }
@@ -66,6 +68,7 @@ function Avatar({
   glaze = false,
   glazeDelay = 0,
   stacked = false,
+  shape = 'round',
   className,
   style,
   children,
@@ -86,6 +89,7 @@ function Avatar({
         tone === 'ink' && 'bg-ink text-paper shadow-none dark:shadow-none',
         /* a gentle overlap: the collar still reads as a row, both initials stay legible */
         stacked && (size <= 20 ? '-ml-[3px] first:ml-0' : '-ml-1 first:ml-0'),
+        shape === 'square' && 'rounded-[22%] shadow-none dark:shadow-none',
         className,
       )}
       style={{

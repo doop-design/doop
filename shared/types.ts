@@ -257,6 +257,8 @@ export function isLinkSharingPolicy(value: unknown): value is LinkSharingPolicy 
 export interface WorkspaceSummary {
   id: string
   name: string
+  /** the team's picture (an `/a/` upload); unset shows its initial */
+  image?: string
   ownerId: string
   /** the viewer's role in it */
   role: WorkspaceRole

@@ -14,15 +14,21 @@ export class AvatarInputError extends Error {}
 
 const AVATAR_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' } as const
 
-/** Store the photo and make it the person's face. Returns its URL. */
-export async function setAvatar(userId: string, buf: Buffer): Promise<string> {
+/** Store a picture as an `/a/` asset after the checks every face goes
+ *  through (a person's photo, a team's picture). Returns its URL. */
+export async function storeFaceImage(buf: Buffer, uploadedBy: string): Promise<string> {
   if (buf.length === 0) throw new AvatarInputError('choose an image file')
   if (buf.length > MAX_AVATAR_BYTES) throw new AvatarInputError('the photo is over 2 MB')
   const mime = sniffMime(buf)
   const ext = mime && mime in AVATAR_EXT ? AVATAR_EXT[mime as keyof typeof AVATAR_EXT] : undefined
   if (!mime || !ext) throw new AvatarInputError('png, jpg, webp and gif photos are accepted')
-  const asset = await storeAsset(buf, { mime, ext }, { ownerId: userId, uploadedBy: userId })
-  const image = `/a/${asset.id}.${asset.ext}`
+  const asset = await storeAsset(buf, { mime, ext }, { ownerId: uploadedBy, uploadedBy })
+  return `/a/${asset.id}.${asset.ext}`
+}
+
+/** Store the photo and make it the person's face. Returns its URL. */
+export async function setAvatar(userId: string, buf: Buffer): Promise<string> {
+  const image = await storeFaceImage(buf, userId)
   await db.update(authSchema.user).set({ image, updatedAt: new Date() }).where(eq(authSchema.user.id, userId))
   return image
 }

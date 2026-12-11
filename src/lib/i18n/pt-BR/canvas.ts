@@ -113,6 +113,10 @@ export const canvas: Catalog['canvas'] = {
   openInBrowser: 'Abrir no navegador',
   closeOtherTabs: 'Fechar as outras abas',
   closeAllTabs: 'Fechar todas as abas',
+  tabGroupPersonal: 'Pessoal',
+  tabGroupOtherTeam: 'Outra equipe',
+  tabGroupCollapse: 'Recolher {name}',
+  tabGroupExpand: 'Expandir {name}',
 
   zoomIn: 'Aumentar zoom',
   zoomOut: 'Diminuir zoom',

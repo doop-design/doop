@@ -2,14 +2,13 @@ import * as React from 'react'
 import { authClient } from '../lib/auth'
 import { navigate } from '../App'
 import { posthog } from '../lib/posthog'
-import { offersUpgrade, useMe } from '../lib/me'
+import { useMe } from '../lib/me'
 import { isDesktopShell } from '../lib/shell'
 import { isTheme, useTheme } from '../lib/theme'
 import { useT } from '../lib/i18n'
 import { colorFor } from '../../shared/types'
 import { avatarUrl } from '../../shared/avatar'
 import { themeOptions } from './ThemePicker'
-import { Badge } from './ui/badge'
 import { Avatar } from './ui/avatar'
 import { IconButton } from './ui/icon-button'
 import { Pressable } from './ui/pressable'
@@ -34,10 +33,8 @@ import {
   LogOutIcon,
   MailIcon,
   MegaphoneIcon,
-  RocketIcon,
   ShieldIcon,
 } from './ui/icons'
-import { openUpgrade } from '../lib/upgrade'
 import { offersFeedback, openFeedback } from '../lib/feedback'
 import { PRIORITY_SUPPORT } from '../../shared/billing'
 import { DOWNLOAD_URL, WEBSITE_URL } from '../lib/siteLinks'
@@ -132,24 +129,6 @@ export function AccountMenu({
             detail={me?.email ?? session?.user.email}
           />
         </DropdownMenuLabel>
-        {/* the plan is a workspace thing; this line says which side of it the
-            account is on — a member of a live paid workspace is on Pro */}
-        <div className="mx-2.5 mb-2 flex items-center gap-[7px] text-caption text-ink-soft">
-          {me?.plan === 'team' ? (
-            <>
-              <Badge tone="accent">pro</Badge> {t('plans.proPlan')}
-            </>
-          ) : (
-            <>
-              <Badge>free</Badge> {t('plans.freePlan')}
-            </>
-          )}
-        </div>
-        {offersUpgrade(me) && (
-          <DropdownMenuItem onSelect={() => openUpgrade({ source: 'account-menu' })}>
-            <RocketIcon size="rail" /> {t('plans.upgradeToPro')}
-          </DropdownMenuItem>
-        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => navigate('/settings')}>
           <GearIcon size="rail" /> {t('shell.settings')}

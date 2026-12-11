@@ -210,6 +210,7 @@ const ROUTES = [
   '/api/workspaces/:id/groups',
   '/api/workspaces/:id/groups/:id',
   '/api/workspaces/:id/groups/:id/members/:id',
+  '/api/workspaces/:id/image',
   '/api/workspaces/:id/invites/:id',
   '/api/workspaces/:id/libraries',
   '/api/workspaces/:id/members',

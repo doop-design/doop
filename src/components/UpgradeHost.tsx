@@ -8,5 +8,5 @@ export function UpgradeHost() {
   const request = useUpgradeRequest()
   useEffect(openUpgradeFromUrl, [])
   if (!request) return null
-  return <UpgradeModal reason={request.reason} onClose={closeUpgrade} />
+  return <UpgradeModal workspaceId={request.workspaceId} reason={request.reason} onClose={closeUpgrade} />
 }

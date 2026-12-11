@@ -32,8 +32,11 @@ import { type Chord, matchesChord } from './actions/chords'
 import { NEW_CANVAS_SHORTCUT } from './actions/registry'
 import { api } from './api'
 import { posthog } from './posthog'
+import { groupedOrder } from './tabGroups'
 
-export type CanvasTab = { id: string; name: string }
+/** An open canvas in the strip. `team`: the workspace it lives in, null for a
+ *  personal canvas, unset until it has been opened and said (src/lib/tabGroups.ts). */
+export type CanvasTab = { id: string; name: string; team?: string | null }
 
 type ShellWindow = Window & {
   /** the shell's own `open_external` command is there (desktop/src-tauri/src/external.rs) */
@@ -65,7 +68,14 @@ function storageKey(id: string) {
 function load(id: string): CanvasTab[] {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(storageKey(id)) ?? '[]')
-    return Array.isArray(parsed) ? parsed.filter((t): t is CanvasTab => typeof t?.id === 'string') : []
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((t): t is CanvasTab => typeof t?.id === 'string')
+      .map(({ id, name, team }) => ({
+        id,
+        name: typeof name === 'string' ? name : 'Untitled canvas',
+        ...(typeof team === 'string' || team === null ? { team } : {}),
+      }))
   } catch {
     return []
   }
@@ -73,7 +83,9 @@ function load(id: string): CanvasTab[] {
 
 export const useTabs = create<{ tabs: CanvasTab[] }>(() => ({ tabs: [] }))
 
-function setTabs(tabs: CanvasTab[]) {
+function setTabs(unordered: CanvasTab[]) {
+  /* one team's tabs always sit together, so its group is one run in the strip */
+  const tabs = groupedOrder(unordered)
   useTabs.setState({ tabs })
   if (!userId) return
   try {
@@ -98,15 +110,26 @@ export function setTabsUser(id: string | null) {
   setTabs([...restored, ...current.filter((t) => !restored.some((r) => r.id === t.id))])
 }
 
-/** Make sure a tab exists for the canvas and its label is current. Called on
- *  every canvas visit, so deep links and back/forward grow tabs too and
- *  renames flow into the strip. */
-export function ensureTab(id: string, name?: string) {
+/** Make sure a tab exists for the canvas and its label and team are current.
+ *  Called on every canvas visit, so deep links and back/forward grow tabs too
+ *  and renames (and a canvas moved to another team) flow into the strip.
+ *  `team`: the canvas's workspace, null for a personal one; left out, the
+ *  tab keeps what it knew. A new tab joins the end of its team's group. */
+export function ensureTab(id: string, name?: string, team?: string | null) {
   if (!isDesktopShell()) return
   const { tabs } = useTabs.getState()
   const tab = tabs.find((t) => t.id === id)
-  if (!tab) setTabs([...tabs, { id, name: name || 'Untitled canvas' }])
-  else if (name && tab.name !== name) setTabs(tabs.map((t) => (t.id === id ? { ...t, name } : t)))
+  if (!tab) {
+    const added = { id, name: name || 'Untitled canvas', ...(team !== undefined ? { team } : {}) }
+    setTabs([...tabs, added])
+    return
+  }
+  const renamed = Boolean(name) && tab.name !== name
+  const moved = team !== undefined && tab.team !== team
+  if (!renamed && !moved) return
+  const next = { ...tab, ...(renamed ? { name } : {}), ...(moved ? { team } : {}) }
+  /* a tab that changed team goes to the end of its new group */
+  setTabs(moved ? [...tabs.filter((t) => t.id !== id), next] : tabs.map((t) => (t.id === id ? next : t)))
 }
 
 /** Open (or switch to) the tab for a canvas. False in plain browsers so

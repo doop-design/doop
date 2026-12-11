@@ -236,6 +236,8 @@ export function CanvasPage({
      replaces on every step (CODESTYLE, React and the store) */
   const loadedCanvasId = useStore((s) => (s.canvas?.id === canvasId ? canvasId : null))
   const canvasName = useStore((s) => s.canvas?.name)
+  /* the team the canvas lives in, which groups its desktop tab: null for a personal canvas */
+  const canvasTeam = useStore((s) => (s.canvas ? (s.canvas.workspaceId ?? null) : undefined))
   const fontScope = useStore((s) => s.canvas?.workspaceId ?? null)
   const connected = useStore((s) => s.connected)
   const presences = useStore((s) => s.presences)
@@ -362,8 +364,8 @@ export function CanvasPage({
      until this one's ws init lands), so only sync when it's really ours —
      otherwise closing a tab re-adds it from its own stale state. */
   useEffect(() => {
-    if (loadedCanvasId && canvasName !== undefined) ensureTab(loadedCanvasId, canvasName)
-  }, [loadedCanvasId, canvasName])
+    if (loadedCanvasId && canvasName !== undefined) ensureTab(loadedCanvasId, canvasName, canvasTeam)
+  }, [loadedCanvasId, canvasName, canvasTeam])
 
   /* back from checkout on the way to a component library: open the Components
      tab, whose panel holds the note and takes it from here */
