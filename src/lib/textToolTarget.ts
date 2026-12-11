@@ -3,7 +3,8 @@
    instead of drawing a new one. The tool stays Text while the text is edited
    and goes back to Select when the edit ends. The press is the Stage's (it
    captures every press under a drawing tool, CanvasDrawing.tsx), so each
-   frame that can open a text edit leaves word here, and the press asks. */
+   frame that can open a text edit leaves word here, and the press asks the
+   frame under it. */
 
 import { useStore } from './store'
 import { requestFrame } from './frameBridge'
@@ -12,27 +13,9 @@ import { frameDesignPoint } from '../../shared/frameRotation'
 
 type Point = { x: number; y: number }
 
-interface TextTarget {
-  frameId: string
-  /** the design point a press at this screen point edits, or null when it misses the layer */
-  pointAt: (clientX: number, clientY: number) => Point | null
-  edit: (at: Point) => void
-}
-
-/* the text layer the hover outlines: a press on it edits at once */
-let target: TextTarget | null = null
-
-export function setTextTarget(next: TextTarget): void {
-  target = next
-}
-
-/** Drops the frame's word, unless another frame has spoken since. */
-export function clearTextTarget(frameId: string): void {
-  if (target?.frameId === frameId) target = null
-}
-
-/* every frame a text edit can open in, by id: a press no hover answered yet
-   (a first tap, a click quicker than the hover's reply) asks the frame */
+/* every frame a text edit can open in, by id: a Text tool press asks the
+   frame under it whether there is text there (the hover's outline may be
+   from another spot, or there may be none yet, as on a first tap) */
 const editors = new Map<string, (at: Point) => void>()
 
 export function setTextEditor(frameId: string, edit: ((at: Point) => void) | null): void {
@@ -58,19 +41,12 @@ export function endOpenTextEdit(): boolean {
   return true
 }
 
-/** What a Text tool press at this screen point does instead of drawing, from
- *  the hover's outline: the edit of the outlined text layer, or null. */
-export function textEditAt(clientX: number, clientY: number): (() => void) | null {
-  const current = target
-  const at = current?.pointAt(clientX, clientY)
-  return current && at ? () => current.edit(at) : null
-}
-
 /* how long a press waits on the frame before it draws after all */
 const ASK_TIMEOUT_MS = 300
 
-/** The same, asked of the frame under the point when no hover has answered:
- *  null where there is no text layer, no frame that can edit, or no answer in time. */
+/** What a Text tool press at this screen point does instead of drawing: the
+ *  edit of the text layer the frame under it finds there, or null where there
+ *  is none, no frame that can edit, or no answer in time. */
 export async function textEditUnder(clientX: number, clientY: number): Promise<(() => void) | null> {
   const s = useStore.getState()
   if (!s.canvas) return null

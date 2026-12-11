@@ -13,7 +13,7 @@ import { currentPageCanvas } from '../lib/pages'
 import { commentsVerdict, htmlVerdict, shapesInside } from '../lib/canvasGroups'
 import { isDrawingTool, resolvePointerAction, type DrawingTool } from '../lib/tools'
 import { gesture } from '../lib/gesture'
-import { endOpenTextEdit, textEditAt, textEditUnder } from '../lib/textToolTarget'
+import { endOpenTextEdit, textEditUnder } from '../lib/textToolTarget'
 import { visibleGuides } from '../lib/guides'
 import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
@@ -183,14 +183,6 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     }
     /* a press outside the text being edited ends the edit, and nothing more */
     if (tool === 'text' && endOpenTextEdit()) return
-    /* the Text tool on a text layer edits it rather than
-       drawing a new text over it */
-    const editText = tool === 'text' ? textEditAt(e.clientX, e.clientY) : null
-    if (editText) {
-      cancel()
-      editText()
-      return
-    }
     const start = snappedWorld(e)
     const target = draftRef.current?.target ?? drawingTarget(start, tool)
     if (!target) return
@@ -262,9 +254,10 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     }
     cancel()
     const drawTool: DrawingTool = tool
-    /* no hover has outlined a text layer here yet (a first tap, a click
-       quicker than the hover's reply): the frame under the press is asked
-       now, and a click waits on its answer before drawing */
+    /* the Text tool on a text layer edits it rather than drawing a new text
+       over it: the frame under the press is asked what is there now (the
+       hover's outline may be from another spot, or there may be none yet, as
+       on a first tap), and a click waits on its answer before drawing */
     const press = textPress.current
     const textUnder = tool === 'text' ? textEditUnder(e.clientX, e.clientY).catch(() => null) : Promise.resolve(null)
     setDraft({

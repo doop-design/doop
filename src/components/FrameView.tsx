@@ -59,7 +59,7 @@ import {
 import { snapFrame } from '../lib/snap'
 import { visibleGuides } from '../lib/guides'
 import { gesture } from '../lib/gesture'
-import { clearTextTarget, setOpenTextEdit, setTextEditor, setTextTarget } from '../lib/textToolTarget'
+import { setOpenTextEdit, setTextEditor } from '../lib/textToolTarget'
 import { resolvePointerAction } from '../lib/tools'
 import { FrameContextMenu } from './FrameContextMenu'
 import { FrameApprovalBadge } from './FrameApproval'
@@ -1964,33 +1964,12 @@ export const FrameView = memo(function FrameView({
   /* a script in the document it shows, a component's framework script included */
   const canEdit = !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(composed)
 
-  /* the Text tool's press on the outlined text layer edits it (textToolTarget.ts) */
+  /* a Text tool press on a text layer here edits it (textToolTarget.ts) */
   const enterEditRef = useRef(enterEdit)
   useEffect(() => {
     enterEditRef.current = enterEdit
     canEditRef.current = canEdit
   })
-  const textRect = textTool && canEdit && !editing && !dragging && !resizing ? hoverRect : null
-  const textRectKey = textRect ? [textRect.x, textRect.y, textRect.width, textRect.height].join() : null
-  useEffect(() => {
-    if (!textRectKey) return
-    const [x = 0, y = 0, width = 0, height = 0] = textRectKey.split(',').map(Number)
-    setTextTarget({
-      frameId: frame.id,
-      pointAt: (clientX, clientY) => {
-        const surface = surfaceRef.current
-        if (!surface) return null
-        const at = designPoint({ clientX, clientY }, surface, frame.rotation)
-        const inside = at.x >= x && at.x <= x + width && at.y >= y && at.y <= y + height
-        return inside ? at : null
-      },
-      edit: (at) => {
-        if (canEditRef.current) enterEditRef.current(at, true)
-      },
-    })
-    return () => clearTextTarget(frame.id)
-  }, [textRectKey, frame.id, frame.rotation])
-  /* a Text tool press no hover answered yet asks the frame itself */
   useEffect(() => {
     if (!textTool || !canEdit) return
     setTextEditor(frame.id, (at) => {

@@ -4,6 +4,7 @@ import { editingFrame, frameBarrier, nextFrames, screenshotPath } from './browse
 import {
   drag,
   drawingPage,
+  holdReplies,
   layerFrame,
   page,
   patchRequests,
@@ -853,6 +854,30 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await iframe.waitForFunction(() => !document.querySelector('style[data-v-edit]'))
     await page.waitForFunction(() => window.drawingHarness.state().tool === 'select')
     expect(await page.$('textarea[data-drawing-input]')).toBeNull()
+  })
+
+  it('does not trust a stale Text tool outline: a quick click on a layer over the text draws a new one', async () => {
+    /* #cover sits over the right half of the text's box */
+    const source = layerFrame(
+      '<p id="text" style="width:160px;margin:50px;font-size:20px">Edit me</p>' +
+        '<div id="cover" style="position:absolute;left:130px;top:40px;width:80px;height:50px;background:#eee"></div>',
+    )
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    const cover = await visibleDrawing('Layers', '#cover')
+    expect(cover.x + 20).toBeLessThan(text.x + text.width)
+    await page.keyboard.press('t')
+    await page.mouse.move(text.x + 10, text.y + 8)
+    await page.mouse.move(text.x + 20, text.y + 10)
+    await page.waitForSelector('[data-hover-outline]')
+    /* the frame answers no hover from here on: the text's outline stays up
+       while the pointer goes onto the cover, still inside the text's box */
+    await holdReplies('doop:hover-result')
+    await page.mouse.click(cover.x + 20, text.y + 10)
+    await page.waitForSelector('textarea[data-drawing-input]')
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    expect(await iframe.$('style[data-v-edit]')).toBeNull()
   })
 
   it('still draws a new text with the Text tool where no text layer is under the press', async () => {
