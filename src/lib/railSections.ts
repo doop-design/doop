@@ -19,10 +19,14 @@ function writeFolded(folded: string[]) {
   }
 }
 
+/** The fold id of a workspace's rows under its own row in the rail. */
+export const workspaceFold = (workspaceId: string) => `workspace:${workspaceId}`
+
 /**
  * Which groups of the rail are folded away (Workspaces, Explore, Resources,
- * Agents), by section id. Per browser, like the rail's own collapsed state,
- * and shared by every rail on the page: the desktop one and the phone drawer.
+ * Agents), and which workspaces have their rows folded (`workspaceFold`), by
+ * id. Per browser, like the rail's own collapsed state, and shared by every
+ * rail on the page: the desktop one and the phone drawer.
  */
 export const useRailSections = create<{ folded: string[]; toggle: (id: string) => void }>((set) => ({
   folded: readFolded(),

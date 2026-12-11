@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { authClient } from '../lib/auth'
 import { navigate } from '../lib/navigate'
 import { useRailDrawer } from '../lib/railDrawer'
+import { useRailSections, workspaceFold } from '../lib/railSections'
 import { timeAgo } from '../lib/time'
 import { openCanvasTab } from '../lib/desktop'
 import { useT } from '../lib/i18n'
@@ -26,6 +27,7 @@ import { pressedKey } from '../lib/keys'
 import {
   BlocksIcon,
   BuildingIcon,
+  ChevronDownIcon,
   CirclePlusIcon,
   CreditCardIcon,
   FolderIcon,
@@ -278,6 +280,19 @@ export function AppRail({
   useEffect(() => {
     if (openWorkspace && folders) lastFolders.set(openWorkspace, folders)
   }, [openWorkspace, folders])
+  /* the workspace in view shows its rows until its own row folds them away,
+     as a rail group folds under its caption; the fold is kept per browser */
+  const folded = useRailSections((s) => s.folded)
+  const toggleFold = useRailSections((s) => s.toggle)
+  const expanded = (workspaceId: string) =>
+    openWorkspace === workspaceId && !folded.includes(workspaceFold(workspaceId))
+  function pickWorkspace(workspaceId: string) {
+    const fold = workspaceFold(workspaceId)
+    if (openWorkspace === workspaceId) return toggleFold(fold)
+    if (folded.includes(fold)) toggleFold(fold)
+    scope(`ws:${workspaceId}`)
+  }
+
   /* the top-level folder the folder in view sits under, lit in the rail */
   const activeTop = useMemo(() => {
     let folder = openFolders.find((f) => f.id === activeFolder)
@@ -372,24 +387,37 @@ export function AppRail({
       <Rule />
       {spaces.map((w) => (
         <div key={w.id} className="contents">
+          {/* lit while folded in view, as in the wide rail; open, the child in view is */}
           <IconButton
             aria-label={w.name}
-            on={openWorkspace === w.id && !workspacePane}
-            onClick={() => scope(`ws:${w.id}`)}
+            on={openWorkspace === w.id && !expanded(w.id)}
+            aria-expanded={expanded(w.id)}
+            onClick={() => pickWorkspace(w.id)}
           >
             <BuildingIcon size="rail" />
           </IconButton>
-          {openWorkspace === w.id &&
-            workspacePanesFor(w.role).map((p) => (
+          {expanded(w.id) && (
+            <>
+              {/* the way back to its canvases from a pane, now that the row folds */}
               <IconButton
-                key={p}
-                aria-label={`${w.name}: ${paneRows[p].label}`}
-                on={workspacePane === p}
-                onClick={() => openPane(w.id, p)}
+                aria-label={`${w.name}: ${t('rail.workspaceCanvases')}`}
+                on={!workspacePane}
+                onClick={() => scope(`ws:${w.id}`)}
               >
-                {paneRows[p].icon}
+                <GridIcon size="rail" />
               </IconButton>
-            ))}
+              {workspacePanesFor(w.role).map((p) => (
+                <IconButton
+                  key={p}
+                  aria-label={`${w.name}: ${paneRows[p].label}`}
+                  on={workspacePane === p}
+                  onClick={() => openPane(w.id, p)}
+                >
+                  {paneRows[p].icon}
+                </IconButton>
+              ))}
+            </>
+          )}
         </div>
       ))}
       <IconButton aria-label={t('rail.newWorkspace')} onClick={createWorkspace}>
@@ -503,21 +531,34 @@ export function AppRail({
               <DashNavItem
                 density="rail"
                 icon={<BuildingIcon size="rail" />}
-                count={
-                  w.active ? undefined : (
-                    <span className="inline-flex items-center gap-1" title={t('rail.noPlanYet')}>
-                      <LockIcon width={12} height={12} aria-hidden />
-                    </span>
-                  )
+                trailing={
+                  <span className="inline-flex items-center gap-1.5 text-ink-faint">
+                    {w.active ? null : (
+                      <span className="inline-flex" title={t('rail.noPlanYet')}>
+                        <LockIcon width={12} height={12} aria-hidden />
+                      </span>
+                    )}
+                    {openWorkspace === w.id ? (
+                      <ChevronDownIcon
+                        width={11}
+                        height={11}
+                        className={cn(
+                          'text-ink-ghost transition-transform duration-fast motion-reduce:transition-none',
+                          !expanded(w.id) && '-rotate-90',
+                        )}
+                        aria-hidden
+                      />
+                    ) : null}
+                  </span>
                 }
-                active={active === `ws:${w.id}` && openWorkspace !== w.id}
-                className={cn(openWorkspace === w.id && 'text-ink')}
-                aria-expanded={openWorkspace === w.id}
-                onClick={() => scope(`ws:${w.id}`)}
+                active={openWorkspace === w.id && !expanded(w.id)}
+                className={cn(expanded(w.id) && 'text-ink')}
+                aria-expanded={openWorkspace === w.id ? expanded(w.id) : undefined}
+                onClick={() => pickWorkspace(w.id)}
               >
                 {w.name}
               </DashNavItem>
-              {openWorkspace === w.id && (
+              {expanded(w.id) && (
                 <div role="group" aria-label={w.name} className="flex flex-col gap-0.5 pl-[18px]">
                   <DashNavItem
                     density="rail"
