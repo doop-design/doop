@@ -56,6 +56,10 @@ const BY_CONTEXT = [
 
 /** Real gaps: MCP agents can do these and resident agents cannot yet. */
 const MISSING = [
+  // The JSX capture preset is an MCP proof of concept. Residents edit the captured frame through HTML.
+  'create_frame_from_code',
+  'get_frame_jsx',
+  'set_jsx',
   'delete_frame',
   'list_frame_versions',
   'restore_frame_version',

@@ -1,3 +1,5 @@
+import { reactFrameRuntime } from './reactFrame.ts'
+import { REACT_RUNTIME_PATH } from '../shared/reactFrame.ts'
 import { env } from './env.ts'
 import {
   componentDetail,
@@ -895,6 +897,11 @@ app.use((_req, res, next) => {
     else setTimeout(done, 60_000).unref()
   })
   next()
+})
+
+app.get(REACT_RUNTIME_PATH, async (_req, res) => {
+  res.set('Access-Control-Allow-Origin', '*').set('Cache-Control', 'public, max-age=3600')
+  res.type('application/javascript').send(await reactFrameRuntime())
 })
 
 app.get('/healthz', (_req, res) => res.json({ ok: true }))

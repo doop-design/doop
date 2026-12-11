@@ -51,6 +51,9 @@ function morphChildren(from: Node, to: Node): void {
           fe.textContent = te.textContent
           fe.removeAttribute('data-v-ran') // changed script: re-execute
         }
+      } else if (te.hasAttribute('data-doop-react-root')) {
+        // React owns this subtree, including its current hook state.
+        continue
       } else if (isOpaque(fe)) {
         if (fe.innerHTML !== te.innerHTML) fe.innerHTML = te.innerHTML
       } else {

@@ -1,3 +1,4 @@
+import { REACT_RUNTIME_PATH } from '../shared/reactFrame.ts'
 import { env, windowsBrowserDirectories } from './env.ts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -192,7 +193,8 @@ async function loadFrameInto(page: Page, frame: Frame, fitting = false): Promise
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
   await guardPublicPageRequests(page, {
     allowUrl: (url) =>
-      (url.origin === assetOrigin && /^\/(?:a|icons|photos)\//.test(url.pathname)) ||
+      (url.origin === assetOrigin &&
+        (url.pathname === REACT_RUNTIME_PATH || /^\/(?:a|icons|photos)\//.test(url.pathname))) ||
       /* webfonts referenced by imported frames (imports request the
          source design's families from Google Fonts) */
       url.origin === 'https://fonts.googleapis.com' ||

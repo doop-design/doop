@@ -48,6 +48,10 @@ import {
 } from './pdfExport.ts'
 import { primeImage } from './previews.ts'
 import { layerExport } from './layerExport.ts'
+import { exportFrameJsx } from './frameJsx.ts'
+import { buildReactFrame } from './reactFrame.ts'
+import { reactFrameSource } from '../shared/reactFrame.ts'
+import { frameTheme, withFrameTheme } from '../shared/designTokens.ts'
 import { renderStamp } from './styleVersion.ts'
 import {
   DEFAULT_EXPORT_SCALE,
@@ -1406,6 +1410,121 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     },
   )
 
+  const reactSource = z
+    .string()
+    .min(1)
+    .max(64_000)
+    .describe(
+      'App.tsx source with a default-exported React component. Use React hooks, Tailwind utility classes, and canvas tokens. The preset also supports named icon imports from lucide-react.',
+    )
+  const frameShape = TOOL_SHAPES.create_frame
+  server.registerTool(
+    'create_frame_from_code',
+    {
+      title: 'Create a frame from code',
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      description:
+        'Capture the initial UI of a default-exported JSX/TSX component as editable HTML and Tailwind CSS. Use Doop prototype actions to connect states. React event handlers and effects are omitted.',
+      inputSchema: {
+        canvas_id: z.string(),
+        name: frameShape.name,
+        pageId: frameShape.pageId,
+        runtime: z.enum(['react']).describe('Runtime used to capture the submitted source.'),
+        source: reactSource,
+        width: frameShape.width,
+        height: frameShape.height,
+        x: frameShape.x,
+        y: frameShape.y,
+        agent_name: agentName,
+      },
+    },
+    async ({ canvas_id, runtime: _runtime, source, agent_name, ...placement }) => {
+      const canvas = await canvasFor(canvas_id, 'edit')
+      if (!canvas) return noCanvas(canvas_id)
+      const html = await buildReactFrame(source, canvas.tokens ?? [])
+      const actor = actorFrom(agent_name)
+      const frame = await runCanvasWrite(canvas_id, {
+        type: 'create-frame',
+        input: { ...placement, html },
+        actor,
+        inline: 'mcp',
+      })
+      if (!frame) return noCanvas(canvas_id)
+      if ('inline' in frame) return err(frame.inline)
+      return withFeedback(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), canvas_id, actor)
+    },
+  )
+
+  server.registerTool(
+    'set_jsx',
+    {
+      title: 'Update a JSX frame',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      description:
+        'Replace the entire design from JSX, including canvas edits and prototype wiring. Read get_frame_jsx for editable JSX reflecting the current design and its updatedAt. Use create_frame_from_code for a side-by-side alternative.',
+      inputSchema: {
+        frame_id: z.string(),
+        source: reactSource,
+        if_updated_at: z.iso
+          .datetime()
+          .describe(
+            'Use updatedAt from the current get_frame_jsx or get_frame result. Replaces its HTML, overrides and wiring.',
+          ),
+        agent_name: agentName,
+      },
+    },
+    async ({ frame_id, source, if_updated_at, agent_name }) => {
+      const current = await frameFor(frame_id, 'edit')
+      if (!current) return noFrame(frame_id)
+      await store.loadFrame(frame_id)
+      const revision = current.updatedAt
+      if (if_updated_at && Date.parse(if_updated_at) !== revision)
+        return err('The frame changed. Read the current design before replacing it.')
+      const previous = reactFrameSource(current.html)
+      if (previous === undefined) return err('This frame has no JSX source.')
+      const html = await buildReactFrame(source, store.getCanvas(current.canvasId)?.tokens ?? [])
+      const latest = await frameFor(frame_id, 'edit')
+      if (!latest) return noFrame(frame_id)
+      if (latest.updatedAt !== revision) return err('The frame changed during capture. Read the frame and retry.')
+      const actor = actorFrom(agent_name)
+      const frame = await runCanvasWrite(latest.canvasId, {
+        type: 'write-frame',
+        frameId: frame_id,
+        patch: { html: withFrameTheme(html, frameTheme(latest.html)) },
+        ifUpdatedAt: revision,
+        replace: true,
+        actor,
+        inline: 'mcp',
+      })
+      if (!frame) return noFrame(frame_id)
+      if ('inline' in frame) return err(frame.inline)
+      return withFeedback(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame.canvasId, actor)
+    },
+  )
+
+  server.registerTool(
+    'get_frame_jsx',
+    {
+      title: 'Read the current frame as JSX',
+      description:
+        'Export the saved visual tree, including editor edits, inline styles, element IDs and prototype links, as a default-exported JSX component. css contains companion canvas tokens and generated utilities for use outside Doop. Send jsx and updatedAt to set_jsx to continue editing a captured frame. Original hooks and component boundaries are available in the last submission via get_frame(source_only=true).',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: { frame_id: z.string(), agent_name: agentName.optional() },
+    },
+    async ({ frame_id, agent_name }) => {
+      if (!(await frameFor(frame_id, 'view'))) return noFrame(frame_id)
+      const frame = await store.renderableFrame(frame_id)
+      if (!frame) return noFrame(frame_id)
+      arrive(frame.canvasId, agent_name)
+      const design = exportFrameJsx(composedHtml(frame.canvasId, frame.html))
+      return withFeedbackNotice(
+        text({ id: frame.id, name: frame.name, updatedAt: new Date(frame.updatedAt).toISOString(), ...design }),
+        frame.canvasId,
+        agent_name ? actorFrom(agent_name) : undefined,
+      )
+    },
+  )
+
   server.registerTool(
     'get_frame',
     {
@@ -1415,6 +1534,10 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
+        source_only: z
+          .boolean()
+          .optional()
+          .describe('Read just the original JSX/TSX of a JSX frame, omitting compiled HTML.'),
         expand_components: z
           .boolean()
           .optional()
@@ -1422,10 +1545,26 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         agent_name: agentName.optional(),
       },
     },
-    async ({ frame_id, expand_components, agent_name }) => {
+    async ({ frame_id, expand_components, source_only, agent_name }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       arrive(f.canvasId, agent_name)
+      if (source_only) {
+        await store.loadFrame(frame_id)
+        const source = reactFrameSource(f.html)
+        if (source === undefined) return err('This frame has no JSX source.')
+        return withFeedbackNotice(
+          text({
+            id: f.id,
+            name: f.name,
+            updatedAt: new Date(f.updatedAt).toISOString(),
+            source,
+            note: 'Last submitted JSX. Canvas edits and prototype wiring are in the current HTML.',
+          }),
+          f.canvasId,
+          agent_name ? actorFrom(agent_name) : undefined,
+        )
+      }
       const images = (await imagesForFrames([f.id])).get(f.id)
       const instances = f.html.includes(DOOP_ATTR.instance) ? instancesIn(f) : []
       return await withFeedbackNotice(

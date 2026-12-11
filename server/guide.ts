@@ -438,6 +438,12 @@ Viewers watch designs assemble live. Stream with append_frame_html:
 
 ## Frames and HTML
 
+- To capture the initial UI of a JSX screen, call create_frame_from_code with runtime="react" and a default-exported App.tsx.
+  To continue after an editor change, read get_frame_jsx, edit its jsx, then send it to set_jsx
+  as source with its updatedAt as if_updated_at. A stale revision requires a fresh read.
+  get_frame(source_only=true) returns the last submitted TSX. Wire frames with the
+  Prototype tab or data-doop-on and data-doop-action for playback.
+
 - Human sign-off: get_canvas and get_frame expose approvalStatus (draft, ready_for_dev,
   needs_review) and approval attribution. Filter get_canvas with approval_status="ready_for_dev"
   to find approved screens, then re-read get_frame before implementing. HTML and size edits

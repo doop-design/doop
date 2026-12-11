@@ -1,3 +1,4 @@
+import { REACT_SOURCE_TAG } from '../../shared/reactFrame'
 import type { Frame } from '../../shared/types'
 import { snapshotFrame } from './frameBridge'
 import { composeFrame } from './frameCompose'
@@ -58,7 +59,12 @@ export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise
 async function savedHtml(frame: Frame): Promise<string> {
   await loadFramePages([frame.id])
   /* the store's source, as a document of its own: the canvas's styles composed in */
-  return composeFrame(useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.html ?? frame.html)
+  const html = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.html ?? frame.html
+  // The static inliner removes scripts. An offscreen JSX frame needs the
+  // browser renderer to mount its screen before a raster export.
+  if (html.includes(REACT_SOURCE_TAG) && html.includes('<div data-doop-react-root'))
+    throw new Error('JSX frame requires a rendered snapshot')
+  return composeFrame(html)
 }
 
 /** The frame as an SVG file: the same self-contained document the raster

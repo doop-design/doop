@@ -224,3 +224,35 @@ does not exist), `notes`, and the `feedback` people left for the agent.
 
 Everything else an agent does (components, tokens, screenshots, comments) goes through the
 [MCP tools](architecture/mcp.md), which `doop call` runs.
+
+## JSX frames (proof of concept)
+
+Set `runtime` to `react` and send a default-exported component to capture its initial UI as native Doop HTML. The importer
+renders JSX or TSX in an offline worker and includes the Tailwind CSS used by the rendered elements.
+The preset supports React and named Lucide icon imports. Provide sample data in the component.
+Effects, click handlers, browser APIs and application data fetching are outside this preset.
+
+With the CLI linked to a canvas, try the [billing screen](examples/BillingScreen.tsx):
+
+```bash
+doop call create_tokens 'tokens:=[{"type":"color","name":"--color-brand","value":"#245d50"}]'
+doop call create_frame_from_code runtime=react name=Billing source@=docs/examples/BillingScreen.tsx width:=840 height:=500
+doop call get_frame frame_id=FRAME_ID
+```
+
+Edit text, styles, and layers in the editor as usual. To continue from those edits, call
+`get_frame_jsx` with the frame ID. Its `jsx` is a default-exported component generated from
+the saved elements. Change that JSX and send it as `source` to `set_jsx`, with the returned
+`updatedAt` as `if_updated_at`. If another edit lands first, read the frame again and reapply
+your change. Element IDs, token references and prototype actions travel with the JSX.
+
+For use outside Doop, load the returned `css` and apply the optional `theme` value to
+`data-doop-theme` on the document element. Within Doop, the frame already supplies these.
+To inspect the last submitted source, including its component definitions and hooks, use
+`get_frame(source_only=true)`. Exporting the rendered design produces the visible elements
+of each component instance. Writing it back makes that JSX the new last submission.
+
+To prototype, capture each screen or overlay as a frame, select a control in the editor's
+Prototype tab, and connect it to its destination. For a billing dialog, wire the upgrade
+button to open the dialog frame as an overlay and its dismiss button to close it. Play the
+flow in the prototype player. Tokens, screenshots and exports use the saved HTML and CSS.

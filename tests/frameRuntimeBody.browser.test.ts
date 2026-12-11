@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import { exportFrameJsx } from '../server/frameJsx.ts'
+import { buildReactFrame } from '../server/reactFrame.ts'
+import { reactFrameSource } from '../shared/reactFrame.ts'
 import { findBrowserPath } from '../server/screenshot.ts'
 import { fixtureUrl, pagePerTest } from './browser.ts'
 
@@ -52,6 +55,99 @@ describe.skipIf(!findBrowserPath())('frame runtime body attributes', () => {
   const render = (html: string) => ask({ type: 'doop:html', html }, 'doop:html-result')
   const inspectBody = async () =>
     (await ask<Message>({ type: 'doop:inspect', selector: 'body' }, 'doop:inspect-result')).info
+
+  it('captures the initial JSX as editable elements that restyle without executing the component', async () => {
+    const source = `import { useState } from 'react'
+      export default function Screen() {
+        const [count, setCount] = useState(0)
+        return <button data-doop-on="click" data-doop-action="back" className="bg-brand" onClick={() => setCount(count + 1)}>{count}</button>
+      }`
+    const html = await buildReactFrame(source, [
+      { name: '--color-brand', type: 'color', value: 'red', order: 0, updatedAt: 0, updatedBy: '' },
+    ])
+    expect(reactFrameSource(html)).toBe(source)
+    expect(html).not.toMatch(/<script/i)
+    expect(html).toContain('data-doop-action="back"')
+    await render(html.replace('</head>', '<style>:root{--color-brand:blue}</style></head>'))
+    const frame = page.frames().find((f) => f !== page.mainFrame())!
+    await frame.$eval('button', (button) => button.click())
+    expect(
+      await frame.$eval('button', (button) => [button.textContent, getComputedStyle(button).backgroundColor]),
+    ).toEqual(['0', 'rgb(0, 0, 255)'])
+  })
+
+  it('round-trips saved SVG, form controls, authored styles and significant text whitespace', async () => {
+    const source = `export default () => <section>
+      <style>{'.accent { color: rgb(1, 2, 3) }'}</style>
+      <p className="accent" data-doop-id="title" title={'"quoted" & <tag>'} style={{'--gap':'4px', marginLeft:'var(--gap)'}}>
+        {' A & B {draft} '}<strong>now</strong>{' !'}
+      </p>
+      <svg viewBox="0 0 24 24"><path strokeWidth="2" d="M1 1L4 4" /></svg>
+      <input type="checkbox" defaultChecked /><textarea defaultValue={'line 1\\nline 2'} />
+    </section>`
+    const first = await buildReactFrame(source, [])
+    const design = exportFrameJsx(first)
+    expect(design.jsx).not.toContain('doop-jsx-source')
+    expect(design.jsx).not.toContain('data-doop-jsx-utilities')
+    expect(design.css).toContain('@layer')
+    const second = await buildReactFrame(design.jsx, [])
+    expect(exportFrameJsx(second)).toEqual(design)
+    await render(second)
+    const frame = page.frames().find((f) => f !== page.mainFrame())!
+    expect(
+      await frame.$eval('p', (el) => [
+        el.textContent,
+        el.title,
+        el.dataset.doopId,
+        getComputedStyle(el).marginLeft,
+        getComputedStyle(el).color,
+      ]),
+    ).toEqual([' A & B {draft} now !', '"quoted" & <tag>', 'title', '4px', 'rgb(1, 2, 3)'])
+    expect(await frame.$eval('svg path', (el) => el.getAttribute('stroke-width'))).toBe('2')
+    expect(await frame.$eval('input', (el) => el.checked)).toBe(true)
+    expect(await frame.$eval('textarea', (el) => el.value)).toBe('line 1\nline 2')
+  })
+
+  it('keeps document selectors and linked styles in cascade order after a JSX text edit', async () => {
+    const first = await buildReactFrame('export default () => <h1>Before</h1>', [])
+    const edited = first
+      .replace('<html>', '<html class="layout" lang="en">')
+      .replace('<body>', '<body class="glaze" style="padding: 7px">')
+      .replace(
+        '<style data-doop-jsx-utilities',
+        '<link rel="stylesheet" href="/project.css" media="screen"><style data-doop-jsx-utilities',
+      )
+      .replace('</head>', '<style>html.layout > body.glaze > h1 { color: rgb(1, 2, 3) }</style></head>')
+    const source = exportFrameJsx(edited).jsx.replace('Before', 'After')
+    const second = await buildReactFrame(source, [])
+    expect(exportFrameJsx(second).jsx).toBe(source)
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/project.css')
+        void request.respond({ contentType: 'text/css', body: 'body.glaze > h1 { letter-spacing: 3px }' })
+      else void request.continue()
+    })
+    await page.setContent(second)
+    expect(
+      await page.evaluate(() => ({
+        attributes: [document.documentElement.className, document.documentElement.lang, document.body.className],
+        styles: [...document.head.querySelectorAll('link,style')].map((el) => el.getAttribute('href') ?? el.tagName),
+        media: document.querySelector('link')?.media,
+        letterSpacing: getComputedStyle(document.querySelector('h1')!).letterSpacing,
+        heading: document.querySelector('h1')?.textContent,
+        color: getComputedStyle(document.querySelector('h1')!).color,
+        padding: getComputedStyle(document.body).padding,
+      })),
+    ).toEqual({
+      attributes: ['layout', 'en', 'glaze'],
+      styles: ['/project.css', 'STYLE', 'STYLE'],
+      media: 'screen',
+      letterSpacing: '3px',
+      heading: 'After',
+      color: 'rgb(1, 2, 3)',
+      padding: '7px',
+    })
+  })
 
   it('applies styles scoped under a body class', async () => {
     await render(
