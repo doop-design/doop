@@ -7,6 +7,7 @@ import type { StorybookConfig } from '@storybook/react-vite'
 const config: StorybookConfig = {
   framework: '@storybook/react-vite',
   stories: ['../src/stories/**/*.stories.tsx'],
+  storySorts: [{ order: ['Foundations', 'Primitives', 'Marks', 'Shell'] }],
   addons: ['@storybook/addon-docs', '@storybook/addon-a11y'],
   core: { disableTelemetry: true },
   viteFinal: (viteConfig) => ({

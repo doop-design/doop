@@ -25,11 +25,6 @@ const preview: Preview = {
     layout: 'padded',
     backgrounds: { disable: true },
     controls: { expanded: true },
-    options: {
-      storySort: {
-        order: ['Foundations', 'Primitives', 'Marks', 'Shell'],
-      },
-    },
   },
   decorators: [
     (Story, context) => {

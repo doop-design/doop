@@ -3,8 +3,8 @@
 ## 1. Language and Runtime
 
 - TypeScript 7.0 (strict mode) - primary language across `server/`, `src/`, and `shared/`. The
-  `typescript` package is the native (Go) compiler: `bun run typecheck` runs its `tsc`, editors use
-  its language server, and it has no JavaScript compiler API for tools to import.
+  native compiler is installed as `@typescript/native` and provides `tsc` for `bun run typecheck`.
+  Storybook reads component props through the TypeScript 6 compiler API installed as `typescript`.
 - Node.js 26 LTS - runtime, pinned in `.node-version` (and `engines`, the Dockerfiles, CI and the
   self-hosted runner image). Node runs the server's TypeScript itself by stripping types, with no
   build step or loader: `node --watch server/index.ts` in dev, `NODE_ENV=production node
