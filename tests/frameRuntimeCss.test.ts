@@ -15,7 +15,7 @@ describe('frame runtime CSS values', () => {
     expect(matrixOf('matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)')).toBeNull()
   })
 
-  it("reads a computed colour's alpha in every notation a browser reports", () => {
+  it("reads a computed color's alpha in every notation a browser reports", () => {
     expect(colorAlphaOf('transparent')).toBe(0)
     expect(colorAlphaOf('')).toBe(0)
     expect(colorAlphaOf('rgb(1, 2, 3)')).toBe(1)

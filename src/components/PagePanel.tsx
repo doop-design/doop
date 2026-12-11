@@ -11,7 +11,7 @@ import { useT } from '@/lib/i18n'
 
 /** The page's own settings, in the properties slot while nothing is
  *  selected, as Figma's Design panel shows "Page" then: today the canvas
- *  colour behind the page's frames. */
+ *  color behind the page's frames. */
 export function PagePanel({
   surface = 'floating',
   className,

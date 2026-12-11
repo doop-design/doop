@@ -1786,7 +1786,7 @@ private final class CommentPin {
     }
 }
 
-/// A person's colour by name, as the web's `colorFor` (shared/types.ts) picks it from `CURSOR_PALETTE`.
+/// A person's color by name, as the web's `colorFor` (shared/types.ts) picks it from `CURSOR_PALETTE`.
 func commentAuthorColor(_ name: String) -> UIColor {
     let palette: [UInt32] = [0x2743EE, 0x0E9F6E, 0x8B5CF6, 0xD0341F, 0xC77800, 0xD62A7E, 0x0E8A8A, 0x8E2E5C]
     var h: UInt32 = 0

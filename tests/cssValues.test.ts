@@ -16,7 +16,7 @@ describe('rgbToHex', () => {
     expect(rgbToHex('rgb(255, 255, 255)')).toBe('#ffffff')
     expect(rgbToHex('rgba(229, 83, 60, 0.5)')).toBe('#e5533c')
   })
-  it('treats a transparent colour as no colour', () => {
+  it('treats a transparent color as no color', () => {
     expect(rgbToHex('rgba(0, 0, 0, 0)')).toBeNull()
     expect(rgbToHex('transparent')).toBeNull()
   })

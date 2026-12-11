@@ -1,6 +1,6 @@
 # Design tokens and themes
 
-A canvas carries typed design tokens: its named colours, spacing, radii and type, each a CSS
+A canvas carries typed design tokens: its named colors, spacing, radii and type, each a CSS
 custom property a frame uses by writing `var(--name)`. Tokens follow Paper's vocabulary (eleven
 types in three groups), so an agent that knows Paper's `create_tokens` / `set_tokens` /
 `get_tokens` calls ours with the same payload, and names follow Tailwind v4's `@theme`
@@ -104,7 +104,7 @@ in every frame and in aliasing tokens.
   which scrubs the number on drag as the Design panel's fields do from their unit), one value control under a segmented switch of `default` and the themes (a dot marks a
   theme with its own value; a reset beside the field puts it back to following the default), and Enter to
   save; an alias an agent wrote shows as its `var()` text. Names are shown and typed without the `--`.
-- Design panel (`ElementPanel.tsx`): fill, stroke and text colour, corner radius and font size
+- Design panel (`ElementPanel.tsx`): fill, stroke and text color, corner radius and font size
   carry a braces button that overlays the field's unit on hover (`trailing` on `ColorField` /
   `NumberField`, absolutely placed so the value keeps its width); the font family and weight
   selects, each on its own row now, carry a field-height one beside them (`placement="beside"`). It opens a popover

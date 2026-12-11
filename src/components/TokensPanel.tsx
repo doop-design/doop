@@ -327,7 +327,7 @@ export function TokensSection() {
   )
 }
 
-/** A colour's resolved swatch; other types show a quiet type mark. */
+/** A color's resolved swatch; other types show a quiet type mark. */
 export function TokenSwatch({
   token,
   tokens,
@@ -633,7 +633,7 @@ function splitLength(value: string): { number: string; unit: string } | null {
 }
 
 /** A token value edited the way its type wants: a swatch and hex for a
- *  colour, a font list, a weight list, a number with its unit, a ratio. A
+ *  color, a font list, a weight list, a number with its unit, a ratio. A
  *  value the control cannot read (a calc(), an alias an agent wrote) falls
  *  back to text. */
 function ValueInput({
@@ -746,13 +746,13 @@ function ValueInput({
         <label
           className="relative size-8 flex-none cursor-pointer overflow-hidden rounded-control shadow-ring"
           style={{ background: value || 'transparent' }}
-          title={t('inspector.pickColour')}
+          title={t('inspector.pickColor')}
         >
           <Input
             type="color"
             variant="bare"
             inputSize="auto"
-            aria-label={t('inspector.pickColour')}
+            aria-label={t('inspector.pickColor')}
             className="absolute -inset-2 h-auto cursor-pointer opacity-0"
             value={hex}
             disabled={disabled}
@@ -900,7 +900,7 @@ function ValueInput({
 
 /** One row of the token form: the label in a fixed column, the control filling the rest. */
 function Row({ label, children }: { label: string; children: ReactNode }) {
-  /* a div, not a label: a colour row holds a swatch label of its own */
+  /* a div, not a label: a color row holds a swatch label of its own */
   return (
     <div className="grid grid-cols-[132px_minmax(0,1fr)] items-center gap-3">
       <span data-row-label className="text-label text-ink-soft">
