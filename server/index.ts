@@ -4255,9 +4255,6 @@ app.get('/sitemap.xml', (_req, res) => {
 /* production: serve the built client */
 if (env.isProduction) {
   const dist = path.join(process.cwd(), 'dist')
-  /* everything under /assets has a content hash in its name, so a browser may keep it for good
-     instead of asking again on every load (the interface fonts above all: text waits on them) */
-  app.use('/assets', express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '1y' }))
   app.use(express.static(dist))
   /* a missing bundle or source map is a 404, not the app shell: HTML served
      as a .js or .map breaks module loads and source map resolution */
