@@ -17,7 +17,7 @@ export function FramePreview({
   frameId?: string | null
   /** what an empty box says; `null` for a plain blank (a tiny thumb) */
   empty?: ReactNode
-  /** the fallback text's size and colour; the image itself always fills the box */
+  /** the fallback text's size and color; the image itself always fills the box */
   className?: string
 }) {
   const [failedId, setFailedId] = useState<string | null>(null)

@@ -45,7 +45,7 @@ export type ComposerSend =
   | { canvasId: string; status: 'sent'; at: number }
   | { canvasId: string; status: 'error'; message: string; at: number }
 
-/** Who is streaming into a frame: enough to name, colour and identify them. */
+/** Who is streaming into a frame: enough to name, color and identify them. */
 type StreamActor = { name: string; color: string; agentKey?: string }
 
 export interface State {
@@ -254,6 +254,7 @@ export interface State {
   patchFramesLocal(patches: Readonly<Record<string, Partial<Frame>>>, snapGuides?: SnapGuide[]): void
   removeFrame(frameId: string): void
   renameCanvasLocal(name: string): void
+  setThumbnailLocal(frameId: string | null): void
   closeSharingLocal(): void
   /** upsert (doc set) or remove (doc null) a style guide on the open canvas */
   setGuidelineLocal(name: string, doc: GuidelineDoc | null): void
@@ -302,8 +303,9 @@ export interface State {
   /** picks a tool the caller's role allows; drawing needs edit, the
    *  Comment tool needs comment — anything else is ignored */
   setTool(tool: Tool): void
-  /** the share link changed under an open canvas: the caller's role now */
-  setRole(role: CanvasRole): void
+  /** the share link, a folder or a setting changed under an open canvas: the
+   *  caller's role now, and whether they may approve frames */
+  setRole(role: CanvasRole, approver: boolean): void
   setPanMode(v: boolean): void
   setFileDragging(v: boolean): void
   setInspectorOpen(v: boolean): void
@@ -737,6 +739,8 @@ export const useStore = create<State>((set, get) => ({
       }
     }),
   renameCanvasLocal: (name) => set((s) => (s.canvas ? { canvas: { ...s.canvas, name } } : {})),
+  setThumbnailLocal: (frameId) =>
+    set((s) => (s.canvas ? { canvas: { ...s.canvas, thumbnailFrameId: frameId ?? undefined } } : {})),
   closeSharingLocal: () =>
     set((s) =>
       s.canvas
@@ -873,12 +877,12 @@ export const useStore = create<State>((set, get) => ({
     })
   },
   setTool: (tool) => set((s) => (toolAllowed(tool, roleOf(s)) ? { tool } : {})),
-  setRole: (role) =>
+  setRole: (role, approver) =>
     set((s) => {
       if (!s.canvas) return {}
       const demoted = !roleAllows(role, 'edit')
       return {
-        canvas: { ...s.canvas, role },
+        canvas: { ...s.canvas, role, approver },
         tool: toolAllowed(s.tool, role) ? s.tool : 'select',
         /* an open Design panel or Inspector would keep offering edits */
         ...(demoted ? { inspectorOpen: false, elementPanelOpen: false } : {}),
@@ -1053,6 +1057,12 @@ export function canEditOpenCanvas(s: Pick<State, 'canvas'>): boolean {
 /** May the caller comment on the open canvas? */
 export function canCommentOpenCanvas(s: Pick<State, 'canvas'>): boolean {
   return roleAllows(roleOf(s), 'comment')
+}
+
+/** May the caller mark the open canvas's frames approved? Editors may, unless
+ *  the workspace keeps approval to approvers (server/access.ts canApproveCanvas). */
+export function canApproveOpenCanvas(s: Pick<State, 'canvas'>): boolean {
+  return canEditOpenCanvas(s) && s.canvas?.approver !== false
 }
 
 /** Select, Hand and the Comment tool for commenters; every tool for editors. */

@@ -13,6 +13,7 @@ import { currentPageCanvas } from '../lib/pages'
 import { commentsVerdict, htmlVerdict, shapesInside } from '../lib/canvasGroups'
 import { isDrawingTool, resolvePointerAction, type DrawingTool } from '../lib/tools'
 import { gesture } from '../lib/gesture'
+import { endOpenTextEdit, textEditUnder } from '../lib/textToolTarget'
 import { visibleGuides } from '../lib/guides'
 import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
@@ -52,12 +53,15 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const draftRef = useRef<Draft | null>(null)
   const cleanup = useRef<(() => void) | null>(null)
   const lastPathPress = useRef(0)
+  /* the press a Text tool click's question to its frame belongs to */
+  const textPress = useRef(0)
   const [hover, setHover] = useState<(Point & { unsnapped?: boolean }) | null>(null)
   const setDraft = useCallback((value: Draft | null) => {
     draftRef.current = value
     renderDraft(value)
   }, [])
   const cancel = useCallback(() => {
+    textPress.current += 1
     cleanup.current?.()
     cleanup.current = null
     lastPathPress.current = 0
@@ -177,6 +181,8 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       finish()
       return
     }
+    /* a press outside the text being edited ends the edit, and nothing more */
+    if (tool === 'text' && endOpenTextEdit()) return
     const start = snappedWorld(e)
     const target = draftRef.current?.target ?? drawingTarget(start, tool)
     if (!target) return
@@ -248,6 +254,12 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     }
     cancel()
     const drawTool: DrawingTool = tool
+    /* the Text tool on a text layer edits it rather than drawing a new text
+       over it: the frame under the press is asked what is there now (the
+       hover's outline may be from another spot, or there may be none yet, as
+       on a first tap), and a click waits on its answer before drawing */
+    const press = textPress.current
+    const textUnder = tool === 'text' ? textEditUnder(e.clientX, e.clientY).catch(() => null) : Promise.resolve(null)
     setDraft({
       target,
       drawing: drawingBounds(tool, start, start),
@@ -274,6 +286,15 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       cleanup.current?.()
       cleanup.current = null
       if (drawing.width < 1 || drawing.height < 1) return cancel()
+      if (drawTool === 'text' && clicked) {
+        void textUnder.then((editText) => {
+          if (textPress.current !== press) return
+          if (!editText) return setDraft({ target: target!, drawing, typing: true, wrap: false })
+          cancel()
+          editText()
+        })
+        return
+      }
       setDraft({ target: target!, drawing, typing: tool === 'text', wrap: !clicked })
       if (tool !== 'text') finish()
     }

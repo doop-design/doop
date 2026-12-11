@@ -590,7 +590,7 @@ export function styledCopy(html: string, selector: string): { html: string; sele
  *  and in document order (outermostSelectors gives them so): the copies'
  *  paths come back in the same order. Each copy wears a scope of its own,
  *  so the rules carried for one never reach another (a copy taken from a
- *  dark section keeps its colours to itself), as a paste of several does. */
+ *  dark section keeps its colors to itself), as a paste of several does. */
 export function styledCopies(html: string, selectors: string[]): { html: string; selectors: string[] } | null {
   const scopes = selectors.map(() => newScope())
   const duplicated = duplicateElements(html, selectors, { name: DOOP_ATTR.carriedScope, value: scopes })

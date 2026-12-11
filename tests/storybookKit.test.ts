@@ -176,7 +176,7 @@ describe('building a component from captures', () => {
     )
   })
 
-  it('makes theme colours tokens with their dark value, and keeps the rest on the root', () => {
+  it('makes theme colors tokens with their dark value, and keeps the rest on the root', () => {
     expect(kit.tokens).toEqual([
       { name: '--primary', type: 'color', value: 'oklch(0.2 0 0)', themes: { dark: 'oklch(0.9 0 0)' } },
       { name: '--input', type: 'color', value: '#e5e5e5' },

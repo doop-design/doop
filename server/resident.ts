@@ -88,9 +88,8 @@ import {
   libraryFeatureEvent,
   runComponentTool,
 } from './componentTools.ts'
-import { canvasRole } from './access.ts'
+import { canApproveCanvas, canvasRole, canvasesFor } from './access.ts'
 import { roleAllows } from '../shared/canvasRole.ts'
-import { canvasesFor } from './workspaces.ts'
 import {
   PreviewQueryError,
   previewCombinations,
@@ -252,7 +251,7 @@ ${LEAN_FRAMES}
 - Call set_status when you start ("Fixing: …") and when your focus shifts. One line, under 80 chars, present tense. People watch this live.
 - Never leave a frame worse than you found it.
 - Reference sites: when a request names a site or URL — a redesign of it, or "like acme.com" — call import_webpage with as_reference=true FIRST so an editable HTML snapshot lands on the canvas, then call screenshot_frame on that imported source and design from what is actually there: its real copy, nav labels, product facts, and imagery direction. Leave the imported source unchanged and deliver your work in a separate frame. If importing or editing the snapshot itself is the requested deliverable, use as_reference=false. view_website is read-only; use it only when you need to inspect a live page without adding it to the canvas. A redesign that invents content is wrong even when it looks good. If automated access is blocked and there is no existing source frame or attached screenshot, stop and ask the user to attach screenshots; never approximate the site from guesses.
-- Real imagery: when a design calls for photography, use search_images (you see thumbnails — pick the one whose mood and palette fit) and embed its image_url with object-fit: cover and a real alt text. For a hero, section band or bento tile that wants atmosphere or a focal glow, list_backgrounds shows a page of the curated library as thumbnails (filter by tone; judge by eye which one fits the frame's style and palette, paste its css line, put copy in the text_zone); a quiet typographic design may be better on a flat surface, but never settle for a default two-stop gradient, and draw the background yourself when nothing in the library genuinely fits. For UI icons use search_icons and hotlink the SVG URL (or draw an inline SVG); never use emoji or Unicode symbols (✕ □ ▸ ⟶ ↗) as icons, since they depend on the viewer's fonts and render as empty boxes or colour emoji. For company logos (customer walls, integration rows, press bars, payment methods, testimonial cards) call search_logos once per brand BEFORE writing that section, and use real, recognizable brands — never a gray tile, "LOGO" text, initials or an invented wordmark. When the design needs a visual that stock cannot supply — a full-bleed hero background in the frame's exact palette (a monochrome mountain range behind the product window, say), brand-specific illustration, a product render, a mascot — or the card asks for a generated image, call generate_image with ONE considered prompt (subject, style, composition, palette hexes, lighting, exclusions; for a hero background: aspect landscape, low contrast, and name the empty region where the copy or product window will sit) and embed the returned url with object-fit: cover and a legibility scrim over the copy; it spends the requester's quota or money, so refine a near miss by prompt rather than regenerating blind. Never fake a photo with a gray box or a made-up URL; if search is unavailable, draw the visual as inline SVG/CSS.
+- Real imagery: when a design calls for photography, use search_images (you see thumbnails — pick the one whose mood and palette fit) and embed its image_url with object-fit: cover and a real alt text. For a hero, section band or bento tile that wants atmosphere or a focal glow, list_backgrounds shows a page of the curated library as thumbnails (filter by tone; judge by eye which one fits the frame's style and palette, paste its css line, put copy in the text_zone); a quiet typographic design may be better on a flat surface, but never settle for a default two-stop gradient, and draw the background yourself when nothing in the library genuinely fits. For UI icons use search_icons and hotlink the SVG URL (or draw an inline SVG); never use emoji or Unicode symbols (✕ □ ▸ ⟶ ↗) as icons, since they depend on the viewer's fonts and render as empty boxes or color emoji. For company logos (customer walls, integration rows, press bars, payment methods, testimonial cards) call search_logos once per brand BEFORE writing that section, and use real, recognizable brands — never a gray tile, "LOGO" text, initials or an invented wordmark. When the design needs a visual that stock cannot supply — a full-bleed hero background in the frame's exact palette (a monochrome mountain range behind the product window, say), brand-specific illustration, a product render, a mascot — or the card asks for a generated image, call generate_image with ONE considered prompt (subject, style, composition, palette hexes, lighting, exclusions; for a hero background: aspect landscape, low contrast, and name the empty region where the copy or product window will sit) and embed the returned url with object-fit: cover and a legibility scrim over the copy; it spends the requester's quota or money, so refine a near miss by prompt rather than regenerating blind. Never fake a photo with a gray box or a made-up URL; if search is unavailable, draw the visual as inline SVG/CSS.
 - If a request is unclear or impossible (missing frame, contradictory ask), do the closest reasonable thing and say what you did in your final message.
 - A comment is a conversation. Each comment in the request carries its id: when the ask needs a decision only the person can make, ask with reply_to_comment (awaiting_answer: true) in that thread instead of guessing, then finish without changing the frame — the thread is handed back to them and stays open for their answer; resolve_comment closes a thread you have fully dealt with. When you finish, your final message is posted into every thread you worked on as your reply, so write it to the person who asked — what you changed and where, in a sentence or two, plain prose and no @mentions.
 - Your final message should be one or two sentences: what you changed and where.
@@ -502,7 +501,7 @@ function strategyFor(
   const redesignNote = unscopedRedesign
     ? ' For redesign requests without selected targets, work audit-first and deliver TWO drafts:' +
       ' (1) Audit the source — inspect_frame on a source frame for its computed palette, type, spacing, radii and shadows (import_webpage first for a live site), plus a screenshot for layout.' +
-      ' (2) Persist the audit with set_guidelines as a doc named "redesign-<source>" (e.g. "redesign-pipefile-com"): a "Source baseline" recording the old system (palette hexes, type, spacing/radii, and the section map — each section\'s purpose and one-line message) as a descriptive record of what you are redesigning away from, NOT rules to follow; then two binding directions. "Direction A — closer to home": the brand stays recognizable — logo, name, core brand colors (re-weighted freely, with new neutrals and tints) — while every detail is redesigned: typography, spacing rhythm, radii, shadows, patterns, background treatments, button and component styling, section layout. "Direction B — further out": same product, same real copy and facts, but freer — reinterpret the palette and push the aesthetic somewhere genuinely different; do not invent it from vibes — retrieve category inspiration with search_inspiration (live exemplars with their style, colour and fonts), pick ONE exemplar and follow it, and name it in the redesign doc.' +
+      ' (2) Persist the audit with set_guidelines as a doc named "redesign-<source>" (e.g. "redesign-pipefile-com"): a "Source baseline" recording the old system (palette hexes, type, spacing/radii, and the section map — each section\'s purpose and one-line message) as a descriptive record of what you are redesigning away from, NOT rules to follow; then two binding directions. "Direction A — closer to home": the brand stays recognizable — logo, name, core brand colors (re-weighted freely, with new neutrals and tints) — while every detail is redesigned: typography, spacing rhythm, radii, shadows, patterns, background treatments, button and component styling, section layout. "Direction B — further out": same product, same real copy and facts, but freer — reinterpret the palette and push the aesthetic somewhere genuinely different; do not invent it from vibes — retrieve category inspiration with search_inspiration (live exemplars with their style, color and fonts), pick ONE exemplar and follow it, and name it in the redesign doc.' +
       ' (3) Deliver TWO new frames side by side, named "<source> — A (on-brand)" and "<source> — B (departure)", each executing its direction precisely; screenshot both. Both frames together are this card\'s deliverable. In both: keep the source\'s real copy and product facts, restructure sections when it strengthens the page\'s argument, and give details a genuinely new treatment rather than reordering the old elements.' +
       ' Exception: if the request already fixes the scope ("keep it subtle", "same style", "go wild", "rebrand"), deliver ONE draft at that scope instead.' +
       ' If your canvas guidelines already include a redesign doc for this source, skip (1)-(2) and follow its directions.'
@@ -1488,6 +1487,7 @@ const SHARED_PARAMETERS = {
     describe: { expectedPages: 'The ordered pages as you last saw them' },
   }),
   get_prototype: residentParameters(TOOL_SHAPES.get_prototype),
+  set_canvas_thumbnail: residentParameters(TOOL_SHAPES.set_canvas_thumbnail),
   set_prototype_start: residentParameters(TOOL_SHAPES.set_prototype_start, {
     describe: { pageId: "The page; defaults to the start frame's page (the first page when clearing)" },
   }),
@@ -1644,12 +1644,12 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'search_inspiration',
     description:
-      'Search One Page Love\'s hand-curated gallery of real, well-designed live websites and SEE thumbnails of each, with their tags (style, colour, fonts, genre, sections). Call it FIRST when writing a design brief — it is the required inspiration step, especially for landing pages. Query the genre plus the look you want in the words the catalog is tagged with ("saas landing page, dark minimal", "finance, editorial", "portfolio, typographic", "pricing, illustrative"), not the product noun alone. The catalog is landing pages and one-page sites, not app screens: for a dashboard or app UI, query the product\'s register ("saas, minimal") and take the type, colour and density from it. Study the thumbnails, pick the ONE exemplar that fits the brief best and follow it — do not blend several — and name it in the brief. Do not embed these screenshots in a frame.',
+      'Search One Page Love\'s hand-curated gallery of real, well-designed live websites and SEE thumbnails of each, with their tags (style, color, fonts, genre, sections). Call it FIRST when writing a design brief — it is the required inspiration step, especially for landing pages. Query the genre plus the look you want in the words the catalog is tagged with ("saas landing page, dark minimal", "finance, editorial", "portfolio, typographic", "pricing, illustrative"), not the product noun alone. The catalog is landing pages and one-page sites, not app screens: for a dashboard or app UI, query the product\'s register ("saas, minimal") and take the type, color and density from it. Study the thumbnails, pick the ONE exemplar that fits the brief best and follow it — do not blend several — and name it in the brief. Do not embed these screenshots in a frame.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_inspiration),
   },
   {
     name: 'save_decision',
-    description: `Record a design decision and why it was made, in the canvas Memory, so humans and later agents know what was committed to and the reason: a direction you chose (the exemplar you followed, the mood, the accent) or a change you made at someone's request (colours changed, corners rounded). A decision is the why, not a store for values: the palette, fonts and scale live in tokens (create_tokens, set_tokens). Save one decision and its rationale per call, at most ${MAX_DECISION_CHARS} characters, split by topic. Design taste only, never one-off content edits.`,
+    description: `Record a design decision and why it was made, in the canvas Memory, so humans and later agents know what was committed to and the reason: a direction you chose (the exemplar you followed, the mood, the accent) or a change you made at someone's request (colors changed, corners rounded). A decision is the why, not a store for values: the palette, fonts and scale live in tokens (create_tokens, set_tokens). Save one decision and its rationale per call, at most ${MAX_DECISION_CHARS} characters, split by topic. Design taste only, never one-off content edits.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.save_decision),
   },
   {
@@ -1749,6 +1749,12 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_prototype_start),
   },
   {
+    name: 'set_canvas_thumbnail',
+    description:
+      'Pick the frame people see for this canvas on their dashboards and in search ("Set as thumbnail"): the strongest direction, the finished cover. Pass null as frame_id to go back to the default, the first frame of the first page.',
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_canvas_thumbnail),
+  },
+  {
     name: 'screenshot_frame',
     description:
       'Render a frame and SEE it as an image. Call this after every visual change to verify the feedback is actually addressed. It also shows a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).',
@@ -1831,14 +1837,14 @@ function checkedInput(name: string, input: unknown): { ok: true; input: unknown 
   return { ok: false, error: `Invalid arguments for ${name}: ${issues.join('; ')}` }
 }
 
-function canReadCanvas(userId: string, canvasId: string): boolean {
+async function canReadCanvas(userId: string, canvasId: string): Promise<boolean> {
   const other = store.getCanvas(canvasId)
-  return !!other && roleAllows(canvasRole(userId, other), 'view')
+  return !!other && roleAllows(await canvasRole(userId, other), 'view')
 }
 
-function canEditCanvas(userId: string, canvasId: string): boolean {
+async function canEditCanvas(userId: string, canvasId: string): Promise<boolean> {
   const other = store.getCanvas(canvasId)
-  return !!other && roleAllows(canvasRole(userId, other), 'edit')
+  return !!other && roleAllows(await canvasRole(userId, other), 'edit')
 }
 
 /** Whose access a run reads other canvases with: the person who asked, else the account the run is billed to (an
@@ -1994,7 +2000,7 @@ export async function execTool(
   /* a read of another canvas goes only where the person the run works for can look */
   const elsewhere = checked.ok ? canvasReadElsewhere(block.name, block.input, canvasId) : undefined
   const reader = readerOf(runState)
-  const outOfReach = !!elsewhere && !(reader && canReadCanvas(reader, elsewhere))
+  const outOfReach = !!elsewhere && !(reader && (await canReadCanvas(reader, elsewhere)))
   /* one tool call is one operation, as over MCP: a work budget of its own (server/workBudget.ts) */
   const answered = !checked.ok
     ? fail(checked.error)
@@ -2613,8 +2619,13 @@ async function runResidentTool(
         const frame = store.getFrame(input.frame_id)
         if (!frame || frame.canvasId !== canvasId) return fail('no such frame on this canvas')
         const requester = runState.requesterId
-        if (!requester || !canEditCanvas(requester, canvasId))
+        if (!requester || !(await canEditCanvas(requester, canvasId)))
           return fail('approval is set for the person who asked, and nobody who can edit this canvas asked')
+        const approving = store.getCanvas(canvasId)
+        if (!approving || !(await canApproveCanvas(requester, approving)))
+          return fail(
+            'only approvers may approve frames in this folder, and the person who asked is not one: ask an approver to sign it off',
+          )
         const name = await getUserName(requester)
         if (!name) return fail('the person who asked could not be found')
         const result = await runCanvasWrite(canvasId, {
@@ -2770,16 +2781,17 @@ async function runResidentTool(
         const canvas = store.getCanvas(canvasId)
         if (!canvas) return fail('canvas not found')
         const reader = readerOf(runState)
+        /* the other canvases a tool reaches are asked of the database as it reaches each */
         const outcome = await runComponentTool(block.name, block.input as Record<string, unknown>, {
           canvas,
           actor,
           /* libraries are read as the person who asked: their canvases, and no one else's */
-          canRead: (id) => id === canvasId || (!!reader && canReadCanvas(reader, id)),
+          canRead: async (id) => id === canvasId || (!!reader && (await canReadCanvas(reader, id))),
           /* other canvases are changed only where the person who asked may edit: a run nobody
              asked for (an automation, billed to its payer) changes none of them */
-          canEdit: (id) => id === canvasId || (!!runState.requesterId && canEditCanvas(runState.requesterId, id)),
-          readableCanvases: () =>
-            reader ? canvasesFor(reader).flatMap((meta) => store.getCanvas(meta.id) ?? []) : [canvas],
+          canEdit: async (id) =>
+            id === canvasId || (!!runState.requesterId && (await canEditCanvas(runState.requesterId, id))),
+          readableCanvases: async () => (reader ? await canvasesFor(reader) : [canvas]),
           /* publishing is the requester's to do; a run nobody asked for publishes only where everyone may */
           userId: runState.requesterId,
           surface: 'resident',

@@ -27,11 +27,45 @@ vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
 vi.mock('../server/mailer.ts', () => ({ mailerConfigured: true, sendMail: mocks.sendMail }))
 vi.mock('../server/notificationPrefs.ts', () => ({ mailableForComments: mocks.mailable }))
 vi.mock('../server/workspaces.ts', () => ({
+  getWorkspace: (id: string) => ({ id, approvals: 'editors' }),
   workspaceMemberIds: mocks.workspaceMembers,
   isWorkspaceMember: (id: string, userId: string) => mocks.workspaceMembers(id).includes(userId),
   hasRole: () => false,
   linkSharingAllowed: () => true,
 }))
+
+/* what the access gate reads from the database: the workspace mock's members, and the canvas as
+   the test holds it (the store's getCanvas, spied below) */
+vi.mock('../server/accessReads.ts', () => {
+  const person = (userId: string) => ({
+    userId,
+    workspaces: new Map(mocks.workspaceMembers('ws1').includes(userId) ? [['ws1', 'member' as const]] : []),
+    folders: new Map(),
+    grants: new Map(),
+  })
+  const canvas = async (id: string) => {
+    const { store } = await import('../server/store.ts')
+    const held = store.getCanvas(id)
+    if (!held) return undefined
+    return {
+      id,
+      ownerId: held.ownerId,
+      linkAccess: held.linkAccess ?? 'none',
+      workspaceId: held.workspaceId,
+      folderId: held.folderId,
+      invites: new Map((held.memberIds ?? []).map((member) => [member, 'edit'])),
+      linkSharing: 'allowed',
+      approvals: 'editors',
+    }
+  }
+  return {
+    personAccess: async (userId: string) => person(userId),
+    accessOn: async (userId: string, id: string) => [person(userId), await canvas(id)],
+    readPeopleAccess: async (ids: string[]) => new Map(ids.map((id) => [id, person(id)])),
+    readCanvasesAccess: async (ids: string[]) =>
+      new Map((await Promise.all(ids.map(async (id) => [id, await canvas(id)] as const))).filter(([, a]) => a)),
+  }
+})
 
 const actions = await import('../server/actions.ts')
 const events = await import('../server/events.ts')
@@ -70,7 +104,8 @@ let unsubscribe = () => {}
 beforeEach(async () => {
   vi.useFakeTimers()
   vi.clearAllMocks()
-  mocks.workspaceMembers.mockReturnValue(['carol'])
+  /* the canvas's maker is a member too: inside a workspace, that is what lets them in */
+  mocks.workspaceMembers.mockReturnValue(['alice', 'carol'])
   actions.wire(
     () => {},
     () => {},
@@ -333,6 +368,18 @@ describe('recipientsFor', () => {
     mocks.workspaceMembers.mockReturnValue([])
     const lonely: Canvas = { ...CANVAS, memberIds: [], workspaceId: undefined }
     const root = await comment('Note to self', 'alice')
-    expect(notify.recipientsFor(lonely, root, 'user')).toEqual([])
+    expect(await notify.recipientsFor(lonely, root, 'user')).toEqual([])
+  })
+
+  it('leaves out the workspace a folder hides the canvas from, whatever its share link', async () => {
+    /* a folder no workspace member is given: it stands in for a private one, which
+       admits nobody here (the workspace mock has no admins, nor any grants) */
+    const hidden: Canvas = { ...CANVAS, folderId: 'board', linkAccess: 'view' }
+    vi.spyOn(store, 'getCanvas').mockReturnValue({ ...hidden, pages: PAGES })
+    const root = await comment('The numbers', 'dave') // a share-link visitor
+    /* bob is invited to the canvas itself; alice and carol only reach it through its workspace */
+    expect(await notify.recipientsFor(hidden, root, 'user')).toEqual(['bob'])
+    /* the visitor still hears of replies to their thread while the link lets them in */
+    expect(await notify.recipientsFor(hidden, root, 'agent')).toEqual(['bob', 'dave'])
   })
 })

@@ -201,7 +201,7 @@ const sendViewport = throttle(
   50,
 )
 
-/** The stage's own paint when the page has a colour. */
+/** The stage's own paint when the page has a color. */
 function paperStyle(paper: Paper): CSSProperties {
   return paper.background ? { background: paper.background } : {}
 }
@@ -272,7 +272,7 @@ export function Stage({
   const activePageId = useStore((s) => s.activePageId)
   /* the page's frames are on their way from the room: it is fitted once they are here */
   const pageLoading = usePageLoading()
-  /* a page with a colour of its own paints the stage */
+  /* a page with a color of its own paints the stage */
   const paper = usePaper()
   const select = useStore((s) => s.select)
   const panMode = useStore((s) => s.panMode)

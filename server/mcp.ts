@@ -24,12 +24,13 @@ import { MAX_FONT_BYTES } from '../shared/fonts.ts'
 import { addCanvasFont, uploadedFontResult } from './canvasFontUpload.ts'
 import * as actions from './actions.ts'
 import { deliverRepoCard, readRepoFilesFor, repoCardBrief, repoCardTask } from './githubRecon.ts'
-import { canvasRole } from './access.ts'
+import { canApproveCanvas, canvasRole, canvasesFor, folderAccess, folderRoleFor, mayFileIn } from './access.ts'
 import { roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
 import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
 import { touchMcpToken } from './mcpConnections.ts'
 import { MCP_SCOPES, mcpGrant } from './mcpOAuth.ts'
 import * as workspaces from './workspaces.ts'
+import * as folders from './folders.ts'
 import { getUserName, isBanned } from './auth.ts'
 import { capture, captureThrottled } from './analytics.ts'
 import { captureFeature } from './featureEvents.ts'
@@ -113,7 +114,7 @@ You MUST call get_guide({ topic: "doop-instructions" }) before using other Doop 
 
 - Call get_canvas before adding or editing frames. Pick one agent_name and pass it on every call; set_status says what you are working on.
 - HUMAN FEEDBACK blocks in tool results are requests from people on the canvas: handle them before your own plan.
-- Tokens: colours, fonts and sizes are var(--name) from the canvas's design tokens. No tokens yet: create_tokens before the first frame. Never a palette on a frame's :root.
+- Tokens: colors, fonts and sizes are var(--name) from the canvas's design tokens. No tokens yet: create_tokens before the first frame. Never a palette on a frame's :root.
 - Components: before the first screen, set up the canvas's component system with create_components (primitives like Button and Input, patterns like nav and card), then compose screens from it. Anything get_canvas lists goes in as <doop-use component="Name" …>, never redrawn.
 - Style guides: read the canvas's with get_guidelines before designing, and follow them.
 - Create with create_frame, then stream append_frame_html one section per call. Small changes: edit_frame_html. Rename, move, resize: update_frame.
@@ -151,6 +152,7 @@ import type { Actor, Frame } from '../shared/types.ts'
 import { loadToolTargets } from './toolLoads.ts'
 import { registerWebhookTools } from './mcpWebhooks.ts'
 import { rateLimiter } from './rateLimit.ts'
+import { registerFolderTools } from './mcpFolders.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /** Reaches agents whose session predates set_status (or who skipped the guide). */
@@ -341,20 +343,27 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
      write. Every tool that takes a canvas or frame id resolves it through
      these, naming the role it needs: 'view' to read, 'comment' for comment
      threads, 'edit' for everything that changes the canvas. */
-  const roleOn = (canvasId: string) => {
+  /* Each gate reads the role from the database; what it read is kept, so the tool's feedback and
+     notes go by what its own gate decided without reading again. */
+  const roles = new Map<string, CanvasRole | null>()
+  const roleOn = async (canvasId: string) => {
     const c = store.getCanvas(canvasId)
-    return c ? canvasRole(ownerId, c) : null
+    const role = c ? await canvasRole(ownerId, c) : null
+    roles.set(canvasId, role)
+    return role
   }
-  const canvasFor = (canvasId: string, need: CanvasRole) =>
-    roleAllows(roleOn(canvasId), need) ? store.getCanvas(canvasId) : undefined
-  const frameFor = (frameId: string, need: CanvasRole) => {
+  /** the role this request already read for the canvas; none until its gate ran */
+  const knownRole = (canvasId: string) => roles.get(canvasId) ?? null
+  const canvasFor = async (canvasId: string, need: CanvasRole) =>
+    roleAllows(await roleOn(canvasId), need) ? store.getCanvas(canvasId) : undefined
+  const frameFor = async (frameId: string, need: CanvasRole) => {
     const f = store.getFrame(frameId)
-    return f && canvasFor(f.canvasId, need) ? f : undefined
+    return f && (await canvasFor(f.canvasId, need)) ? store.getFrame(frameId) : undefined
   }
   /* a canvas the account can read but not change says so, instead of
      claiming the canvas is not there */
   const readOnlyNote = (canvasId: string | undefined) => {
-    const role = canvasId ? roleOn(canvasId) : null
+    const role = canvasId ? knownRole(canvasId) : null
     return role ? ` with the access this task needs — this account can only ${role} on that canvas` : ''
   }
   const noCanvas = (id: string) => err(`no canvas with id ${id} accessible to this account${readOnlyNote(id)}`)
@@ -364,9 +373,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
      act on it: claiming assigns a human's request to this agent, which a
      read-only agent could never carry out. */
   const withFeedback = async <T extends ToolContent>(result: T, canvasId: string, actor?: Actor): Promise<T> =>
-    roleAllows(roleOn(canvasId), 'edit') ? appendFeedback(result, canvasId, actor) : result
+    roleAllows(knownRole(canvasId), 'edit') ? appendFeedback(result, canvasId, actor) : result
   const withFeedbackNotice = async <T extends ToolContent>(result: T, canvasId: string, actor?: Actor): Promise<T> =>
-    roleAllows(roleOn(canvasId), 'edit')
+    roleAllows(knownRole(canvasId), 'edit')
       ? appendRepoCardsNotice(await appendFeedbackNotice(result, canvasId, actor), canvasId)
       : result
   /* repo import cards this account queued for its own agent (no Doop Agent plan) */
@@ -381,12 +390,12 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     return result
   }
   const withStatusNudge = async <T extends ToolContent>(result: T, canvasId: string, actor?: Actor): Promise<T> =>
-    roleAllows(roleOn(canvasId), 'edit') ? appendStatusNudge(result, canvasId, actor) : result
+    roleAllows(knownRole(canvasId), 'edit') ? appendStatusNudge(result, canvasId, actor) : result
   const noComment = (id: string) => err(`no comment with id ${id} on this canvas`)
   /* export_frame's PDF: the file travels inside the tool result, not as a
      public URL, so it stays behind the same canvas gate as the frames */
   const exportPdf = async (first: Frame, more: string[]) => {
-    const canvas = canvasFor(first.canvasId, 'view')
+    const canvas = await canvasFor(first.canvasId, 'view')
     if (!canvas) return noFrame(first.id)
     const selection = selectPdfFrames(canvas, { frameIds: [first.id, ...more] })
     if (!selection.ok) return err(selection.error)
@@ -434,7 +443,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     const handler = sharedToolHandler(name)
     if (!handler) throw new Error(`${name} has no shared handler`)
     return async (args: { canvas_id: string; agent_name?: string } & Record<string, unknown>) => {
-      const canvas = canvasFor(args.canvas_id, handler.access)
+      const canvas = await canvasFor(args.canvas_id, handler.access)
       if (!canvas) return noCanvas(args.canvas_id)
       arrive(args.canvas_id, args.agent_name)
       const actor = actorFrom(args.agent_name)
@@ -478,7 +487,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     {
       title: 'Search design inspiration',
       description:
-        'Search One Page Love\'s hand-curated gallery of real, well-designed live websites and SEE thumbnails of each, with their tags (style, colour, fonts, genre, sections). Call it FIRST when writing a design brief — it is the required inspiration step, especially for landing pages. Query the genre plus the look you want in the words the catalog is tagged with ("saas landing page, dark minimal", "finance, editorial", "portfolio, typographic", "pricing, illustrative"), not the product noun alone. The catalog is landing pages and one-page sites, not app screens: for a dashboard or app UI, query the product\'s register ("saas, minimal") and take the type, colour and density from it. Study the thumbnails, pick the ONE exemplar that fits the brief best and follow it — do not blend several — and name it in the brief. Do not embed these screenshots in a frame.',
+        'Search One Page Love\'s hand-curated gallery of real, well-designed live websites and SEE thumbnails of each, with their tags (style, color, fonts, genre, sections). Call it FIRST when writing a design brief — it is the required inspiration step, especially for landing pages. Query the genre plus the look you want in the words the catalog is tagged with ("saas landing page, dark minimal", "finance, editorial", "portfolio, typographic", "pricing, illustrative"), not the product noun alone. The catalog is landing pages and one-page sites, not app screens: for a dashboard or app UI, query the product\'s register ("saas, minimal") and take the type, color and density from it. Study the thumbnails, pick the ONE exemplar that fits the brief best and follow it — do not blend several — and name it in the brief. Do not embed these screenshots in a frame.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.search_inspiration,
@@ -508,6 +517,8 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         })
         content.push({ type: 'text' as const, text: INSPIRATION_USAGE_NOTE })
         const result = { content }
+        /* no gate read this canvas's role: its notices go by one read here */
+        if (canvas_id) await roleOn(canvas_id)
         return canvas_id ? await withFeedbackNotice(result, canvas_id, actorFrom(agent_name)) : result
       } catch (e) {
         return err(e instanceof Error ? e.message : 'inspiration search failed')
@@ -527,16 +538,53 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     /* '' matches no ownerId: a session without a user sees nothing */
     async () =>
       text(
-        workspaces.canvasesFor(ownerId ?? '').map((m) => ({
+        (await canvasesFor(ownerId ?? '')).map((m) => ({
           ...m,
           ...(m.workspaceId
             ? { workspace_id: m.workspaceId, workspace_name: workspaces.getWorkspace(m.workspaceId)?.name }
             : {}),
           /* count what get_canvas will actually return — demo frames are hidden from agents */
           frameCount: store.getCanvas(m.id)?.frames.filter((f) => !f.demo).length ?? m.frameCount,
+          ...(m.folderId ? { folder_id: m.folderId, folder_name: folders.getFolder(m.folderId)?.name } : {}),
           guidelinesCount: store.getGuidelines(m.id).length,
         })),
       ),
+  )
+
+  server.registerTool(
+    'list_folders',
+    {
+      title: 'List workspace folders',
+      description:
+        "List the folders of the connected user's workspaces that they may open: id, name, workspace, parent folder, and their role in it (view, comment, edit or approve). A new canvas goes in a folder with create_canvas's folder_id, which needs edit or approve, and an existing one with move_canvas; create_folder, update_folder and delete_folder add, rename and remove folders. What a folder holds is visible only to the people it is shared with.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        workspace_id: z.string().optional().describe('Only this workspace’s folders'),
+      },
+    },
+    async ({ workspace_id }) => {
+      const ids = workspaces.workspaceIdsFor(ownerId ?? '').filter((id) => !workspace_id || id === workspace_id)
+      const theirs = await folderAccess(ownerId)
+      return text(
+        ids.flatMap((id) =>
+          folders.foldersIn(id).flatMap((folder) => {
+            const role = theirs.role(folder.id)
+            if (!role) return []
+            return [
+              {
+                id: folder.id,
+                name: folder.name,
+                workspace_id: id,
+                workspace_name: workspaces.getWorkspace(id)?.name,
+                ...(folder.parentId ? { parent_id: folder.parentId } : {}),
+                role,
+                can_add_canvases: theirs.mayFileIn(id, folder.id),
+              },
+            ]
+          }),
+        ),
+      )
+    },
   )
 
   /* ChatGPT shows this when several Doop accounts are connected — the
@@ -564,25 +612,49 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     {
       title: 'Create a canvas',
       description:
-        'Create a new design canvas. Returns the canvas id, which is part of the shareable URL (/c/<id>). Pass workspace_id (from list_canvases) to create it inside a shared workspace so every member can open it.',
+        'Create a new design canvas. Returns the canvas id, which is part of the shareable URL (/c/<id>). Pass workspace_id (from list_canvases) to create it inside a shared workspace, and folder_id (from list_folders) to file it in one of its folders, where only the people the folder is shared with see it. A workspace that keeps every canvas (no personal canvases) takes it when you pass neither.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         name: z.string().trim().min(1).max(MAX_CANVAS_NAME).describe('Canvas name'),
         workspace_id: z.string().optional().describe('Create inside this shared workspace'),
+        folder_id: z.string().optional().describe('File it in this folder of the workspace (list_folders)'),
         agent_name: agentName.optional(),
       },
     },
-    async ({ name, workspace_id }) => {
-      if (workspace_id) {
-        const ws = workspaces.getWorkspace(workspace_id)
-        if (!ws || !workspaces.isWorkspaceMember(ws.id, ownerId)) return err(`no workspace with id ${workspace_id}`)
+    async ({ name, workspace_id: workspaceArg, folder_id: folderArg }) => {
+      /* a client that fills in every optional field sends '' for one it leaves
+         out: that is no workspace named, never a way round personal canvases off */
+      const workspace_id = workspaceArg || undefined
+      const folder_id = folderArg || undefined
+      const folder = folder_id ? folders.getFolder(folder_id) : undefined
+      if (folder_id && (!folder || !(await folderRoleFor(ownerId, folder.id))))
+        return err(`no folder with id ${folder_id}`)
+      if (folder && workspace_id && folder.workspaceId !== workspace_id)
+        return err(`folder ${folder.id} is not in workspace ${workspace_id}`)
+      const home = workspace_id || folder ? null : workspaces.personalCanvasHome(ownerId ?? '')
+      if (home === 'ambiguous')
+        return err(
+          'your workspaces keep every canvas (no personal canvases): pass workspace_id to say which one this goes in (list_canvases shows them)',
+        )
+      const workspaceId = workspace_id ?? folder?.workspaceId ?? home?.workspaceId
+      if (workspaceId) {
+        const ws = workspaces.getWorkspace(workspaceId)
+        if (!ws || !workspaces.isWorkspaceMember(ws.id, ownerId)) return err(`no workspace with id ${workspaceId}`)
         if (!workspaces.isActive(ws))
           return err(`workspace "${ws.name}" needs a Team plan before canvases can be added`)
       }
+      if (folder && !(await mayFileIn(ownerId, folder.workspaceId, folder.id)))
+        return err(`this account may only view the folder "${folder.name}": it cannot add canvases there`)
       /* owned by the connecting user — an ownerless canvas would be invisible
          on every dashboard (and was once visible on all of them) */
-      const canvas = store.createCanvas(name, ownerId, workspace_id)
-      return text({ id: canvas.id, name: canvas.name, url: `/c/${canvas.id}` })
+      const canvas = await store.createStoredCanvas(name, ownerId, workspaceId, folder?.id)
+      return text({
+        id: canvas.id,
+        name: canvas.name,
+        url: `/c/${canvas.id}`,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
+        ...(folder ? { folder_id: folder.id } : {}),
+      })
     },
   )
 
@@ -617,7 +689,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, agent_name, page_id, approval_status }) => {
-      const c = canvasFor(canvas_id, 'view')
+      const c = await canvasFor(canvas_id, 'view')
       if (!c) return noCanvas(canvas_id)
       const overview = await canvasOverview(c, { page_id, approval_status }, 'mcp')
       if (!overview.ok) return err(overview.error)
@@ -640,7 +712,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       inputSchema: { canvas_id: z.string(), agent_name: agentName.optional() },
     },
     async ({ canvas_id, agent_name }) => {
-      if (!canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       if (agent_name) actions.markGuidelinesSeen(canvas_id, agentKeyOf(actorFrom(agent_name)))
       const docs = store.getGuidelines(canvas_id)
       if (docs.length === 0)
@@ -679,7 +751,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, name, agent_name }) => {
-      if (!canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       const doc = store.getGuidelines(canvas_id).find((d) => d.name === name.trim().toLowerCase())
       if (!doc) {
         const names = store.getGuidelines(canvas_id).map((d) => d.name)
@@ -715,7 +787,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     {
       title: 'List design tokens',
       description:
-        "A canvas's design tokens: its named design values (colour, opacity, radius, spacing, container, breakpoint, font family/weight/size, line height, letter spacing), each a CSS custom property frames use as var(--name), with its value per theme (light, dark, …) where one differs. Filter by type or a name glob; export as JSON (default), a :root CSS block with one block per theme, a Tailwind v4 @theme block, or markdown tables for a styleguide.",
+        "A canvas's design tokens: its named design values (color, opacity, radius, spacing, container, breakpoint, font family/weight/size, line height, letter spacing), each a CSS custom property frames use as var(--name), with its value per theme (light, dark, …) where one differs. Filter by type or a name glob; export as JSON (default), a :root CSS block with one block per theme, a Tailwind v4 @theme block, or markdown tables for a styleguide.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -731,7 +803,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     {
       title: 'Create design tokens',
       description:
-        'Add design tokens to a canvas: each needs a CSS custom property name (--color-primary), a type and a value (a CSS value — "#0177d3", "oklch(…)", "8px", 600 — or var(--other) to alias another token, which must exist already or come earlier in the batch). Order matters: semantic colours before palette colours, neutrals before primary, secondary and accent; other types smallest value first. Names follow Tailwind v4 namespaces (--color-*, --spacing-*, --radius-*, --font-*, --text-* for sizes, --leading-*, --tracking-*, --container-*, --breakpoint-*). Reuse existing tokens before creating new ones; a name already in use is an error. Returns one result per entry.',
+        'Add design tokens to a canvas: each needs a CSS custom property name (--color-primary), a type and a value (a CSS value — "#0177d3", "oklch(…)", "8px", 600 — or var(--other) to alias another token, which must exist already or come earlier in the batch). Order matters: semantic colors before palette colors, neutrals before primary, secondary and accent; other types smallest value first. Names follow Tailwind v4 namespaces (--color-*, --spacing-*, --radius-*, --font-*, --text-* for sizes, --leading-*, --tracking-*, --container-*, --breakpoint-*). Reuse existing tokens before creating new ones; a name already in use is an error. Returns one result per entry.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -788,7 +860,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, reference_id, agent_name }) => {
-      if (!canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       const ref = store.getReferences(canvas_id).find((r) => r.id === reference_id)
       if (!ref) {
         const ids = store.getReferences(canvas_id).map((r) => `${r.id} (“${r.title}”)`)
@@ -864,9 +936,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, frame_id, include_resolved, agent_name }) => {
-      if (!canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       if (frame_id !== undefined) {
-        const frame = frameFor(frame_id, 'view')
+        const frame = await frameFor(frame_id, 'view')
         if (!frame || frame.canvasId !== canvas_id) return noFrame(frame_id)
       }
       arrive(canvas_id, agent_name)
@@ -892,7 +964,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, comment_id, text: body, agent_name }) => {
-      if (!canvasFor(canvas_id, 'comment')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'comment'))) return noCanvas(canvas_id)
       const found = await actions.comment(comment_id)
       if (!found || found.canvasId !== canvas_id) return noComment(comment_id)
       const canvas = store.getCanvas(canvas_id)
@@ -903,7 +975,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       /* an @mention commands the resident agent to change frames — the REST
          reply route holds comment-only visitors to the same rule */
       const mentioned = mentionedRole(mentions.roleText, actions.canvasRoster(canvas_id))
-      if (mentioned && !canvasFor(canvas_id, 'edit'))
+      if (mentioned && !(await canvasFor(canvas_id, 'edit')))
         return err('asking an agent to change the canvas needs edit access')
       const actor = actorFrom(agent_name)
       arrive(canvas_id, agent_name)
@@ -961,7 +1033,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       inputSchema: { canvas_id: z.string(), agent_name: agentName },
     },
     async ({ canvas_id, agent_name }) => {
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       const actor = actorFrom(agent_name)
       const fbs = await actions.takeFeedbackFor(canvas_id, actor)
       if (fbs.length === 0) return text({ feedback: [], note: 'No open feedback requests right now.' })
@@ -988,7 +1060,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, agent_name, limit }) => {
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       const actor = actorFrom(agent_name)
       arrive(canvas_id, agent_name)
       const cards = await actions.takeOutsideRepoCards(canvas_id, actor, ownerId, limit ?? 4)
@@ -1050,7 +1122,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, card_id, paths, agent_name }) => {
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       const card = await actions.outsideCardOf(canvas_id, card_id, actorFrom(agent_name), ownerId)
       if (!card) return err(`you hold no open repo import card ${card_id} on this canvas — call take_repo_cards first`)
       try {
@@ -1078,7 +1150,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, card_id, html, markdown, failed_reason, agent_name }) => {
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       const actor = actorFrom(agent_name)
       const card = await actions.outsideCardOf(canvas_id, card_id, actor, ownerId)
       if (!card) return err(`you hold no open repo import card ${card_id} on this canvas — call take_repo_cards first`)
@@ -1117,7 +1189,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     kind: AgentFeedbackKind,
     input: { category: AgentFeedbackCategory; message: string; tool?: string; canvas_id?: string; agent_name?: string },
   ) => {
-    if (input.canvas_id && !canvasFor(input.canvas_id, 'view')) return noCanvas(input.canvas_id)
+    if (input.canvas_id && !(await canvasFor(input.canvas_id, 'view'))) return noCanvas(input.canvas_id)
     const saved = await recordAgentFeedback({
       kind,
       source: 'mcp',
@@ -1168,6 +1240,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   )
 
   registerWebhookTools(server, { ownerId, canvasFor, noCanvas, arrive, text, err })
+  registerFolderTools(server, { ownerId, canvasFor, noCanvas, text, err })
 
   server.registerTool(
     'set_canvas_pages',
@@ -1204,25 +1277,25 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   server.registerTool(
     'set_page_background',
     {
-      title: 'Set a page background colour',
+      title: 'Set a page background color',
       description:
-        "Paint one page's canvas a colour of its own, as Figma's page background does: everyone viewing that page sees frames on that colour instead of the theme paper. Pass color null to go back to the theme paper. Pages report it as `background` in get_canvas.",
+        "Paint one page's canvas a color of its own, as Figma's page background does: everyone viewing that page sees frames on that color instead of the theme paper. Pass color null to go back to the theme paper. Pages report it as `background` in get_canvas.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
         page_id: z.string().optional().describe('Page ID from get_canvas; defaults to the first page'),
-        color: z.string().nullable().describe('A hex colour such as #1e1e1e, or null to clear'),
+        color: z.string().nullable().describe('A hex color such as #1e1e1e, or null to clear'),
         agent_name: agentName,
       },
     },
     async ({ canvas_id, page_id, color, agent_name }) => {
-      const canvas = canvasFor(canvas_id, 'edit')
+      const canvas = await canvasFor(canvas_id, 'edit')
       if (!canvas) return noCanvas(canvas_id)
       const pages = canvasPages(canvas)
       const pageId = page_id ?? pages[0]!.id
       if (!pages.some((p) => p.id === pageId)) return err(`no page ${pageId} on canvas ${canvas_id}`)
       const background = color === null ? null : normalizePageBackground(color)
-      if (color !== null && !background) return err('color must be a hex colour such as #f5f5f5, or null')
+      if (color !== null && !background) return err('color must be a hex color such as #f5f5f5, or null')
       const saved = actions.setPageBackground(canvas_id, pageId, background, actorFrom(agent_name))
       if (!saved) return noCanvas(canvas_id)
       captureFeature(ownerId, 'page_background_changed', 'mcp', { canvas_id, cleared: !background })
@@ -1240,6 +1313,22 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       inputSchema: { canvas_id: z.string(), agent_name: agentName },
     },
     sharedHandler('get_prototype'),
+  )
+
+  server.registerTool(
+    'set_canvas_thumbnail',
+    {
+      title: 'Set the canvas thumbnail',
+      description:
+        'Pick the frame people see for this canvas on their dashboards and in search, as Figma\'s "Set as thumbnail" does: your strongest direction, the finished cover. Pass frame_id null to go back to the default, the first frame of the first page. get_canvas reports it as `thumbnailFrameId`.',
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        ...TOOL_SHAPES.set_canvas_thumbnail,
+        agent_name: agentName,
+      },
+    },
+    sharedHandler('set_canvas_thumbnail'),
   )
 
   server.registerTool(
@@ -1277,7 +1366,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, agent_name }) => {
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       if (fit_to_content && !html.trim()) return err(FIT_NEEDS_HTML)
       const created = await runCanvasWrite(canvas_id, {
         type: 'create-frame',
@@ -1334,7 +1423,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, expand_components, agent_name }) => {
-      const f = frameFor(frame_id, 'view')
+      const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       arrive(f.canvasId, agent_name)
       const images = (await imagesForFrames([f.id])).get(f.id)
@@ -1368,7 +1457,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, html, fit_to_content, agent_name }) => {
-      const current = frameFor(frame_id, 'edit')
+      const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
       /* refused there if it adds inline data: every form the agent may have read the frame in
          counts as what it already held, so a rewrite of the full form carries over what the
@@ -1441,7 +1530,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, format, quality, scale, frame_ids }) => {
-      const f = frameFor(frame_id, 'view')
+      const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       if (format === 'pdf') return exportPdf(f, frame_ids ?? [])
       const ext = format === 'jpg' ? 'jpg' : 'png'
@@ -1472,7 +1561,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, element_id, selector, format, quality, scale }) => {
-      const f = frameFor(frame_id, 'view')
+      const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       if (!element_id === !selector) return err('pass exactly one of element_id or selector')
       const result = layerExport(f, element_id ? { elementId: element_id } : { selector: selector! }, {
@@ -1512,7 +1601,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         return err(
           'provide exactly one of: source_url (remote file), local_file=true (local file — returns a curl command), or data (small base64)',
         )
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       const limited = takeUploadSlot(ownerId ?? agent_name)
       if (limited) return err(limited)
       if (local_file) {
@@ -1581,7 +1670,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         return err(
           'provide exactly one of: source_url (a public font file), local_file=true (a file on your machine — returns a curl command), or data (small base64)',
         )
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       if (!ownerId) return err('fonts are added by a signed-in account; connect with your Doop account')
       const limited = takeUploadSlot(ownerId)
       if (limited) return err(limited)
@@ -1629,7 +1718,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ prompt, aspect, quality, canvas_id, agent_name }) => {
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       if (!generations.take(ownerId ?? agent_name)) return err('image generation rate limit — wait a minute')
       try {
         const image = await imageGen.generateImage(ownerId, { prompt, aspect, quality })
@@ -1718,6 +1807,8 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
           text: 'Embed the chosen image_url directly (<img src> or CSS background, object-fit: cover), or upload_asset with source_url for a permanent copy. Pexels license: free to use and modify, no attribution required.',
         })
         const result = { content }
+        /* no gate read this canvas's role: its notices go by one read here */
+        if (canvas_id) await roleOn(canvas_id)
         return canvas_id ? await withFeedbackNotice(result, canvas_id, actorFrom(agent_name)) : result
       } catch (e) {
         return err(e instanceof Error ? e.message : 'photo search failed')
@@ -1762,6 +1853,8 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         })
         content.push({ type: 'text' as const, text: backgrounds.BACKGROUND_USAGE_NOTE })
         const result = { content }
+        /* no gate read this canvas's role: its notices go by one read here */
+        if (canvas_id) await roleOn(canvas_id)
         return canvas_id ? await withFeedbackNotice(result, canvas_id, actorFrom(agent_name)) : result
       } catch (e) {
         return err(e instanceof Error ? e.message : 'background search failed')
@@ -1791,6 +1884,8 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
           ...(icons.length === 0 ? { note: `No results for "${query}" — try a synonym or broader concept.` } : {}),
           usage: imageSearch.ICON_USAGE_NOTE,
         })
+        /* no gate read this canvas's role: its notices go by one read here */
+        if (canvas_id) await roleOn(canvas_id)
         return canvas_id ? await withFeedbackNotice(result, canvas_id, actorFrom(agent_name)) : result
       } catch (e) {
         return err(e instanceof Error ? e.message : 'icon search failed')
@@ -1850,6 +1945,8 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         else content.push(...brandBlocks, ...vectorBlocks)
         content.push({ type: 'text' as const, text: imageSearch.LOGO_USAGE_NOTE })
         const result = { content }
+        /* no gate read this canvas's role: its notices go by one read here */
+        if (canvas_id) await roleOn(canvas_id)
         return canvas_id ? await withFeedbackNotice(result, canvas_id, actorFrom(agent_name)) : result
       } catch (e) {
         return err(e instanceof Error ? e.message : 'logo search failed')
@@ -1912,7 +2009,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ url, canvas_id, agent_name }) => {
-      if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       let normalizedUrl: string
       try {
         normalizedUrl = normalizeImportUrl(url).href
@@ -2006,17 +2103,17 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       (async (raw: Record<string, unknown>) => {
         const canvasId = String(raw.canvas_id)
         const agent = raw.agent_name as string | undefined
-        const canvas = canvasFor(canvasId, tool.readOnly ? 'view' : 'edit')
+        const canvas = await canvasFor(canvasId, tool.readOnly ? 'view' : 'edit')
         if (!canvas) return noCanvas(canvasId)
         arrive(canvasId, agent)
         const actor = actorFrom(agent)
         const outcome = await runComponentTool(tool.name, raw, {
           canvas,
           actor,
-          canRead: (id) => !!canvasFor(id, 'view'),
-          canEdit: (id) => !!canvasFor(id, 'edit'),
-          readableCanvases: () =>
-            workspaces.canvasesFor(ownerId ?? '').flatMap((meta) => store.getCanvas(meta.id) ?? []),
+          /* the other canvases a tool reaches (libraries, sources) are read as it reaches each */
+          canRead: async (id) => roleAllows(await roleOn(id), 'view'),
+          canEdit: async (id) => roleAllows(await roleOn(id), 'edit'),
+          readableCanvases: async () => (ownerId ? await canvasesFor(ownerId) : []),
           userId: ownerId,
         })
         if (!outcome.ok) return err(outcome.error)
@@ -2046,7 +2143,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ canvas_id, component, props, agent_name }) => {
-      if (!canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       arrive(canvas_id, agent_name)
       const def = findComponent(canvas_id, component)
       if (!def) return err(`no component “${component}” on this canvas`)
@@ -2074,7 +2171,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     {
       title: 'Inspect a rendered frame',
       description:
-        "Render a frame and read it as data rather than pixels: the design in use (colours, backgrounds, fonts, sizes, radii, shadows, CSS variables), an outline of its key elements with text, box (design px) and computed style, and `problems`: content past the frame's edge, text cut off by its box, and text or controls overlapping. Problems are candidates to check against the screenshot: a deliberate overlap (stacked avatars, a label on a photo) or a clipped preview is fine as it is. Pass selectors to report on those elements instead of the automatic outline (a data-doop-id, a class, any CSS selector). Use it with get_frame_screenshot to pin down what looks wrong, and before editing a large frame.",
+        "Render a frame and read it as data rather than pixels: the design in use (colors, backgrounds, fonts, sizes, radii, shadows, CSS variables), an outline of its key elements with text, box (design px) and computed style, and `problems`: content past the frame's edge, text cut off by its box, and text or controls overlapping. Problems are candidates to check against the screenshot: a deliberate overlap (stacked avatars, a label on a photo) or a clipped preview is fine as it is. Pass selectors to report on those elements instead of the automatic outline (a data-doop-id, a class, any CSS selector). Use it with get_frame_screenshot to pin down what looks wrong, and before editing a large frame.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.inspect_frame,
@@ -2082,7 +2179,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, selectors, agent_name }) => {
-      const f = frameFor(frame_id, 'view')
+      const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       arrive(f.canvasId, agent_name)
       try {
@@ -2116,7 +2213,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, scale, agent_name }) => {
-      const live = frameFor(frame_id, 'view')
+      const live = await frameFor(frame_id, 'view')
       if (!live) return noFrame(frame_id)
       arrive(live.canvasId, agent_name)
       /* a snapshot: an edit landing while Chromium renders must not stamp
@@ -2170,7 +2267,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, html_chunk, start, done, agent_name }) => {
-      const current = frameFor(frame_id, 'edit')
+      const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
       /* refused there if the chunk adds inline data, read joined to the end of the stream so
          far, with the wording for a chunk that only completes a block (server/canvasWrites.ts) */
@@ -2222,7 +2319,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, old_str, new_str, agent_name }) => {
-      const f = frameFor(frame_id, 'edit')
+      const f = await frameFor(frame_id, 'edit')
       if (!f) return noFrame(frame_id)
       /* matched in whichever form the text was copied from, and checked for inline data the
          frame did not hold, where the frame's writes are run (server/canvasWrites.ts) */
@@ -2270,7 +2367,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ frame_id, agent_name, fit_to_content, ...patch }) => {
-      const found = frameFor(frame_id, 'edit')
+      const found = await frameFor(frame_id, 'edit')
       const canvas = found && store.getCanvas(found.canvasId)
       if (!canvas) return noFrame(frame_id)
       const updated = await updateFrameMetaWithFit(canvas, frame_id, patch, fit_to_content, actorFrom(agent_name))
@@ -2295,8 +2392,13 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     },
     async ({ frame_id, status, agent_name }) => {
       if (!ownerId || !owner) return err('this connection is not signed in to a Doop account')
-      const found = frameFor(frame_id, 'edit')
+      const found = await frameFor(frame_id, 'edit')
       if (!found) return noFrame(frame_id)
+      const approving = store.getCanvas(found.canvasId)
+      if (!approving || !(await canApproveCanvas(ownerId, approving)))
+        return err(
+          'only approvers may approve frames in this folder, and this account is not one: ask an approver to sign it off',
+        )
       const actor = actorFrom(agent_name)
       arrive(found.canvasId, agent_name)
       const result = await runCanvasWrite(found.canvasId, {
@@ -2321,7 +2423,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ frame_id, agent_name }) => {
-      const f = frameFor(frame_id, 'view')
+      const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       arrive(f.canvasId, agent_name)
       const versions = await persist.listFrameVersions(frame_id)
@@ -2350,7 +2452,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ frame_id, version_id, agent_name }) => {
-      const current = frameFor(frame_id, 'edit')
+      const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
       const restored = await runCanvasWrite(current.canvasId, {
         type: 'restore-version',
@@ -2378,7 +2480,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       inputSchema: { frame_id: z.string(), agent_name: agentName },
     },
     async ({ frame_id, agent_name }) => {
-      const current = frameFor(frame_id, 'edit')
+      const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
       const frame = await runCanvasWrite(current.canvasId, {
         type: 'delete-frame',

@@ -120,7 +120,8 @@ export interface FrameRequests {
   /** the crop editor draws its own copy: hide the underlying image/background while cropping */
   'doop:crop-editing': { send: { selector: string | null; kind?: 'img' | 'background' }; reply: NoFields }
   'doop:drawing-moving': { send: { selector: string | null }; reply: NoFields }
-  'doop:hover': { send: { x: number; y: number } & Picked; reply: { hit: HoverHit | null } }
+  /** `text`: the Text tool's hover, text layers only */
+  'doop:hover': { send: { x: number; y: number; text?: boolean } & Picked; reply: { hit: HoverHit | null } }
   'doop:measure': {
     send: { selector: string; x: number; y: number; selected: string[] }
     reply: { measure: ElementMeasure | null }
@@ -151,11 +152,13 @@ interface FrameCommands {
   /** the canvas tool's cursor, worn over the document */
   'doop:cursor': { cursor: string }
   /** text editing on or off; on at a point starts there with its text selected */
-  'doop:edit': { on: boolean; x?: number; y?: number }
+  /** `caret`: put the caret at the point rather than select the whole text */
+  'doop:edit': { on: boolean; x?: number; y?: number; caret?: boolean }
   /** a ⌘-clicked #link: scroll to the element it names */
   'doop:anchor': { id: string }
   /** the player's missed click: flash where the hotspots are */
   'doop:proto-hotspots': NoFields
+  'doop:proto-track-anchor': { anchorId: number; overlayKey: number } | { anchorId: null }
   /** session replay inside the frame (replay.ts) */
   'doop:replay': { generation: number; options: Record<string, unknown> | null; url: string; snapshot: boolean }
 }
@@ -180,7 +183,8 @@ interface FrameEvents {
   /** the margin the document wants drawn outside its box */
   'doop:bleed-want': { px: number }
   /** a prototype trigger fired; `press` reverts on release */
-  'doop:proto-action': { interaction: Interaction; press: boolean; rect: Rect }
+  'doop:proto-action': { interaction: Interaction; press: boolean; rect: Rect; anchorId?: number }
+  'doop:proto-anchor': { overlayKey: number; rect: Rect }
   'doop:proto-release': NoFields
   /** a wheel no box of a playing screen could take, in px: the player's to scroll */
   'doop:proto-wheel': { deltaX: number; deltaY: number }

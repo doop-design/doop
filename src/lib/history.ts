@@ -55,7 +55,7 @@ type Entry =
   | { type: 'stack'; canvasId: string; before: StackWrite[]; after: StackWrite[] }
   /* a ruler guide added (before null), moved, or removed (after null) */
   | { type: 'guide'; canvasId: string; before: CanvasGuide | null; after: CanvasGuide | null }
-  /* a page's canvas colour set (after), changed or cleared (after null) */
+  /* a page's canvas color set (after), changed or cleared (after null) */
   | { type: 'page-background'; canvasId: string; pageId: string; before: string | null; after: string | null }
   | { type: 'delete'; frameId: string; snapshot: Snapshot; version?: number }
   /* Destination first, then source removal; reverse that order on undo so
@@ -279,7 +279,7 @@ function rememberGuides(kept: CanvasGuide[] = [], departing: string[], now: Canv
 }
 
 /* Update the entry's copies of the pages a list change removes with the
-   colour each wears now (a teammate may have repainted a page since the
+   color each wears now (a teammate may have repainted a page since the
    step was recorded), so the opposite direction restores that one. */
 function rememberBackgrounds(e: Extract<Entry, { type: 'pages' }>, current: CanvasPageInfo[], next: CanvasPageInfo[]) {
   for (const page of current) {
@@ -293,12 +293,12 @@ function rememberBackgrounds(e: Extract<Entry, { type: 'pages' }>, current: Canv
   }
 }
 
-/* A page comes back from the page route without its colour (page-list saves
-   never carry one): paint the pages that just came back the colour the
+/* A page comes back from the page route without its color (page-list saves
+   never carry one): paint the pages that just came back the color the
    entry remembers for them, at once locally and then on the server. Each
    is its own request; one that fails does not hold the page change back,
    and a reply never repaints, so an edit made meanwhile stands. A failed
-   request takes its colour off again (the server shows the theme paper),
+   request takes its color off again (the server shows the theme paper),
    unless the page already shows a newer one, and says so. */
 async function restoreBackgrounds(canvasId: string, remembered: CanvasPageInfo[], restored: CanvasPageInfo[]) {
   const painted = restored.flatMap((page) => {
@@ -787,7 +787,7 @@ async function apply(e: Entry, direction: 'undo' | 'redo', guarded = false): Pro
     const expected = canvasPages(canvas)
     const next = applyPageChanges(expected, forward ? e.before : e.after, forward ? e.after : e.before)
     const leaving = guidesLeaving(canvas, next)
-    /* the colours the departing pages wear now, so the way back brings
+    /* the colors the departing pages wear now, so the way back brings
        those, not the ones remembered when the step was recorded */
     rememberBackgrounds(e, expected, next)
     const saved = await api.setPages(canvas.id, next, expected)
@@ -895,7 +895,7 @@ async function applyGuide(e: Extract<Entry, { type: 'guide' }>, target: CanvasGu
   }
 }
 
-/* Paint the page the colour the entry says, keeping the local copy in step
+/* Paint the page the color the entry says, keeping the local copy in step
    with the server either way. A page that is gone has nothing to paint. */
 async function applyPageBackground(e: Extract<Entry, { type: 'page-background' }>, target: string | null) {
   const canvas = useStore.getState().canvas
@@ -907,7 +907,7 @@ async function applyPageBackground(e: Extract<Entry, { type: 'page-background' }
   try {
     await api.setPageBackground(canvas.id, e.pageId, target)
   } catch (err) {
-    /* the colour goes back only where this step's is still showing: a
+    /* the color goes back only where this step's is still showing: a
        teammate's newer one, or a fresh visit's, is theirs to keep */
     const s = useStore.getState()
     const page = s.canvas?.id === canvas.id && epoch === started && canvasPages(s.canvas).find((p) => p.id === e.pageId)
