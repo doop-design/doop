@@ -540,7 +540,7 @@ function boundToken(
   return name ? tokens.find((token) => token.name === name) : undefined
 }
 
-/** What a field shows while bound: the token's name, and its colour for a swatch. */
+/** What a field shows while bound: the token's name, and its color for a swatch. */
 function fieldToken(
   token: DesignToken | undefined,
   tokens: readonly DesignToken[],
@@ -797,7 +797,7 @@ function useTokenFields<T extends PaintInfo>(
   return { tokens, bound, chip, menu }
 }
 
-/* a colour and its number (fill opacity, stroke width): the number's column
+/* a color and its number (fill opacity, stroke width): the number's column
    fits "100 %" and a two-digit "12 px" whole, the same in every such row */
 const COLOR_ROW = 'grid grid-cols-[minmax(0,1fr)_72px] gap-1.5'
 
@@ -814,7 +814,7 @@ function fillPatch(info: PaintInfo, color: string | null, alpha: number): StyleP
   return { fill: rgbToHex(color) ?? color, 'fill-opacity': String(Math.min(1, Math.max(0, alpha))) }
 }
 
-/** The Fill section: the paint's colour and opacity, token-bindable, and an
+/** The Fill section: the paint's color and opacity, token-bindable, and an
  *  image fill when the layer has one. The frame Inspector shows the same
  *  section for the frame's own fill. */
 export function FillSection({
@@ -1092,7 +1092,7 @@ function DesignTab({
     (el) => !!el.vector === !!info.vector && (el.borderStyle === 'none') === (info.borderStyle === 'none'),
   )
   const strokeOn: StylePatch = !info.vector && info.borderStyle === 'none' ? { 'border-style': 'solid' } : {}
-  /* the stroke and text colours as the document has them: a translucent one keeps its alpha */
+  /* the stroke and text colors as the document has them: a translucent one keeps its alpha */
   const colorLiteral = (color: string) => (colorAlpha(color) < 1 ? color : rgbToHex(color))
   const strokeLiteral = (el: ElementInfo) => colorLiteral(el.vector ? el.vector.stroke : el.borderColor)
   const textLiteral = (el: ElementInfo) => colorLiteral(el.color)

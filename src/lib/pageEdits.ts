@@ -105,14 +105,14 @@ export function moveFramesToPage(canvas: ClientCanvas, ids: string[], pageId: st
   return task
 }
 
-/** The colour the open canvas shows for a page right now. */
+/** The color the open canvas shows for a page right now. */
 function shownBackground(canvasId: string, pageId: string): string | null {
   const canvas = useStore.getState().canvas
   if (canvas?.id !== canvasId) return null
   return pageBackground(canvasPages(canvas).find((page) => page.id === pageId))
 }
 
-/* One page's colour writes in flight, run one after another so they land in
+/* One page's color writes in flight, run one after another so they land in
    the order they were made. `saved` is what the server last accepted, which
    a failed write puts back when no newer edit of the page is queued. */
 type BackgroundWrites = { tail: Promise<unknown>; latest: number; saved: string | null; shown: string | null }
@@ -132,7 +132,7 @@ export function setPageBackground(canvas: ClientCanvas, pageId: string, color: s
   const key = `${canvas.id}:${pageId}`
   const queue = backgroundWrites.get(key) ?? { tail: Promise.resolve(), latest: 0, saved: before, shown: before }
   backgroundWrites.set(key, queue)
-  /* a colour this queue did not paint arrived meanwhile (a teammate's): that
+  /* a color this queue did not paint arrived meanwhile (a teammate's): that
      is what the person saw before this edit, so it is what undo and a
      failed save go back to */
   if (before !== queue.shown) queue.saved = before
@@ -151,7 +151,7 @@ export function setPageBackground(canvas: ClientCanvas, pageId: string, color: s
       },
       (error: unknown) => {
         /* put back what the server holds, unless a newer edit of this page
-           is queued or the page already shows a colour from elsewhere */
+           is queued or the page already shows a color from elsewhere */
         if (current() && queue.latest === seq && shownBackground(canvas.id, pageId) === queue.shown) {
           useStore.getState().setPageBackgroundLocal(pageId, queue.saved)
           queue.shown = queue.saved

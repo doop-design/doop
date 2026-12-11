@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { cn } from '../src/lib/utils.ts'
 
 /* The design system's named sizes and shapes must merge as what they are:
-   a size beside a colour keeps both, two sizes keep the last. */
+   a size beside a color keeps both, two sizes keep the last. */
 describe('cn with the design-system scale', () => {
-  it('keeps a colour next to a named text size', () => {
+  it('keeps a color next to a named text size', () => {
     expect(cn('text-body', 'text-paper')).toBe('text-body text-paper')
     expect(cn('text-paper', 'text-body')).toBe('text-paper text-body')
   })

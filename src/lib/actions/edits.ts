@@ -812,13 +812,13 @@ export function pasteProperties(): boolean {
   return true
 }
 
-/* ---- pick a colour from anywhere on screen ---- */
+/* ---- pick a color from anywhere on screen ---- */
 
 type EyeDropperCtor = new () => { open(): Promise<{ sRGBHex: string }> }
 
 export const canPickColor = () => typeof (window as { EyeDropper?: EyeDropperCtor }).EyeDropper === 'function'
 
-/** ⌃C: the eyedropper. The colour fills the picked layers (text layers take
+/** ⌃C: the eyedropper. The color fills the picked layers (text layers take
  *  it as their ink) and lands on the clipboard either way. */
 export async function pickColor(): Promise<void> {
   const Dropper = (window as { EyeDropper?: EyeDropperCtor }).EyeDropper

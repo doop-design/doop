@@ -448,7 +448,7 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
         type: 'agent',
         title: 'Make variants',
         prompt:
-          'For every ad creative pulled in today, make five variants as new frames next to it: a stronger headline, a different visual hierarchy, a bolder colour treatment, a shorter copy version, and one that leads with social proof. Keep the brand intact.',
+          'For every ad creative pulled in today, make five variants as new frames next to it: a stronger headline, a different visual hierarchy, a bolder color treatment, a shorter copy version, and one that leads with social proof. Keep the brand intact.',
         roles: ['doop'],
       },
     ],

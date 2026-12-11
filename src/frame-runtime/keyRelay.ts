@@ -1,5 +1,5 @@
 import { IS_MAC } from '../lib/actions/chords'
-import { CANVAS_MOD_CHORDS } from '../lib/keys'
+import { CANVAS_MOD_CHORDS, pressedKey } from '../lib/keys'
 import {
   apply,
   elementMatches,
@@ -54,8 +54,10 @@ function relayKey(ev: KeyboardEvent): void {
      too: nothing in here types with them. A playing prototype keeps them
      (it is modal) */
   const plainMod = (k.metaKey || k.ctrlKey) && !k.altKey && !k.shiftKey
+  /* the Latin key on any layout, as the page reads it (keys.ts) */
+  const letter = pressedKey({ key: String(k.key), code: String(k.code) })
   /* ⌃N is "next line" in a Mac's text: there only ⌘ makes N the shell's */
-  const newCanvas = plainMod && String(k.key).toLowerCase() === 'n' && (!IS_MAC || (k.metaKey && !k.ctrlKey))
+  const newCanvas = plainMod && letter === 'n' && (!IS_MAC || (k.metaKey && !k.ctrlKey))
   const shellChord = newCanvas || (plainMod && /^(Digit[1-9]|Comma)$/.test(String(k.code)))
   /* the shell is about to leave this canvas: text typed in the last
      400ms goes first, down the key's own port so it arrives ahead of it */
@@ -74,7 +76,6 @@ function relayKey(ev: KeyboardEvent): void {
   /* relayKey listens for these two alone */
   const type = apply(readType, ev, []) as 'keydown' | 'keyup'
   const mod = (k.metaKey || k.ctrlKey) && !k.altKey
-  const letter = String(k.key).toLowerCase()
   /* ⌘C / ⌘X stay this document's: the page cannot see text selected in
      here, and would take the chord for its own selection instead */
   if (mod && !k.shiftKey && (letter === 'c' || letter === 'x')) return

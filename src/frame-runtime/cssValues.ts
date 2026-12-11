@@ -13,8 +13,8 @@ export function matrixOf(transform: string): number[] | null {
   return m ? m[1]!.split(',').map(parseFloat) : null
 }
 
-/* the alpha of a computed colour: rgb()/rgba(), and the slash form of
-   every other colour function (oklch(… / 0), color(srgb … / 0.5)) */
+/* the alpha of a computed color: rgb()/rgba(), and the slash form of
+   every other color function (oklch(… / 0), color(srgb … / 0.5)) */
 export function colorAlphaOf(color: string): number {
   if (!color || color === 'transparent') return 0
   const slash = /\/\s*([\d.]+)(%?)\s*\)\s*$/.exec(color)
