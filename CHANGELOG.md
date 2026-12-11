@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.19.0](https://github.com/doop-design/doop/compare/v0.18.0...v0.19.0) (2026-12-11)
+
+
+### Features
+
+* **frames:** workspace-defined frame statuses ([#713](https://github.com/doop-design/doop/issues/713)) ([3ea788c](https://github.com/doop-design/doop/commit/3ea788cc821ccdc91a8359e4e25fefba7b6f4646))
+* **i18n:** add Simplified Chinese support ([#815](https://github.com/doop-design/doop/issues/815)) ([d149419](https://github.com/doop-design/doop/commit/d149419ffb82dbcb67e8b50abafa6a824b1511c0))
+* **ios:** with a side rail, put the canvas actions in a capsule by the camera ([#865](https://github.com/doop-design/doop/issues/865)) ([ae20413](https://github.com/doop-design/doop/commit/ae20413efb960ded9b44bc251428f751dab65434))
+
+
+### Bug Fixes
+
+* **prototype:** keep open overlays attached to their triggers ([#858](https://github.com/doop-design/doop/issues/858)) ([e2e1afe](https://github.com/doop-design/doop/commit/e2e1afec4897dbd3c9be7eb503523f27af7792a6))
+
+
+### Performance
+
+* **web:** self-host the interface fonts ([#870](https://github.com/doop-design/doop/issues/870)) ([b103362](https://github.com/doop-design/doop/commit/b1033623c44a36e55105ca931c7524ffb8b7b323))
+
 ## [0.18.0](https://github.com/doop-design/doop/compare/v0.17.0...v0.18.0) (2026-12-11)
 
 
