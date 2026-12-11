@@ -8,6 +8,7 @@ import * as t from './db/schema.ts'
 import * as authSchema from './db/auth-schema.ts'
 import { store } from './store.ts'
 import { afterCommit, recordUndo } from './journal.ts'
+import { swallow } from './db/persist.ts'
 import * as billing from './billing.ts'
 import { mailerConfigured, sendMail } from './mailer.ts'
 import { dropWorkspaceFonts } from './fonts.ts'
@@ -89,12 +90,6 @@ const records = new Map<string, WorkspaceRecord>()
 const members = new Map<string, Map<string, Membership>>()
 
 const ORIGIN = env.BETTER_AUTH_URL
-
-/* a write that changes nothing of who may open what (a name, a library or personal-canvas policy,
-   billing), written through and not awaited; access writes are awaited (`accessWrite`) */
-function swallow(p: Promise<unknown>) {
-  p.catch((err) => console.error('[workspaces] write failed', err))
-}
 
 export async function hydrateWorkspaces(): Promise<void> {
   const [rows, memberRows] = await Promise.all([db.select().from(t.workspaces), db.select().from(t.workspaceMembers)])

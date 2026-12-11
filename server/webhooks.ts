@@ -7,6 +7,7 @@ import { nanoid } from 'nanoid'
 import { db } from './db/index.ts'
 import { webhooks as table } from './db/schema.ts'
 import { store } from './store.ts'
+import { swallow } from './db/persist.ts'
 import { durableHolders, hasDurableCanvasAccess } from './access.ts'
 import { canvasLink, commentLink, frameLink, settingsLink } from './links.ts'
 import * as authSchema from './db/auth-schema.ts'
@@ -66,10 +67,6 @@ const hooks = new Map<string, WebhookRecord>()
 
 /** User input the route turns into a 400. */
 export class WebhookInputError extends Error {}
-
-function swallow(p: Promise<unknown>) {
-  p.catch((err) => console.error('[webhooks] write failed', err))
-}
 
 function info(hook: WebhookRecord): WebhookInfo {
   const { userId: _userId, secret: _secret, ...rest } = hook
