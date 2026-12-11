@@ -13,6 +13,7 @@ import {
   personAccess,
   readCanvasesAccess,
   readCanvasesReaching,
+  readListedFrames,
   readPeopleAccess,
   type CanvasAccess,
   type FolderNode,
@@ -207,7 +208,7 @@ export async function canApproveCanvas(userId: string | undefined, canvas: Canva
  *  turns the link off. `need` is edit unless the caller asks for less. */
 export async function hasDurableCanvasAccess(
   userId: string | undefined,
-  canvas: Canvas,
+  canvas: Pick<Canvas, 'id'>,
   need: CanvasRole = 'edit',
 ): Promise<boolean> {
   return roleAllows(durableFrom(...(await both(userId, canvas))), need)
@@ -283,27 +284,50 @@ async function decideEach(
  *  Postgres (accessReads.ts `readCanvasesReaching`), each row decided like a single canvas.
  *  `people` is its owner, then the people invited to it. */
 export async function listedCanvasesFor(userId: string): Promise<{ meta: CanvasMeta; people: string[] }[]> {
-  const person = await personAccess(userId)
-  const listed = (await readCanvasesReaching(person)).flatMap(({ access, ...row }) => {
-    if (durableFrom(person, access) === null) return []
-    /* its name, last change and frames come from the server's copy: a content save reaches the row
-       a moment after it, and Home shows a rename or an edit at once */
-    const held = store.getCanvas(access.id)
+  const rows = await heldRows(userId)
+  /* its name, last change and frames come from the server's copy: a content save reaches the row
+     a moment after it, and Home shows a rename or an edit at once. Taken before the query below,
+     which a canvas may leave memory during */
+  const held = new Map(
+    rows.flatMap(({ access }) => {
+      const canvas = store.canvasIfLoaded(access.id)
+      if (!canvas) return []
+      const { name, updatedAt, frames } = canvas
+      return [[access.id, { name, updatedAt, frameCount: frames.length, previewFrameId: store.previewFrameOf(canvas) }]]
+    }),
+  )
+  /* a canvas not in memory (CANVASES_ON_DEMAND) has its frames counted, and its preview picked, from their rows */
+  const stored = await readListedFrames(rows.filter(({ access }) => !held.has(access.id)))
+  const listed = rows.map(({ access, ...row }) => {
+    const copy = held.get(access.id)
+    const frames = copy ?? stored.get(access.id)
     const meta: CanvasMeta = {
       id: access.id,
-      name: held?.name ?? row.name,
+      name: copy?.name ?? row.name,
       ownerId: access.ownerId,
       shared: access.ownerId !== userId || undefined,
       ...(access.workspaceId ? { workspaceId: access.workspaceId } : {}),
       ...(access.folderId ? { folderId: access.folderId } : {}),
       createdAt: row.createdAt,
-      updatedAt: held?.updatedAt ?? row.updatedAt,
-      frameCount: held?.frames.length ?? 0,
-      previewFrameId: held && store.previewFrameOf(held),
+      updatedAt: copy?.updatedAt ?? row.updatedAt,
+      frameCount: frames?.frameCount ?? 0,
+      previewFrameId: frames?.previewFrameId,
     }
-    return [{ meta, people: [...new Set([...(access.ownerId ? [access.ownerId] : []), ...access.invites.keys()])] }]
+    return { meta, people: [...new Set([...(access.ownerId ? [access.ownerId] : []), ...access.invites.keys()])] }
   })
   return listed.sort((a, b) => b.meta.updatedAt - a.meta.updatedAt)
+}
+
+/** The rows of every canvas a user has for good, each decided like a single canvas. */
+async function heldRows(userId: string) {
+  const person = await personAccess(userId)
+  return (await readCanvasesReaching(person)).filter(({ access }) => durableFrom(person, access) !== null)
+}
+
+/** The name of every canvas a user has for good, as its row holds it: what Home's activity feed
+ *  labels its lines with. Reads no frames. */
+export async function canvasNamesFor(userId: string): Promise<Map<string, string>> {
+  return new Map((await heldRows(userId)).map(({ access, name }) => [access.id, name]))
 }
 
 /** Every canvas a user has for good, for their dashboard, search and agents (`listedCanvasesFor`). */

@@ -78,7 +78,7 @@ async function toItem(listing: PublishedRow): Promise<CommunityItem> {
  *  is small enough to ship at once. */
 communityRouter.get('/', async (_req, res) => {
   const listed = (await readPublishedCanvases()).flatMap((row) => {
-    const held = store.getCanvas(row.id)
+    const held = store.canvasIfLoaded(row.id)
     const listing = held ? heldListing(held) : row
     return listing?.frames.length && linkSharingAllowed(listing.workspaceId) ? [listing] : []
   })
@@ -89,7 +89,7 @@ communityRouter.get('/', async (_req, res) => {
  *  name and drops the welcome tour; the source stays untouched apart from
  *  its copy count. */
 communityRouter.post('/:id/copy', async (req, res) => {
-  const source = store.getCanvas(req.params.id)
+  const source = await store.open(req.params.id)
   if (!source || source.publishedAt === undefined || !linkSharingAllowed(source.workspaceId))
     return res.status(404).json({ error: 'not in the gallery' })
   /* where the person's new canvases go: their personal space, or the workspace

@@ -787,7 +787,7 @@ function noteRevisionsFiled(canvasId: string, id: string, history: readonly Comp
   else revisionsFiled.delete(componentKey(canvasId, id))
 }
 
-function forgetRevisionsFiled(canvasId: string) {
+export function forgetRevisionsFiled(canvasId: string) {
   const prefix = componentKey(canvasId, '')
   for (const key of revisionsFiled.keys()) if (key.startsWith(prefix)) revisionsFiled.delete(key)
 }
@@ -1048,8 +1048,8 @@ export function saveReference(canvasId: string, ref: MemoryReference) {
   )
 }
 
-export function deleteReference(id: string) {
-  queueRowWrite(t.memoryReferences, id, undefined, () =>
+export function deleteReference(canvasId: string, id: string) {
+  queueRowWrite(t.memoryReferences, id, canvasId, () =>
     db.delete(t.memoryReferences).where(eq(t.memoryReferences.id, id)),
   )
 }
@@ -1534,7 +1534,11 @@ export function deleteCanvas(canvasId: string) {
   purge(t.canvases, () => db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
 }
 
-export function deleteFrame(frameId: string) {
+/** Frame rows being deleted, or whose deletion failed (frame id -> its canvas): memory no longer
+ *  holds a frame its table still does, so its canvas stays in memory (`canvasWritesPending`). */
+const frameDeletes = new Map<string, string>()
+
+export function deleteFrame(frameId: string, canvasId: string) {
   dirtyFrames.delete(frameId)
   const timer = frameTimers.get(frameId)
   if (timer) {
@@ -1543,7 +1547,15 @@ export function deleteFrame(frameId: string) {
   }
   /* not retried: a frame's saves are not in the row queue, so a late retry could delete the row
      of a frame brought back since */
-  swallow(db.delete(t.frames).where(eq(t.frames.id, frameId)))
+  frameDeletes.set(frameId, canvasId)
+  swallow(
+    db
+      .delete(t.frames)
+      .where(eq(t.frames.id, frameId))
+      .then(() => {
+        if (frameDeletes.get(frameId) === canvasId) frameDeletes.delete(frameId)
+      }),
+  )
   swallow(db.delete(t.assetRefs).where(eq(t.assetRefs.frameId, frameId)))
   queueVersionWrite(frameId, versionWrites.get(frameId)?.canvasId ?? '', () =>
     db.delete(t.frameVersions).where(eq(t.frameVersions.frameId, frameId)),
@@ -2264,8 +2276,6 @@ export interface Hydrated {
   /** comment id -> the positional CSS path an element comment was anchored
    *  by before element ids; `backfillElementIds` turns each into a stamp */
   legacyCommentSelectors: Map<string, string>
-  decisions: Map<string, DesignDecision[]>
-  proposals: Map<string, MemoryProposal[]>
 }
 
 const LOG_CAP = 100
@@ -2274,31 +2284,79 @@ const LOG_CAP = 100
 const { legacyHistory: _legacyHistory, ...componentColumns } = getTableColumns(t.components)
 
 export async function hydrate(): Promise<Hydrated> {
-  const [
-    canvasRows,
-    frameRows,
-    legacyCommentSelectors,
-    guidelineRows,
-    componentRows,
-    tokenRows,
-    referenceRows,
-    decisionRows,
-    proposalRows,
-    memberRows,
-  ] = await Promise.all([
-    db.select().from(t.canvases),
-    /* every column but html: frame HTML is most of the database and loads
-       per canvas when something needs it (store.load) */
-    db.select(frameMetaColumns).from(t.frames),
-    bootComments(),
-    db.select().from(t.guidelines).orderBy(t.guidelines.name),
-    db.select(componentColumns).from(t.components).orderBy(t.components.name),
-    db.select().from(t.designTokens).orderBy(t.designTokens.order, t.designTokens.name),
-    db.select().from(t.memoryReferences).orderBy(desc(t.memoryReferences.pinnedAt)),
-    db.select().from(t.decisions).orderBy(desc(t.decisions.at)),
-    db.select().from(t.memoryProposals).orderBy(desc(t.memoryProposals.at)),
-    db.select().from(t.canvasMembers).orderBy(t.canvasMembers.addedAt),
-  ])
+  const [canvases, legacyCommentSelectors] = await Promise.all([readCanvases(), bootComments()])
+  /* earlier revisions are read per canvas when something needs them (store.loadRevisions) */
+  revisionsFiled.clear()
+  return { canvases, legacyCommentSelectors }
+}
+
+/** One canvas as boot reads every canvas (`hydrate`): its row, its frames without their HTML,
+ *  members, components, tokens, guidelines and references. Undefined when it has no row. What
+ *  `store.open` reads for a canvas that is not in memory. */
+export async function readCanvas(canvasId: string): Promise<Canvas | undefined> {
+  const [canvas] = await readCanvases(canvasId)
+  return canvas
+}
+
+/** The canvas a frame is on, from its row: for a route or tool that names a frame of a canvas
+ *  that is not in memory (`store.openFrame`). */
+export async function frameCanvasId(frameId: string): Promise<string | undefined> {
+  const [row] = await db.select({ canvasId: t.frames.canvasId }).from(t.frames).where(eq(t.frames.id, frameId))
+  return row?.canvasId
+}
+
+/** Is a write of this canvas's rows queued, in flight or given up (its canvas row, frames,
+ *  versions, components, tokens, guidelines...)? Then memory holds what the tables do not, and
+ *  the canvas stays in memory (`store.evictIdle`). */
+export function canvasWritesPending(canvas: Canvas): boolean {
+  for (const queued of rowWrites.values()) if (queued.canvasId === canvas.id) return true
+  for (const lostOf of rowsUnfiled.values()) if (lostOf === canvas.id) return true
+  for (const queued of versionWrites.values()) if (queued.canvasId === canvas.id) return true
+  for (const of of frameDeletes.values()) if (of === canvas.id) return true
+  return componentWritePending(canvas.id) || canvas.frames.some((frame) => frameWritePending(frame.id))
+}
+
+/** Every canvas, or the one named, with what boot reads for each. */
+async function readCanvases(canvasId?: string): Promise<Canvas[]> {
+  const [canvasRows, frameRows, guidelineRows, componentRows, tokenRows, referenceRows, memberRows] = await Promise.all(
+    [
+      db
+        .select()
+        .from(t.canvases)
+        .where(canvasId === undefined ? undefined : eq(t.canvases.id, canvasId)),
+      /* every column but html: frame HTML is most of the database and loads
+         per canvas when something needs it (store.load) */
+      db
+        .select(frameMetaColumns)
+        .from(t.frames)
+        .where(canvasId === undefined ? undefined : eq(t.frames.canvasId, canvasId)),
+      db
+        .select()
+        .from(t.guidelines)
+        .where(canvasId === undefined ? undefined : eq(t.guidelines.canvasId, canvasId))
+        .orderBy(t.guidelines.name),
+      db
+        .select(componentColumns)
+        .from(t.components)
+        .where(canvasId === undefined ? undefined : eq(t.components.canvasId, canvasId))
+        .orderBy(t.components.name),
+      db
+        .select()
+        .from(t.designTokens)
+        .where(canvasId === undefined ? undefined : eq(t.designTokens.canvasId, canvasId))
+        .orderBy(t.designTokens.order, t.designTokens.name),
+      db
+        .select()
+        .from(t.memoryReferences)
+        .where(canvasId === undefined ? undefined : eq(t.memoryReferences.canvasId, canvasId))
+        .orderBy(desc(t.memoryReferences.pinnedAt)),
+      db
+        .select()
+        .from(t.canvasMembers)
+        .where(canvasId === undefined ? undefined : eq(t.canvasMembers.canvasId, canvasId))
+        .orderBy(t.canvasMembers.addedAt),
+    ],
+  )
 
   const canvases: Canvas[] = canvasRows.map((c) => ({
     id: c.id,
@@ -2356,8 +2414,6 @@ export async function hydrate(): Promise<Hydrated> {
       pinnedAt: r.pinnedAt,
     })
   }
-  /* earlier revisions are read per canvas when something needs them (store.loadRevisions) */
-  revisionsFiled.clear()
   for (const row of componentRows) {
     const c = byId.get(row.canvasId)
     if (!c) continue
@@ -2400,12 +2456,31 @@ export async function hydrate(): Promise<Hydrated> {
       updatedBy: row.updatedBy,
     })
   }
+  return canvases
+}
 
-  const decisions = new Map<string, DesignDecision[]>()
-  for (const row of decisionRows) {
-    const list = decisions.get(row.canvasId) ?? []
-    if (list.length >= LOG_CAP) continue
-    list.push({
+/** A canvas's newest `LOG_CAP` decisions and proposals, newest first, after the writes still on
+ *  their way to the table: read when the canvas opens (actions.ts `memoryLogsGate`). */
+export async function readMemoryLogs(
+  canvasId: string,
+): Promise<{ decisions: DesignDecision[]; proposals: MemoryProposal[] }> {
+  await Promise.all([pendingRowWrites(canvasId, t.decisions), pendingRowWrites(canvasId, t.memoryProposals)])
+  const [decisionRows, proposalRows] = await Promise.all([
+    db
+      .select()
+      .from(t.decisions)
+      .where(eq(t.decisions.canvasId, canvasId))
+      .orderBy(desc(t.decisions.at))
+      .limit(LOG_CAP),
+    db
+      .select()
+      .from(t.memoryProposals)
+      .where(eq(t.memoryProposals.canvasId, canvasId))
+      .orderBy(desc(t.memoryProposals.at))
+      .limit(LOG_CAP),
+  ])
+  return {
+    decisions: decisionRows.map((row) => ({
       id: row.id,
       text: row.text,
       ...(row.summary != null ? { summary: row.summary } : {}),
@@ -2415,15 +2490,8 @@ export async function hydrate(): Promise<Hydrated> {
       ...(row.agentName != null ? { agentName: row.agentName } : {}),
       at: row.at,
       ...(row.distilledAt != null ? { distilledAt: row.distilledAt } : {}),
-    })
-    decisions.set(row.canvasId, list)
-  }
-
-  const proposals = new Map<string, MemoryProposal[]>()
-  for (const row of proposalRows) {
-    const list = proposals.get(row.canvasId) ?? []
-    if (list.length >= LOG_CAP) continue
-    list.push({
+    })),
+    proposals: proposalRows.map((row) => ({
       id: row.id,
       guideName: row.guideName,
       ...(row.guideTitle != null ? { guideTitle: row.guideTitle } : {}),
@@ -2434,11 +2502,43 @@ export async function hydrate(): Promise<Hydrated> {
       status: row.status as MemoryProposal['status'],
       ...(row.resolvedBy != null ? { resolvedBy: row.resolvedBy } : {}),
       ...(row.resolvedAt != null ? { resolvedAt: row.resolvedAt } : {}),
-    })
-    proposals.set(row.canvasId, list)
+    })),
   }
+}
 
-  return { canvases, legacyCommentSelectors, decisions, proposals }
+/** Is a decision or proposal write of the canvas on its way, or given up (memory holds what the
+ *  row lacks)? The ids given up, to save again from memory. */
+export function memoryLogWrites(canvasId: string): {
+  pending: boolean
+  lost: { decisions: string[]; proposals: string[] }
+} {
+  const prefixes = [`${getTableName(t.decisions)}\0`, `${getTableName(t.memoryProposals)}\0`]
+  const ofLogs = (key: string) => prefixes.some((prefix) => key.startsWith(prefix))
+  let pending = false
+  for (const [key, queued] of rowWrites) if (queued.canvasId === canvasId && ofLogs(key)) pending = true
+  const lost = { decisions: [] as string[], proposals: [] as string[] }
+  for (const [key, lostOf] of rowsUnfiled) {
+    if (lostOf !== canvasId || !ofLogs(key)) continue
+    pending = true
+    const [table, id = ''] = key.split('\0')
+    if (table === getTableName(t.decisions)) lost.decisions.push(id)
+    else lost.proposals.push(id)
+  }
+  return { pending, lost }
+}
+
+/** How many style guides each of these canvases has, from the table: for a list whose canvases
+ *  are not all in memory (a canvas leaves memory only once its writes have landed). */
+export async function guidelineCounts(canvasIds: readonly string[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>()
+  if (!canvasIds.length) return counts
+  const rows = await db
+    .select({ canvasId: t.guidelines.canvasId, n: sql<number>`count(*)::int` })
+    .from(t.guidelines)
+    .where(inArray(t.guidelines.canvasId, [...canvasIds]))
+    .groupBy(t.guidelines.canvasId)
+  for (const row of rows) counts.set(row.canvasId, Number(row.n))
+  return counts
 }
 
 /** One-time import of the pre-DB data/store.json so existing canvases survive. */
