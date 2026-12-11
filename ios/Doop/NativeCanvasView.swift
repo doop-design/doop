@@ -174,7 +174,8 @@ struct NativeCanvasView: View {
             .overlay(alignment: .topLeading) {
                 // With a side rail the bar's title is hidden, and items placed in the bar are
                 // moved into its overflow menu once the rail fills up (a collaborator's people
-                // button is enough). The name and the first working agent are pills of our own.
+                // button is enough). The name and the first working agent are pills of our own,
+                // as the canvas actions are a capsule of our own (`railActions`).
                 if sideRailWidth > 0 {
                     // The agent gets a line of its own: beside a long canvas name its status had no room.
                     VStack(alignment: .leading, spacing: 8) {
@@ -207,15 +208,22 @@ struct NativeCanvasView: View {
                         }
                     }
                     .padding(.leading, 16).padding(.top, 8)
-                    // Clear of the rail, and of a panel open beside the canvas.
-                    .padding(.trailing, sideRailWidth + 16 + (sidePanel == nil ? 0 : sidePanelWidth + 8))
+                    // Clear of the rail, and of a panel open beside the canvas or else the actions capsule.
+                    .padding(.trailing, sideRailWidth + 16 + (sidePanel == nil ? railActionsWidth : sidePanelWidth) + 8)
                     .animation(.snappy(duration: 0.25), value: model.workingAgents)
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                // As a messaging app's call buttons: top right, just left of the rail's camera
+                // and status column, level with the canvas name. A panel beside the canvas
+                // covers this corner and has its own close button.
+                if sideRailWidth > 0 && sidePanel == nil { railActions }
+            }
         }
         .background(CanvasBackSwipeGuard())
-        // With a side rail the buttons live in the rail and the name is a glass pill over the
-        // canvas, so the bar holds nothing: let the canvas show through it, as through the rail.
+        // With a side rail the name and the actions are glass over the canvas and only the back
+        // button lives in the rail, so the bar holds nothing else: let the canvas show through
+        // it, as through the rail.
         .navigationTitle(sideRailWidth > 0 ? "" : model.canvas?.name ?? initialName).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(sideRailWidth > 0 ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
@@ -230,27 +238,20 @@ struct NativeCanvasView: View {
                         .accessibilityIdentifier("canvas.title")
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                if !model.presences.isEmpty {
-                    Button { openPeoplePicker() } label: { Image(systemName: "person.2") }
-                        .accessibilityLabel("\(model.presences.count) \(model.presences.count == 1 ? "person" : "people") on this canvas")
-                        .accessibilityIdentifier("canvas.presence")
+            // With a side rail these sit in a capsule of our own by the camera (`railActions`):
+            // in the bar the system stacks them in the rail, under the back button.
+            if sideRailWidth == 0 {
+                ToolbarItem(placement: .primaryAction) {
+                    if !model.presences.isEmpty {
+                        Button { openPeoplePicker() } label: { Image(systemName: "person.2") }
+                            .accessibilityLabel(presenceLabel)
+                            .accessibilityIdentifier("canvas.presence")
+                    }
                 }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Section {
-                        Button { openPagePicker() } label: { Label("Pages", systemImage: "doc.on.doc") }
-                            .disabled(model.canvas == nil)
-                            .accessibilityIdentifier("canvas.pagePicker")
-                    }
-                    Button { sheet = .tasks } label: { Label("Agent tasks", systemImage: "sparkles") }
-                    Button { sheet = .comments } label: { Label("Comments", systemImage: "bubble.left.and.bubble.right") }
-                    ShareLink(item: model.client.server.origin.appendingPathComponent("c/\(model.id)")) { Label("Share canvas link", systemImage: "square.and.arrow.up") }
-                    if model.selected != nil {
-                        Button { openExport() } label: { Label("Export selection", systemImage: "square.and.arrow.up.on.square") }
-                    }
-                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Canvas actions")
+                ToolbarItem(placement: .primaryAction) {
+                    Menu { canvasActions } label: { Image(systemName: "ellipsis.circle") }
+                        .accessibilityLabel("Canvas actions")
+                }
             }
         }
         // With a side rail, panels open beside the canvas instead of as sheets.
@@ -778,6 +779,52 @@ struct NativeCanvasView: View {
         dismissedMention = prompt
         contextPickerOpen = false
         promptFocused = true
+    }
+
+    private var presenceLabel: String {
+        "\(model.presences.count) \(model.presences.count == 1 ? "person" : "people") on this canvas"
+    }
+
+    /// The canvas menu, in the bar or in `railActions`.
+    @ViewBuilder private var canvasActions: some View {
+        Section {
+            Button { openPagePicker() } label: { Label("Pages", systemImage: "doc.on.doc") }
+                .disabled(model.canvas == nil)
+                .accessibilityIdentifier("canvas.pagePicker")
+        }
+        Button { sheet = .tasks } label: { Label("Agent tasks", systemImage: "sparkles") }
+        Button { sheet = .comments } label: { Label("Comments", systemImage: "bubble.left.and.bubble.right") }
+        ShareLink(item: model.client.server.origin.appendingPathComponent("c/\(model.id)")) { Label("Share canvas link", systemImage: "square.and.arrow.up") }
+        if model.selected != nil {
+            Button { openExport() } label: { Label("Export selection", systemImage: "square.and.arrow.up.on.square") }
+        }
+    }
+
+    /// `railActions`' width: 48 pt a button, inside 4 pt of padding a side.
+    private var railActionsWidth: CGFloat { (model.presences.isEmpty ? 48 : 96) + 8 }
+
+    /// With a side rail, the bar's buttons as one glass capsule beside the rail, as the name pill
+    /// is a glass pill of our own on the other side.
+    private var railActions: some View {
+        HStack(spacing: 0) {
+            if !model.presences.isEmpty {
+                Button { openPeoplePicker() } label: {
+                    Image(systemName: "person.2").frame(width: 48, height: 40).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(presenceLabel)
+                .accessibilityIdentifier("canvas.presence")
+            }
+            Menu { canvasActions } label: {
+                Image(systemName: "ellipsis").frame(width: 48, height: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Canvas actions")
+        }
+        .font(.body.weight(.medium))
+        .padding(.horizontal, 4)
+        .modifier(ComposerGlass(cornerRadius: 20))
+        .padding(.top, 8).padding(.trailing, sideRailWidth + 16)
     }
 
     /// The panel open beside the canvas: with a side rail, panels are not sheets.
