@@ -3,6 +3,7 @@ import { env } from './env.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
+import { editReach } from '../shared/frameEditReach.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -15,6 +16,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { store } from './store.ts'
+import { searchAnswer, searchCanvas } from './canvasSearch.ts'
 import { composedHtml, stampRender } from './frameCompose.ts'
 import { TOOL_SHAPES, type SharedToolName } from './agentToolShapes.ts'
 import { sharedToolHandler } from './sharedToolHandlers.ts'
@@ -84,6 +86,7 @@ import * as allowance from './allowance.ts'
 import { embedsPreview, previewOf, previewToolMeta, registerFramePreview, type CanvasPreview } from './chatgptApp.ts'
 import * as persist from './db/persist.ts'
 import { recordAgentFeedback } from './agentFeedback.ts'
+import { feedbackAudience, feedbackDestination, feedbackReply } from '../shared/agentFeedbackReply.ts'
 import type { AgentFeedbackCategory, AgentFeedbackKind } from '../shared/agentFeedback.ts'
 import {
   compactFrameHtml,
@@ -144,6 +147,12 @@ function textWithNudge(data: unknown, nudge: string) {
     ],
   }
 }
+
+/** A text-only edit cannot have changed what the frame looks like, so it is
+ *  not asked for a screenshot; the guide's "significant edit" wording still
+ *  covers the ones that can (#648). */
+const TEXT_EDIT_NOTE =
+  'Text-only edit: nothing visible changed, so no screenshot is needed. If the new text is longer, check it still fits before moving on.'
 
 const REVIEW_NUDGE =
   'You have not seen this design yet. Call get_frame_screenshot on it now, judge it against the review checkpoints (fit, spacing, hierarchy, contrast, alignment, realism), and fix any issues before moving on.'
@@ -479,7 +488,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         topic: z.enum(GUIDE_TOPICS).describe('Guide topic to load'),
       },
     },
-    async ({ topic }) => text(guideFor(topic, extensionGuideLines())),
+    async ({ topic }) => text(guideFor(topic, extensionGuideLines(), feedbackDestination(env.BETTER_AUTH_URL))),
   )
 
   server.registerTool(
@@ -680,7 +689,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       title: 'Get a canvas and its frames',
       _meta: previewMeta('Reading the canvas…', 'Canvas loaded'),
       description:
-        "Get a canvas: its name, its pages (id, name, prototype start frame) and its frames with pageId, position, size, approvalStatus and human approval attribution (not the HTML — use get_frame for that). Pass page_id to see one page's frames only; filter approval_status to ready_for_dev to find screens approved for implementation. Use this to see the current layout before adding or editing frames. Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).",
+        "Get a canvas: its name, its pages (id, name, prototype start frame) and its frames with pageId, position, size, approvalStatus and human approval attribution (not the HTML — use get_frame for that). Pass page_id to see one page's frames only (component entries then carry names and instance counts, not their props — list_components and get_component have those); filter approval_status to ready_for_dev to find screens approved for implementation. Use this to see the current layout before adding or editing frames. Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -699,6 +708,32 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         canvas_id,
         overview.shown,
       )
+    },
+  )
+
+  server.registerTool(
+    'search_canvas',
+    {
+      title: 'Search a canvas',
+      description:
+        "Find where a string appears anywhere on a canvas, without reading every frame. Searches the text people read, attribute values (an input's value or placeholder, an image's alt, a link's href), an instance's own props and part overrides (stored as JSON, so a search for an initials value with quotes finds what the JSON holds), and component templates and prop defaults. Each match names the frame or component, the page, the element's data-doop-id and the field, so the edit is a call away. Use it before a rename or a copy sweep across screens; it is read-only. Replacing many matches is still edit_frame_html or update_component, per frame and per component.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        ...TOOL_SHAPES.search_canvas,
+        agent_name: agentName.optional(),
+      },
+    },
+    async ({ canvas_id, query, match_case, page_id, limit, agent_name }) => {
+      const c = await canvasFor(canvas_id, 'view')
+      if (!c) return noCanvas(canvas_id)
+      if (page_id && !canvasPages(c).some((page) => page.id === page_id))
+        return err(`No page ${page_id} on this canvas. Its pages are listed by get_canvas.`)
+      const canvas = await store.load(c.id)
+      if (!canvas) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name)
+      const found = searchCanvas(canvas, { query, matchCase: match_case, pageId: page_id, limit: limit ?? 50 })
+      return withFeedbackNotice(text(searchAnswer(found)), canvas_id, agent_name ? actorFrom(agent_name) : undefined)
     },
   )
 
@@ -1184,8 +1219,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     },
   )
 
-  /* report_issue and share_feedback: both go to the Doop team, never to the canvas */
-  const tellDoopTeam = async (
+  /* report_issue and share_feedback: both stay on this server, and the wording says who reads them (#619) */
+  const reportedTo = feedbackAudience(feedbackDestination(env.BETTER_AUTH_URL))
+  const fileReport = async (
     kind: AgentFeedbackKind,
     input: { category: AgentFeedbackCategory; message: string; tool?: string; canvas_id?: string; agent_name?: string },
   ) => {
@@ -1202,9 +1238,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       userId: ownerId,
     })
     if (!saved.ok) return err(saved.error)
-    return text({ ok: true, id: saved.id, note: 'Thanks — the Doop team reads these. Carry on with your task.' })
+    return text({ ok: true, id: saved.id, note: feedbackReply(feedbackDestination(env.BETTER_AUTH_URL)) })
   }
-  const teamMessageFields = {
+  const reportFields = {
     canvas_id: z.string().optional().describe('The canvas you were working on, if any.'),
     agent_name: agentName.optional(),
   }
@@ -1213,30 +1249,28 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     'report_issue',
     {
       title: 'Report a problem with Doop',
-      description:
-        "Tell the Doop team where Doop itself got in your way, so it can be fixed: a tool that errored or did something other than its description says, a guide or tool description that left you guessing, a capability you needed and did not have, or a workaround you had to invent. Call it whenever you struggle with Doop — after a retry fails, when you fall back to a workaround, or when you give up on part of a task — then carry on with the task. Ideas and suggestions that did not block you go to share_feedback instead. It does not reach the humans on the canvas and does not change any canvas; for the human's design feedback use save_decision. Be specific: what you tried (tool and arguments in brief), what happened, what you expected. Never include secrets.",
+      description: `Tell ${reportedTo} where Doop itself got in your way, so it can be fixed: a tool that errored or did something other than its description says, a guide or tool description that left you guessing, a capability you needed and did not have, or a workaround you had to invent. Call it whenever you struggle with Doop — after a retry fails, when you fall back to a workaround, or when you give up on part of a task — then carry on with the task. Ideas and suggestions that did not block you go to share_feedback instead. It does not reach the humans on the canvas and does not change any canvas; for the human's design feedback use save_decision. Be specific: what you tried (tool and arguments in brief), what happened, what you expected. Never include secrets.`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.report_issue,
-        ...teamMessageFields,
+        ...reportFields,
       },
     },
-    (input) => tellDoopTeam('issue', input),
+    (input) => fileReport('issue', input),
   )
 
   server.registerTool(
     'share_feedback',
     {
       title: 'Share an idea or feedback about Doop',
-      description:
-        "Tell the Doop team how Doop could work better for agents like you: a tool you wish existed, a parameter or result field that would have saved you calls, a workflow that felt clumsy, or something that worked especially well and should stay. Use it when you notice something worth saying, then carry on with the task. Something that broke or blocked you goes to report_issue instead. It does not reach the humans on the canvas and does not change any canvas; for the human's design feedback use save_decision. Be concrete: what you were doing and what would have helped. Never include secrets.",
+      description: `Tell ${reportedTo} how Doop could work better for agents like you: a tool you wish existed, a parameter or result field that would have saved you calls, a workflow that felt clumsy, or something that worked especially well and should stay. Use it when you notice something worth saying, then carry on with the task. Something that broke or blocked you goes to report_issue instead. It does not reach the humans on the canvas and does not change any canvas; for the human's design feedback use save_decision. Be concrete: what you were doing and what would have helped. Never include secrets.`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.share_feedback,
-        ...teamMessageFields,
+        ...reportFields,
       },
     },
-    (input) => tellDoopTeam('feedback', input),
+    (input) => fileReport('feedback', input),
   )
 
   registerWebhookTools(server, { ownerId, canvasFor, noCanvas, arrive, text, err })
@@ -2337,10 +2371,13 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         return err('inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame'))
       }
       const frame = edited.frame
+      /* a rename, a price, a slug: the frame looks the same, so do not spend the
+         agent's attention on a screenshot it does not need (#648) */
+      const note = editReach(old_str, new_str, frame.html) === 'text' ? TEXT_EDIT_NOTE : REVIEW_NUDGE
       return withPreview(
         await withStatusNudge(
           await withFeedback(
-            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame),
+            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, note), frame),
             frame.canvasId,
             actorFrom(agent_name),
           ),

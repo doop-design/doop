@@ -321,6 +321,12 @@ export function catalogEntry(canvas: Canvas, def: ComponentDef, usage = usageOf(
   }
 }
 
+/** The name-and-usage entry: the full catalog is ~210k characters on a 131-component
+ *  library, which an MCP client spills to a file (#616). */
+export function compactCatalogEntry(def: ComponentDef, usage = { instances: 0 }) {
+  return { id: def.id, name: def.name, instances: usage.instances }
+}
+
 /** A component on another canvas, as something to import: what it is and how to
  *  use it. Not how often it is used there: counting reads that canvas's frame
  *  HTML, which is loaded per canvas and is not this caller's to load. */
