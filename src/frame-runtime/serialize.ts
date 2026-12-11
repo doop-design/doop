@@ -84,25 +84,32 @@ export function exportSnapshot(): Promise<string | null> {
   return imagesSettled().then(snapshotNow)
 }
 
-/* Images whose load or error event has been dispatched. Chromium marks an
-   image complete a task before it fires `load`, so between the two an image
-   reads as settled while the design's own load handler (one that adds the
-   next image, say) has not run yet. Recorded by a capturing listener on the
-   document, which runs ahead of every listener on the image itself. */
-const dispatched = new WeakSet<EventTarget>()
+/* For each image, the source its last load or error event was dispatched
+   for. Chromium marks an image complete a task before it fires `load`, so
+   between the two an image reads as settled while the design's own load
+   handler (one that adds the next image, say) has not run yet. Recorded by
+   a capturing listener on the document, which runs ahead of every listener
+   on the image itself; keyed by source, since an image whose `src` changes
+   (Replace image, a design's script) loads again. */
+const dispatchedFor = new WeakMap<HTMLImageElement, string>()
+
+function sourceOf(img: HTMLImageElement): string {
+  return img.currentSrc || img.src
+}
 
 /* Set up by main.ts before any design markup arrives, so every image's
    event is seen. */
 export function installImageEvents(): void {
   const seen = (event: Event): void => {
-    if (event.target instanceof HTMLImageElement) dispatched.add(event.target)
+    if (event.target instanceof HTMLImageElement) dispatchedFor.set(event.target, sourceOf(event.target))
   }
   document.addEventListener('load', seen, true)
   document.addEventListener('error', seen, true)
 }
 
 /* How long an image the browser calls complete may take to fire its event
-   before the export stops waiting for it. */
+   before the export stops waiting for it: one loaded off the document and
+   added afterwards fired its event where the listener could not see it. */
 const EVENT_GRACE_MS = 1000
 
 /* An image the export must wait for: still loading, or loaded with its event
@@ -111,7 +118,8 @@ const EVENT_GRACE_MS = 1000
 function stillPending(img: HTMLImageElement): boolean {
   if (img.loading === 'lazy') return false
   if (!img.complete) return true
-  return !dispatched.has(img) && (img.hasAttribute('src') || img.hasAttribute('srcset'))
+  if (!img.hasAttribute('src') && !img.hasAttribute('srcset')) return false
+  return dispatchedFor.get(img) !== sourceOf(img)
 }
 
 /* Resolves once no image is still on its way. Until an image's bytes are
@@ -135,7 +143,12 @@ function imagesSettled(): Promise<unknown> {
         img.addEventListener('load', settled)
         img.addEventListener('error', settled)
         /* complete already: its event is due, but never wait on it for good */
-        if (img.complete) grace = setTimeout(settled, EVENT_GRACE_MS)
+        if (img.complete)
+          grace = setTimeout(() => {
+            /* counted as fired, so the next look does not wait on it again */
+            dispatchedFor.set(img, sourceOf(img))
+            settled()
+          }, EVENT_GRACE_MS)
       }),
     )
   }
