@@ -141,10 +141,9 @@ string. A new attribute gets its entry there first. Spelled out on purpose: test
 - `strict: true`, `noEmit: true` (type-check only; Vite and Node's type stripping handle the rest).
   `erasableSyntaxOnly` and `verbatimModuleSyntax` are on: Node strips server types at runtime, so no
   parameter properties or enums, and type-only imports use `import type`.
-  `bun run typecheck` runs `tsc` from the `typescript` package, which is TypeScript 7, the native (Go)
-  compiler. It rejects `baseUrl` - keep path mapping in `paths` only - and ships no JavaScript compiler API:
-  `import ts from 'typescript'` gives a version number and nothing else, so no script or test may parse or
-  compile with it.
+  `bun run typecheck` runs the native TypeScript 7 compiler (`tsc`, installed as `@typescript/native`).
+  It rejects `baseUrl` - keep path mapping in `paths` only. Storybook uses the TypeScript 6 JavaScript
+  compiler API installed under `typescript` to read component props for Controls and Docs.
 - `noUncheckedIndexedAccess`: indexing an array, record, or regex match group yields
   `T | undefined`. Destructure with a default, guard with `if (!x) return`, or `?? ''` for capture
   groups; reserve `!` for indexes that are provably in range (a modulo, a checked length).
