@@ -1,6 +1,7 @@
 import { bleedSheet } from './bleed'
 import { restoreCropBgInClone } from './images'
 import { replayScript } from './replay'
+import { clearTimeout, setTimeout } from './timers'
 import { stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
 import { serializeText } from './text'
 
@@ -83,25 +84,58 @@ export function exportSnapshot(): Promise<string | null> {
   return imagesSettled().then(snapshotNow)
 }
 
+/* Images whose load or error event has been dispatched. Chromium marks an
+   image complete a task before it fires `load`, so between the two an image
+   reads as settled while the design's own load handler (one that adds the
+   next image, say) has not run yet. Recorded by a capturing listener on the
+   document, which runs ahead of every listener on the image itself. */
+const dispatched = new WeakSet<EventTarget>()
+
+/* Set up by main.ts before any design markup arrives, so every image's
+   event is seen. */
+export function installImageEvents(): void {
+  const seen = (event: Event): void => {
+    if (event.target instanceof HTMLImageElement) dispatched.add(event.target)
+  }
+  document.addEventListener('load', seen, true)
+  document.addEventListener('error', seen, true)
+}
+
+/* How long an image the browser calls complete may take to fire its event
+   before the export stops waiting for it. */
+const EVENT_GRACE_MS = 1000
+
+/* An image the export must wait for: still loading, or loaded with its event
+   (and so the design's handlers) still to come. An image with no source
+   fires nothing; a lazy one may be waiting to be scrolled to. */
+function stillPending(img: HTMLImageElement): boolean {
+  if (img.loading === 'lazy') return false
+  if (!img.complete) return true
+  return !dispatched.has(img) && (img.hasAttribute('src') || img.hasAttribute('srcset'))
+}
+
 /* Resolves once no image is still on its way. Until an image's bytes are
    in, the browser reports no source for it (`currentSrc` is empty), so a
    snapshot taken then carried a srcset image with no src at all, and an
    object URL as the bare `blob:` address, which the parent cannot fetch. An
-   image that failed has settled too: the parent finds that out for itself.
-   A lazy image may be waiting to be scrolled to, which no export waits on. */
+   image that failed has settled too: the parent finds that out for itself. */
 function imagesSettled(): Promise<unknown> {
   const waits: Promise<void>[] = []
   for (const img of document.querySelectorAll('img')) {
-    if (img.complete || img.loading === 'lazy') continue
+    if (!stillPending(img)) continue
     waits.push(
       new Promise((resolve) => {
+        let grace: number | null = null
         const settled = (): void => {
           img.removeEventListener('load', settled)
           img.removeEventListener('error', settled)
+          clearTimeout(grace)
           resolve()
         }
         img.addEventListener('load', settled)
         img.addEventListener('error', settled)
+        /* complete already: its event is due, but never wait on it for good */
+        if (img.complete) grace = setTimeout(settled, EVENT_GRACE_MS)
       }),
     )
   }
