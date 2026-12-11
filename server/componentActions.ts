@@ -91,7 +91,7 @@ import { optional, parse, parseFragment, WorkBudgetError } from './workBudget.ts
 import { afterCommit, atomic, checkpoint, transaction } from './journal.ts'
 import { htmlLoaded } from './frameHtml.ts'
 import * as persist from './db/persist.ts'
-import { usageByComponent, usageOf, type ComponentUsage } from './componentUsage.ts'
+import { usageByComponent, usageOf } from './componentUsage.ts'
 import { store } from './store.ts'
 import { composedHtml, sourceHtml } from './frameCompose.ts'
 import { mayPublishLibrary } from './workspaces.ts'
@@ -171,7 +171,7 @@ function validName(name: string, canvasId: string, except?: string): string {
 
 /** The name itself when no component here has it, else "<name> (library)",
  *  "<name> (library 2)", … so two imports of a shared name stay apart. */
-export function freeName(canvasId: string, name: string, label = 'library'): string {
+function freeName(canvasId: string, name: string, label = 'library'): string {
   const names = new Set(activeComponents(store.getComponents(canvasId)).map((def) => def.name.toLowerCase()))
   if (!names.has(name.toLowerCase())) return name
   for (let n = 1; ; n++) {
@@ -256,7 +256,7 @@ export function validProps(props: unknown): ComponentProp[] {
 /* Reading                                                             */
 /* ------------------------------------------------------------------ */
 
-export { usageOf, type ComponentUsage }
+export { usageOf }
 
 export function usageExample(def: Pick<ComponentDef, 'name' | 'props' | 'slots'>): string {
   const props = def.props
@@ -1007,7 +1007,7 @@ export function restoreComponentVersion(canvasId: string, ref: string, rev: numb
 /* Instances                                                           */
 /* ------------------------------------------------------------------ */
 
-export type InstancePosition = 'append' | 'prepend' | 'before' | 'after'
+type InstancePosition = 'append' | 'prepend' | 'before' | 'after'
 
 export interface InsertInput {
   frameId: string
@@ -1734,7 +1734,7 @@ export function libraryCatalog(canvas: Canvas) {
 }
 
 /** Take a published component up on this canvas (a no-op when it already is). */
-export const useLibraryComponent = atomic(function useLibraryComponent(
+const useLibraryComponent = atomic(function useLibraryComponent(
   canvas: Canvas,
   libraryCanvasId: string,
   ref: string,
@@ -2007,7 +2007,7 @@ export interface LibraryUpdateOptions {
   publisherId: string | undefined
 }
 
-export interface LibraryConsumerUpdate {
+interface LibraryConsumerUpdate {
   canvas_id: string
   canvas_name: string
   /** the linked components brought up to the publication */
