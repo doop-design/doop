@@ -1,0 +1,17 @@
+name: Labels
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  area:
+    runs-on: ubuntu-latest
+    steps:
+      # A pull request from a fork is read-only, which leaves the label API closed to this token.
+      # The change is still correct to merge, so that failure must not colour the PR red.
+      - uses: actions/labeler@v7
+        continue-on-error: true

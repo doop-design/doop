@@ -1,0 +1,35 @@
+name: Feature or change
+description: Propose behaviour Doop does not have yet
+labels: ['type: feature', 'status: needs triage']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and where Doop gets in the way. Start here, not with the solution.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would have it do
+      description: The behaviour you want. Rules of thumb beat mockups; a mockup is welcome too.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead today
+      description: A workaround, another tool, or a second idea you rejected.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Are you offering to build it?
+      options:
+        - label: I would like to open the implementation PR myself
+          required: false
