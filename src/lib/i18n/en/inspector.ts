@@ -24,6 +24,7 @@ export const inspector = {
   code: 'Code',
   copyHtmlTitle: 'Copy the frame’s HTML',
   exportHtmlTitle: 'Save the frame’s HTML as a file',
+  saveHtml: 'Save HTML',
   export: 'Export',
   exporting: 'Exporting…',
   exportingTitle: 'This frame is still exporting',

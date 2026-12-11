@@ -23,6 +23,7 @@ export const inspector: Catalog['inspector'] = {
   code: 'Código',
   copyHtmlTitle: 'Copiar o HTML do frame',
   exportHtmlTitle: 'Salvar o HTML do frame como arquivo',
+  saveHtml: 'Salvar HTML',
   export: 'Exportar',
   exporting: 'Exportando…',
   exportingTitle: 'Este frame ainda está sendo exportado',

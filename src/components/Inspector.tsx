@@ -421,7 +421,7 @@ export function Inspector({
                 onClick={() => downloadFrameHtml(frame, draft)}
               >
                 <DownloadIcon className="size-3.5" />
-                {t('inspector.export')}
+                {t('inspector.saveHtml')}
               </Button>
             </div>
             {htmlCopy === 'failed' && (
