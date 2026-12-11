@@ -1,9 +1,9 @@
 # Builds the distributable desktop installers: a universal macOS DMG (Apple
 # Silicon + Intel), a Windows NSIS setup .exe and x64 Linux packages
-# (AppImage, .deb, .rpm). The macOS app is the Chromium build
+# (AppImage, .deb, .rpm). The macOS and Linux apps are the Chromium build
 # (desktop/src-tauri-chromium, Tauri 3's CEF runtime) under the same name and
-# bundle id as the WebKit build it replaced, so installed WebKit apps update
-# into it; Windows and Linux stay on the WebKit build (desktop/src-tauri).
+# identifier as the WebKit builds they replaced, so installed WebKit apps
+# update into them; Windows stays on the system-webview build (desktop/src-tauri).
 # - Tag `desktop-v*` → builds all three, then one release job attaches them to
 #   a GitHub Release. The release is only created once every build succeeded,
 #   so a tag never ends up published with an installer missing. Merging the
@@ -192,13 +192,16 @@ jobs:
           if-no-files-found: error
 
   linux:
-    # the oldest supported runner, so the AppImage's glibc floor stays low
-    runs-on: blacksmith-4vcpu-ubuntu-2204
+    # the oldest runner with the GTK 4.14 the Chromium runtime needs: the
+    # .deb and .rpm run on distros from Ubuntu 24.04's generation on
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-desktop
+        with:
+          workspace: desktop/src-tauri-chromium
       - name: Build Linux packages
         working-directory: desktop
         env:
@@ -209,21 +212,19 @@ jobs:
             if [ -z "${!v}" ]; then unset "$v"; fi
           done
           updater=$(bash scripts/updater-config.sh)
-          bunx tauri build --bundles deb,rpm,appimage --config "$updater"
-          # re-signs the repacked AppImage when the updater key is set
-          bash scripts/appimage-drop-wayland.sh src-tauri/target/release/bundle/appimage/*.AppImage
+          bun run build:chromium --bundles deb,rpm,appimage --config "$updater"
       # with the updater key, each package gets a .sig next to it: the updater
       # installs whichever format the running app was installed from
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doop-linux
           path: |
-            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
-            desktop/src-tauri/target/release/bundle/appimage/*.AppImage.sig
-            desktop/src-tauri/target/release/bundle/deb/*.deb
-            desktop/src-tauri/target/release/bundle/deb/*.deb.sig
-            desktop/src-tauri/target/release/bundle/rpm/*.rpm
-            desktop/src-tauri/target/release/bundle/rpm/*.rpm.sig
+            desktop/src-tauri-chromium/target/release/bundle/appimage/*.AppImage
+            desktop/src-tauri-chromium/target/release/bundle/appimage/*.AppImage.sig
+            desktop/src-tauri-chromium/target/release/bundle/deb/*.deb
+            desktop/src-tauri-chromium/target/release/bundle/deb/*.deb.sig
+            desktop/src-tauri-chromium/target/release/bundle/rpm/*.rpm
+            desktop/src-tauri-chromium/target/release/bundle/rpm/*.rpm.sig
           if-no-files-found: error
 
   release:
