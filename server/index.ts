@@ -4255,6 +4255,10 @@ app.get('/sitemap.xml', (_req, res) => {
 /* production: serve the built client */
 if (env.isProduction) {
   const dist = path.join(process.cwd(), 'dist')
+  /* only Vite writes dist/assets, and every file it writes there has a content hash in its name:
+     a browser may keep one for good instead of revalidating it on every load. The rest of dist
+     (index.html, favicons, public/ files) keeps express.static's revalidated default. */
+  app.use('/assets', express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '1y' }))
   app.use(express.static(dist))
   /* a missing bundle or source map is a 404, not the app shell: HTML served
      as a .js or .map breaks module loads and source map resolution */
