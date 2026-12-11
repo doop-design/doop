@@ -182,7 +182,7 @@ it('paints a page through set_page_background and clears it again', async () => 
     name: 'set_page_background',
     arguments: { canvas_id: canvas.id, color: null, agent_name: 'A' },
   })
-  /* no page_id means the first page, which had no colour: a no-op there */
+  /* no page_id means the first page, which had no color: a no-op there */
   expect(payload(cleared).pages).toEqual([
     { id: 'one', name: 'One' },
     { id: 'two', name: 'Two', background: '#1e1e1e' },

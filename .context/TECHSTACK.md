@@ -82,7 +82,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
 - Design inspiration (`server/inspiration.ts`, `search_inspiration` in MCP and the resident agent):
   One Page Love's API (`ONEPAGELOVE_API_KEY`; unset, the tool tells agents to brief without an
   exemplar). `/v1/search` resolves the query to taxonomy filters, `/v1/inspirations?status=live`
-  returns the sites with style, colour, fonts and sections, dropping the broadest filter until
+  returns the sites with style, color, fonts and sections, dropping the broadest filter until
   something matches; six-hour in-memory cache for the free plan's 1,000 requests a day. Every
   result credits One Page Love and the authors with the entry's link (their terms). Tests:
   `inspiration.test.ts`.
@@ -121,10 +121,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `src/components/CustomAgents.tsx`): the Doop Agent roster each workspace (Workspace → Agents) and
   each person (Settings → Doop Agent, for their personal canvases) has, the way font libraries split.
   The six built-in roles of `shared/agents.ts` can be switched off (Doop excepted: unaddressed work
-  goes to it) or edited (colour, one-liner, instructions, reviewer flag; Reset undoes the edits and
+  goes to it) or edited (color, one-liner, instructions, reviewer flag; Reset undoes the edits and
   leaves on/off alone), stored per scope in `agent_overrides` with null for "as shipped". Custom
   agents are `AgentRole`s with `custom: true`: a fixed handle (its role id and its only @mention
-  spelling) and name (its presence identity), editable colour, one-liner, instructions (up to 2,000
+  spelling) and name (its presence identity), editable color, one-liner, instructions (up to 2,000
   characters) and reviewer flag, at most 20 per scope, in `custom_agents`. `scope` is `ws:<id>` or
   `user:<id>` in both tables (migration 0057), mirrored in memory. A table keyed this way (agents, overrides, skills) is dropped in both `deleteWorkspace` and `purgeUserData`; `accountDeletion.test.ts` counts the drops. Instructions a team wrote (a
   custom agent's, a rewritten built-in's: `briefByTeam`) sit in the resident's system prompt inside
@@ -286,7 +286,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
     `name-2.html`; a token the canvas refuses is said and not counted); each design is one `POST /api/v1/canvases/:id/frames` at its own size;
     `-o <dir>` writes the HTML (tokens as a `:root` block) and creates nothing. Run against the real remote
     server on 2026-12-07 (sign-in, one artboard to `-o`); the `get_children` path has not been. Against Paper's
-    own PNG export a converted artboard on doop.design has the same layout, card colours one step in 255 apart
+    own PNG export a converted artboard on doop.design has the same layout, card colors one step in 255 apart
     and its Inter Tight headings drawn a little heavier. Not yet: the Tailwind form of `get_jsx`, fonts that are
     not on the hosted roster (Inter Tight), image fills (`get_fill_image`) and components. Tests:
     `jsxToHtml.test.ts` (markup against React's server renderer), `paperImport.server.test.ts` (a stand-in Paper
@@ -683,7 +683,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   story store (enum and boolean controls as enum props, shown string args as text props), each
   value re-rendered over the addons channel, CSS from the CSSOM, decorators stepped past, dark
   through a theme global or `prefers-color-scheme`. `buildKit` turns the class differences between
-  renders into `[data-<prop>]` rules, `.dark` into `[data-doop-theme="dark"]`, theme colours into
+  renders into `[data-<prop>]` rules, `.dark` into `[data-doop-theme="dark"]`, theme colors into
   tokens; the importer writes fonts (`addCanvasFont`), tokens and components (`runComponentTool`,
   so every note an agent gets applies), checks each main against its story's pixels
   (`fidelity.ts`) and keeps the source in `storybook_sources` for sync (a content
@@ -735,7 +735,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   A font ticket's URL ends in `/` so curl appends the file name (`PUT /u/:token/:name`, 10 MB cap).
   Tests: `inlineData.test.ts`.
 - Design tokens (`shared/designTokens.ts`, spec `.context/specs/design-tokens.md`): a canvas's
-  typed design values (Paper's eleven types: colour, opacity, radius, spacing, container,
+  typed design values (Paper's eleven types: color, opacity, radius, spacing, container,
   breakpoint, font family / weight / size, line height, letter spacing), each a CSS custom
   property frames use as `var(--name)`, with a value per theme (`canvas.tokenThemes`; a frame
   switches with `data-doop-theme="dark"` on its `<html>`). `withTokenBlock` makes the
@@ -753,7 +753,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `/api/canvases/:id/tokens`, `/token-themes` and `/styleguide.md` (tokens + guidelines as one
   markdown); MCP `get_tokens` (json / css / tailwind / markdown), `create_tokens`, `set_tokens`,
   `set_token_themes`, mirrored on the resident agent; the Layers panel's Tokens tab
-  (`TokensPanel.tsx`) and token menus on the Design panel's colour, radius and font-size fields.
+  (`TokensPanel.tsx`) and token menus on the Design panel's color, radius and font-size fields.
   Tests: `designTokens.test.ts`, `designTokenWrites.test.ts`, `designTokensHttp.test.ts`.
 - Compact frame storage (`server/frameRest.ts`, spec `.context/specs/components.md`, Model): in memory
   and on the wire a frame's HTML holds every component instance written out, as before; at rest
@@ -1149,7 +1149,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   its page as used from the sweep that sees it. `isLoaded` means every frame's HTML is in memory. Entry points load and hold for their length, and the rest stays synchronous: the REST
   middleware (behind the session gate, held until the response closes) loads a frame's routes with
   `loadForFrames` (deleting a frame and the instance routes, whole), a comment's with its frame's, a canvas's
-  whole except the ones that read no frame HTML (`HTML_FREE_CANVAS_ROUTES`: guides, page colour and flow start, thumbnail, members, agents, fonts, canvas comments, page copies,
+  whole except the ones that read no frame HTML (`HTML_FREE_CANVAS_ROUTES`: guides, page color and flow start, thumbnail, members, agents, fonts, canvas comments, page copies,
   which read their own page) and `POST /frames` (the page drawn on) and `PUT /stack` (the frames named); the
   room `join` and `page:load` (the page); every MCP tool naming `canvas_id`, `frame_id` or `frame_ids`
   (`server/toolLoads.ts` wraps `registerTool`; the whole canvas), resident sweeps and automation pulls, ingest,
@@ -1272,7 +1272,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   (`pagePanelOpen`, kept until closed) in place of the frame Inspector, as Figma's Design panel
   shows "Page" then; its Background `ColorField` edits the active page, one undo step
   (`page-background` history entry).
-  `src/lib/paper.ts` resolves the paper a page shows (its colour, else the theme) and its tone;
+  `src/lib/paper.ts` resolves the paper a page shows (its color, else the theme) and its tone;
   `Stage` paints it and a standalone drawing takes its ink from that tone.
   Tests: `pageBackground.test.ts`, the background cases in `storePages.test.ts`, `pages.test.ts`
   and `guideEdits.test.ts`.
@@ -1504,10 +1504,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `valueSlide.test.tsx`.
 - Frame fill (`FrameFillSection` in `Inspector.tsx`, `rootFill` in `src/frame-runtime/inspect.ts`): the frame
   Inspector has a Fill section, as a Figma frame does, and it is the element panel's own
-  (`FillSection` in `ElementPanel.tsx`: colour, opacity, token binding, image fill). It edits the
+  (`FillSection` in `ElementPanel.tsx`: color, opacity, token binding, image fill). It edits the
   background of the root element that paints the frame, read live through `doop:root-fill`:
   `<body>`, whose paint covers the whole frame while `<html>` has none, unless `<html>` is painted
-  and the body is not, or covers under half the frame (a centred column). A colour edit replaces a
+  and the body is not, or covers under half the frame (a centred column). A color edit replaces a
   gradient over it (`background-image: none`) and a token set through the `background` shorthand
   (shown as bound). Reads take a ticket so only the newest answer lands; until the frame answers
   the section says so. Writes are ordinary runtime style edits (`styleElement` / `styleGesture`),
@@ -1609,7 +1609,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   clips and images become the same editable layers an SVG gives; a CMYK JPEG is decoded through the
   page and re-encoded as RGB, and in the browser every picture becomes an `/a/` asset. The text comes
   from MuPDF's structured text (ligatures kept), one `<p data-doop-drawing="text">` per run of one
-  font, size and colour, placed by the glyph box, rotated runs turned about their first glyph.
+  font, size and color, placed by the glyph box, rotated runs turned about their first glyph.
   Fonts are keyed by font object, not name: a producer embeds several subsets under one name
   (InDesign, per page), so a page's font resources (Form XObjects included) are paired with each
   object by name and, where several programs share it, by comparing FreeType's advances for the
@@ -1819,9 +1819,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `done` chunk of a stream; the resident's `create_frame`, `set_frame_html`, `commit_frame_rewrite`)
   gets `componentWriteNotes(frame, { review: true })`, which adds what the frame should have reused:
   a block written out three or more times (`REUSE`: make one a component with `create_component`,
-  then replace the other copies with `<doop-use>` through `edit_frame_html`), colours the canvas has as tokens (`TOKENS`, `#hex → var(--name)`, aliases resolved), a
-  colour palette declared on `:root` or tokens redefined there, and on a canvas with no tokens a frame
-  hardcoding four or more colours. Doop's own blocks (tokens, fonts, component CSS) are not counted;
+  then replace the other copies with `<doop-use>` through `edit_frame_html`), colors the canvas has as tokens (`TOKENS`, `#hex → var(--name)`, aliases resolved), a
+  color palette declared on `:root` or tokens redefined there, and on a canvas with no tokens a frame
+  hardcoding four or more colors. Doop's own blocks (tokens, fonts, component CSS) are not counted;
   `edit_frame_html` stays quiet. `create_component` / `update_component` name rows a main repeats by
   hand (make one a component, `<doop-use>` it in the main) and what `auto_props=false` costs.
   `get_canvas` and the resident kickoff say a canvas has no tokens yet (`NO_TOKENS_BRIEF`).
@@ -1829,7 +1829,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `reuseNotes.test.ts`.
 - Adding to an established canvas (`server/existingStyle.ts`): on a canvas with two or more of the
   user's frames (demo frames and the Components page left out), `get_canvas` carries `existingStyle`
-  and the resident kickoff an "Existing style" block: with no tokens, the colours and fonts the
+  and the resident kickoff an "Existing style" block: with no tokens, the colors and fonts the
   frames share (by how many frames name each). The brief (`existingStyleBrief`, replacing
   `NO_TOKENS_BRIEF` there) asks for tokens from those values before the first new frame, and says to leave the existing
   frames alone unless asked, offering the clean-up at the end;
@@ -2278,7 +2278,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 - Home (`src/pages/Home.tsx`, `src/components/HomeHero.tsx`): a 12.5px rail (canvases, workspaces,
   explore, resources, agents, an Ask Doop pill bound to ⌘/), Import + New canvas in the top bar, and
   a hero over the brand's gradient wave: the hopping Disc-D, a greeting, a strip of suggestion chips
-  (the "on" chip wears the drifting colour beam from `src/styles.css`) and a composer. A prompt makes
+  (the "on" chip wears the drifting color beam from `src/styles.css`) and a composer. A prompt makes
   a canvas named after it (`src/lib/homePrompt.ts`), queues it as the first board card asking for N
   drafts, and opens the canvas; a card that cannot queue rides along as the canvas composer's draft.
   The hero's top-right close button asks to "Hide Prompt Box" before hiding the whole prompt area.

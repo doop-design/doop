@@ -26,8 +26,8 @@
     component layer: no raw `<button>` / `<input>` / `<select>` / `<textarea>`, no `role="button"` / `role="link"`
     on a plain element, no arbitrary `text-[…]` / `rounded-[…]`, none of Tailwind's stock `text-xs`…`text-9xl` and
     `rounded` / `rounded-sm`…`rounded-3xl`, no `leading-[…]` / `tracking-[…]`, no `font-bold` / `font-extrabold` /
-    `font-black` / `font-[…]`, and no hex colours in `bg-[#…]` / `text-[#…]` / `border-[#…]` (compose
-    `src/components/ui`, the named scale and the colour tokens instead; `src/components/ui/**` is exempt, and
+    `font-black` / `font-[…]`, and no hex colors in `bg-[#…]` / `text-[#…]` / `border-[#…]` (compose
+    `src/components/ui`, the named scale and the color tokens instead; `src/components/ui/**` is exempt, and
     nothing else is).
   - `doop/isolated-functions` on `server/`, `shared/` and `cli/` ([below](#isolated-functions)).
 - `eslint-js` is `oxlint-plugin-eslint`, the Oxc team's build of ESLint's own rules as an oxlint JS plugin, kept at

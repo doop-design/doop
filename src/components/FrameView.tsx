@@ -2689,7 +2689,7 @@ export const FrameView = memo(function FrameView({
                     : { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }),
                   transformOrigin: '0 0',
                   /* Chromium paints an opaque backdrop behind an iframe whose
-                   colour scheme differs from its document's; the page's dark
+                   color scheme differs from its document's; the page's dark
                    scheme reaches this element by inheritance while a
                    standalone element's document is light, so a shape on the
                    dark canvas sat on a white square */
@@ -2883,11 +2883,11 @@ export const FrameView = memo(function FrameView({
               )}
             </div>
             {/* someone else just changed this frame: their highlight, the remote
-              editor's outline in their colour, fading out. Outside the body,
+              editor's outline in their color, fading out. Outside the body,
               whose overflow would clip an outline. */}
             {flash && (
               <div
-                /* the selection ring's own geometry, in the editor's colour */
+                /* the selection ring's own geometry, in the editor's color */
                 className="pointer-events-none absolute inset-0 outline-solid outline-[var(--editing-color)] animate-[fade-out_1.2s_ease-out_forwards]"
                 style={
                   {

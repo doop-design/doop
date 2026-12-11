@@ -63,7 +63,7 @@ export const panels = {
   memoryUnpin: 'Unpin',
   memorySaveFailed: 'save failed',
   // design tokens (the Tokens section of the Memory tab)
-  tokensHint: 'Named colours, spacing, radii and type every frame and agent uses as var(--name).',
+  tokensHint: 'Named colors, spacing, radii and type every frame and agent uses as var(--name).',
   tokensNew: 'New token',
   tokensRenameThemeItem: 'Rename',
   tokensDeleteTheme: 'Delete theme',

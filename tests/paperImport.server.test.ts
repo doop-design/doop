@@ -198,7 +198,7 @@ describe.skipIf(!findBrowserPath())('importing from Paper', () => {
       })
     }
 
-    /* the comparison is not blind: one colour changed in the design is seen */
+    /* the comparison is not blind: one color changed in the design is seen */
     const hero = readFileSync(join(FIXTURES, 'hero.jsx'), 'utf8')
     const changed = await compare(
       await reactPixels(hero, 1440, 900),

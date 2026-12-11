@@ -170,7 +170,7 @@ describe('an agent working with components', () => {
     const unknown = await call('get_component_preview', {
       canvas_id: canvas.id,
       component: 'Button',
-      props: { colour: 'red' },
+      props: { color: 'red' },
     })
     expect(unknown.isError).toBe(true)
     expect(unknown.text).toContain('its props: tone, size')

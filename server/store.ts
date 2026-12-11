@@ -1052,7 +1052,7 @@ class Store {
       }
     }
     /* a page-list save renames, reorders, adds or deletes pages — it never
-       moves a flow start or recolours a page, which only setFlowStart and
+       moves a flow start or recolors a page, which only setFlowStart and
        setPageBackground change */
     const current = canvasPages(canvas)
     const merged = pages.map(({ startFrameId: _start, background: _background, ...page }) => {
@@ -1091,7 +1091,7 @@ class Store {
     return canvas.pages
   }
 
-  /** Set (a `#rrggbb`) or clear (null) a page's own canvas colour. */
+  /** Set (a `#rrggbb`) or clear (null) a page's own canvas color. */
   setPageBackground(canvasId: string, pageId: string, background: string | null) {
     const canvas = this.canvases.get(canvasId)
     if (!canvas) return undefined

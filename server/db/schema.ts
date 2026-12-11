@@ -671,7 +671,7 @@ export const skills = pgTable(
 )
 
 /** A workspace's or a person's changes to one built-in agent
- *  (shared/agents.ts): switched off, or its colour, one-liner, instructions or
+ *  (shared/agents.ts): switched off, or its color, one-liner, instructions or
  *  reviewer flag replaced. A null field keeps the built-in value; no row is
  *  the built-in agent as it ships. `scope` as in `custom_agents`. */
 export const agentOverrides = pgTable(

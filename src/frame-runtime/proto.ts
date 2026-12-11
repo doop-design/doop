@@ -86,7 +86,7 @@ function protoEnsureSheet(): void {
   if (protoSheet) return
   try {
     protoSheet = new CSSStyleSheet()
-    /* the colour comes from the animation alone: an !important outline-color
+    /* the color comes from the animation alone: an !important outline-color
        outranks every animation, which would leave a hard ring that never fades */
     protoSheet.replaceSync(
       '@keyframes doop-proto-flash{0%{outline-color:rgba(1,119,211,.9)}100%{outline-color:rgba(1,119,211,0)}}' +

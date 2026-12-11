@@ -2886,14 +2886,14 @@ app.put('/api/canvases/:id/pages', async (req, res) => {
   res.json(actions.setCanvasPages(canvas.id, clean, actor))
 })
 
-/* a page's own canvas colour (`#rrggbb`); null puts the theme paper back */
+/* a page's own canvas color (`#rrggbb`); null puts the theme paper back */
 app.put('/api/canvases/:id/pages/:pageId/background', async (req, res) => {
   const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const color: unknown = req.body?.color
   const background = color === null ? null : normalizePageBackground(color)
   if (color !== null && !background)
-    return res.status(400).json({ error: 'color must be a hex colour such as #f5f5f5, or null' })
+    return res.status(400).json({ error: 'color must be a hex color such as #f5f5f5, or null' })
   if (!canvasPages(canvas).some((p) => p.id === req.params.pageId))
     return res.status(404).json({ error: 'page not found' })
   const actor = userActor(req)

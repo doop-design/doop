@@ -159,7 +159,7 @@ private struct SignInView: View {
                         }
                     } label: {
                         // The app tints with .primary, which is white in dark mode, so the label
-                        // takes the background colour rather than the prominent style's white.
+                        // takes the background color rather than the prominent style's white.
                         HStack { Spacer(); if submitting { ProgressView().tint(Color(uiColor: .systemBackground)) }; Text(registering ? "Create account" : "Sign in").bold(); Spacer() }.padding(.vertical, 8)
                             .foregroundStyle(Color(uiColor: .systemBackground))
                     }

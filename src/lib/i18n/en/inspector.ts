@@ -292,7 +292,7 @@ export const inspector = {
   // property fields
   scrubHint: 'Drag to adjust · Shift: ×10 · Alt/Option: ×0.1 · Esc: cancel',
   pickLabel: 'Pick {label}',
-  pickColour: 'Pick colour',
+  pickColor: 'Pick color',
   colorNone: 'none',
   pageBackground: 'Background',
   pageBackgroundFailed: 'Could not save the page background',

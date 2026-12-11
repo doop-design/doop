@@ -1129,7 +1129,7 @@ extension EnvironmentValues {
 }
 
 /// A collaborator's face, as on their canvas cursor: an agent's brand mark, or a person's
-/// initials on a tint of their colour.
+/// initials on a tint of their color.
 private struct PresenceAvatar: View {
     let presence: CanvasPresence
     var body: some View {

@@ -3076,7 +3076,7 @@ export function setFlowStart(canvasId: string, pageId: string, frameId: string |
   return pages
 }
 
-/** Paint a page's canvas a colour of its own (or clear it); peers get the page list. */
+/** Paint a page's canvas a color of its own (or clear it); peers get the page list. */
 export function setPageBackground(canvasId: string, pageId: string, background: string | null, actor: Actor) {
   const pages = store.setPageBackground(canvasId, pageId, background)
   if (pages) broadcast(canvasId, { type: 'canvas:pages', pages, actor })
