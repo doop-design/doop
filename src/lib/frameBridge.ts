@@ -127,10 +127,17 @@ export interface ElementInfo {
   visibility: string
   clipsContent: boolean
   backgroundColor: string
-  image: { kind: 'img' | 'background'; src: string; size: string; repeat: string } | null
+  image: {
+    kind: 'img' | 'background'
+    src: string
+    size: string
+    repeat: string
+    position: string
+    viewBox?: string
+  } | null
   /** top, right, bottom, left */
   borderWidths: [number | null, number | null, number | null, number | null]
-  /** style and colour of the first side that draws */
+  /** style and color of the first side that draws */
   borderStyle: string
   borderColor: string
   borderRadius: number | null
@@ -474,13 +481,13 @@ export async function styleElement(
 
 /** The frame's own fill, as Figma's frame Fill: the root element that paints
  *  the frame's background (`body`, or `html` when only the root is painted),
- *  its computed colour and the inline value the Fill field binds tokens on. */
+ *  its computed color and the inline value the Fill field binds tokens on. */
 export interface FrameFill {
   selector: 'body' | 'html'
   backgroundColor: string
   /** a single image fill, edited as an element's is */
   image: ElementInfo['image']
-  /** a gradient or layered image painted over the colour */
+  /** a gradient or layered image painted over the color */
   overlay: boolean
   inline: Record<string, string>
   /** the element's inline style uses the `background` shorthand */

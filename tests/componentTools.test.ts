@@ -3,7 +3,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { parse } from 'parse5'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},
@@ -25,7 +28,7 @@ import { resolveActor, takeComponentIssues } from '../server/actions.ts'
 import { findComponent } from '../server/componentActions.ts'
 import { previewCombinations, previewDocument } from '../server/componentPreview.ts'
 import { activeComponents } from '../shared/components.ts'
-import { splitTopLevel } from '../server/componentCss.ts'
+import selectorParser from 'postcss-selector-parser'
 import { resolveElement } from '../server/elementIds.ts'
 import { elementIs } from '../server/parse5Select.ts'
 
@@ -94,7 +97,7 @@ async function framed(canvasId: string, body: string, name = 'Screen') {
 }
 
 beforeEach(async () => {
-  for (const c of store.allCanvases()) store.canvases.delete(c.id)
+  for (const c of [...store.canvases.values()]) store.canvases.delete(c.id)
   const server = buildMcpServer('Owner', OWNER)
   client = new Client({ name: 'components-test', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()
@@ -167,7 +170,7 @@ describe('an agent working with components', () => {
     const unknown = await call('get_component_preview', {
       canvas_id: canvas.id,
       component: 'Button',
-      props: { colour: 'red' },
+      props: { color: 'red' },
     })
     expect(unknown.isError).toBe(true)
     expect(unknown.text).toContain('its props: tone, size')
@@ -760,10 +763,13 @@ describe('an agent working with components', () => {
     const css = findComponent(canvas.id, 'FAQ Row')!.css
     const whiteRule = css.match(/^([^{}\n]+)\s*\{\s*color:\s*white\s*;?\s*\}/m)
     expect(whiteRule).toBeTruthy()
-    const subjects = splitTopLevel(whiteRule![1]!, ',').map((selector) => {
-      expect(selector).toMatch(/::after$/)
-      return selector.replace(/::after$/, '')
-    })
+    const subjects = selectorParser()
+      .astSync(whiteRule![1]!)
+      .nodes.map((node) => {
+        const selector = node.toString().trim()
+        expect(selector).toMatch(/::after$/)
+        return selector.replace(/::after$/, '')
+      })
     function matchesSummary(theme: string, state: string, instance: string) {
       const doc = parse(`<html class="${theme}"><body>
         <details class="faq-row" ${state} data-doop-instance="${instance}"><summary>Question</summary></details>`)

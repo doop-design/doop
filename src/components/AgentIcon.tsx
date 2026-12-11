@@ -40,9 +40,10 @@ const AGENT_APP_ICONS: Partial<Record<AgentBrand, AppIconBrand>> = {
   gemini: 'gemini',
   github: 'github',
   kimi: 'kimi',
+  mistral: 'mistral',
 }
 
-/** An agent as an app icon: its brand's own tile and colours (Claude's orange,
+/** An agent as an app icon: its brand's own tile and colors (Claude's orange,
  *  ChatGPT's knot on white), Doop's black tile for a Doop agent, and the brand
  *  mark on a plain tile for a client without an icon of its own. */
 export function AgentTile({ name, brand, size = 18 }: { name: string; brand?: AgentBrand; size?: number }) {

@@ -685,7 +685,7 @@ export function scopeMarkup(outerHtml: string, scope: string): string {
 
 /** The carried sheet with every `#id` selector and `url(#id)` reference
  *  following the ids the destination renamed on insertion. A `#abc` inside
- *  a declaration is a colour, not an id, and stays. */
+ *  a declaration is a color, not an id, and stays. */
 export function renameInCss(css: string, renamed: Record<string, string> | undefined): string {
   if (!renamed || !Object.keys(renamed).length) return css
   const rename = (id: string) => renamed[id] ?? id

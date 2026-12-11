@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { parseFragment, serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { comparableMarkup } from './attrAngles.ts'
 import type { ComponentCode, ComponentProp } from './components.ts'
 import type { DesignTokenInput } from './designTokens.ts'
 import type { ComponentCapture, CapturedProp } from './storybookAcquire.ts'
@@ -294,7 +295,7 @@ const attrSelector = (prop: string, values: string[]) =>
 
 /** For a class some renders have and others not, the prop whose values say where: present in
  *  exactly the renders showing some of its values. Fewest values first (an outline button's
- *  colours, not every size). */
+ *  colors, not every size). */
 function ownerOf(has: boolean[], renders: Render[], props: CapturedProp[]): { prop: string; values: string[] } | null {
   const fits: { prop: string; values: string[] }[] = []
   for (const prop of props) {
@@ -581,7 +582,9 @@ function buildComponent(capture: ComponentCapture, tokenNames: Set<string>): Kit
   ]
   return {
     ...built,
-    hash: hashOf({ ...built, fontFaces }),
+    /* of the markup in the form it is compared in (shared/attrAngles.ts), so a fingerprint kept
+       from an older serializer still says "unchanged" for a story that did not change */
+    hash: hashOf({ ...built, html: comparableMarkup(html), fontFaces }),
     fontFaces,
     notes,
     ...(capture.screenshot ? { screenshot: capture.screenshot } : {}),

@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
 import { frameRuntime } from './src/frame-runtime/vitePlugin.ts'
+import { fontPreload } from './src/fontPreload.ts'
 
 /* Dev ports. The defaults are the only ones anyone normally needs; the env
    overrides exist so a second worktree can run its own pair without fighting
@@ -26,7 +27,7 @@ const clipboardTests = [
 ]
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), frameRuntime()],
+  plugins: [react(), tailwindcss(), frameRuntime(), fontPreload()],
   test: {
     /* agent worktrees live under .claude/ inside the repo; their copies of the
        suite must not run as ours */
@@ -114,9 +115,11 @@ export default defineConfig({
       '/editor/embed': { target: api },
       '/editor/whoami': { target: api },
       '/editor/sign-out': { target: api },
-      /* the doop CLI's sign-in exchange; /cli/connect is the app's page */
+      /* the doop CLI's sign-in exchange and device polls; /cli/connect and /cli/device are the app's pages */
       '/cli/exchange': { target: api },
       '/cli/sign-out': { target: api },
+      '/cli/device/code': { target: api },
+      '/cli/device/token': { target: api },
       '/relay': { target: api },
       '/blog': { target: api },
       '/robots.txt': { target: api },

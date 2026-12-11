@@ -9,7 +9,7 @@ import {
   type FrameStatusCategory,
 } from '../../shared/frameStatuses'
 import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
-import { useStore } from '../lib/store'
+import { canApproveOpenCanvas, useStore } from '../lib/store'
 import { getLocale, useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { useFrameSaves } from '../lib/frameSaves'
 import { Badge } from './ui/badge'
@@ -90,6 +90,8 @@ export function FrameApprovalControl({
   const statuses = useFrameStatuses()
   const [saving, setSaving] = useState(false)
   const streaming = useStore((s) => !!s.streams[frame.id])
+  /* a workspace may keep sign-off to approvers: editors see it, but cannot change it */
+  const approver = useStore(canApproveOpenCanvas)
   const pendingSave = useFrameSaves((s) => !!s.pending[frame.id])
   const awaitingChanges = streaming || pendingSave || hasUnsavedChanges
   const current = frameStatusOf(frame.approval, statuses)
@@ -114,7 +116,7 @@ export function FrameApprovalControl({
       <Tooltip label={line} side="left">
         <div className="flex items-center justify-between gap-2">
           <span className="text-label text-ink-faint">{t('stage.status')}</span>
-          <Select value={current.id} onValueChange={(id) => void pick(id)} disabled={saving}>
+          <Select value={current.id} onValueChange={(id) => void pick(id)} disabled={!approver || saving}>
             <SelectTrigger size="sm" className="min-w-[150px]" aria-label={t('stage.status')} aria-busy={saving}>
               <SelectValue />
             </SelectTrigger>
@@ -149,7 +151,11 @@ export function FrameApprovalControl({
         </div>
       )}
       <p className="text-caption text-ink-faint">
-        {reopened ? t('stage.approvalChanged') : t(CATEGORY_HINT[current.category])}
+        {!approver
+          ? t('stage.approvalApproversOnly')
+          : reopened
+            ? t('stage.approvalChanged')
+            : t(CATEGORY_HINT[current.category])}
       </p>
       {line && !reopened && <p className="text-caption text-ink-faint">{line}</p>}
       {saving && (

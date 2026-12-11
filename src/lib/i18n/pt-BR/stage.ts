@@ -24,6 +24,10 @@ export const stage: Catalog['stage'] = {
   pathPoint: 'Ponto {n} do caminho',
   savingPath: 'Salvando caminho…',
   pathHint: 'Arraste pontos ou alças · clique no contorno para adicionar um ponto · Alt para soltar o encaixe',
+  cropZoom: 'Zoom do recorte',
+  cropImageHandle: 'Redimensionar recorte da imagem',
+  cropBoxHandle: 'Ajustar área de recorte',
+  cropSaveFailed: 'Não foi possível salvar o recorte. Tente novamente.',
   makeCorner: 'Tornar canto',
   makeCurve: 'Tornar curva',
   deletePoint: 'Excluir ponto',
@@ -82,6 +86,9 @@ export const stage: Catalog['stage'] = {
   lockFrames: 'Bloquear {count} frames',
   unlockFrames: 'Desbloquear {count} frames',
   deleteFrames: 'Excluir {count} frames',
+  setAsThumbnail: 'Definir como miniatura',
+  removeThumbnail: 'Remover como miniatura',
+  thumbnailFailed: 'Não foi possível alterar a miniatura',
   copyAsPng: 'Copiar como PNG',
   copyImageUrl: 'Copiar URL da imagem',
   imageUrlCopied: 'URL da imagem copiada',
@@ -108,6 +115,7 @@ export const stage: Catalog['stage'] = {
   approvalChanged: 'Este design mudou depois da aprovação. Revise-o antes de aprová-lo de novo.',
   saving: 'Salvando…',
   approvalWait: 'Aguarde as alterações terminarem de salvar antes de aprovar.',
+  approvalApproversOnly: 'Só aprovadores podem aprovar frames aqui.',
 
   /* comments */
   commentOnElement: 'Deixe um comentário neste elemento…',

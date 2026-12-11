@@ -64,6 +64,11 @@ import { type PlainMessageKey, useT } from '@/lib/i18n'
 import { useValueScrub } from '@/hooks/use-value-scrub'
 import { cn } from '@/lib/utils'
 
+/* One array for "none": a selector must answer the same reference for the same state
+ * (zustand 5 reads it through useSyncExternalStore), and a fresh `[]` each call never settles. */
+const NO_TOKENS: DesignToken[] = []
+const NO_THEMES: string[] = []
+
 /** The i18n label of each token type, in the add menu's wording. */
 export const TOKEN_TYPE_LABEL: Record<TokenType, PlainMessageKey> = {
   color: 'panels.tokensTypeColor',
@@ -119,8 +124,8 @@ const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:
  *  theme at a time, with the theme picker and the add button on one line. */
 export function TokensSection() {
   const canvasId = useStore((s) => s.canvas?.id)
-  const tokens = useStore((s) => s.canvas?.tokens ?? [])
-  const themes = useStore((s) => s.canvas?.tokenThemes ?? [])
+  const tokens = useStore((s) => s.canvas?.tokens ?? NO_TOKENS)
+  const themes = useStore((s) => s.canvas?.tokenThemes ?? NO_THEMES)
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   /** the open token's name, a type to create one of, or null */
   const [open, setOpen] = useState<{ name: string } | { create: TokenType } | null>(null)
@@ -322,7 +327,7 @@ export function TokensSection() {
   )
 }
 
-/** A colour's resolved swatch; other types show a quiet type mark. */
+/** A color's resolved swatch; other types show a quiet type mark. */
 export function TokenSwatch({
   token,
   tokens,
@@ -401,8 +406,8 @@ function TokenModal({
   onClose: () => void
 }) {
   const token = useStore((s) => s.canvas?.tokens?.find((d) => d.name === name) ?? null)
-  const tokens = useStore((s) => s.canvas?.tokens ?? [])
-  const themes = useStore((s) => s.canvas?.tokenThemes ?? [])
+  const tokens = useStore((s) => s.canvas?.tokens ?? NO_TOKENS)
+  const themes = useStore((s) => s.canvas?.tokenThemes ?? NO_THEMES)
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   const creating = name === null
   /** the token as the modal opened: the draft is diffed against this, not the
@@ -628,7 +633,7 @@ function splitLength(value: string): { number: string; unit: string } | null {
 }
 
 /** A token value edited the way its type wants: a swatch and hex for a
- *  colour, a font list, a weight list, a number with its unit, a ratio. A
+ *  color, a font list, a weight list, a number with its unit, a ratio. A
  *  value the control cannot read (a calc(), an alias an agent wrote) falls
  *  back to text. */
 function ValueInput({
@@ -741,13 +746,13 @@ function ValueInput({
         <label
           className="relative size-8 flex-none cursor-pointer overflow-hidden rounded-control shadow-ring"
           style={{ background: value || 'transparent' }}
-          title={t('inspector.pickColour')}
+          title={t('inspector.pickColor')}
         >
           <Input
             type="color"
             variant="bare"
             inputSize="auto"
-            aria-label={t('inspector.pickColour')}
+            aria-label={t('inspector.pickColor')}
             className="absolute -inset-2 h-auto cursor-pointer opacity-0"
             value={hex}
             disabled={disabled}
@@ -895,7 +900,7 @@ function ValueInput({
 
 /** One row of the token form: the label in a fixed column, the control filling the rest. */
 function Row({ label, children }: { label: string; children: ReactNode }) {
-  /* a div, not a label: a colour row holds a swatch label of its own */
+  /* a div, not a label: a color row holds a swatch label of its own */
   return (
     <div className="grid grid-cols-[132px_minmax(0,1fr)] items-center gap-3">
       <span data-row-label className="text-label text-ink-soft">

@@ -201,7 +201,7 @@ const sendViewport = throttle(
   50,
 )
 
-/** The stage's own paint when the page has a colour. */
+/** The stage's own paint when the page has a color. */
 function paperStyle(paper: Paper): CSSProperties {
   return paper.background ? { background: paper.background } : {}
 }
@@ -259,6 +259,12 @@ export function Stage({
   const worldRef = useRef<HTMLDivElement>(null)
   const pixelGridRef = useRef<HTMLDivElement>(null)
   const [labelLayer, setLabelLayer] = useState<HTMLDivElement | null>(null)
+  /* the same element for the camera writes, which run outside React */
+  const labelLayerRef = useRef<HTMLDivElement | null>(null)
+  const bindLabelLayer = useCallback((el: HTMLDivElement | null) => {
+    labelLayerRef.current = el
+    setLabelLayer(el)
+  }, [])
   const [threadLayer, setThreadLayer] = useState<HTMLDivElement | null>(null)
   const zoomLabelRef = useRef<HTMLSpanElement>(null)
   const setViewport = useStore((s) => s.setViewport)
@@ -266,7 +272,7 @@ export function Stage({
   const activePageId = useStore((s) => s.activePageId)
   /* the page's frames are on their way from the room: it is fitted once they are here */
   const pageLoading = usePageLoading()
-  /* a page with a colour of its own paints the stage */
+  /* a page with a color of its own paints the stage */
   const paper = usePaper()
   const select = useStore((s) => s.select)
   const panMode = useStore((s) => s.panMode)
@@ -321,15 +327,23 @@ export function Stage({
      transform, the pixel grid, the --zoom variable (which counter-scales
      labels/pins/cursors from CSS), and the zoom pill's % directly. */
   useLayoutEffect(() => {
+    let appliedZoom = 0
     function apply(vp: { x: number; y: number; zoom: number }) {
       const world = worldRef.current
       const stage = ref.current
       if (!world || !stage) return
       world.style.transform = worldTransform(vp, layoutZoomRef.current)
-      stage.style.setProperty('--zoom', String(vp.zoom))
-      /* the camera's offset, for chrome drawn in screen px (FrameLabelLayer) */
-      stage.style.setProperty('--vx', `${vp.x}px`)
-      stage.style.setProperty('--vy', `${vp.y}px`)
+      /* a custom property inherits into every frame's chrome, so writing one
+         on the stage restyles all of it: --zoom only when a zoom changed it */
+      if (vp.zoom !== appliedZoom) {
+        stage.style.setProperty('--zoom', String(vp.zoom))
+        appliedZoom = vp.zoom
+      }
+      /* the camera's offset changes on every pan step, so it goes on the one
+         layer that reads it (FrameLabelLayer, chrome drawn in screen px) and
+         not on the stage, over the frames */
+      labelLayerRef.current?.style.setProperty('--vx', `${vp.x}px`)
+      labelLayerRef.current?.style.setProperty('--vy', `${vp.y}px`)
       const pixels = pixelGridRef.current
       if (pixels) {
         const opacity = useStore.getState().viewOptions.pixelGrid ? pixelGridOpacity(vp.zoom) : 0
@@ -1284,10 +1298,7 @@ export function Stage({
             />
             {/* `world` is likewise a behaviour hook: pan hit-testing checks
             classList.contains('world') to tell background from frame */}
-            <div
-              className="world absolute left-0 top-0 origin-top-left will-change-transform data-rezoom:**:transition-none!"
-              ref={worldRef}
-            >
+            <div className="world absolute left-0 top-0 origin-top-left data-rezoom:**:transition-none!" ref={worldRef}>
               <CommentThreadLayer.Provider value={threadLayer}>
                 <FrameLabelLayer.Provider value={labelLayer}>
                   <FrameStack frames={canvas?.frames ?? []} layoutZoom={layoutZoom} onFollowLink={followFrameLink} />
@@ -1312,7 +1323,7 @@ export function Stage({
             </div>
             {/* the selected frame's size badge, in screen px (FrameLabelLayer); after
                 the world so no frame, however it stacks, covers it */}
-            <div className="pointer-events-none absolute inset-0" ref={setLabelLayer} />
+            <div className="pointer-events-none absolute inset-0" ref={bindLabelLayer} />
             {/* an open comment thread, in screen px above the badges, so no
                 badge covers it; CommentPin keeps it on its pin */}
             <div data-comment-ui className="pointer-events-none absolute inset-0" ref={setThreadLayer} />

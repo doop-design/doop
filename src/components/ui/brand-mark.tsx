@@ -9,14 +9,14 @@ import storybookLogo from './brand/storybook.svg'
 /**
  * Every third-party logo the product wears, from one place. A mark is a
  * square `size` px box with the brand's glyph centred in it, drawn in the
- * brand's own colours where it has them (Figma, Google, Gemini, Meta,
+ * brand's own colors where it has them (Figma, Google, Gemini, Meta,
  * Photoshop, Canva, Slack, Linear, Microsoft) and in `currentColor` where the brand
- * itself asks for the text colour (GitHub, OpenAI, Cursor, OpenRouter, Apple,
+ * itself asks for the text color (GitHub, OpenAI, Cursor, OpenRouter, Apple,
  * Grok, opencode, Pi).
- * DeepSeek wears its whale blue; Kimi's K takes the text colour beside its
+ * DeepSeek wears its whale blue; Kimi's K takes the text color beside its
  * blue dot.
  * Claude's default is Anthropic's terracotta; `color` overrides any of the
- * single-colour marks.
+ * single-color marks.
  *
  * Paths: Simple Icons (CC0) for Claude, OpenAI, Cursor and GitHub; Lobe Icons
  * (MIT) for DeepSeek and Kimi; the
@@ -47,12 +47,13 @@ export type Brand =
   | 'grok'
   | 'opencode'
   | 'pi'
+  | 'mistral'
 
 export interface BrandMarkProps {
   brand: Brand
   /** the square the mark fills, in px: 16 in logo rows, 18 on sign-in buttons, 24 on picker tiles */
   size?: number
-  /** fill for the single-colour marks; the multi-colour ones ignore it */
+  /** fill for the single-color marks; the multi-color ones ignore it */
   color?: string
   className?: string
 }
@@ -122,13 +123,27 @@ const GROK_PATH =
 /** Pi's three blocks (pi.dev favicon). */
 const PI_PATH = 'M420 280H280V140H0V0H420V280ZM560 560H420V280H560V560ZM140 560H0V140H140V280H280V420H140V560Z'
 
+/** Mistral's stacked-bar M, in its own five colors from gold to red (the
+ *  brand's 2025 mark; the rows as separate paths so the gradient reads at
+ *  any size). */
+const MISTRAL_M: ReadonlyArray<readonly [string, string]> = [
+  ['M3.428 3.4h3.429v3.428H3.428V3.4zm13.714 0h3.43v3.428h-3.43V3.4z', '#FFD800'],
+  ['M3.428 6.828h6.857v3.429H3.429V6.828zm10.286 0h6.857v3.429h-6.857V6.828z', '#FFAF00'],
+  ['M3.428 10.258h17.144v3.428H3.428v-3.428z', '#FF8205'],
+  [
+    'M3.428 13.686h3.429v3.428H3.428v-3.428zm6.858 0h3.429v3.428h-3.429v-3.428zm6.856 0h3.43v3.428h-3.43v-3.428z',
+    '#FA500F',
+  ],
+  ['M0 17.114h10.286v3.429H0v-3.429zm13.714 0H24v3.429H13.714v-3.429z', '#E10500'],
+]
+
 interface GlyphProps {
   size: number
   color?: string
   className?: string
 }
 
-/** a single-path mark on the 24 grid, in `color` or the text colour */
+/** a single-path mark on the 24 grid, in `color` or the text color */
 function path(d: string, defaultColor = 'currentColor') {
   return function Glyph({ size, color, className }: GlyphProps) {
     return (
@@ -169,7 +184,7 @@ function tiled(src: string, background: string, ratio: number) {
   }
 }
 
-/** a single-colour mark drawn on its own grid, in `color` or the text colour */
+/** a single-color mark drawn on its own grid, in `color` or the text color */
 function grid(d: string, viewBox: string) {
   return function Glyph({ size, color, className }: GlyphProps) {
     return (
@@ -188,7 +203,7 @@ function grid(d: string, viewBox: string) {
 }
 
 /** opencode's frame with the lower block filled in a quiet step of the same
- *  colour, as its light and dark logos draw it (opencode brand assets); the
+ *  color, as its light and dark logos draw it (opencode brand assets); the
  *  240×300 mark is padded to a square. */
 function OpenCode({ size, color, className }: GlyphProps) {
   return (
@@ -202,6 +217,17 @@ function OpenCode({ size, color, className }: GlyphProps) {
     >
       <path d="M180 240H60V120H180V240Z" opacity={0.22} />
       <path fillRule="evenodd" d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" />
+    </svg>
+  )
+}
+
+/** Mistral's M in its five row colors, on the 24 grid. */
+function Mistral({ size, className }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className={cn('flex-none', className)} aria-hidden>
+      {MISTRAL_M.map(([d, fill]) => (
+        <path key={fill} fill={fill} d={d} />
+      ))}
     </svg>
   )
 }
@@ -278,7 +304,7 @@ function GeminiGradient({ id }: { id: string }) {
   )
 }
 
-/** OpenRouter's OR in the text colour; its black tile is the AppIcon's. */
+/** OpenRouter's OR in the text color; its black tile is the AppIcon's. */
 function OpenRouter({ size, color = 'currentColor', className }: GlyphProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={cn('flex-none', className)} aria-hidden>
@@ -287,7 +313,7 @@ function OpenRouter({ size, color = 'currentColor', className }: GlyphProps) {
   )
 }
 
-/** Kimi's K in the text colour under its blue dot. */
+/** Kimi's K in the text color under its blue dot. */
 function Kimi({ size, color = 'currentColor', className }: GlyphProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={cn('flex-none', className)} aria-hidden>
@@ -330,6 +356,7 @@ const MARKS: Record<Brand, (props: GlyphProps) => JSX.Element> = {
   grok: grid(GROK_PATH, '66 65 380 380'),
   opencode: OpenCode,
   pi: grid(PI_PATH, '0 0 560 560'),
+  mistral: Mistral,
 }
 
 export const BRANDS = Object.keys(MARKS) as Brand[]
@@ -352,6 +379,8 @@ export type AppIconBrand =
   | 'seedream'
   | 'codex'
   | 'cursor'
+  | 'mistral'
+  | 'opencode'
   | 'mcp'
   | 'headless'
   | 'github'
@@ -428,12 +457,25 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
   /* the knot reversed out of black, beside ChatGPT's black on white */
   codex: { tile: '#111', glyph: () => <path fill="#fff" d={OPENAI_PATH} /> },
   cursor: { tile: '#14120b', glyph: () => <path fill="#fff" d={CURSOR_PATH} /> },
+  /* Mistral's gradient M on black, as its app icon wears it */
+  mistral: {
+    tile: '#111',
+    glyph: () => (
+      <>
+        {MISTRAL_M.map(([d, fill]) => (
+          <path key={fill} fill={fill} d={d} />
+        ))}
+      </>
+    ),
+  },
+  /* opencode's frame reversed out of its near-black */
+  opencode: { tile: '#131010', art: (side) => <OpenCode size={Math.round(side * 0.56)} color="#fff" /> },
   /* any other MCP client: no brand of its own, so a plain tile */
   mcp: { tile: '#fff', art: chromeGlyph(PuzzleIcon, '#111') },
   /* a headless agent or server: a plain tile, like any other MCP client */
   headless: { tile: '#fff', art: chromeGlyph(ServerIcon, '#111') },
   github: { tile: '#111', glyph: () => <path fill="#fff" d={GITHUB_PATH} /> },
-  /* Figma's own app icon: the five colours on near-black */
+  /* Figma's own app icon: the five colors on near-black */
   figma: { tile: '#1e1e1e', art: (side) => <Figma size={Math.round(side * 0.56)} /> },
   /* the letters alone on Adobe's tile, at the size the app icon draws them */
   photoshop: {
