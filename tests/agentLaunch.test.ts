@@ -12,7 +12,8 @@ describe('agentLaunchKind', () => {
     expect(agentLaunchKind('Codex')).toBe('codex')
     expect(agentLaunchKind('Mistral Vibe')).toBe('vibe')
     expect(agentLaunchKind('vibe')).toBe('vibe')
-    expect(agentLaunchKind('opencode')).toBe('other')
+    expect(agentLaunchKind('OpenCode')).toBe('opencode')
+    expect(agentLaunchKind('terminus')).toBe('other')
     expect(agentLaunchKind(undefined)).toBe('other')
   })
 })
@@ -41,9 +42,14 @@ describe('agentLaunch', () => {
       label: 'Mistral Vibe',
       command: `vibe 'Build Ana'\\''s cards & go'`,
     })
+    expect(agentLaunch('OpenCode', prompt)).toEqual({
+      kind: 'opencode',
+      label: 'OpenCode',
+      command: `opencode run 'Build Ana'\\''s cards & go'`,
+    })
   })
 
   it('leaves an agent it cannot open to copying the prompt', () => {
-    expect(agentLaunch('opencode', prompt)).toEqual({ kind: 'other', label: 'your agent' })
+    expect(agentLaunch('terminus', prompt)).toEqual({ kind: 'other', label: 'your agent' })
   })
 })
