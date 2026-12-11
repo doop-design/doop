@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { keyed } from '../shared/schemaFields.ts'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, MAX_AGENT_FEEDBACK_CHARS } from '../shared/agentFeedback.ts'
+import { MAX_CUSTOM_PARAMS, MAX_SHADER_COLORS, MAX_SHADER_SOURCE } from '../shared/customShaders.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { MAX_TOKEN_DESCRIPTION, TOKEN_TYPES } from '../shared/designTokens.ts'
 import { MAX_LAYER_SELECTOR_CHARS } from '../shared/elementId.ts'
@@ -201,6 +202,89 @@ export const TOOL_SHAPES = {
     frame_id: z.string(),
     html: z.string(),
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
+  },
+  list_shaders: {
+    shader: z
+      .string()
+      .max(60)
+      .optional()
+      .describe(
+        'One shader id (e.g. "mesh-gradient") for its parameters in full and its presets; leave out for the list',
+      ),
+  },
+  set_shader: {
+    frame_id: z.string(),
+    element_id: z.string().optional().describe("the element's data-doop-id; preferred, it survives edits"),
+    selector: z
+      .string()
+      .max(MAX_LAYER_SELECTOR_CHARS)
+      .optional()
+      .describe('a CSS selector for an element without a data-doop-id, e.g. "header.hero"; the first match is used'),
+    shader: z
+      .string()
+      .max(60)
+      .nullable()
+      .describe('The shader id from list_shaders (e.g. "mesh-gradient"), or null to take the shader off'),
+    preset: z
+      .string()
+      .max(60)
+      .optional()
+      .describe("One of the shader's presets by name: its parameters replace the element's, then params apply on top"),
+    params: keyed(z.unknown())
+      .optional()
+      .describe(
+        'Paper\'s parameter names and values, e.g. { colors: ["#e0eaff", "var(--brand)"], distortion: 0.8, speed: 0.3 }; they merge over what the element has. Colours take hex, CSS colour functions or var(--token).',
+      ),
+    replace: z.boolean().optional().describe("true = drop the element's current parameters before applying params"),
+  },
+  create_shader: {
+    frame_id: z.string().describe('The frame that will use the shader: the definition goes into its head'),
+    id: z
+      .string()
+      .max(40)
+      .describe('kebab-case, unique on the canvas and not a catalog id, e.g. "aurora-bands"; set_shader names it'),
+    name: z.string().max(60).describe('What the editor\'s shader menu shows, e.g. "Aurora bands"'),
+    description: z.string().max(400).optional().describe('One line on what it draws'),
+    glsl: z
+      .string()
+      .max(MAX_SHADER_SOURCE)
+      .describe(
+        'The whole fragment shader, GLSL ES 3.00: starts with "#version 300 es", declares "out vec4 fragColor;" and a uniform per parameter. get_guide topic "shaders" has the contract (built-in uniforms, varyings, precision).',
+      ),
+    params: z
+      .array(
+        z.object({
+          name: z.string().max(32).describe('camelCase; sets uniform u_<name>'),
+          type: z
+            .enum(['number', 'color', 'colors', 'enum', 'boolean'])
+            .describe(
+              "number → float u_<name>; color → vec4 u_<name>; colors → vec4 u_<name>[max] and float u_<name>Count; enum → float u_<name> (the option's index); boolean → bool u_<name>",
+            ),
+          default: z.unknown().describe('a number, a CSS colour, a list of colours, an option or true/false'),
+          description: z.string().max(200).optional(),
+          min: z.number().optional(),
+          max: z
+            .number()
+            .optional()
+            .describe(`number: the hard upper limit; colors: how many it holds, 1 to ${MAX_SHADER_COLORS}`),
+          step: z.number().optional(),
+          range: z
+            .tuple([z.number(), z.number()])
+            .optional()
+            .describe('number: where useful values lie, for the slider'),
+          options: z.array(z.string().max(40)).max(16).optional().describe('enum: its option names'),
+        }),
+      )
+      .max(MAX_CUSTOM_PARAMS)
+      .optional()
+      .describe(
+        'The parameters people and set_shader tune. speed, frame and the sizing ones (fit, scale, rotation, offsetX/Y, originX/Y, worldWidth/Height) come with every shader and are not listed here.',
+      ),
+    moves: z.boolean().optional().describe('Whether it animates; unset: true when the GLSL reads u_time'),
+    replace: z
+      .boolean()
+      .optional()
+      .describe("true = change the canvas's existing shader of this id, in every frame that carries it"),
   },
   export_layer: {
     frame_id: z.string(),

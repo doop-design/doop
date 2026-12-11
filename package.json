@@ -8,12 +8,13 @@
     "node": ">=26.13.1 <27"
   },
   "scripts": {
-    "dev": "bun run build:claude-extension && bun run build:storybook-cli && bun run build:cli && concurrently -n server,web -c yellow,cyan \"node --watch --env-file-if-exists=.env server/index.ts\" \"vite\"",
-    "build": "bun run build:claude-extension && bun run build:storybook-cli && bun run build:cli && vite build",
+    "dev": "bun run build:claude-extension && bun run build:storybook-cli && bun run build:cli && bun run build:shaders && concurrently -n server,web -c yellow,cyan \"node --watch --env-file-if-exists=.env server/index.ts\" \"vite\"",
+    "build": "bun run build:claude-extension && bun run build:storybook-cli && bun run build:cli && bun run build:shaders && vite build",
     "build:vscode-extension": "node scripts/build-vscode-extension.mjs",
     "build:claude-extension": "node scripts/build-claude-extension.mjs",
     "build:storybook-cli": "node scripts/build-storybook-cli.mjs",
     "build:cli": "node scripts/build-doop-cli.mjs",
+    "build:shaders": "node scripts/build-shaders.mjs",
     "pack:cli": "node scripts/pack-doop-cli.mjs",
     "start": "NODE_ENV=production node server/index.ts",
     "typecheck": "tsc --noEmit && tsc -p vscode-extension/tsconfig.json",
@@ -99,6 +100,8 @@
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
+    "@paper-design/shaders": "0.0.84",
+    "@paper-design/shaders-react": "0.0.84",
     "@storybook/addon-a11y": "10.6.9",
     "@storybook/addon-docs": "10.6.9",
     "@storybook/react-vite": "10.6.9",

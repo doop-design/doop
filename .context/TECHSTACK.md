@@ -734,6 +734,25 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   personal canvas, refused for anyone else) through `addFont`, and the agent names the family.
   A font ticket's URL ends in `/` so curl appends the file name (`PUT /u/:token/:name`, 10 MB cap).
   Tests: `inlineData.test.ts`.
+- Shader fills (`.context/specs/shaders.md`, `@paper-design/shaders` and `@paper-design/shaders-react` 0.0.84,
+  Apache-2.0, pinned exactly): Paper's thirty WebGL2 shaders on an element as `data-doop-shader="mesh-gradient"` and
+  `data-doop-shader-params='{…}'` (Paper's own parameter names; colours may be `var(--token)`). `bun run
+build:shaders` (`scripts/build-shaders.mjs`, part of `dev` and `build`) writes `public/shaders/`: the loader
+  (`src/frame-shaders/loader.ts`, `window.doopShaders`) and one script per shader, Paper's React wrapper run
+  without React (`scripts/paperShaders.mjs`), served at `/shaders/`. The loader draws in each element's shadow root,
+  so nothing reaches the light DOM, keeps at most two shaders of a document moving and the rest as still images,
+  and pauses past six moving frames a canvas (`doop:shaders-paused`, `src/lib/shaderMotion.ts`). `withShaderScript` (`shared/shaderMarkup.ts`) keeps the head script on
+  every write; renders wait on `settleShaders` (`server/renderShaders.ts`) and client exports put each shader's
+  picture in the copy (`paintShaders` in the runtime's serializer). The catalog (`shared/shaderCatalog.ts`) is
+  generated from Paper's definitions by `scripts/generate-shader-catalog.mjs`. Agents: `list_shaders`, `set_shader`
+  (`server/shaderTools.ts`, shared handlers), guide topic `shaders`, `SHADERS:` write notes. Editor: the Design
+  panel's Shader section (`ShaderSection.tsx`). Agents write their own with `create_shader` (`shared/customShaders.ts`):
+  GLSL ES 3.00 for Paper's `ShaderMount`, kept in the head of each frame using it as a
+  `<script type="x-shader/x-fragment" data-doop-shader-def>`, compiled first in the server's Chrome
+  (`server/shaderCheck.ts`, the compiler's words when it fails), copied into another frame by `set_shader`; tests
+  `customShaders.test.ts`, `shaderCheck.test.ts`. Tests: `shaders.test.ts`, `shaderCatalog.test.ts`,
+  `shaderTools.test.ts`, `shaderSection.test.tsx`, `shaderMotion.test.ts`, `renderShaders.test.ts`,
+  `shaders.browser.test.ts`, `shaderContexts.browser.test.ts`.
 - Design tokens (`shared/designTokens.ts`, spec `.context/specs/design-tokens.md`): a canvas's
   typed design values (Paper's eleven types: colour, opacity, radius, spacing, container,
   breakpoint, font family / weight / size, line height, letter spacing), each a CSS custom

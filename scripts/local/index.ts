@@ -393,11 +393,14 @@ async function launch(checkout: string, name: string, values: UpValues): Promise
   const dotenv = `--env-file-if-exists=${path.join(checkout, '.env')}`
   const vite = viteScript(checkout)
   const server = serverScript(checkout)
-  /* the downloads `bun run dev` and `bun run build` make first (git-ignored, in public/): without them the
-     extension and CLI links serve the app's page */
+  /* the downloads and frame scripts `bun run dev` and `bun run build` make first (git-ignored, in public/):
+     without them the extension and CLI links serve the app's page, and frames draw no shaders. A checkout from
+     before one of them has no script for it. */
   console.log(`building the downloads…`)
-  for (const script of ['build:claude-extension', 'build:storybook-cli', 'build:cli'])
-    execFileSync('bun', ['run', script], { cwd: checkout, stdio: 'pipe' })
+  const scripts = (JSON.parse(readFileSync(path.join(checkout, 'package.json'), 'utf8')) as { scripts?: object })
+    .scripts
+  for (const script of ['build:claude-extension', 'build:storybook-cli', 'build:cli', 'build:shaders'])
+    if (scripts && script in scripts) execFileSync('bun', ['run', script], { cwd: checkout, stdio: 'pipe' })
   if (values.prod) {
     console.log(`building ${checkout} for production…`)
     execFileSync(process.execPath, [vite, 'build', '--outDir', path.join(dir, 'dist'), '--emptyOutDir'], {

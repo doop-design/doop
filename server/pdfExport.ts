@@ -6,6 +6,7 @@ import { MAX_PDF_FRAMES, PDF_RENDER_CONCURRENCY } from '../shared/pdfLimits.ts'
 import { composedHtml, wholeDocument } from './frameCompose.ts'
 import { designPx } from './renderLimits.ts'
 import { settleFonts } from './renderFonts.ts'
+import { settleShaders } from './renderShaders.ts'
 import { frameViewport, loadFramePage, rendererAvailable } from './screenshot.ts'
 import { rateLimiter } from './rateLimit.ts'
 
@@ -90,6 +91,7 @@ export async function renderFramePdfPage(frame: Frame): Promise<Uint8Array> {
     await page.setViewport(frameViewport(frame.width, frame.height))
     await page.emulateMediaType('screen')
     await settleFonts(page.mainFrame().childFrames()[0] ?? page.mainFrame())
+    await settleShaders(page.mainFrame().childFrames()[0] ?? page.mainFrame())
     return await page.pdf({
       width: `${size.width}px`,
       height: `${size.height}px`,

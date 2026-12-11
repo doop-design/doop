@@ -1492,6 +1492,9 @@ const SHARED_PARAMETERS = {
     describe: { pageId: "The page; defaults to the start frame's page (the first page when clearing)" },
   }),
   export_layer: residentParameters(TOOL_SHAPES.export_layer),
+  list_shaders: residentParameters(TOOL_SHAPES.list_shaders),
+  set_shader: residentParameters(TOOL_SHAPES.set_shader),
+  create_shader: residentParameters(TOOL_SHAPES.create_shader),
 } satisfies Record<SharedToolName, z.ZodObject>
 
 /* screenshot_component is the Doop Agent's preview of get_component_preview, which has no shared shape */
@@ -1769,6 +1772,24 @@ const TOOLS: Anthropic.Tool[] = [
     description:
       "Export ONE element (layer) of a frame as a PNG or JPG: the frame rendered whole, cut to that element's box. Returns public URLs that re-render when the frame changes. Name the element by element_id (its data-doop-id) or, when it has none, by selector (any CSS selector; the first match is used).",
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.export_layer),
+  },
+  {
+    name: 'list_shaders',
+    description:
+      "List the shader fills a frame element can carry: Paper's shaders (mesh and grain gradients, dithering, halftones, liquid metal, warps, noise, god rays, image filters…), each with its id, what it draws, whether it moves, whether it takes a picture, and its parameter and preset names. Pass shader for one in full: every parameter with type, default and limits, its presets, and the React code it exports to. A shader suits a hero or band that wants motion or atmosphere, a tile that wants a texture, or a photo that wants a treatment; one moving shader per screen is plenty (a frame animates at most two and keeps the rest as stills), and a quiet design is often better flat.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.list_shaders),
+  },
+  {
+    name: 'set_shader',
+    description:
+      "Put a shader fill behind one element of a frame (a hero, a card's ground, a texture over a photo), change its parameters, or take it off (shader null). Name the element by element_id (its data-doop-id) or, when it has none, by selector. The shader draws behind the element's content, as a background does; the element keeps its own background as the fallback. preset starts from one of the shader's presets; params (Paper's names, from list_shaders) merge over what the element has unless replace. Checked against the catalog before anything is written. shader may also name one create_shader wrote for this canvas: set on another frame, its definition is copied in. Answers the shader as stored and code for a React app (@paper-design/shaders-react). Check it with a screenshot afterwards.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_shader),
+  },
+  {
+    name: 'create_shader',
+    description:
+      "Write a new shader fill in GLSL when none of list_shaders draws what the design needs: a fragment shader (GLSL ES 3.00) and the parameters people tune, each a uniform u_<name>. It is compiled, linked and drawn once in the server's Chrome against Paper's own vertex shader before anything is written, and a failure answers with the compiler's words to fix and call again. The definition goes into the frame's head; then set_shader with its id puts it on an element, of this frame or any other on the canvas (set_shader copies the definition along), and the editor's Shader panel tunes it like any other. Ids are unique per canvas: replace: true changes an existing one in every frame carrying it. Load get_guide topic \"shaders\" first: it has the GLSL contract (built-in uniforms, varyings, precision) and a worked example.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.create_shader),
   },
 ]
 
@@ -2775,6 +2796,7 @@ async function runResidentTool(
           if (!outcome.ok) return fail(outcome.error)
           if (outcome.arranged) runState.arrangeWrites += 1
           runState.tokenWrites += outcome.tokenWrites ?? 0
+          for (const frameId of outcome.changedFrames ?? []) noteFrameChange(runState, frameId)
           return ok(typeof outcome.data === 'string' ? outcome.data : JSON.stringify(outcome.data))
         }
         if (!COMPONENT_TOOL_NAMES.includes(block.name)) return fail(`unknown tool ${block.name}`)

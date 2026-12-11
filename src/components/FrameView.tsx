@@ -97,9 +97,11 @@ import { frontOf } from '../../shared/frameStack'
 import { sizeLabel, type ResizeHandle } from '../lib/elementResize'
 import { withFontFaces } from '../../shared/fonts'
 import { withWebFontLinks } from '../../shared/webFonts'
+import { withShaderScript, withoutShaderScript } from '../../shared/shaderMarkup'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { composeFrame, frameSource, useComposedFrame } from '@/lib/frameCompose'
 import { canvasFonts } from '../lib/customFonts'
+import { useShaderMotion, wantShaderMotion } from '../lib/shaderMotion'
 import { t as translate, useT } from '../lib/i18n'
 
 /** ?comment=<rootId> — the link in a comment email. The thread opens once
@@ -1320,6 +1322,18 @@ export const FrameView = memo(function FrameView({
   useLayoutEffect(() => {
     if (runtimeReady) postToFrame(iframeRef.current?.contentWindow, { type: 'doop:bleed', px: bleed })
   }, [runtimeReady, bleed])
+  /* frames share Chromium's few WebGL contexts, so only a few of them move their shaders at once; the rest
+     show stills (shaderMotion.ts, .context/specs/shaders.md) */
+  const holdsShader = frame.html.includes(DOOP_ATTR.shader)
+  useEffect(() => {
+    wantShaderMotion(frame.id, holdsShader)
+    return () => wantShaderMotion(frame.id, false)
+  }, [frame.id, holdsShader])
+  const shadersMove = useShaderMotion(frame.id)
+  const shadersPaused = holdsShader && !shadersMove
+  useEffect(() => {
+    if (runtimeReady) postToFrame(iframeRef.current?.contentWindow, { type: 'doop:shaders-paused', on: shadersPaused })
+  }, [runtimeReady, shadersPaused])
   /* once the runtime answers, the element panel may talk to this document */
   useEffect(() => {
     const win = iframeRef.current?.contentWindow
@@ -1961,8 +1975,10 @@ export const FrameView = memo(function FrameView({
   }, [selected]) // oxlint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
-  /* a script in the document it shows, a component's framework script included */
-  const canEdit = !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(composed)
+  /* a script in the document it shows, a component's framework script included (not the shader loader, which never
+     touches the light DOM) */
+  const canEdit =
+    !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(withoutShaderScript(composed))
 
   /* a Text tool press on a text layer here edits it (textToolTarget.ts) */
   const enterEditRef = useRef(enterEdit)
@@ -2182,7 +2198,9 @@ export const FrameView = memo(function FrameView({
       const library = canvasFonts()
       /* the font scan reads the composed document, so a family named through a font
          token or a component's rules is seen; only the faces stay in the source */
-      const html = frameSource(withWebFontLinks(withFontFaces(composeFrame(edited), library), library))
+      const html = frameSource(
+        withShaderScript(withWebFontLinks(withFontFaces(composeFrame(edited), library), library)),
+      )
       savedEdit.current = html !== edited && edit !== null ? { html, edit } : null
       const before = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.html
       useStore.getState().patchFrameLocal(frame.id, { html })

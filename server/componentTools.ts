@@ -31,6 +31,7 @@ import { WriteRefusedError } from './writeRefusal.ts'
 import { transaction } from './journal.ts'
 import { readableSources, runCanvasWrite, type ComponentView } from './canvasWrites.ts'
 import { updateLibraryConsumers } from './libraryUpdates.ts'
+import { shaderNotes } from '../shared/shaders.ts'
 import type { ComponentChange } from './changeChecks.ts'
 
 /**
@@ -876,6 +877,8 @@ export function componentWriteNotes(frame: Frame, { review = false }: { review?:
   const notes = actions.takeComponentIssues(frame.id).map((issue) => `COMPONENT: ${issue.message}`)
   const canvas = review ? store.getCanvas(frame.canvasId) : undefined
   if (canvas) notes.push(...(optional(() => frameReuseNotes(canvas, frame)) ?? []))
+  /* shaders it cannot draw: an unknown one, parameters that do not check, a host that cannot hold one */
+  notes.push(...(optional(() => shaderNotes(frame.html)) ?? []))
   return notes
 }
 

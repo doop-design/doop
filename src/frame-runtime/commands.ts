@@ -179,6 +179,21 @@ function setLock(selector: unknown, locked: unknown): boolean {
   return !!lockEl
 }
 
+/* a shader fill set on the live element, which its loader draws at once; the saved HTML follows */
+function previewShader(selector: unknown, shader: unknown, params: unknown): boolean {
+  const el = styleTarget(selector)
+  if (!el || isLocked(el)) return false
+  if (typeof shader === 'string' && shader) {
+    el.setAttribute(DOOP_ATTR.shader, shader)
+    if (typeof params === 'string' && params) el.setAttribute(DOOP_ATTR.shaderParams, params)
+    else el.removeAttribute(DOOP_ATTR.shaderParams)
+  } else {
+    el.removeAttribute(DOOP_ATTR.shader)
+    el.removeAttribute(DOOP_ATTR.shaderParams)
+  }
+  return true
+}
+
 /* where a stored selector is now: comment pins, the outlines of a pick */
 function locate(d: EditorMessageOf<'doop:locate'>): void {
   let found: Rect | null = null
@@ -245,6 +260,11 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   },
   'doop:root-fill': (d) => answer('doop:root-fill-result', d.reqId, { fill: rootFill() }),
   'doop:outlines': (d) => setOutlines(d.on === true),
+  'doop:shaders-paused': (d) => {
+    /* kept for a loader still on its way: the document's shader script runs after the HTML it came in */
+    window.__doopShadersPaused = d.on === true
+    window.doopShaders?.pause(d.on === true)
+  },
   'doop:bleed': (d) => {
     if (typeof d.px === 'number') setBleed(d.px)
   },
@@ -333,6 +353,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'doop:rename': (d) => answer('doop:rename-result', d.reqId, { ok: rename(d.selector, d.name, d.elementId) }),
   'doop:visibility': (d) => answer('doop:visibility-result', d.reqId, { ok: setVisibility(d.selector, d.hidden) }),
   'doop:lock': (d) => answer('doop:lock-result', d.reqId, { ok: setLock(d.selector, d.locked) }),
+  'doop:shader': (d) => answer('doop:shader-result', d.reqId, { ok: previewShader(d.selector, d.shader, d.params) }),
   'doop:probe': (d) => answer('doop:probe-result', d.reqId, { hit: probe(d.x, d.y, d.grouped === true, d.selected) }),
   'doop:link-hit': (d) => answer('doop:link-hit-result', d.reqId, { href: linkHrefAt(d.x, d.y) }),
   'doop:enter-group': (d) => {

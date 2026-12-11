@@ -51,6 +51,8 @@ import { Textarea } from './ui/textarea'
 import { ImageFill } from './ImageFill'
 import { InteractionsPanel } from './InteractionsPanel'
 import { ComponentSection } from './ComponentSection'
+import { ShaderSection } from './ShaderSection'
+import { scriptsBlocked } from '../../shared/shaderMarkup'
 import { Tooltip } from './ui/tooltip'
 import { familyWeights, fontStack, libraryFamilies } from '../../shared/fonts'
 import { WEB_FONTS, webFontStack } from '../../shared/webFonts'
@@ -1363,6 +1365,9 @@ function DesignTab({
         </label>
       </PropertySection>
       <FillSection frame={frame} selector={selector} info={info} selection={picked} apply={apply} applyEach={apply} />
+      {!picked && !info.vector && !scriptsBlocked(frame.html) && (
+        <ShaderSection frame={frame} selector={selector} tag={info.tag} />
+      )}
       <PropertySection title={t('inspector.sectionStroke')}>
         <div className={COLOR_ROW}>
           <ColorField

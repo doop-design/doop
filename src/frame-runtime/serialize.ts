@@ -1,3 +1,4 @@
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { bleedSheet } from './bleed'
 import { restoreCropBgInClone } from './images'
 import { replayScript } from './replay'
@@ -17,6 +18,10 @@ function cleanClone(root: HTMLElement): HTMLElement {
     const replayIndex = Array.prototype.indexOf.call(document.documentElement.childNodes, replayScript)
     ;(root.childNodes[replayIndex] as ChildNode).remove()
   }
+  /* a shader's script the loader is still fetching (src/frame-shaders/loader.ts) */
+  root.querySelectorAll('script[data-v-shader-module]').forEach((script) => {
+    script.remove()
+  })
   const boot = root.querySelector('script[data-v-boot]')
   if (boot && boot.parentNode) boot.parentNode.removeChild(boot)
   const es = root.querySelector('style[data-v-edit]')
@@ -218,6 +223,8 @@ function snapshotNow(): Promise<string | null> {
     adoptedStyle.textContent = adoptedText
     ;(root.querySelector('head') || root).appendChild(adoptedStyle)
   }
+  /* a shader whose picture is not there yet sends the export to the server, whose render waits for it */
+  if (!paintShaders(live, root)) return Promise.resolve(null)
   /* cleaned now, while live and clone still match (a replay retry could
      add its loader to the live document during the reads); the reads only
      set src on image clones the cleaning leaves alone */
@@ -226,6 +233,38 @@ function snapshotNow(): Promise<string | null> {
     () => '<!doctype html>\n' + root.outerHTML,
     () => null,
   )
+}
+
+/* A shader fill draws in its element's shadow root, which a copy of the document leaves out: its picture goes into
+   the copy as an image where the canvas is, under the element's content and above its background. Last, after the
+   passes that pair live and copied elements by their index among images and canvases. */
+function paintShaders(live: HTMLElement, root: HTMLElement): boolean {
+  const hosts = live.querySelectorAll(`[${DOOP_ATTR.shader}]`)
+  if (!hosts.length) return true
+  const shaders = window.doopShaders
+  if (!shaders) return false
+  const clones = root.querySelectorAll<HTMLElement>(`[${DOOP_ATTR.shader}]`)
+  let complete = true
+  hosts.forEach((host, i) => {
+    const clone = clones[i]
+    const pixels = shaders.pixels(host)
+    /* one that is not rendered (display: none) has nothing to show */
+    if (!pixels && host.getClientRects().length > 0) complete = false
+    if (!clone || !pixels) return
+    const picture = document.createElement('img')
+    picture.src = pixels
+    picture.alt = ''
+    /* a body's shader fills the frame, as its layer in the loader does */
+    picture.setAttribute(
+      'style',
+      'position:absolute;inset:0;width:100%;height:100%;z-index:-1;border-radius:inherit;pointer-events:none' +
+        (host.tagName === 'BODY' ? ';min-height:100vh' : ''),
+    )
+    if (getComputedStyle(host).position === 'static') clone.style.position = 'relative'
+    clone.style.isolation = 'isolate'
+    clone.prepend(picture)
+  })
+  return complete
 }
 
 function readBlobUrl(src: string, clone: Element): Promise<void> {

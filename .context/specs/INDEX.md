@@ -6,6 +6,10 @@ lists every file in this folder.
 
 ## Active
 
+- [shaders.md](shaders.md) - Shader fills: Paper's thirty open-source WebGL shaders on a frame element as
+  `data-doop-shader` and `data-doop-shader-params`, drawn by a loader in the frame's shadow DOM; the generated
+  catalog, the WebGL context budget, renders and exports, the Design panel's Shader section, and `list_shaders` /
+  `set_shader` for MCP and the Doop Agent.
 - [skills.md](skills.md) - Team skills: named markdown instructions a workspace or person writes
   once, invoked by `/handle` in a request and added to the resident agent's system prompt for that
   run; storage, `/api/skills`, the settings card. Issue #380.

@@ -224,6 +224,7 @@ const ROUTES = [
   '/ingest/:id',
   '/i/:id',
   '/a/:id',
+  '/shaders',
   '/bg/:id',
   '/c/:id',
   '/c/:id/proto',

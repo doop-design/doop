@@ -46,6 +46,7 @@ import {
   removeElements,
   replaceElement,
   setElementLocked,
+  setElementShader,
   setElementsHidden,
   reorderElements,
   shiftElement,
@@ -55,6 +56,7 @@ import {
   type MovedElement,
 } from './layers'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { withShaderScript } from '../../shared/shaderMarkup'
 
 /* ---- element edits shared by the Layers rail and the element panel ---- */
 
@@ -140,6 +142,16 @@ export function saveFrameHtml(frame: Frame, html: string) {
   recordUpdate(frame.id, { html: frame.html }, { html }, true)
   useStore.getState().patchFrameLocal(frame.id, { html })
   trackSave(api.updateFrame(frame.id, { html }).catch(console.error))
+}
+
+/** Set, change or take off the element's shader fill as one undo step, with the loader's script in the head
+ *  while a shader is there; false when the layer is locked or gone. */
+export function setLayerShader(frame: Frame, selector: string, shader: string | null, params: string | null): boolean {
+  if (isLayerLocked(frame, selector)) return false
+  const html = setElementShader(frame.html, selector, shader, params)
+  if (html === null) return false
+  saveFrameHtml(frame, withShaderScript(html))
+  return true
 }
 
 /* ---- locks ---- */

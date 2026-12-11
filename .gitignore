@@ -2,6 +2,7 @@ node_modules
 dist
 public/claude-extension
 public/cli
+public/shaders
 cli/dist
 data
 data.*/

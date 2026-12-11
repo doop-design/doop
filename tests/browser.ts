@@ -7,6 +7,7 @@ import puppeteer, { type Browser, type ElementHandle, type Frame, type Page, typ
 import { preview, type ProxyOptions } from 'vite'
 import { afterAll, afterEach, beforeAll, expect, inject } from 'vitest'
 import { findBrowserPath, launchBrowser } from '../server/screenshot.ts'
+import { buildShaders } from '../scripts/build-shaders.mjs'
 
 /**
  * Shared rig for the tests that drive a real Chromium: ONE browser and ONE
@@ -73,6 +74,9 @@ async function buildFixtures(): Promise<string> {
       recursive: true,
       filter: (source) => !/\.(html|ts)$/.test(source),
     })
+    /* the shader scripts frames load from /shaders/: made by `bun run build:shaders`, which a checkout may
+       not have run, and from the source as it is now */
+    await buildShaders(path.join(dir, 'shaders'))
     return dir
   } catch (error) {
     rmSync(dir, { recursive: true, force: true })

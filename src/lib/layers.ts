@@ -325,6 +325,32 @@ export function setElementLocked(html: string, selector: string, locked: boolean
   return serialize(doc)
 }
 
+/** The shader fill on the element (.context/specs/shaders.md): its id and its parameters as written, or null
+ *  for none. */
+export function elementShader(html: string, selector: string): { shader: string; params: string | null } | null {
+  const el = find(parse(html), selector)
+  const shader = el?.getAttribute(DOOP_ATTR.shader)
+  return el && shader ? { shader, params: el.getAttribute(DOOP_ATTR.shaderParams) } : null
+}
+
+/** The frame's HTML with the element's shader set (`params` the attribute's JSON, null for the defaults) or
+ *  taken off (`shader` null); null when the selector no longer resolves. */
+export function setElementShader(
+  html: string,
+  selector: string,
+  shader: string | null,
+  params: string | null,
+): string | null {
+  const doc = parse(html)
+  const el = find(doc, selector)
+  if (!el) return null
+  if (shader) el.setAttribute(DOOP_ATTR.shader, shader)
+  else el.removeAttribute(DOOP_ATTR.shader)
+  if (shader && params) el.setAttribute(DOOP_ATTR.shaderParams, params)
+  else el.removeAttribute(DOOP_ATTR.shaderParams)
+  return serialize(doc)
+}
+
 /* Every selector resolved against one document before anything changes: the
    paths are positional, so removing or inserting one element would shift the
    nth-of-type steps of the others. Null when any of them is gone. */

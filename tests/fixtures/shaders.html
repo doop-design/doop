@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+  <body style="margin: 0">
+    <script type="module">
+      import { FRAME_BOOTSTRAP } from '/src/lib/frameRuntime.ts'
+      import { postToFrame, registerFrameWindow, requestFrame, snapshotFrame } from '/src/lib/frameBridge.ts'
+      import { MOVING_FRAMES } from '/src/lib/shaderMotion.ts'
+
+      /* a frame as an agent writes one with set_shader: two shaders on boxes with a fallback background, the
+         loader's script in the head, content over them */
+      const HTML =
+        `<!doctype html><html><head><style>
+        * { margin: 0 }
+        body { background: #fff }
+        section { position: absolute; left: 0; top: 0; width: 200px; height: 200px; background: rgb(255, 0, 255) }
+        header { position: absolute; left: 200px; top: 0; width: 200px; height: 200px; background: rgb(0, 255, 255) }
+        h1 { position: absolute; left: 10px; top: 10px; width: 40px; height: 40px; background: rgb(0, 0, 0) }
+      </style><script data-doop-shaders defer src="/shaders/doop-shaders.js"></scr` +
+        `ipt></head><body>
+        <section data-doop-id="still1" data-doop-shader="static-radial-gradient" data-doop-shader-params='{"colors":["#ff0000","#0000ff"],"colorBack":"#00ff00"}'><h1>Hi</h1></section>
+        <header data-doop-id="moving1" data-doop-shader="mesh-gradient" data-doop-shader-params='{"speed":1}'></header>
+      </body></html>`
+
+      window.mount = async (html = HTML) => {
+        const iframe = document.createElement('iframe')
+        iframe.sandbox = 'allow-scripts'
+        iframe.style.cssText = 'display:block;border:0;width:400px;height:200px'
+        const ready = new Promise((resolve) => {
+          window.addEventListener('message', function onMessage(ev) {
+            if (ev.source === iframe.contentWindow && ev.data?.type === 'doop:frame-ready') {
+              window.removeEventListener('message', onMessage)
+              resolve()
+            }
+          })
+        })
+        iframe.srcdoc = FRAME_BOOTSTRAP
+        document.body.appendChild(iframe)
+        await ready
+        registerFrameWindow('shaders', iframe.contentWindow)
+        await requestFrame('shaders', 'doop:html', { html })
+      }
+
+      /* many frames, each with a moving shader, all in one page (and one renderer process); past `moving` of
+         them each is parked as FrameView parks a frame past the budget (shaderMotion.ts), before its HTML */
+      window.MOVING_FRAMES = MOVING_FRAMES
+      window.mountMany = async (count, moving = count) => {
+        const one =
+          `<!doctype html><html><head><script data-doop-shaders defer src="/shaders/doop-shaders.js"></scr` +
+          `ipt></head><body style="margin:0"><header data-doop-shader="mesh-gradient" data-doop-shader-params='{"speed":1}' style="width:160px;height:100px;background:#0ff"></header></body></html>`
+        for (let i = 0; i < count; i++) {
+          const iframe = document.createElement('iframe')
+          iframe.sandbox = 'allow-scripts'
+          iframe.style.cssText = 'display:inline-block;border:0;width:160px;height:100px'
+          const ready = new Promise((resolve) => {
+            window.addEventListener('message', function onMessage(ev) {
+              if (ev.source === iframe.contentWindow && ev.data?.type === 'doop:frame-ready') {
+                window.removeEventListener('message', onMessage)
+                resolve()
+              }
+            })
+          })
+          iframe.srcdoc = FRAME_BOOTSTRAP
+          document.body.appendChild(iframe)
+          await ready
+          registerFrameWindow(`many-${i}`, iframe.contentWindow)
+          postToFrame(iframe.contentWindow, { type: 'doop:shaders-paused', on: i >= moving })
+          await requestFrame(`many-${i}`, 'doop:html', { html: one })
+        }
+      }
+
+      /* the editor's live preview of a parameter change */
+      window.preview = (selector, shader, params) =>
+        requestFrame('shaders', 'doop:shader', { selector, shader, params })
+
+      /* what an export is drawn from */
+      window.snapshot = async () => (await snapshotFrame('shaders'))?.html ?? null
+    </script>
+  </body>
+</html>

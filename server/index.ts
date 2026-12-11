@@ -865,6 +865,18 @@ onCanvasEvent(imageDescriptions.onCanvasEvent)
 /* ------------------------------------------------- http api */
 
 const app = express()
+/* the scripts that draw frames' shader fills (.context/specs/shaders.md): frames store these URLs, which carry no
+   version, so they are cached for an hour and served stale for a day while the next is fetched */
+app.use(
+  '/shaders',
+  express.static(path.resolve(env.isProduction ? 'dist' : 'public', 'shaders'), {
+    fallthrough: false,
+    setHeaders: (res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*')
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
+    },
+  }),
+)
 
 /* Railway/Fly terminate TLS in front of us; trust the proxy so req.protocol
    and secure cookies see https, and OAuth metadata echoes the right origin */

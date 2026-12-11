@@ -93,6 +93,8 @@ export interface FrameRequests {
   }
   'doop:visibility': { send: { selector: string; hidden: boolean }; reply: { ok: boolean } }
   'doop:lock': { send: { selector: string; locked: boolean }; reply: { ok: boolean } }
+  /** the Design panel's shader fill, shown live before it is saved: null takes the attribute off */
+  'doop:shader': { send: { selector: string; shader: string | null; params: string | null }; reply: { ok: boolean } }
   /** what a click at (x, y) picks; `grouped` picks a group as a whole */
   'doop:probe': { send: { x: number; y: number; grouped?: boolean } & Picked; reply: { hit: HitInfo | null } }
   'doop:link-hit': { send: { x: number; y: number }; reply: { href: string | null } }
@@ -147,6 +149,8 @@ interface FrameCommands {
   'doop:runtime-port': NoFields
   /** ⌘Y: draw the document as outlines */
   'doop:outlines': { on: boolean }
+  /** past the editor's budget of frames whose shaders move (shaderMotion.ts): its moving shaders stop, or start again */
+  'doop:shaders-paused': { on: boolean }
   /** the margin the iframe grew by, which the body is inset by */
   'doop:bleed': { px: number }
   /** the canvas tool's cursor, worn over the document */
