@@ -3,7 +3,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { parse } from 'parse5'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},
@@ -94,7 +97,7 @@ async function framed(canvasId: string, body: string, name = 'Screen') {
 }
 
 beforeEach(async () => {
-  for (const c of store.allCanvases()) store.canvases.delete(c.id)
+  for (const c of [...store.canvases.values()]) store.canvases.delete(c.id)
   const server = buildMcpServer('Owner', OWNER)
   client = new Client({ name: 'components-test', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()
@@ -167,7 +170,7 @@ describe('an agent working with components', () => {
     const unknown = await call('get_component_preview', {
       canvas_id: canvas.id,
       component: 'Button',
-      props: { colour: 'red' },
+      props: { color: 'red' },
     })
     expect(unknown.isError).toBe(true)
     expect(unknown.text).toContain('its props: tone, size')

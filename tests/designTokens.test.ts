@@ -203,10 +203,10 @@ describe('exports', () => {
 
   it('writes one markdown table per type', () => {
     const md = tokensMarkdown([...TOKENS.slice(0, 3), { ...TOKENS[3]!, description: 'cards' }])
-    expect(md).toContain('### Colour')
+    expect(md).toContain('### Color')
     expect(md).toContain('| `--color-ink` | `#111` |  |')
     expect(md).toContain('### Radius')
     expect(md).toContain('| `--radius-md` | `8px` | cards |')
-    expect(md.indexOf('### Colour')).toBeLessThan(md.indexOf('### Spacing'))
+    expect(md.indexOf('### Color')).toBeLessThan(md.indexOf('### Spacing'))
   })
 })

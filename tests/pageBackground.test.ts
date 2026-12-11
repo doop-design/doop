@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { backgroundTone, normalizePageBackground, relativeLuminance } from '../shared/pageBackground.ts'
 import { paperOf } from '../src/lib/paper'
 
-it('normalizes typed colours to a lowercase #rrggbb and refuses the rest', () => {
+it('normalizes typed colors to a lowercase #rrggbb and refuses the rest', () => {
   expect(normalizePageBackground('#F5F5F5')).toBe('#f5f5f5')
   expect(normalizePageBackground(' 1e1e1e ')).toBe('#1e1e1e')
   expect(normalizePageBackground('#abc')).toBe('#aabbcc')
@@ -13,7 +13,7 @@ it('normalizes typed colours to a lowercase #rrggbb and refuses the rest', () =>
   expect(normalizePageBackground(12)).toBeNull()
 })
 
-it('tells which ink reads on a colour', () => {
+it('tells which ink reads on a color', () => {
   expect(relativeLuminance('#ffffff')).toBeCloseTo(1)
   expect(relativeLuminance('#000000')).toBe(0)
   expect(backgroundTone('#f5f5f5')).toBe('light')
@@ -22,7 +22,7 @@ it('tells which ink reads on a colour', () => {
   expect(backgroundTone('#ffd166')).toBe('light')
 })
 
-it('shows a page its own colour, else the theme paper', () => {
+it('shows a page its own color, else the theme paper', () => {
   const canvas = {
     id: 'c',
     pages: [

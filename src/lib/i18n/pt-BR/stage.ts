@@ -87,6 +87,9 @@ export const stage: Catalog['stage'] = {
   unlockFrames: 'Desbloquear {count} frames',
   deleteFrames: 'Excluir {count} frames',
   framesCount: '{count} frames',
+  setAsThumbnail: 'Definir como miniatura',
+  removeThumbnail: 'Remover como miniatura',
+  thumbnailFailed: 'Não foi possível alterar a miniatura',
   copyAsPng: 'Copiar como PNG',
   copyImageUrl: 'Copiar URL da imagem',
   imageUrlCopied: 'URL da imagem copiada',
@@ -108,6 +111,7 @@ export const stage: Catalog['stage'] = {
   approvalPrompt: 'Aprove esta tela para avisar sua equipe e os agentes que ela está pronta para ser construída.',
   saving: 'Salvando…',
   approvalWait: 'Aguarde as alterações terminarem de salvar antes de aprovar.',
+  approvalApproversOnly: 'Só aprovadores podem aprovar frames aqui.',
 
   /* comments */
   commentOnElement: 'Deixe um comentário neste elemento…',

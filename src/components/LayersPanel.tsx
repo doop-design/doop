@@ -1107,7 +1107,7 @@ function FrameRow({
                     {t('panels.layersDesigning')}
                   </span>
                 )}
-                {/* who else is in the frame right now: a colour dot each, no
+                {/* who else is in the frame right now: a color dot each, no
                     names — the presence pill in the bar says who is who */}
                 {editors.map((p) => (
                   <span

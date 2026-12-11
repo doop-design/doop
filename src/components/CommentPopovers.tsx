@@ -29,7 +29,7 @@ import { CommentThreadLayer } from './FrameLabelLayer'
    thread opened while the pin pops hangs where it stays. */
 export const PIN_SCALE = '-translate-x-1/2 -translate-y-1/2 [scale:calc(1/var(--zoom,1))]'
 
-/** A thread's pin, coloured by its author and reflecting the newest agent
+/** A thread's pin, colored by its author and reflecting the newest agent
  *  request in the thread (a speech bubble for a note, a spark while an agent is on it, ! when it failed). The
  *  open thread popover renders as its child, so it inherits the pin's
  *  counter-scale. `left`/`top` are in the parent's coordinate space.

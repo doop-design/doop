@@ -82,7 +82,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
 - Design inspiration (`server/inspiration.ts`, `search_inspiration` in MCP and the resident agent):
   One Page Love's API (`ONEPAGELOVE_API_KEY`; unset, the tool tells agents to brief without an
   exemplar). `/v1/search` resolves the query to taxonomy filters, `/v1/inspirations?status=live`
-  returns the sites with style, colour, fonts and sections, dropping the broadest filter until
+  returns the sites with style, color, fonts and sections, dropping the broadest filter until
   something matches; six-hour in-memory cache for the free plan's 1,000 requests a day. Every
   result credits One Page Love and the authors with the entry's link (their terms). Tests:
   `inspiration.test.ts`.
@@ -121,10 +121,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `src/components/CustomAgents.tsx`): the Doop Agent roster each workspace (Workspace → Agents) and
   each person (Settings → Doop Agent, for their personal canvases) has, the way font libraries split.
   The six built-in roles of `shared/agents.ts` can be switched off (Doop excepted: unaddressed work
-  goes to it) or edited (colour, one-liner, instructions, reviewer flag; Reset undoes the edits and
+  goes to it) or edited (color, one-liner, instructions, reviewer flag; Reset undoes the edits and
   leaves on/off alone), stored per scope in `agent_overrides` with null for "as shipped". Custom
   agents are `AgentRole`s with `custom: true`: a fixed handle (its role id and its only @mention
-  spelling) and name (its presence identity), editable colour, one-liner, instructions (up to 2,000
+  spelling) and name (its presence identity), editable color, one-liner, instructions (up to 2,000
   characters) and reviewer flag, at most 20 per scope, in `custom_agents`. `scope` is `ws:<id>` or
   `user:<id>` in both tables (migration 0057), mirrored in memory. A table keyed this way (agents, overrides, skills) is dropped in both `deleteWorkspace` and `purgeUserData`; `accountDeletion.test.ts` counts the drops. Instructions a team wrote (a
   custom agent's, a rewritten built-in's: `briefByTeam`) sit in the resident's system prompt inside
@@ -255,6 +255,43 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
     lists them, and `doop guide` prints the CLI's own primer (`cli/doop/primer.ts`) ahead of the agent guide.
     `doop init` writes a marked block into `AGENTS.md` and, in a repository set up for Claude or with
     `--skill`, `.claude/skills/doop/SKILL.md`.
+  - `doop import` (`cli/doop/importDesign.ts`, `shared/jsxToHtml.ts`, `cli/doop/mcpPeer.ts`; a proof of concept):
+    designs made elsewhere land as frames, converted by rule, with no model. `import jsx <file>…` takes static JSX;
+    `import paper --id <artboard id>…` (one `get_jsx` call each and no list, even on a machine that never read the file; or artboard names, or `--all`; with neither it refuses, since every artboard is a rationed call, and a name several artboards carry is refused in favour of an id) reads a Paper file through Paper's own MCP server as a plain JSON-RPC client:
+    `get_basic_info`, `get_jsx` (inline styles, no node ids) per artboard, then `get_tokens`. Which Paper:
+    `PAPER_MCP` (a command or an http URL), else the remote server this machine signed in to, else `paper mcp`,
+    the desktop app's bridge. `doop import paper login` (`cli/doop/paperAuth.ts`) signs in to the remote
+    `https://mcp.paper.design`: the CLI registers itself with Paper's login server (RFC 7591), prints the device
+    grant's code and link (RFC 8628) and polls. Paper's device grant ignores `resource` and answers a token for
+    its own login client, which the MCP server refuses, so the CLI at once trades the refresh token for one made
+    out to the server; tokens last five minutes and are renewed before use, kept in `paper.json` (0600) beside the
+    Doop credentials, and go to Paper alone. `paper logout` forgets them; `PAPER_TOKEN` is a token brought along.
+    `--file` (or `PAPER_FILE`) names the file (name, id or link), needed where none is open, as on the remote server. Paper's designs
+    name its tokens as `var(--…)` and its eleven token types are Doop's, so the tokens the imported artboards
+    name are created on the canvas first (`create_tokens`; one the canvas already has is kept, and said when its
+    value differs). `get_basic_info` lists 100 artboards at most; past that the rest are read as the page root's
+    other children (`get_children`), sized from their own markup. Paper rations MCP calls (a weekly
+    limit on its free plan), so the CLI asks as little as it takes (`cli/doop/paperCache.ts`,
+    `paper-cache.json` beside the credentials): a file named by id or link needs no lookup, a file's name,
+    artboards and tokens are remembered, tokens the canvas already has are not asked for, and an artboard imported
+    by name from a file read before is the one `get_jsx` call. The artboard list is asked for again when a name
+    is not in it, when everything is imported and under `--refresh`; `import paper list` prints the file's artboards (id, name, size, place on Paper's canvas) and imports nothing, since artboards share names and an id picks one; tokens when the hash Paper sends with
+    every answer has moved. When Paper stops answering part way, what was read is still imported, the rest is
+    said, and the exit code is 1. `jsxToHtml` writes the HTML React DOM would render for the JSX
+    without running it (literal attributes and `style` objects only; a variable, call, component or spread is a
+    `JsxError` naming the line); pictures (`src`, `url(…)`, http or `data:`) are fetched by the CLI and put in the
+    asset store through the upload ticket (a relative one is read beside its JSX file; only the place a picture is
+    loaded is rewritten, never the same words in text; a file holding a second component is refused, since which
+    is the design cannot be told; a markup's own size outranks a remembered one; under `-o` designs of one name get
+    `name-2.html`; a token the canvas refuses is said and not counted); each design is one `POST /api/v1/canvases/:id/frames` at its own size;
+    `-o <dir>` writes the HTML (tokens as a `:root` block) and creates nothing. Run against the real remote
+    server on 2026-12-07 (sign-in, one artboard to `-o`); the `get_children` path has not been. Against Paper's
+    own PNG export a converted artboard on doop.design has the same layout, card colors one step in 255 apart
+    and its Inter Tight headings drawn a little heavier. Not yet: the Tailwind form of `get_jsx`, fonts that are
+    not on the hosted roster (Inter Tight), image fills (`get_fill_image`) and components. Tests:
+    `jsxToHtml.test.ts` (markup against React's server renderer), `paperImport.server.test.ts` (a stand-in Paper
+    answering in Paper's shapes, `tests/fixtures/paper/fakePaper.mjs`, over stdio and behind a stand-in login
+    server; each landed frame compared pixel for pixel with React's render of the same JSX in the same Chromium).
   - Ids are nanoid's ten characters, so one in 64 starts with a dash: `parseCommandLine` (`cli/doop/args.ts`)
     reads an id-shaped word that is no option's spelling as an argument, or as the value of the option before it,
     where `parseArgs` alone refused it as an unknown option. Tests: `doopCliArgs.test.ts`.
@@ -646,7 +683,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   story store (enum and boolean controls as enum props, shown string args as text props), each
   value re-rendered over the addons channel, CSS from the CSSOM, decorators stepped past, dark
   through a theme global or `prefers-color-scheme`. `buildKit` turns the class differences between
-  renders into `[data-<prop>]` rules, `.dark` into `[data-doop-theme="dark"]`, theme colours into
+  renders into `[data-<prop>]` rules, `.dark` into `[data-doop-theme="dark"]`, theme colors into
   tokens; the importer writes fonts (`addCanvasFont`), tokens and components (`runComponentTool`,
   so every note an agent gets applies), checks each main against its story's pixels
   (`fidelity.ts`) and keeps the source in `storybook_sources` for sync (a content
@@ -698,12 +735,14 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   A font ticket's URL ends in `/` so curl appends the file name (`PUT /u/:token/:name`, 10 MB cap).
   Tests: `inlineData.test.ts`.
 - Design tokens (`shared/designTokens.ts`, spec `.context/specs/design-tokens.md`): a canvas's
-  typed design values (Paper's eleven types: colour, opacity, radius, spacing, container,
+  typed design values (Paper's eleven types: color, opacity, radius, spacing, container,
   breakpoint, font family / weight / size, line height, letter spacing), each a CSS custom
   property frames use as `var(--name)`, with a value per theme (`canvas.tokenThemes`; a frame
   switches with `data-doop-theme="dark"` on its `<html>`). `withTokenBlock` makes the
   `<style data-doop-tokens>` block of the values a document names; it is composed in where a frame
-  is rendered, not stored in it (Lean frame storage, below), so a value change writes no frame. A
+  is rendered, not stored in it (Lean frame storage, below), so a value change writes no frame, and reads
+  none either unless the values it sets, aliases followed, name a family the canvas can load, the one way such
+  a write still changes a frame (`restylesNoFrame` in `server/tokenRenames.ts`; `tokenRestyleCause.test.ts`). A
   rename (`var(--old)` in frames' source) or a theme rename still rewrites the frames naming it, as
   an annotation (sign-off stands, no version). It reaches the canvas's own component definitions
   first (`renameInComponents` in `server/tokenRenames.ts`): every active one whose
@@ -714,7 +753,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `/api/canvases/:id/tokens`, `/token-themes` and `/styleguide.md` (tokens + guidelines as one
   markdown); MCP `get_tokens` (json / css / tailwind / markdown), `create_tokens`, `set_tokens`,
   `set_token_themes`, mirrored on the resident agent; the Layers panel's Tokens tab
-  (`TokensPanel.tsx`) and token menus on the Design panel's colour, radius and font-size fields.
+  (`TokensPanel.tsx`) and token menus on the Design panel's color, radius and font-size fields.
   Tests: `designTokens.test.ts`, `designTokenWrites.test.ts`, `designTokensHttp.test.ts`.
 - Compact frame storage (`server/frameRest.ts`, spec `.context/specs/components.md`, Model): in memory
   and on the wire a frame's HTML holds every component instance written out, as before; at rest
@@ -1110,7 +1149,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   its page as used from the sweep that sees it. `isLoaded` means every frame's HTML is in memory. Entry points load and hold for their length, and the rest stays synchronous: the REST
   middleware (behind the session gate, held until the response closes) loads a frame's routes with
   `loadForFrames` (deleting a frame and the instance routes, whole), a comment's with its frame's, a canvas's
-  whole except the ones that read no frame HTML (`HTML_FREE_CANVAS_ROUTES`: guides, page colour and flow start, thumbnail, members, agents, fonts, canvas comments, page copies,
+  whole except the ones that read no frame HTML (`HTML_FREE_CANVAS_ROUTES`: guides, page color and flow start, thumbnail, members, agents, fonts, canvas comments, page copies,
   which read their own page) and `POST /frames` (the page drawn on) and `PUT /stack` (the frames named); the
   room `join` and `page:load` (the page); every MCP tool naming `canvas_id`, `frame_id` or `frame_ids`
   (`server/toolLoads.ts` wraps `registerTool`; the whole canvas), resident sweeps and automation pulls, ingest,
@@ -1233,7 +1272,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   (`pagePanelOpen`, kept until closed) in place of the frame Inspector, as Figma's Design panel
   shows "Page" then; its Background `ColorField` edits the active page, one undo step
   (`page-background` history entry).
-  `src/lib/paper.ts` resolves the paper a page shows (its colour, else the theme) and its tone;
+  `src/lib/paper.ts` resolves the paper a page shows (its color, else the theme) and its tone;
   `Stage` paints it and a standalone drawing takes its ink from that tone.
   Tests: `pageBackground.test.ts`, the background cases in `storePages.test.ts`, `pages.test.ts`
   and `guideEdits.test.ts`.
@@ -1288,7 +1327,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `actionChords.test.ts`, `arrange.test.ts`, `groupLayers.test.ts`, `findText.test.ts`.
 - `src/lib/tools.ts` defines bottom-toolbar tools and shortcuts. `Stage.tsx` delegates drawing
   gestures and world-space previews to `CanvasDrawing.tsx`; Space/middle-button panning takes
-  precedence over drawing.
+  precedence over drawing. The Text tool outlines only text layers on hover (`doop:hover`
+  with `text`, the layer a text edit there would open), and a click on text edits it instead of drawing a new
+  text, the caret where it landed: the Stage's press asks the frame under it what is there now
+  (`textEditUnder` in `src/lib/textToolTarget.ts`, at most 300 ms), never the hover's outline, which may be
+  from another spot or not there yet (a first tap). The tool stays Text while the text is edited; the edit's
+  end (Esc, a click on nothing, a press outside the frame, which draws nothing) goes back to Select. Tests: the Text tool cases in `drawingShapes.browser.test.ts`.
 - Zoom tool (Z, keyboard only; math in `src/lib/zoomTool.ts`): a click doubles the
   zoom about the pointer, ⌥-click halves it (the cursor turns to zoom-out while ⌥ is down), and a
   drag zooms onto the box it draws, filling the stage's open area. Z is the tool only while held:
@@ -1460,10 +1504,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `valueSlide.test.tsx`.
 - Frame fill (`FrameFillSection` in `Inspector.tsx`, `rootFill` in `src/frame-runtime/inspect.ts`): the frame
   Inspector has a Fill section, as a Figma frame does, and it is the element panel's own
-  (`FillSection` in `ElementPanel.tsx`: colour, opacity, token binding, image fill). It edits the
+  (`FillSection` in `ElementPanel.tsx`: color, opacity, token binding, image fill). It edits the
   background of the root element that paints the frame, read live through `doop:root-fill`:
   `<body>`, whose paint covers the whole frame while `<html>` has none, unless `<html>` is painted
-  and the body is not, or covers under half the frame (a centred column). A colour edit replaces a
+  and the body is not, or covers under half the frame (a centred column). A color edit replaces a
   gradient over it (`background-image: none`) and a token set through the `background` shorthand
   (shown as bound). Reads take a ticket so only the newest answer lands; until the frame answers
   the section says so. Writes are ordinary runtime style edits (`styleElement` / `styleGesture`),
@@ -1565,7 +1609,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   clips and images become the same editable layers an SVG gives; a CMYK JPEG is decoded through the
   page and re-encoded as RGB, and in the browser every picture becomes an `/a/` asset. The text comes
   from MuPDF's structured text (ligatures kept), one `<p data-doop-drawing="text">` per run of one
-  font, size and colour, placed by the glyph box, rotated runs turned about their first glyph.
+  font, size and color, placed by the glyph box, rotated runs turned about their first glyph.
   Fonts are keyed by font object, not name: a producer embeds several subsets under one name
   (InDesign, per page), so a page's font resources (Form XObjects included) are paired with each
   object by name and, where several programs share it, by comparing FreeType's advances for the
@@ -1710,8 +1754,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   (migration `0052_components`), one small row per definition; its earlier revisions are rows of
   `component_revisions` (migration `0062_component_revisions`, backfilled from the retired inline
   `components.history` column, which a later migration drops): inserted once, never updated, the
-  newest 20 kept, written by `persist.saveComponent` inside the component's write queue and loaded
-  at boot into `ComponentDef.history` for the stale-save merge. Browsers get a `WireComponentDef`
+  newest 20 kept, written by `persist.saveComponent` inside the component's write queue. Boot reads
+  none: `store.loadRevisions` reads a canvas's into `ComponentDef.history` the first time something needs
+  them (every write, through `revisionsGate` in `runCanvasWrite`, for the stale-save merge; a stored frame
+  behind its component, `readsKeptRevisions`; the history routes and tools; a copy of the canvas), and
+  `evictIdle` drops them once the canvas is left alone. Until then a save files only the revisions the
+  definition carries (`historyWhole`). Browsers get a `WireComponentDef`
   (no `history`) in `init`, `component` messages and REST;
   `GET /api/canvases/:id/components/:componentId/revisions` lists them. Tests:
   `componentRevisions.test.ts`, `componentRevisionsHttp.test.ts`. Tests: `components.test.ts`, `componentsEdgeCases.test.ts`,
@@ -1771,9 +1819,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `done` chunk of a stream; the resident's `create_frame`, `set_frame_html`, `commit_frame_rewrite`)
   gets `componentWriteNotes(frame, { review: true })`, which adds what the frame should have reused:
   a block written out three or more times (`REUSE`: make one a component with `create_component`,
-  then replace the other copies with `<doop-use>` through `edit_frame_html`), colours the canvas has as tokens (`TOKENS`, `#hex → var(--name)`, aliases resolved), a
-  colour palette declared on `:root` or tokens redefined there, and on a canvas with no tokens a frame
-  hardcoding four or more colours. Doop's own blocks (tokens, fonts, component CSS) are not counted;
+  then replace the other copies with `<doop-use>` through `edit_frame_html`), colors the canvas has as tokens (`TOKENS`, `#hex → var(--name)`, aliases resolved), a
+  color palette declared on `:root` or tokens redefined there, and on a canvas with no tokens a frame
+  hardcoding four or more colors. Doop's own blocks (tokens, fonts, component CSS) are not counted;
   `edit_frame_html` stays quiet. `create_component` / `update_component` name rows a main repeats by
   hand (make one a component, `<doop-use>` it in the main) and what `auto_props=false` costs.
   `get_canvas` and the resident kickoff say a canvas has no tokens yet (`NO_TOKENS_BRIEF`).
@@ -1781,7 +1829,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `reuseNotes.test.ts`.
 - Adding to an established canvas (`server/existingStyle.ts`): on a canvas with two or more of the
   user's frames (demo frames and the Components page left out), `get_canvas` carries `existingStyle`
-  and the resident kickoff an "Existing style" block: with no tokens, the colours and fonts the
+  and the resident kickoff an "Existing style" block: with no tokens, the colors and fonts the
   frames share (by how many frames name each). The brief (`existingStyleBrief`, replacing
   `NO_TOKENS_BRIEF` there) asks for tokens from those values before the first new frame, and says to leave the existing
   frames alone unless asked, offering the clean-up at the end;
@@ -1979,6 +2027,31 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 ## 6. Build and Dependency Management
 
+- Canvas previews (`shared/canvasPreview.ts`, `store.refreshPreview` / `setThumbnail`): the frame dashboards, search
+  and pickers show for a canvas is stored on its row (`canvases.preview_frame_id`, migration 0072), worked out by
+  the server whenever a loaded canvas is saved: the thumbnail someone picked (`canvases.thumbnail_frame_id`)
+  while that frame is still there, else the first frame of the first page in reading order. Hidden frames and
+  standalone shapes never stand in, and demo frames only when there is nothing else. A canvas not saved since
+  shows its most recently edited frame. "Set as thumbnail" is in the frame menu
+  (`PUT /api/canvases/:id/thumbnail`, edit role, `canvas:thumbnail` to the room) and agents have
+  `set_canvas_thumbnail` (MCP and the resident); `get_canvas` reports `thumbnailFrameId`. A copy is previewed by
+  the copy of its source's frame. Tests: `canvasPreview.test.ts`, `canvasThumbnail.server.test.ts`,
+  `canvasThumbnailMcp.test.ts`.
+- Folders, user groups and approvers (`.context/specs/folders-and-groups.md`, `shared/folders.ts`,
+  `server/folders.ts`, `server/folderRoutes.ts`, `src/components/FolderModals.tsx`,
+  `src/components/WorkspaceGroups.tsx`): a workspace's canvases are filed in folders (`canvases.folder_id`,
+  nested up to `MAX_FOLDER_DEPTH`), and access is set on top-level folders only: a level for the workspace's
+  other members (`none` makes it private) plus grants (`folder_grants`) to people and user groups
+  (`user_groups`, `user_group_members`) at `view`, `comment`, `edit` or `approve`. `canvasRole` takes the highest
+  of what applies; a workspace's owner and admins approve everywhere. Inside a workspace, having made a canvas
+  grants nothing by itself, so a member who leaves loses the canvases they made there. An invite to one canvas
+  carries a role (`canvas_members.role`). A workspace can keep frame sign-off to approvers
+  (`workspaces.approvals`) and keep its members' new canvases out of personal spaces
+  (`workspaces.personal_canvases`). Migration 0071. In memory beside workspace membership, written once the
+  operation commits; a change refreshes the open rooms' roles. Agents: `list_folders`, `create_folder`,
+  `update_folder`, `delete_folder` (refused while the folder holds canvases or subfolders), `move_canvas`,
+  `delete_canvas` (`server/mcpFolders.ts`); who a folder is shared with and the groups stay in the app. Tests:
+  `folders.server.test.ts`, `folderWrites.test.ts`.
 - Canvas access: `canvasRole` in `server/access.ts` gives owners, members and workspace members
   edit, and share-link visitors the link's level (`none` / `view` / `comment` / `edit`). REST,
   the WebSocket room and MCP gate reads, comments and writes on it separately; spec in
@@ -2058,6 +2131,43 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   copies callers await) and exits once that has landed or after `SHUTDOWN_LIMIT_MS` (15 s), logging one
   `[shutdown]` line either way (when the limit ran out, with the requests still open, named by method and the
   route they matched, never the path sent, which can carry a token); docker-compose gives it a 20 s stop grace. Tests: `persistShutdown.test.ts`.
+- Background row writes (`queueRowWrite` in `server/db/persist.ts`): a row written after its operation commits
+  (canvases, members, tokens, tasks, comments, activity, guidelines…) runs after the earlier writes queued for
+  the same row and is tried again after a failure (`WRITE_RETRIES_MS`), each failure logged; one that fails its
+  last try is only in memory. `GET /healthz/store` counts both by table as `writeFailures`. A deleted canvas's
+  rows go after the writes still queued for it. A canvas's owner, share link and workspace are written only by
+  the change that sets one (`persist.saveCanvasAccess`, the columns that operation changed and no other), never
+  by a content save, so a value changed in the database is not put back by the next edit. Tests:
+  `persistShutdown.test.ts`, `accessFromDatabase.server.test.ts`, `storeJournal.test.ts`.
+- Activity (`persist.readActivity`, `readRecentActivity`): the lines are not held in memory. The Activity tab reads
+  a canvas's newest `ACTIVITY_SHOWN` from the table when it is shown (`GET /api/canvases/:id/activity`, view role;
+  index `activity_canvas_at_idx`, migration 0069) and the room sends the lines that follow; the home feed reads the
+  newest lines of the person's canvases in one query. Tests: `activityOnDemand.server.test.ts`.
+- Comments, agent tasks and feedback follow the open canvas (`server/actions.ts`): boot reads none of them. A
+  canvas's comments are read the first time something asks (`actions.comments`, the room join, the comment routes)
+  and its tasks and feedback with the canvas itself (`store.keepPerCanvas`, read by `store.loadContent`, which
+  every frame load, the join and the routes that read no frame HTML await); both leave memory once the canvas is
+  idle (`store.isBusy`), unless a write of theirs has not landed. Work the last process left half done is settled
+  in the tables at boot (`persist.settleInterruptedWork`: open status tasks close, claimed cards and taken
+  feedback fail, retryable). What is asked across canvases (task summaries for a list, which canvases have work
+  waiting: `readTaskSummaries`, `canvasesWithOpenTasks`, `canvasesWithWaiting*` in `persist.ts`) reads the
+  tables (`tasks_open_idx`, `tasks_canvas_idx` and `feedback_canvas_idx` on time, migration 0070).
+  `/healthz/store` counts the canvases holding each. Tests: `commentsOnDemand.server.test.ts`,
+  `tasksOnDemand.server.test.ts`.
+- Unexpected failures (`server/errorReports.ts`, `shared/routePattern.ts`, `src/lib/apiFailures.ts`): `reportError`
+  logs an error a request ran into, or a background failure that loses work (a row write given up), with its
+  route, person and canvas, and with `POSTHOG_KEY` set sends it to PostHog error tracking as `$exception`: name,
+  message cut short and stack, never a body, header, query string or frame HTML. The route is the pattern
+  (`/api/canvases/:id/pages/:id/duplicate`, `routePattern`, whose list of fixed paths a test holds to every path
+  the browser calls and every router mount). A refusal (a 4xx, a spent work budget, a busy renderer) is not
+  reported, one error repeating is reported once per five minutes, and all of them at most 60 a minute. The
+  browser sends `api_request_failed` for an API call that got a 5xx or no answer (not a 503 with `Retry-After`).
+  Tests: `errorReports.test.ts`, `routePattern.test.ts`, `apiFailures.test.ts`, `routeRejections.test.ts`.
+- `bun run local` (`scripts/local/`, the `local-app` skill): a running copy of the app per name at
+  `http://<name>.doop.localhost:<port>`, its database and uploads in `~/.doop-local/<name>/`, seeded
+  (`scripts/local/seeds/`) and signed in through a one-time link (`src/lib/localSignIn.ts`, only in a dev
+  server or a build made with `VITE_LOCAL_SIGN_IN=true`). `up`, `sign-in`, `status`, `down`. Tests:
+  `localSignIn.test.ts`.
 - Memory log (`server/memoryLog.ts`): every five minutes one line with the heap, RSS and what the store has loaded.
 - `bun run bench` (`scripts/bench/`): seeds a database, boots the server on it and times a set of scenarios
   (opening pages, writes, reads) with its CPU and memory, as a baseline to compare a change against.
@@ -2168,7 +2278,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 - Home (`src/pages/Home.tsx`, `src/components/HomeHero.tsx`): a 12.5px rail (canvases, workspaces,
   explore, resources, agents, an Ask Doop pill bound to ⌘/), Import + New canvas in the top bar, and
   a hero over the brand's gradient wave: the hopping Disc-D, a greeting, a strip of suggestion chips
-  (the "on" chip wears the drifting colour beam from `src/styles.css`) and a composer. A prompt makes
+  (the "on" chip wears the drifting color beam from `src/styles.css`) and a composer. A prompt makes
   a canvas named after it (`src/lib/homePrompt.ts`), queues it as the first board card asking for N
   drafts, and opens the canvas; a card that cannot queue rides along as the canvas composer's draft.
   The hero's top-right close button asks to "Hide Prompt Box" before hiding the whole prompt area.

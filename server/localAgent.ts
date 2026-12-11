@@ -16,9 +16,11 @@ import { localAgentRuns } from './localAgentRuns.ts'
 import { getLocalAgentPreference, saveLocalAgentPreference } from './localAgentPreferences.ts'
 import { getCliAgentPreferences, saveCliAgentPreference } from './cliAgentPreferences.ts'
 import { store } from './store.ts'
-import { canEditCanvas } from './access.ts'
+import { canEditCanvas, canvasesAllowing, canvasesFor } from './access.ts'
+import { canvasIdsOpenToEdit } from './accessReads.ts'
 import { isBanned } from './auth.ts'
 import { onFeedback } from './resident.ts'
+import { canvasesWithWaitingWork } from './actions.ts'
 
 export const localAgentRouter = Router()
 /* an alias or a pinned claude-* id (the shell checks the shape again before
@@ -99,10 +101,18 @@ localAgentRouter.put('/cli/:agent', (req, res, next) => {
   })().catch(next)
 })
 
-/** Re-run the resident on every canvas this person can edit: a connection
- *  that just came on can make their queued work runnable. */
+/** Re-run the resident on every canvas this person can edit that has work waiting: a connection
+ *  that just came on can make their queued work runnable. The canvases they may edit are listed
+ *  from Postgres (theirs, and those an edit link or no owner opens), the tables are asked which of
+ *  those have work waiting, canvas by canvas, then their edit access is decided on those few. */
 export function wake(userId: string) {
-  for (const canvas of store.canvases.values()) if (canEditCanvas(userId, canvas)) onFeedback(canvas.id)
+  Promise.all([canvasesFor(userId), canvasIdsOpenToEdit()])
+    .then(([theirs, open]) => canvasesWithWaitingWork([...new Set([...theirs.map((canvas) => canvas.id), ...open])]))
+    .then((waiting) => canvasesAllowing(userId, waiting, 'edit'))
+    .then((editable) => {
+      for (const canvasId of editable) onFeedback(canvasId)
+    })
+    .catch((error: unknown) => console.error('[local agent] could not look for waiting work', error))
 }
 
 // POST: polling claims a run and is prohibited in read-only impersonation sessions.
@@ -157,7 +167,7 @@ export async function handleLocalAgentMcp(req: Request<{ id: string }>, res: Res
   const id = req.params.id ?? ''
   const run = localAgentRuns.authorized(id, token)
   const canvas = run && (await store.load(run.request.canvasId))
-  if (!run || !canvas || !canEditCanvas(run.userId, canvas) || (await isBanned(run.userId))) {
+  if (!run || !canvas || !(await canEditCanvas(run.userId, canvas)) || (await isBanned(run.userId))) {
     res.status(403).json({ error: 'Local run unavailable' })
     return
   }
