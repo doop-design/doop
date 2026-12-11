@@ -227,7 +227,7 @@ Everything else an agent does (components, tokens, screenshots, comments) goes t
 
 ## JSX frames (proof of concept)
 
-Send a default-exported component to capture its initial UI as native Doop HTML. The importer
+Set `runtime` to `react` and send a default-exported component to capture its initial UI as native Doop HTML. The importer
 renders JSX or TSX in an offline worker and includes the Tailwind CSS used by the rendered elements.
 The preset supports React and named Lucide icon imports. Provide sample data in the component.
 Effects, click handlers, browser APIs and application data fetching are outside this preset.
@@ -236,7 +236,7 @@ With the CLI linked to a canvas, try the [billing screen](examples/BillingScreen
 
 ```bash
 doop call create_tokens 'tokens:=[{"type":"color","name":"--color-brand","value":"#245d50"}]'
-doop call create_jsx name=Billing source@=docs/examples/BillingScreen.tsx width:=840 height:=500
+doop call create_frame_from_code runtime=react name=Billing source@=docs/examples/BillingScreen.tsx width:=840 height:=500
 doop call get_frame frame_id=FRAME_ID
 ```
 

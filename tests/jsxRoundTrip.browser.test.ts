@@ -46,13 +46,16 @@ describe.skipIf(!findBrowserPath())('editing a JSX capture in Doop and over MCP'
       export default () => <main className="p-6"><h1>Release checklist</h1>
         <ul>{['Review', 'Ship'].map(label => <Row key={label} label={label} />)}</ul>
         <button data-doop-on="click" data-doop-action="back">Open notes</button></main>`
-    const created = await callTool(conn, 'create_jsx', {
+    const input = {
       canvas_id: canvas,
       name: 'Release',
       width: 620,
       height: 400,
       source,
-    })
+    }
+    await expect(callTool(conn, 'create_frame_from_code', input)).rejects.toThrow(/runtime/i)
+    await expect(callTool(conn, 'create_frame_from_code', { ...input, runtime: 'svelte' })).rejects.toThrow(/runtime/i)
+    const created = await callTool(conn, 'create_frame_from_code', { ...input, runtime: 'react' })
     const frame_id: string = JSON.parse(created.text).frame.id
     const read = async () =>
       JSON.parse((await callTool(conn, 'get_frame_jsx', { frame_id })).text) as { jsx: string; updatedAt: string }

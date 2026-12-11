@@ -1419,9 +1419,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     )
   const frameShape = TOOL_SHAPES.create_frame
   server.registerTool(
-    'create_jsx',
+    'create_frame_from_code',
     {
-      title: 'Create a JSX frame',
+      title: 'Create a frame from code',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       description:
         'Capture the initial UI of a default-exported JSX/TSX component as editable HTML and Tailwind CSS. Use Doop prototype actions to connect states. React event handlers and effects are omitted.',
@@ -1429,6 +1429,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         canvas_id: z.string(),
         name: frameShape.name,
         pageId: frameShape.pageId,
+        runtime: z.enum(['react']).describe('Runtime used to capture the submitted source.'),
         source: reactSource,
         width: frameShape.width,
         height: frameShape.height,
@@ -1437,7 +1438,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         agent_name: agentName,
       },
     },
-    async ({ canvas_id, source, agent_name, ...placement }) => {
+    async ({ canvas_id, runtime: _runtime, source, agent_name, ...placement }) => {
       const canvas = await canvasFor(canvas_id, 'edit')
       if (!canvas) return noCanvas(canvas_id)
       const html = await buildReactFrame(source, canvas.tokens ?? [])
@@ -1460,7 +1461,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       title: 'Update a JSX frame',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description:
-        'Replace the entire design from JSX, including canvas edits and prototype wiring. Read get_frame_jsx for editable JSX reflecting the current design and its updatedAt. Use create_jsx for a side-by-side alternative.',
+        'Replace the entire design from JSX, including canvas edits and prototype wiring. Read get_frame_jsx for editable JSX reflecting the current design and its updatedAt. Use create_frame_from_code for a side-by-side alternative.',
       inputSchema: {
         frame_id: z.string(),
         source: reactSource,
