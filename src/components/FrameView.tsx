@@ -59,6 +59,7 @@ import {
 import { snapFrame } from '../lib/snap'
 import { visibleGuides } from '../lib/guides'
 import { gesture } from '../lib/gesture'
+import { setOpenTextEdit, setTextEditor } from '../lib/textToolTarget'
 import { resolvePointerAction } from '../lib/tools'
 import { FrameContextMenu } from './FrameContextMenu'
 import { FrameApprovalBadge } from './FrameApproval'
@@ -111,7 +112,7 @@ function deepLinkedThread(): string | null {
 
 /** Where a pointer event landed relative to an element, in design px (screen
  *  px over the camera zoom: the frame lives inside the zoomed stage). */
-function designPoint(e: React.MouseEvent, el: Element, rotation = 0): { x: number; y: number } {
+function designPoint(e: { clientX: number; clientY: number }, el: Element, rotation = 0): { x: number; y: number } {
   const box = el.getBoundingClientRect()
   const zoom = useStore.getState().viewport.zoom
   if (!rotation) return { x: (e.clientX - box.left) / zoom, y: (e.clientY - box.top) / zoom }
@@ -1479,6 +1480,8 @@ export const FrameView = memo(function FrameView({
   const hoverKey = useRef<string | null>(null)
 
   const hoverLast = useRef(0)
+  /* whether a text edit can open here (`canEdit` below), for the Text tool's hover */
+  const canEditRef = useRef(false)
   /* where the pointer last was over this frame, in design px, while it is
      still over it: the document under it can change without it moving */
   const hoverAt = useRef<{ x: number; y: number } | null>(null)
@@ -1493,7 +1496,11 @@ export const FrameView = memo(function FrameView({
     hoverAsked.current = { x, y }
     const win = iframeRef.current?.contentWindow
     if (!win) return
-    void askFrameWindow(win, 'doop:hover', { x, y, selected: pickedHere() }).then((reply) => {
+    /* the Text tool outlines only the text layers it would edit, and none
+       where a text edit cannot open */
+    const text = useStore.getState().tool === 'text'
+    if (text && !canEditRef.current) return clearHover()
+    void askFrameWindow(win, 'doop:hover', { x, y, selected: pickedHere(), text }).then((reply) => {
       /* a newer hover, or a clear, has asked since */
       if (!reply || request !== hoverReq.current) return
       const hit = reply.hit
@@ -1512,6 +1519,18 @@ export const FrameView = memo(function FrameView({
     hoverKey.current = null
     setHover(null)
   }
+
+  /* the Text tool hovers text layers alone, every other tool any element:
+     a tool switch under a still pointer asks again in the new tool's terms */
+  const textTool = tool === 'text'
+  /* the tools a text edit stays open under */
+  const editsText = tool === 'select' || textTool
+  useEffect(() => {
+    const at = hoverAt.current
+    clearHover()
+    if (at && !editing && !frame.locked && runtimeReady && tool !== 'hand' && tool !== 'zoom')
+      sendHover(at.x, at.y, true)
+  }, [textTool]) // oxlint-disable-line react-hooks/exhaustive-deps
 
   function leaveHover() {
     hoverAt.current = null
@@ -1945,6 +1964,20 @@ export const FrameView = memo(function FrameView({
   /* a script in the document it shows, a component's framework script included */
   const canEdit = !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(composed)
 
+  /* a Text tool press on a text layer here edits it (textToolTarget.ts) */
+  const enterEditRef = useRef(enterEdit)
+  useEffect(() => {
+    enterEditRef.current = enterEdit
+    canEditRef.current = canEdit
+  })
+  useEffect(() => {
+    if (!textTool || !canEdit) return
+    setTextEditor(frame.id, (at) => {
+      if (canEditRef.current) enterEditRef.current(at, true)
+    })
+    return () => setTextEditor(frame.id, null)
+  }, [textTool, canEdit, frame.id])
+
   /* `selected`: the picked layers to go in from, the ones picked now unless given */
   async function enterGroup(at: { x: number; y: number }, selected = pickedHere()): Promise<boolean> {
     if (!selected.length) return false
@@ -2065,7 +2098,8 @@ export const FrameView = memo(function FrameView({
     } else if (canEdit) enterEdit('x' in where ? where : undefined)
   }
 
-  function enterEdit(at?: { x: number; y: number }) {
+  /** `caret`: the caret goes to the point (the Text tool's click), else the whole text is selected */
+  function enterEdit(at?: { x: number; y: number }, caret = false) {
     select(frame.id)
     closeElementPopovers()
     clearHover()
@@ -2085,7 +2119,7 @@ export const FrameView = memo(function FrameView({
     iframeRef.current?.focus({ preventScroll: true })
     /* the point goes along so the runtime edits the text under it straight
        away, all of it selected, as a double-click does in Figma */
-    postToFrame(iframeRef.current?.contentWindow, { type: 'doop:edit', on: true, x: at?.x, y: at?.y })
+    postToFrame(iframeRef.current?.contentWindow, { type: 'doop:edit', on: true, x: at?.x, y: at?.y, caret })
   }
   /* focus held by the frame's document (a text edit) comes back to the page,
      so the canvas's keyboard shortcuts hear the next key */
@@ -2097,6 +2131,7 @@ export const FrameView = memo(function FrameView({
     postToFrame(iframeRef.current?.contentWindow, { type: 'doop:edit', on: false })
     reclaimFocus()
     setEditing(false)
+    leaveTextTool()
     setActiveHit(null)
     setComposing(false)
     activeSelRef.current = null
@@ -2109,8 +2144,23 @@ export const FrameView = memo(function FrameView({
      frame, which an open edit blocks. The iframe is told to leave edit mode
      too, so this is a sync with it rather than a state reset. */
   useEffect(() => {
-    if (editing && tool !== 'select') exitEdit()
+    if (editing && !editsText) exitEdit()
   }, [tool]) // oxlint-disable-line react-hooks/exhaustive-deps
+
+  /* the Text tool stays Text while its text is edited, and the edit's end
+     is Select's again */
+  function leaveTextTool() {
+    if (useStore.getState().tool === 'text') useStore.getState().setTool('select')
+  }
+  const exitEditRef = useRef(exitEdit)
+  useEffect(() => {
+    exitEditRef.current = exitEdit
+  })
+  useEffect(() => {
+    if (!editing) return
+    setOpenTextEdit(frame.id, () => exitEditRef.current())
+    return () => setOpenTextEdit(frame.id, null)
+  }, [editing, frame.id])
 
   /* serialized edits stream out of the iframe; save through the human path */
   useEffect(() => {
@@ -2145,6 +2195,7 @@ export const FrameView = memo(function FrameView({
       (message) => {
         if (message.type === 'doop:edit-esc') {
           setEditing(false)
+          leaveTextTool()
           /* the keyboard was in the frame's document while the text was being
            edited; it stays there after Escape unless the frame lets go, and
            the canvas's own shortcuts (⌫ on the still-selected element, a
@@ -2638,7 +2689,7 @@ export const FrameView = memo(function FrameView({
                     : { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }),
                   transformOrigin: '0 0',
                   /* Chromium paints an opaque backdrop behind an iframe whose
-                   colour scheme differs from its document's; the page's dark
+                   color scheme differs from its document's; the page's dark
                    scheme reaches this element by inheritance while a
                    standalone element's document is light, so a shape on the
                    dark canvas sat on a white square */
@@ -2656,7 +2707,7 @@ export const FrameView = memo(function FrameView({
             {/* shield keeps pointer events on the canvas, not the iframe;
             lifted while editing so clicks land in the editable document,
             but not under a file drag, whose drop belongs to the canvas */}
-            {(!editing || panMode || fileDragging || tool !== 'select') && <div className="absolute inset-0" />}
+            {(!editing || panMode || fileDragging || !editsText) && <div className="absolute inset-0" />}
           </div>
           {/* everything drawn over the frame rather than in it: selection ring,
               element outlines, grips, comments and the text formatting bar. While
@@ -2832,11 +2883,11 @@ export const FrameView = memo(function FrameView({
               )}
             </div>
             {/* someone else just changed this frame: their highlight, the remote
-              editor's outline in their colour, fading out. Outside the body,
+              editor's outline in their color, fading out. Outside the body,
               whose overflow would clip an outline. */}
             {flash && (
               <div
-                /* the selection ring's own geometry, in the editor's colour */
+                /* the selection ring's own geometry, in the editor's color */
                 className="pointer-events-none absolute inset-0 outline-solid outline-[var(--editing-color)] animate-[fade-out_1.2s_ease-out_forwards]"
                 style={
                   {

@@ -1,13 +1,13 @@
 import { useState, type MutableRefObject } from 'react'
 import type { Frame } from '../../shared/types'
-import { errorMessage } from '../lib/api'
+import { api, errorMessage } from '../lib/api'
 import { copyFrames, duplicateFrames, hasFrameClip, pasteFrameAtScreen } from '../lib/frameClipboard'
 import { writeCanvasClipboard } from '../lib/canvasClipboard'
 import { copyFramePng } from '../lib/frameExport'
 import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
 import { cutFrames, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
-import { canEditOpenCanvas, useStore } from '../lib/store'
+import { canApproveOpenCanvas, canEditOpenCanvas, useStore } from '../lib/store'
 import { setFramesApproval } from '../lib/frameApproval'
 import { useFrameSaves } from '../lib/frameSaves'
 import { MOD_KEY } from '../lib/keys'
@@ -19,6 +19,23 @@ import { FrameExportModal } from './FrameExportModal'
 import { FrameHistoryModal } from './FrameHistoryModal'
 import { trackPngCopy } from '../lib/exportEvents'
 import { copyElementLink, type LinkTarget } from '../lib/elementLink'
+
+/** "Set as thumbnail" (or back to the default): shown at once, put back if the save fails. */
+async function setThumbnail(frame: Frame, picked: boolean) {
+  const s = useStore.getState()
+  const before = s.canvas?.thumbnailFrameId ?? null
+  const next = picked ? frame.id : null
+  s.setThumbnailLocal(next)
+  try {
+    await api.setCanvasThumbnail(frame.canvasId, next)
+  } catch (err) {
+    /* only on the canvas it was changed on: another one opened meanwhile keeps its own */
+    const current = useStore.getState()
+    if (current.canvas?.id === frame.canvasId && (current.canvas.thumbnailFrameId ?? null) === next)
+      current.setThumbnailLocal(before)
+    s.pushNotice(errorMessage(err, translate('stage.thumbnailFailed')))
+  }
+}
 
 async function copyImageUrl(frame: Frame) {
   const notify = useStore.getState().pushNotice
@@ -101,6 +118,8 @@ function FrameMenuItems({
   const selectedIds = useStore((s) => s.selectedIds)
   /* a view or comment link keeps the items that only read the frame */
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const approver = useStore(canApproveOpenCanvas)
+  const isThumbnail = useStore((s) => s.canvas?.thumbnailFrameId === frame.id)
   const groupIds = selectedIds.includes(frame.id) ? selectedIds : [frame.id]
   const groupSize = groupIds.length
   const pendingSave = useFrameSaves((s) => groupIds.some((id) => !!s.pending[id]))
@@ -206,11 +225,16 @@ function FrameMenuItems({
       <ContextMenuItem onSelect={() => void copyImageUrl(frame)}>{t('stage.copyImageUrl')}</ContextMenuItem>
       <ContextMenuItem onSelect={() => onExport(groupFrames())}>{t('stage.exportEllipsis')}</ContextMenuItem>
       <ContextMenuItem onSelect={onHistory}>{t('stage.versionHistory')}</ContextMenuItem>
+      {!readOnly && groupSize === 1 && (
+        <ContextMenuItem onSelect={() => void setThumbnail(frame, !isThumbnail)}>
+          {isThumbnail ? t('stage.removeThumbnail') : t('stage.setAsThumbnail')}
+        </ContextMenuItem>
+      )}
       {!readOnly && (
         <>
           <ContextMenuSeparator />
           <ContextMenuItem
-            disabled={savingApproval || (!allReady && (pendingSave || streaming))}
+            disabled={!approver || savingApproval || (!allReady && (pendingSave || streaming))}
             onSelect={() => void changeApproval()}
           >
             {allReady ? t('stage.moveToDraft') : t('stage.markReadyForDev')}

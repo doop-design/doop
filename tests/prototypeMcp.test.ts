@@ -6,7 +6,10 @@ import { store } from '../server/store.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 
 /* persistence is mocked: the tools' effect on the in-memory canvas is the contract */
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},
@@ -179,7 +182,7 @@ it('paints a page through set_page_background and clears it again', async () => 
     name: 'set_page_background',
     arguments: { canvas_id: canvas.id, color: null, agent_name: 'A' },
   })
-  /* no page_id means the first page, which had no colour: a no-op there */
+  /* no page_id means the first page, which had no color: a no-op there */
   expect(payload(cleared).pages).toEqual([
     { id: 'one', name: 'One' },
     { id: 'two', name: 'Two', background: '#1e1e1e' },

@@ -111,7 +111,7 @@ CanvasPreview` (`{ canvas: {id,name,url}, frames: [{id,name,width,height,image_u
   to `window.open`) and ChatGPT's original `window.openai` globals (`toolOutput`,
   `openai:set_globals`, `openExternal`). The handshake messages were taken from
   `@modelcontextprotocol/ext-apps` 2.0.3 rather than bundling it, so there is no build step.
-  Colours come from the host's `--color-*` tokens with Doop fallbacks.
+  Colors come from the host's `--color-*` tokens with Doop fallbacks.
 - Image loads are metered: the card runs in a sandbox iframe that sends no Doop cookies, so each
   uncached render counts against the anonymous per-IP budget (`PREVIEW_RENDERS_PER_MIN`, 12).
   Three things keep it inside that budget: `get_frame_screenshot` primes the image cache with

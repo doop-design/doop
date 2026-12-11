@@ -4,6 +4,7 @@ import { editingFrame, frameBarrier, nextFrames, screenshotPath } from './browse
 import {
   drag,
   drawingPage,
+  holdReplies,
   layerFrame,
   page,
   patchRequests,
@@ -744,6 +745,150 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await drag([before.x + 20, before.y - 14], [before.x + 80, before.y + 16])
     await expect.poll(() => saved[0]?.x).toBe(source.x + 60)
     expect(saved[0]?.y).toBe(source.y + 30)
+  })
+
+  it('outlines only text layers under the Text tool and edits the one it is pressed on', async () => {
+    const source = layerFrame(
+      '<div id="box" style="width:200px;height:60px;margin:50px;background:#eee"></div><p id="text" style="width:100px;margin:50px">Edit me</p>',
+    )
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    const box = await visibleDrawing('Layers', '#box')
+    await page.keyboard.press('t')
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+    /* a box with no text is no text layer: nothing to outline */
+    await page.mouse.move(box.x + 20, box.y + 20)
+    await page.mouse.move(box.x + 30, box.y + 25)
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    expect(await page.$('[data-hover-outline]')).toBeNull()
+    /* the text layer is */
+    await page.mouse.move(text.x + 10, text.y + 8)
+    await page.mouse.move(text.x + 20, text.y + 10)
+    await page.waitForSelector('[data-hover-outline]')
+    await page.mouse.down()
+    await page.mouse.up()
+    /* the press edits that text, the caret where it landed, rather than opening a new one */
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    await iframe.waitForSelector('#text[contenteditable]')
+    const caret = await iframe.evaluate(() => {
+      const s = getSelection()
+      return {
+        collapsed: s?.isCollapsed,
+        offset: s?.anchorOffset,
+        inText: !!s?.anchorNode?.parentElement?.closest('#text'),
+      }
+    })
+    expect(caret).toMatchObject({ collapsed: true, inText: true })
+    /* 20px into "Edit me": past the first letter, not at either end */
+    expect(caret.offset).toBeGreaterThan(0)
+    expect(caret.offset).toBeLessThan('Edit me'.length)
+    expect(await page.$('textarea[data-drawing-input]')).toBeNull()
+    /* the tool stays Text while its text is edited */
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+    /* typing goes into the text, not to the canvas's tool keys */
+    await page.keyboard.type('r')
+    await iframe.waitForFunction(() => document.querySelector('#text')?.textContent?.includes('r'))
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+    /* the edit's end is Select's again */
+    await page.keyboard.press('Escape')
+    await iframe.waitForFunction(() => !document.querySelector('style[data-v-edit]'))
+    await page.waitForFunction(() => window.drawingHarness.state().tool === 'select')
+    expect(saved).toHaveLength(1)
+  })
+
+  it('edits a text layer tapped with the Text tool, with no hover before the press', async () => {
+    await page.setViewport({ width: 800, height: 600, hasTouch: true })
+    // Changing touch emulation reloads the page in Chromium.
+    await page.waitForFunction(() => !!window.drawingHarness)
+    await seedFrames([layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await page.keyboard.press('t')
+    /* a tap moves no pointer first: no hover has outlined the text */
+    await page.touchscreen.tap(text.x + 20, text.y + 10)
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    await iframe.waitForSelector('#text[contenteditable]')
+    expect(await page.$('textarea[data-drawing-input]')).toBeNull()
+    expect(await iframe.evaluate(() => getSelection()?.isCollapsed)).toBe(true)
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+  })
+
+  it('does not open a tapped text whose frame was locked while the finger was down', async () => {
+    await page.setViewport({ width: 800, height: 600, hasTouch: true })
+    // Changing touch emulation reloads the page in Chromium.
+    await page.waitForFunction(() => !!window.drawingHarness)
+    const source = layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await page.keyboard.press('t')
+    await page.touchscreen.touchStart(text.x + 20, text.y + 10)
+    /* the frame has answered the press's question before the lock lands */
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await seedFrames([{ ...source, locked: true }])
+    await page.waitForFunction(() => window.drawingHarness.state().frames[0]?.locked === true)
+    await page.touchscreen.touchEnd()
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    expect(await iframe.$('#text[contenteditable]')).toBeNull()
+    expect(await iframe.$('style[data-v-edit]')).toBeNull()
+  })
+
+  it('ends a Text tool edit on a press outside the frame, without starting a new text', async () => {
+    const source = layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    await page.keyboard.press('t')
+    await page.mouse.move(text.x + 10, text.y + 8)
+    await page.mouse.move(text.x + 20, text.y + 10)
+    await page.waitForSelector('[data-hover-outline]')
+    await page.mouse.click(text.x + 20, text.y + 10)
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    await iframe.waitForSelector('#text[contenteditable]')
+    const frame = await page.$eval('iframe[title="Layers"]', (el) => el.getBoundingClientRect().toJSON() as DOMRect)
+    await page.mouse.click(frame.right + 80, frame.bottom + 80)
+    await iframe.waitForFunction(() => !document.querySelector('style[data-v-edit]'))
+    await page.waitForFunction(() => window.drawingHarness.state().tool === 'select')
+    expect(await page.$('textarea[data-drawing-input]')).toBeNull()
+  })
+
+  it('does not trust a stale Text tool outline: a quick click on a layer over the text draws a new one', async () => {
+    /* #cover sits over the right half of the text's box */
+    const source = layerFrame(
+      '<p id="text" style="width:160px;margin:50px;font-size:20px">Edit me</p>' +
+        '<div id="cover" style="position:absolute;left:130px;top:40px;width:80px;height:50px;background:#eee"></div>',
+    )
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    const cover = await visibleDrawing('Layers', '#cover')
+    expect(cover.x + 20).toBeLessThan(text.x + text.width)
+    await page.keyboard.press('t')
+    await page.mouse.move(text.x + 10, text.y + 8)
+    await page.mouse.move(text.x + 20, text.y + 10)
+    await page.waitForSelector('[data-hover-outline]')
+    /* the frame answers no hover from here on: the text's outline stays up
+       while the pointer goes onto the cover, still inside the text's box */
+    await holdReplies('doop:hover-result')
+    await page.mouse.click(cover.x + 20, text.y + 10)
+    await page.waitForSelector('textarea[data-drawing-input]')
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    expect(await iframe.$('style[data-v-edit]')).toBeNull()
+  })
+
+  it('still draws a new text with the Text tool where no text layer is under the press', async () => {
+    const source = layerFrame('<div id="box" style="width:200px;height:60px;margin:50px;background:#eee"></div>')
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const box = await visibleDrawing('Layers', '#box')
+    await page.keyboard.press('t')
+    await page.mouse.move(box.x + 20, box.y + 20)
+    await page.mouse.click(box.x + 30, box.y + 25)
+    await page.waitForSelector('textarea[data-drawing-input]')
   })
 
   it('relays canvas shortcuts pressed while the focus is left inside a frame', async () => {

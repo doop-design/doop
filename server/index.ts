@@ -6,6 +6,7 @@ import {
   importableEntry,
   libraryEntry,
   LibraryPlanError,
+  consumersAmong,
   libraryConsumers,
   LibraryPublisherError,
   libraryStatus,
@@ -16,12 +17,14 @@ import {
 } from './componentActions.ts'
 import {
   hydrateLibraries,
+  isLibrary,
   landingPageOf,
   libraryBlock,
   librariesForCanvas,
   librariesOfWorkspace,
   originOf,
   snapshotAsDef,
+  workspaceCanvases,
 } from './componentLibrary.ts'
 import { z } from 'zod'
 import { previewDocument } from './componentPreview.ts'
@@ -51,7 +54,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import express from 'express'
 import { emptyBodyByDefault, routeErrorAnswer } from './http.ts'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node'
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider'
 import { WebSocketServer, WebSocket } from 'ws'
@@ -77,15 +80,26 @@ import { addCanvasFont, uploadedFontResult } from './canvasFontUpload.ts'
 import { MAX_FONT_BYTES } from '../shared/fonts.ts'
 import { tokensCss, tokensMarkdown, tokensTailwind, type TokenEdit, type TokenResult } from '../shared/designTokens.ts'
 import {
+  canApproveCanvas,
   canEditCanvas,
   canManageCanvas,
+  canvasAccessFor,
   canvasRole,
+  canvasesAllowing,
+  canvasesFor,
+  canvasesHeld,
+  listedCanvasesFor,
+  connectionsAccess,
   guestCanvasRole,
   hasDurableCanvasAccess,
   isAdmin,
+  mayFileIn,
+  ownsCanvas,
   roomMessageNeeds,
 } from './access.ts'
-import { isLinkAccess, roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
+import { AccessNotSaved, forgetPeopleAccess } from './accessReads.ts'
+import { firstCanvasOf } from './canvasRows.ts'
+import { isCanvasRole, isLinkAccess, roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
 import { auth, initAuth, syncAdmins, getUserName, loginProvidersConfig } from './auth.ts'
 import { getInstanceSettings, hydrateInstanceSettings, loginPolicy } from './instanceSettings.ts'
 import { adminRouter } from './admin.ts'
@@ -96,6 +110,8 @@ import { consentClient, legacyOAuthRequest, MCP_SCOPES, OAuthRequestError } from
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
 import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
+import * as folders from './folders.ts'
+import { folderRouter } from './folderRoutes.ts'
 import { uploadCap } from './entitlements.ts'
 import { startStallWatchdog } from './stallWatchdog.ts'
 import { startMemoryLog } from './memoryLog.ts'
@@ -113,6 +129,7 @@ import { mountAgentApi } from './agentApi.ts'
 import { createImportedWebpageFrame } from './webpageImport.ts'
 import { refundUnlessDone } from './chargedWork.ts'
 import { RendererBusyError } from './renderBrowser.ts'
+import { reportError } from './errorReports.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import * as agentKeys from './agentKeys.ts'
@@ -149,7 +166,7 @@ import type { AgentScope } from '../shared/customAgents.ts'
 import type { CanvasSkills } from '../shared/skills.ts'
 import { skillsRouter } from './skillRoutes.ts'
 import { activeAgentTasks } from '../shared/agentActivity.ts'
-import { colorFor, type GithubImportRunner } from '../shared/types.ts'
+import { ACTIVITY_SHOWN, colorFor, type GithubImportRunner } from '../shared/types.ts'
 import { agentKeyOf } from '../shared/agentIdentity.ts'
 import { readConnections } from './agentDefaults.ts'
 import { localAgentRuns } from './localAgentRuns.ts'
@@ -173,6 +190,7 @@ import type {
   Actor,
   Canvas,
   ClientMessage,
+  ElementComment,
   Frame,
   Presence,
   ServerMessage,
@@ -226,21 +244,24 @@ if (data.canvases.length === 0 && (await persist.importLegacyJson())) {
 }
 store.init(data.canvases)
 await workspaces.hydrateWorkspaces() // before the first request: canvasRole reads membership
+await folders.hydrateFolders() // and folders and groups
 await hydrateInstanceSettings() // the sign-in policy, read on every signup
 await webhooks.hydrateWebhooks()
 await hydrateFonts() // before the first request: frame writes add the faces they use
 await hydrateLibraries() // and the workspace library components they name
 billing.reportBillingConfig()
+/* before any canvas's tasks are read: what the last process left half done ends visibly */
+await persist.settleInterruptedWork()
 actions.hydrateLogs(data)
+/* a canvas's tasks and feedback are read when it opens, and let go when it is left alone */
+store.keepPerCanvas(actions.tasksKeeper)
 seed()
 
-/* Never-attempted queued cards get their first pickup after boot. Hydration
-   marks interrupted claimed cards as failed, so they are excluded until a
-   human explicitly retries them. */
+/* Never-attempted queued cards get their first pickup after boot. Interrupted
+   claimed cards were failed above, so they are excluded until a human
+   explicitly retries them. */
 {
-  const pending = [...data.tasks.entries()]
-    .filter(([, list]) => list.some((t) => t.queuedBy && !t.agentName && !t.endedAt && !actions.isOutsideCard(t)))
-    .map(([canvasId]) => canvasId)
+  const pending = [...(await persist.canvasesWithWaitingCards())]
   pending.forEach((canvasId, i) => {
     setTimeout(
       () => {
@@ -268,7 +289,7 @@ void imageDescriptions.startImageDescriptions(broadcast)
    sitewide 502s (2026-08-20). Log loudly instead — a real bug shows up here
    as a stack trace, not an outage. */
 process.on('unhandledRejection', (reason) => {
-  console.error('[unhandled-rejection]', reason)
+  reportError(reason, { where: 'process.unhandled_rejection', handled: false })
 })
 
 /* Shutdown (a deploy's SIGTERM): stop taking connections and requests, let the requests already
@@ -352,10 +373,15 @@ if (env.DOOP_TEST_HOOKS && process.channel) {
 interface Conn {
   ws: WebSocket
   canvasId: string
-  /** the session's user — the role is re-read from it on every message, so
-   *  a link changed mid-visit takes effect without a reconnect. Unset for a
-   *  signed-out guest on a link-shared canvas. */
+  /** the session's user. Unset for a signed-out guest on a link-shared canvas. */
   userId?: string
+  /** what it may do on the canvas, read when it joined and again whenever its access changes
+   *  (`refreshRoomRoles`), so a link changed mid-visit takes effect without a reconnect */
+  role: CanvasRole
+  /** may it mark frames approved (never a silent connection) */
+  approver: boolean
+  /** the newest access re-check that started for it (`recheckConnections`) */
+  recheck?: number
   presence: Presence
   /** an admin viewing as someone else: receives updates, emits nothing.
    *  Showing their borrowed identity as a live cursor would tell the room
@@ -416,9 +442,16 @@ function forGuest(msg: ServerMessage): ServerMessage | null {
 }
 
 const conns = new Map<WebSocket, Conn>()
+/** sockets whose join is still on its way */
+const joining = new WeakSet<WebSocket>()
 
 function room(canvasId: string): Conn[] {
   return [...conns.values()].filter((c) => c.canvasId === canvasId)
+}
+
+/** The canvases with a room open: what a notice for many canvases goes to. */
+function openRooms(): Set<string> {
+  return new Set([...conns.values()].map((conn) => conn.canvasId))
 }
 
 /** A changed profile photo reaches every room the person is in: their
@@ -432,44 +465,172 @@ function refreshPresenceImage(userId: string, image: string | undefined): void {
   }
 }
 
-/** The live role of one room connection (null once access is gone). */
+/** The role one room connection holds (null once its canvas is gone): decided when it joined,
+ *  and again whenever its access changes (`refreshRoomRoles`), never per message. */
 function connRole(conn: Conn): CanvasRole | null {
-  const canvas = store.getCanvas(conn.canvasId)
-  if (!canvas) return null
-  return conn.userId ? canvasRole(conn.userId, canvas) : guestCanvasRole(canvas)
+  return store.getCanvas(conn.canvasId) ? conn.role : null
 }
 
-/* After a share-link change: everyone in the room learns their new role (the
-   editor goes read-only, or back), and anyone left with no access at all is
+/* After an access change (a share link, an invite, a workspace or folder): every connection in
+   these rooms is decided again from one read of the canvases and one of the people, learns its
+   new role (the editor goes read-only, or back), and anyone left with no access at all is
    disconnected rather than kept on the live feed. */
-function refreshRoomRoles(canvasId: string) {
-  for (const conn of room(canvasId)) {
-    const role = connRole(conn)
-    if (!role) {
-      conn.ws.close(4403, 'no access')
-      continue
+/* how many access changes each room was handed, and how many workspace-wide ones there were: a
+   join that read across one reads again (`joinMark`) */
+const accessChanges = new Map<string, number>()
+let workspaceAccessChanges = 0
+
+function joinMark(canvasId: string): string {
+  return `${accessChanges.get(canvasId) ?? 0}/${workspaceAccessChanges}`
+}
+
+function refreshRoomRoles(...canvasIds: string[]): Promise<void> {
+  const ids = new Set(canvasIds)
+  for (const id of ids) accessChanges.set(id, (accessChanges.get(id) ?? 0) + 1)
+  /* until each connection is decided again it is sent nothing: what the room sends meanwhile
+     waits, and goes to it only if it may still see it */
+  /* numbered now, before anything awaits: an older re-check still on its way leaves these
+     connections to this one */
+  const seq = ++rechecks
+  for (const conn of conns.values())
+    if (ids.has(conn.canvasId)) {
+      conn.recheck = seq
+      if (!held.has(conn.ws)) held.set(conn.ws, [])
     }
-    send(conn.ws, { type: 'role', role })
+  return recheckConnections(canvasIds, seq).catch((error: unknown) => {
+    /* a role must not outlive a change it could not read: the connections rejoin, and their join
+       reads their access again */
+    console.error('[access] room re-check failed; its connections rejoin', error)
+    for (const conn of conns.values()) if (ids.has(conn.canvasId)) conn.ws.close(1011, 'access re-check failed')
+  })
+}
+
+/* the messages for each connection whose access is being decided again (`refreshRoomRoles`) */
+const held = new Map<WebSocket, string[]>()
+/** what one held connection may keep waiting; past it, it is closed and joins again */
+const MAX_HELD_CHARS = 8 * 1024 * 1024
+const heldChars = new Map<WebSocket, number>()
+
+/** Send what a re-decided connection was held from, then let it through again. */
+function release(ws: WebSocket) {
+  const waiting = held.get(ws)
+  held.delete(ws)
+  heldChars.delete(ws)
+  if (ws.readyState === WebSocket.OPEN) for (const data of waiting ?? []) ws.send(data)
+}
+/* a canvas's owner, link, workspace, folder or invites changed (server/store.ts): its room is
+   decided again, and only then hears its new team, so a connection that lost access never does */
+store.onAccessChanged((canvasId, teamChanged) => {
+  void refreshRoomRoles(canvasId).then(() => teamChanged && actions.announceTeam(canvasId))
+})
+
+/* A change made in the database itself has nobody to announce it: every 30 s every open room is
+   decided again from one read of their canvases and one of their people. A connection hears only
+   a role that changed. */
+const ACCESS_RECHECK_MS = 30_000
+
+async function recheckOpenAccess() {
+  /* what this finds is what every request reads from now on: the people's cached access goes too,
+     so a reconnect or a ticket asked for after a socket is closed reads the database */
+  forgetPeopleAccess()
+  const seq = ++rechecks
+  for (const conn of conns.values()) conn.recheck = seq
+  try {
+    await recheckConnections([...openRooms()], seq, { quiet: true })
+  } catch (error) {
+    /* a connection an access change paused (`refreshRoomRoles`) is this check's to let through
+       since it took its number: one it could not decide rejoins, and its join reads its access,
+       rather than waiting, unheard, for a later check */
+    for (const conn of conns.values())
+      if (conn.recheck === seq && held.has(conn.ws)) conn.ws.close(1011, 'access re-check failed')
+    throw error
+  }
+}
+
+setInterval(
+  () => void recheckOpenAccess().catch((error: unknown) => console.error('[access] re-check failed', error)),
+  ACCESS_RECHECK_MS,
+).unref()
+
+/* each re-check numbered as it starts: one that finishes after a newer one began for the same
+   connection read an older state, and leaves the connection to the newer one */
+let rechecks = 0
+
+async function recheckConnections(canvasIds: readonly string[], seq: number, { quiet = false } = {}) {
+  /* the change's own writes are queued by the time this reads */
+  await new Promise((resolve) => setImmediate(resolve))
+  const ids = new Set(canvasIds)
+  /* a connection that joined meanwhile read its access after the change (its join checks) */
+  const open = [...conns.values()].filter((conn) => ids.has(conn.canvasId) && conn.recheck === seq)
+  const checked = open.flatMap((conn) => {
+    const canvas = store.getCanvas(conn.canvasId)
+    if (!canvas) held.delete(conn.ws)
+    return canvas ? [{ conn, canvas, userId: conn.userId }] : []
+  })
+  const decided = await connectionsAccess(checked)
+  checked.forEach(({ conn }, i) => {
+    const { role, approver } = decided[i]!
+    if (conns.get(conn.ws) !== conn || conn.recheck !== seq) return
+    if (!role) {
+      /* held until the socket is gone (its close handler lets go), so nothing reaches it meanwhile */
+      conn.ws.close(4403, 'no access')
+      return
+    }
+    const unchanged = conn.role === role && conn.approver === (approver && !conn.silent)
+    conn.role = role
+    conn.approver = approver && !conn.silent
+    release(conn.ws)
+    if (quiet && unchanged) return
+    send(conn.ws, { type: 'role', role, approver: conn.approver })
     /* the room now drops this visitor's editing messages, including the one
        that would clear their badge, so clear it for them */
     if (!roleAllows(role, 'edit') && conn.presence.activeFrameId) {
       conn.presence.activeFrameId = null
-      broadcast(canvasId, { type: 'editing', clientId: conn.presence.clientId, frameId: null }, conn.presence.clientId)
+      broadcast(
+        conn.canvasId,
+        { type: 'editing', clientId: conn.presence.clientId, frameId: null },
+        conn.presence.clientId,
+      )
     }
-  }
+  })
 }
 
 /* A canvas went private because its workspace keeps canvases to the team:
    open tabs drop the link level and the gallery listing they show, and link
    visitors lose the room. */
-function sharingClosed(canvasId: string) {
+function sharingClosed(canvasId: string): Promise<void> {
   broadcast(canvasId, { type: 'canvas:sharing-closed' })
-  refreshRoomRoles(canvasId)
+  return refreshRoomRoles(canvasId)
 }
 workspaces.onCanvasSharingClosed(sharingClosed)
 
+/* Who may see what inside a workspace changed (a folder's sharing, a group, a
+   member's role or departure, its approval setting): every open room hears each
+   connection's role (all of them, in one read: the database may have moved a canvas
+   into the workspace that the server's copy still files elsewhere), the workspace's
+   actor sockets reconnect with theirs, and the members' dashboards refetch. */
+folders.onAccessChanged((workspaceId) => {
+  /* a join still reading its access may be into a canvas of this workspace: it reads again */
+  workspaceAccessChanges++
+  void refreshRoomRoles(...openRooms())
+  userEvents.notifyUsers(workspaces.workspaceMemberIds(workspaceId), { type: 'canvases' })
+})
+
 function send(ws: WebSocket, msg: ServerMessage) {
-  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+  if (ws.readyState !== WebSocket.OPEN) return
+  const waiting = held.get(ws)
+  if (!waiting) return ws.send(JSON.stringify(msg))
+  const data = JSON.stringify(msg)
+  const chars = (heldChars.get(ws) ?? 0) + data.length
+  /* too much waiting (a long stream while the database is slow): it rejoins rather than piling up */
+  if (chars > MAX_HELD_CHARS) {
+    held.set(ws, [])
+    heldChars.delete(ws)
+    ws.close(1011, 'access re-check took too long')
+    return
+  }
+  heldChars.set(ws, chars)
+  waiting.push(data)
 }
 
 function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
@@ -679,13 +840,13 @@ setInterval(() => {
       if (now - p.lastSeen > (p.status ? 60_000 : 20_000)) {
         byKey.delete(key)
         broadcast(canvasId, { type: 'presence:leave', clientId: p.clientId })
-        actions.endAgentTasks(canvasId, p) // an agent that went silent is no longer "working on" anything
+        void actions.endAgentTasks(canvasId, p) // an agent that went silent is no longer "working on" anything
       }
     }
   }
 }, 5000)
 
-actions.wire(broadcast, agentTouch)
+actions.wire(broadcast, agentTouch, openRooms)
 /* idle streams settle through the canvas write entry: wired here, once, rather than by
    importing it */
 wireCanvasWrites()
@@ -738,9 +899,16 @@ app.use((_req, res, next) => {
 
 app.get('/healthz', (_req, res) => res.json({ ok: true }))
 
-/* how many canvases have their frame HTML in memory (store.load / evictIdle) */
+/* how many canvases have their frame HTML in memory (store.load / evictIdle), and the database
+   writes that failed since boot, by table (persist.writeFailureCounts) */
 app.get('/healthz/store', (_req, res) => {
-  res.json(store.stats())
+  res.json({
+    ...store.stats(),
+    /* canvases with their comments in memory (actions.comments), and with their tasks */
+    comments: actions.commentsInMemory(),
+    tasks: actions.tasksInMemory(),
+    writeFailures: persist.writeFailureCounts(),
+  })
 })
 
 /* every request is one operation: the component engine's work budget is counted against
@@ -784,11 +952,23 @@ if (env.DOOP_TEST_HOOKS) {
     await persist.settleWrites((id) => store.getFrame(id))
     res.json({ ok: true })
   })
+  /* the 30 s access re-check, now, so a test need not wait for it */
+  app.post('/test/recheck-access', async (_req, res) => {
+    await recheckOpenAccess()
+    res.json({ ok: true })
+  })
   /* the mail sent to one address, oldest first, so a test can open the links in it. Never in
      production: reset and verification links are in it, so it would hand out any account */
   if (!env.isProduction)
     app.get('/test/mail', (req, res) => {
       res.json(mailSentTo(String(req.query.to ?? '')))
+    })
+  /* one SQL statement on the server's own database, answered with its rows: a test stands in for
+     someone changing the database by hand (an embedded PGlite has one writer, the server) */
+  if (!env.isProduction)
+    app.post('/test/sql', express.json(), async (req, res) => {
+      const result = await db.execute(sql.raw(String(req.body?.sql ?? '')))
+      res.json({ rows: result.rows })
     })
 }
 
@@ -864,6 +1044,7 @@ function sendRenderFailure(res: express.Response, error: unknown, fallback = 're
     res.set('Retry-After', '10')
     return res.status(503).json({ error: error.message })
   }
+  reportError(error, { where: 'render', req: res.req })
   return res.status(500).json({ error: error instanceof Error ? error.message : fallback })
 }
 
@@ -945,6 +1126,7 @@ app.get('/a/:id.:ext', async (req, res) => {
     if (req.query.download !== undefined) res.set('Content-Disposition', `attachment; filename="${id}.${ext}"`)
     res.send(found.buf)
   } catch (e) {
+    reportError(e, { where: 'assets.read', req })
     res.status(500).json({ error: e instanceof Error ? e.message : 'asset fetch failed' })
   }
 })
@@ -964,6 +1146,7 @@ app.get('/bg/:file', async (req, res) => {
     res.set('X-Content-Type-Options', 'nosniff')
     res.send(buf)
   } catch (e) {
+    reportError(e, { where: 'backgrounds.read', req })
     res.status(500).json({ error: e instanceof Error ? e.message : 'background fetch failed' })
   }
 })
@@ -1102,7 +1285,7 @@ app.all('/api/auth/{*splat}', async (req, res, next) => {
    caller. Everything it does is in server/workspaces.ts. */
 app.post('/stripe/webhook', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
   workspaces.handleStripeWebhook(req, res).catch((err) => {
-    console.error('[billing] webhook crashed', err)
+    reportError(err, { where: 'billing.webhook_crashed', req })
     if (!res.headersSent) res.status(500).json({ error: 'webhook handling failed' })
   })
 })
@@ -1150,8 +1333,8 @@ app.get(FIRST_CANVAS_PATH, async (req, res) => {
   const landing = new URLSearchParams(connect.slice(1))
   if (method) landing.set(SIGNUP_PARAM, method)
   const query = landing.size ? `?${landing}` : ''
-  const canvas = store.firstCanvasOf(session.user.id)
-  res.redirect(canvas ? `/c/${canvas.id}${query}` : `/${query}`)
+  const canvasId = await firstCanvasOf(session.user.id)
+  res.redirect(canvasId ? `/c/${canvasId}${query}` : `/${query}`)
 })
 
 /* Public: does an account exist for this email? Drives the login page's
@@ -1207,7 +1390,7 @@ app.post('/ingest/:key', express.json({ limit: '10mb', type: () => true }), (req
   ingest.handleIngest(req, res).catch((err) => {
     /* a refused write undoes the request; a failure after the frame was written leaves it */
     if (isImportWriteFailure(err)) undoRequestWrites(res)
-    console.error('[ingest] failed', err)
+    reportError(err, { where: 'ingest', req })
     if (!res.headersSent) res.status(500).json({ error: 'sync failed' })
   })
 })
@@ -1308,7 +1491,7 @@ function withComposedFrames(body: unknown, depth = 0): unknown {
    Behind the session gate, so only a signed-in request can bring a canvas
    into memory. */
 /** What a route reads: loaded before it runs, and held (`scope`) until its response is done. */
-type LoadTarget = { canvasId: string; load: () => Promise<unknown>; scope: HoldScope }
+type LoadTarget = { canvasId: string; load: () => Promise<unknown>; scope?: HoldScope }
 
 const wholeCanvas = (canvasId: string): LoadTarget => ({ canvasId, load: () => store.load(canvasId), scope: 'all' })
 
@@ -1318,20 +1501,30 @@ const framesOfCanvas = (canvasId: string, frameIds: readonly string[]): LoadTarg
   scope: store.framesScope(canvasId, frameIds),
 })
 
-function loadFirst(target: (req: express.Request) => LoadTarget | undefined): express.RequestHandler {
+/** No frame HTML, but what is kept with an open canvas (its agent tasks): every route may read
+ *  that (store.loadContent). Nothing is held: no page is read for it. */
+const contentOf = (canvasId: string): LoadTarget => ({ canvasId, load: () => store.loadContent(canvasId) })
+
+function loadFirst(
+  target: (req: express.Request) => LoadTarget | undefined | Promise<LoadTarget | undefined>,
+): express.RequestHandler {
   return (req, res, next) => {
+    const load = (found: LoadTarget | undefined) => {
+      if (!found) return next()
+      found.load().then(() => {
+        if (found.scope) res.once('close', store.hold(found.canvasId, found.scope))
+        next()
+      }, next)
+    }
     const found = target(req)
-    if (!found) return next()
-    found.load().then(() => {
-      res.once('close', store.hold(found.canvasId, found.scope))
-      next()
-    }, next)
+    if (found instanceof Promise) found.then(load, next)
+    else load(found)
   }
 }
 
-/** Canvas routes that read no frame HTML: the canvas is not loaded for them. */
+/** Canvas routes that read no frame HTML: only what is kept with the open canvas is loaded for them. */
 const HTML_FREE_CANVAS_ROUTES: readonly [method: string, path: RegExp][] = [
-  ['GET', /^\/(agents|fonts|members|component-libraries|components\/[^/]+\/revisions)$/],
+  ['GET', /^\/(activity|agents|fonts|members|component-libraries|components\/[^/]+\/revisions)$/],
   ['PUT', /^\/(thumbnail|guides\/[^/]+|pages\/[^/]+\/(background|flow-start))$/],
   ['DELETE', /^\/guides\/[^/]+$/],
   /* a canvas comment is pinned to a page point; a copy reads its own page (store.duplicatePage) */
@@ -1344,7 +1537,8 @@ function canvasRouteTarget(req: express.Request): LoadTarget | undefined {
   const canvasId = String(req.params.id)
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return undefined
-  if (HTML_FREE_CANVAS_ROUTES.some(([method, path]) => req.method === method && path.test(req.path))) return undefined
+  if (HTML_FREE_CANVAS_ROUTES.some(([method, path]) => req.method === method && path.test(req.path)))
+    return contentOf(canvasId)
   const body: unknown = req.body
   /* a ticket for the actor: the frame the browser is about to edit there, so
      the server follows the actor with that frame known (store.loadForFrames).
@@ -1380,16 +1574,17 @@ function frameRouteTarget(req: express.Request): LoadTarget | undefined {
 }
 
 /** What a comment route reads: the frame it is pinned to and the frame a
- *  move takes it to (an element's id is stamped there). A canvas comment reads none. */
-function commentRouteTarget(req: express.Request): LoadTarget | undefined {
-  const comment = actions.findComment(String(req.params.id))
+ *  move takes it to (an element's id is stamped there). A canvas comment reads none.
+ *  Finding the comment reads its canvas's comments when they are not in memory. */
+async function commentRouteTarget(req: express.Request): Promise<LoadTarget | undefined> {
+  const comment = await actions.comment(String(req.params.id))
   if (!comment) return undefined
   const canvasId = comment.canvasId
   const moveTo = (req.body as { frameId?: unknown } | undefined)?.frameId
   const frameIds = [comment.frameId, moveTo].filter(
     (id): id is string => typeof id === 'string' && store.getFrame(id)?.canvasId === canvasId,
   )
-  if (!frameIds.length) return undefined
+  if (!frameIds.length) return contentOf(canvasId)
   return framesOfCanvas(canvasId, frameIds)
 }
 
@@ -1437,7 +1632,7 @@ app.post('/api/me/avatar', express.raw({ type: () => true, limit: MAX_AVATAR_BYT
   } catch (e) {
     if (e instanceof AvatarInputError) res.status(400).json({ error: e.message })
     else {
-      console.error('[avatar] upload failed', e)
+      reportError(e, { where: 'avatar.upload', req })
       res.status(500).json({ error: 'the photo could not be saved — try again' })
     }
   }
@@ -1507,17 +1702,23 @@ function userActor(req: express.Request) {
   })
 }
 
-function requireCanvas(req: express.Request, res: express.Response, canvasId: string, need: CanvasRole) {
+/** The canvas, once the caller's role on it (read from the database) allows `need`; otherwise
+ *  null, with the refusal answered. */
+async function requireCanvas(req: express.Request, res: express.Response, canvasId: string, need: CanvasRole) {
   const c = store.getCanvas(canvasId)
   if (!c) {
     res.status(404).json({ error: 'not found' })
     return null
   }
-  return checkRole(req, res, c, need) ? c : null
+  if (!(await checkRole(req, res, c, need))) return null
+  /* the canvas as it is now: one deleted while its access was read is gone */
+  const current = store.getCanvas(canvasId)
+  if (!current) res.status(404).json({ error: 'not found' })
+  return current ?? null
 }
 
-function checkRole(req: express.Request, res: express.Response, canvas: Canvas, need: CanvasRole): boolean {
-  const role = canvasRole(req.user!.id, canvas)
+async function checkRole(req: express.Request, res: express.Response, canvas: Canvas, need: CanvasRole) {
+  const role = await canvasRole(req.user!.id, canvas)
   if (!role) {
     res.status(403).json({ error: 'this canvas is private — ask the owner for access' })
     return false
@@ -1538,37 +1739,43 @@ const ROLE_DENIED: Record<CanvasRole, string> = {
 /* An @mention hands the resident agent a command that changes frames, so a
    comment-only visitor may comment but not mention an agent: otherwise the
    agent would make the edits the link withholds. Answers the 403 itself. */
-function refuseAgentMention(req: express.Request, res: express.Response, canvasId: string, text: string): boolean {
+async function refuseAgentMention(req: express.Request, res: express.Response, canvasId: string, text: string) {
   const canvas = store.getCanvas(canvasId)
-  if (!mentionedRole(text, rosterFor(canvas)) || (canvas && canEditCanvas(req.user!.id, canvas))) return false
+  if (!mentionedRole(text, rosterFor(canvas)) || (canvas && (await canEditCanvas(req.user!.id, canvas)))) return false
   res.status(403).json({ error: 'asking an agent to change the canvas needs edit access' })
   return true
 }
 
-function requireFrame(
+async function requireFrame(
   req: express.Request,
   res: express.Response,
   frameId: string,
   need: CanvasRole,
   expectedUpdatedAt?: unknown,
 ) {
+  const found = store.getFrame(frameId)
+  const c = found && store.getCanvas(found.canvasId)
+  if (!found) {
+    res.status(404).json({ error: 'frame not found' })
+    return null
+  }
+  if (!c) {
+    res.status(403).json({ error: 'this canvas is private — ask the owner for access' })
+    return null
+  }
+  if (!(await checkRole(req, res, c, need))) return null
+  /* the frame as it is once its access was read */
   const frame = store.getFrame(frameId)
   if (!frame) {
     res.status(404).json({ error: 'frame not found' })
     return null
   }
-  const c = store.getCanvas(frame.canvasId)
-  if (!c) {
-    res.status(403).json({ error: 'this canvas is private — ask the owner for access' })
-    return null
-  }
-  if (!checkRole(req, res, c, need)) return null
   if (expectedUpdatedAt !== undefined) {
     if (typeof expectedUpdatedAt !== 'number' || !Number.isSafeInteger(expectedUpdatedAt) || expectedUpdatedAt < 0) {
       res.status(400).json({ error: 'expectedUpdatedAt must be a nonnegative integer' })
       return null
     }
-    // PATCH and DELETE mutate the store synchronously after this check.
+    /* a quick answer: the write checks the version again as it lands */
     if (frame.updatedAt !== expectedUpdatedAt) {
       res.status(409).json({ error: FRAME_CHANGED, frame })
       return null
@@ -1587,14 +1794,14 @@ app.use('/api/skills', skillsRouter)
 
 /* the custom agents a canvas's team has: its workspace's, or its owner's (the
    automation editor asks for a step's canvas) */
-app.get('/api/canvases/:id/agents', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'view')
+app.get('/api/canvases/:id/agents', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
   if (canvas) res.json(teamOfCanvas(canvas))
 })
 
 /* the font library a canvas designs with: its workspace's, or its owner's */
-app.get('/api/canvases/:id/fonts', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'view')
+app.get('/api/canvases/:id/fonts', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
   if (canvas) res.json(fontsForCanvas(canvas))
 })
 /* the skills a request on this canvas can name, for the /handle menu. Only
@@ -1603,8 +1810,8 @@ app.get('/api/canvases/:id/fonts', (req, res) => {
    never bodies.
    `addIn` is the scope this viewer may add a skill to (a member's workspace,
    an owner's own), else null. */
-app.get('/api/canvases/:id/skills', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+app.get('/api/canvases/:id/skills', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const userId = req.user?.id
   const addIn: AgentScope | null = !userId
@@ -1626,6 +1833,7 @@ app.use('/api/community', communityRouter)
 app.use('/api/automations', automationsRouter)
 app.use('/api/integrations', integrationsRouter)
 app.use('/api/workspaces', workspaces.workspacesRouter)
+app.use('/api/workspaces', folderRouter)
 app.use('/api/live-activities', liveActivitiesRouter)
 startLiveActivityDelivery()
 app.use('/api/billing', billing.billingRouter)
@@ -1635,14 +1843,20 @@ app.get('/api/agent-allowance', (req, res) => {
   allowance
     .getAllowance(req.user!.id)
     .then((a) => res.json(a))
-    .catch(() => res.status(500).json({ error: 'allowance unavailable' }))
+    .catch((error: unknown) => {
+      reportError(error, { where: 'agent_allowance.read', req })
+      res.status(500).json({ error: 'allowance unavailable' })
+    })
 })
 
 /* the connections the composer may send a task to, and the Settings default */
 app.get('/api/agent-runners', (req, res) => {
   listRunners(req.user!.id)
     .then((runners) => res.json(runners))
-    .catch(() => res.status(500).json({ error: 'runners unavailable' }))
+    .catch((error: unknown) => {
+      reportError(error, { where: 'agent_runners.list', req })
+      res.status(500).json({ error: 'runners unavailable' })
+    })
 })
 
 /* which connection comments, @mentions and automations run on; it has to be
@@ -1664,7 +1878,8 @@ app.put('/api/agent-runners/default', async (req, res) => {
     await setStoredDefault(userId, provider)
     res.json(await accountsView(userId))
     wakeUserWork(userId)
-  } catch {
+  } catch (error) {
+    reportError(error, { where: 'agent_runners.set_default', req })
     res.status(500).json({ error: 'could not change the default' })
   }
 })
@@ -1679,7 +1894,10 @@ app.get('/api/image-model', (req, res) => {
   imageModelAvailability(req.user!.id)
     /* whether the card may offer to add an image provider of one's own */
     .then((models) => res.json({ models, customProviders: customProvidersEnabled() }))
-    .catch(() => res.status(500).json({ error: 'image models unavailable' }))
+    .catch((error: unknown) => {
+      reportError(error, { where: 'image_model.read', req })
+      res.status(500).json({ error: 'image models unavailable' })
+    })
 })
 
 app.put('/api/image-model', async (req, res) => {
@@ -1732,48 +1950,36 @@ app.delete('/api/mcp-connections/:clientId', async (req, res) => {
 })
 
 app.get('/api/canvases', async (req, res) => {
-  const list = workspaces.canvasesFor(req.user!.id)
+  const list = await listedCanvasesFor(req.user!.id)
   /* the people on each canvas (owner first, then invited members) resolve
      to names in one query — the home tiles wear them as an avatar stack */
-  const peopleIds = new Set<string>()
-  for (const c of list) for (const id of canvasPeopleIds(c.id)) peopleIds.add(id)
-  const users = new Map<string, { name: string; image: string | null }>()
-  if (peopleIds.size) {
-    const rows = await db
-      .select({ id: authSchema.user.id, name: authSchema.user.name, image: authSchema.user.image })
-      .from(authSchema.user)
-      .where(inArray(authSchema.user.id, [...peopleIds]))
-    for (const r of rows) users.set(r.id, r)
-  }
+  const peopleIds = new Set(list.flatMap(({ people }) => people))
+  const [rows, work] = await Promise.all([
+    peopleIds.size
+      ? db
+          .select({ id: authSchema.user.id, name: authSchema.user.name, image: authSchema.user.image })
+          .from(authSchema.user)
+          .where(inArray(authSchema.user.id, [...peopleIds]))
+      : [],
+    actions.agentWorkOf(list.map(({ meta }) => meta.id)),
+  ])
+  const users = new Map<string, { name: string; image: string | null }>(rows.map((r) => [r.id, r]))
   res.json(
-    list.map((c) => {
-      /* which agents have worked on this canvas (most recent first), with
-         the user whose token they connected under and when they last worked */
-      const seen = new Map<string, { owner?: string; lastAt: number }>()
-      for (const t of actions.getTasks(c.id)) {
-        if (!t.agentName) continue // unclaimed board cards have no agent yet
-        if (!seen.has(t.agentName)) seen.set(t.agentName, { owner: t.owner, lastAt: t.startedAt })
-      }
+    list.map(({ meta: c, people }) => {
+      const { agents, active } = work.get(c.id) ?? { agents: [], active: [] }
       return {
         ...c,
-        people: canvasPeopleIds(c.id).map((id) => ({
+        people: people.map((id) => ({
           id,
           name: users.get(id)?.name ?? 'Unknown',
           image: avatarUrl(users.get(id)?.image),
         })),
-        agents: [...seen].slice(0, 8).map(([name, v]) => ({ name, owner: v.owner, lastAt: v.lastAt })),
-        activeTasks: activeAgentTasks(actions.getTasks(c.id)),
+        agents: agents.slice(0, 8),
+        activeTasks: activeAgentTasks(active),
       }
     }),
   )
 })
-
-/** owner first, then invited members, each once */
-function canvasPeopleIds(canvasId: string): string[] {
-  const c = store.getCanvas(canvasId)
-  if (!c) return []
-  return [...new Set([...(c.ownerId ? [c.ownerId] : []), ...(c.memberIds ?? [])])]
-}
 
 /* A workspace canvas needs membership and a workspace that may still grow —
    the 402 is what every client turns into the upgrade modal. */
@@ -1790,43 +1996,79 @@ function requireGrowableWorkspace(req: express.Request, res: express.Response, w
   return ws
 }
 
-app.post('/api/canvases', (req, res) => {
+/* Where a new canvas of this person's goes when they name no workspace: their
+   personal space, unless a workspace of theirs keeps every canvas (personal
+   canvases off). Null when the answer was sent (two such workspaces, or one
+   that cannot grow). */
+function newCanvasHome(req: express.Request, res: express.Response): { workspaceId?: string } | null {
+  const home = workspaces.personalCanvasHome(req.user!.id)
+  if (home === 'ambiguous') {
+    res.status(400).json({
+      error: 'personal_canvases_off',
+      message: 'your workspaces keep every canvas: say which workspace this one goes in',
+    })
+    return null
+  }
+  if (!home) return {}
+  return requireGrowableWorkspace(req, res, home.workspaceId) ? home : null
+}
+
+app.post('/api/canvases', async (req, res) => {
   const name = String(req.body?.name || 'Untitled canvas')
-  const workspaceId = typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : undefined
+  const folderId = typeof req.body?.folderId === 'string' ? req.body.folderId : undefined
+  const folder = folderId ? folders.getFolder(folderId) : undefined
+  if (folderId && !folder) return res.status(404).json({ error: 'folder not found' })
+  const named = typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : folder?.workspaceId
+  const place = named ? { workspaceId: named } : newCanvasHome(req, res)
+  if (!place) return
+  const { workspaceId } = place
   if (workspaceId && !requireGrowableWorkspace(req, res, workspaceId)) return
-  res.json(withWireComponents(store.createCanvas(name, req.user!.id, workspaceId)))
+  if (folder && (folder.workspaceId !== workspaceId || !(await mayFileIn(req.user!.id, folder.workspaceId, folder.id))))
+    return res.status(403).json({ error: 'you cannot add canvases to that folder' })
+  res.json(withWireComponents(await store.createStoredCanvas(name, req.user!.id, workspaceId, folder?.id)))
 })
 
 app.post('/api/canvases/:id/duplicate', async (req, res) => {
   const source = store.getCanvas(req.params.id)
   if (!source) return res.status(404).json({ error: 'not found' })
-  if (!hasDurableCanvasAccess(req.user!.id, source)) return res.status(403).json({ error: 'access denied' })
-  /* a copy stays in the workspace when the copier is a member of it and the
-     workspace may still take canvases; otherwise it lands in their personal space */
+  if (!(await hasDurableCanvasAccess(req.user!.id, source))) return res.status(403).json({ error: 'access denied' })
+  /* a copy stays beside its source (its folder, or the workspace's top level)
+     when the copier is a member who may add there and the workspace may still
+     take canvases; otherwise it goes where their new canvases go */
   const sourceWs = source.workspaceId ? workspaces.getWorkspace(source.workspaceId) : undefined
-  const workspaceId =
-    sourceWs && workspaces.isWorkspaceMember(sourceWs.id, req.user!.id) && workspaces.isActive(sourceWs)
-      ? sourceWs.id
+  const besideSource =
+    sourceWs && workspaces.isActive(sourceWs) && (await mayFileIn(req.user!.id, sourceWs.id, source.folderId))
+      ? { workspaceId: sourceWs.id, ...(source.folderId ? { folderId: source.folderId } : {}) }
       : undefined
+  /* a folder's canvas copied by someone who cannot add to that folder (invited
+     to the one canvas) goes nowhere more people see it than the folder lets:
+     their personal space, or, where their workspace keeps every canvas, nowhere */
+  const outOfFolder = !besideSource && !!sourceWs && !!source.folderId
+  if (outOfFolder && workspaces.personalCanvasHome(req.user!.id) !== null)
+    return res.status(403).json({
+      error: 'folder_copy_refused',
+      message: 'this canvas is in a folder you cannot add to, and your workspace keeps every canvas',
+    })
+  const place = besideSource ?? (outOfFolder ? {} : newCanvasHome(req, res))
+  if (!place) return
   try {
-    const copy = await store.duplicateCanvas(source.id, req.user!.id, req.user!.name, { workspaceId })
+    const copy = await store.duplicateCanvas(source.id, req.user!.id, req.user!.name, place)
     res.json(copy && withWireComponents(copy))
   } catch (error) {
-    console.error('[canvas] duplicate failed', error)
+    reportError(error, { where: 'canvas.duplicate', req })
     res.status(500).json({ error: 'could not duplicate canvas' })
   }
 })
 
-app.get('/api/canvases/:id', (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'view')
-  /* the caller's own role rides along, so the editor knows to go read-only */
-  if (c)
-    res.json({
-      ...withWireComponents(c),
-      role: canvasRole(req.user!.id, c),
-      landingPageId: landingPageOf(c),
-      team: teamOfCanvas(c),
-    })
+app.get('/api/canvases/:id', async (req, res) => {
+  const found = store.getCanvas(req.params.id)
+  if (!found) return res.status(404).json({ error: 'not found' })
+  /* the caller's own role rides along, so the editor knows to go read-only: one read for both */
+  const { role, approver } = await canvasAccessFor(req.user!.id, found)
+  if (!role) return res.status(403).json({ error: ROLE_DENIED.view })
+  const c = store.getCanvas(req.params.id)
+  if (!c) return res.status(404).json({ error: 'not found' })
+  res.json({ ...withWireComponents(c), role, approver, landingPageId: landingPageOf(c), team: teamOfCanvas(c) })
 })
 
 /* A workspace's admins can keep its canvases to the team (Workspace → General →
@@ -1835,24 +2077,29 @@ const LINK_SHARING_OFF = 'this workspace’s admins have turned off sharing outs
 
 /* Community gallery listing — the owner's call alone, like link access.
    PUT both lists and re-describes; DELETE takes it down. */
-app.put('/api/canvases/:id/publish', (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'edit')
+
+app.put('/api/canvases/:id/publish', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'edit')
   if (!c) return
-  if (c.ownerId !== req.user!.id) return res.status(403).json({ error: 'only the owner can publish a canvas' })
+  if (!(await ownsCanvas(req.user!.id, c)))
+    return res.status(403).json({ error: 'only the owner can publish a canvas' })
   if (!workspaces.linkSharingAllowed(c.workspaceId))
     return res.status(403).json({ error: LINK_SHARING_OFF, code: 'link_sharing_off' })
   if (!publishableFrames(c).length) return res.status(400).json({ error: 'add a frame before publishing' })
   const listing = parseListing(req.body)
   if (typeof listing === 'string') return res.status(400).json({ error: listing })
-  const published = store.publishCanvas(c.id, listing)!
+  /* stored before it answers: the gallery lists from the rows */
+  const published = await store.listCanvas(c.id, listing)
+  if (!published) return res.status(404).json({ error: 'canvas not found' })
   res.json({ publishedAt: published.publishedAt, description: published.description, category: published.category })
 })
 
-app.delete('/api/canvases/:id/publish', (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'edit')
+app.delete('/api/canvases/:id/publish', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'edit')
   if (!c) return
-  if (c.ownerId !== req.user!.id) return res.status(403).json({ error: 'only the owner can unpublish a canvas' })
-  store.unpublishCanvas(c.id)
+  if (!(await ownsCanvas(req.user!.id, c)))
+    return res.status(403).json({ error: 'only the owner can unpublish a canvas' })
+  if (!(await store.listCanvas(c.id, null))) return res.status(404).json({ error: 'canvas not found' })
   res.json({ ok: true })
 })
 
@@ -1860,14 +2107,19 @@ app.delete('/api/canvases/:id/publish', (req, res) => {
    may grow) or back out to its owner's personal space (the owner, or a
    workspace admin). Moving is an access change, not an edit: every member
    of the target workspace can open it from now on. */
-app.put('/api/canvases/:id/workspace', (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'edit')
+app.put('/api/canvases/:id/workspace', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'edit')
   if (!c) return
   const target = req.body?.workspaceId
   if (target !== null && typeof target !== 'string')
     return res.status(400).json({ error: 'workspaceId must be a workspace id or null' })
-  if (!canManageCanvas(req.user!.id, c))
+  if (!(await canManageCanvas(req.user!.id, c)))
     return res.status(403).json({ error: 'only the canvas owner or a workspace admin can move it' })
+  if (target === null && c.workspaceId && workspaces.getWorkspace(c.workspaceId)?.personalCanvases === 'off')
+    return res.status(403).json({
+      error: 'personal_canvases_off',
+      message: 'this workspace keeps every canvas: it cannot move to a personal space',
+    })
   if (target !== null) {
     if (target === c.workspaceId) return res.json({ ok: true })
     /* an admin's say over a workspace canvas ends at moving it out: re-homing
@@ -1877,61 +2129,96 @@ app.put('/api/canvases/:id/workspace', (req, res) => {
       return res.status(403).json({ error: 'only the canvas owner can move it into a workspace' })
     if (!requireGrowableWorkspace(req, res, target)) return
   }
-  store.setWorkspace(c.id, target ?? undefined)
   /* filed in a workspace that keeps its canvases to the team: the link and
-     the gallery listing go, as they did for the canvases already there */
-  const closed = !workspaces.linkSharingAllowed(c.workspaceId) && store.closeCanvasSharing(c)
-  /* Close connections that lost access before sending the destination team's roster. */
-  afterCommit(() => (closed ? sharingClosed(c.id) : refreshRoomRoles(c.id)))
-  actions.announceTeam(c.id)
+     the gallery listing go in the same write, as they did for the canvases already there */
+  const closed = !workspaces.linkSharingAllowed(target ?? undefined) && (!!c.linkAccess || c.publishedAt !== undefined)
+  await store.setWorkspace(c.id, target ?? undefined, closed)
+  if (closed) afterCommit(() => void sharingClosed(c.id))
   res.json({ ok: true })
 })
 
-app.post('/api/canvases/:id/claim', (req, res) => {
-  const c = store.claimCanvas(req.params.id, req.user!.id)
+/* File a canvas in a folder of its workspace, or (null) on its top level.
+   Who sees it follows the folder, so it takes the canvas's owner or a workspace
+   admin, and the right to add canvases where it goes. */
+/* "Set as thumbnail": the frame dashboards preview the canvas by; null resets
+   it to the default, the first frame (shared/canvasPreview.ts). */
+app.put('/api/canvases/:id/thumbnail', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'edit')
+  if (!c) return
+  const frameId: unknown = req.body?.frameId
+  if (frameId !== null && typeof frameId !== 'string')
+    return res.status(400).json({ error: 'frameId must be a frame id or null' })
+  const saved = actions.setCanvasThumbnail(c.id, frameId, userActor(req))
+  if (!saved) return res.status(404).json({ error: 'no such frame on this canvas' })
+  res.json({ thumbnailFrameId: saved.thumbnailFrameId ?? null })
+})
+
+app.put('/api/canvases/:id/folder', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'edit')
+  if (!c) return
+  const target: unknown = req.body?.folderId
+  if (target !== null && typeof target !== 'string')
+    return res.status(400).json({ error: 'folderId must be a folder id or null' })
+  if (!c.workspaceId) return res.status(400).json({ error: 'only a workspace canvas goes in a folder' })
+  if ((target ?? undefined) === c.folderId) return res.json({ ok: true })
+  if (!(await canManageCanvas(req.user!.id, c)))
+    return res.status(403).json({ error: 'only the canvas owner or a workspace admin can move it' })
+  if (!(await mayFileIn(req.user!.id, c.workspaceId, target ?? undefined)))
+    return res.status(403).json({ error: 'you cannot add canvases to that folder' })
+  await store.setFolder(c.id, target ?? undefined)
+  afterCommit(() => {
+    userEvents.notifyUsers(workspaces.workspaceMemberIds(c.workspaceId!), { type: 'canvases' })
+  })
+  res.json({ ok: true })
+})
+
+app.post('/api/canvases/:id/claim', async (req, res) => {
+  const c = await store.claimCanvas(req.params.id, req.user!.id)
   if (!c) return res.status(409).json({ error: 'not found or already owned' })
-  actions.announceTeam(c.id)
+  /* its new team is announced once the room is decided again (store.onAccessChanged) */
   res.json({ ok: true })
 })
 
 /* recent activity across all of the user's canvases, for the home dashboard */
-app.get('/api/home/activity', (req, res) => {
-  const canvases = workspaces.canvasesFor(req.user!.id)
-  const items = canvases.flatMap((c) =>
-    actions
-      .getActivity(c.id)
-      .slice(0, 20)
-      .map((a) => ({ ...a, canvasId: c.id, canvasName: c.name })),
-  )
-  items.sort((a, b) => b.at - a.at)
-  res.json(items.slice(0, 14))
+app.get('/api/home/activity', async (req, res) => {
+  const names = new Map((await canvasesFor(req.user!.id)).map((c) => [c.id, c.name]))
+  const items = await persist.readRecentActivity([...names.keys()], 14)
+  res.json(items.map((item) => ({ ...item, canvasName: names.get(item.canvasId) ?? '' })))
 })
 
-app.delete('/api/canvases/:id', (req, res) => {
+/* a canvas's newest activity lines, for its Activity tab: read from the table when shown, the
+   lines that follow reach the room as they happen */
+app.get('/api/canvases/:id/activity', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
+  if (!canvas) return
+  res.json(await persist.readActivity(canvas.id, ACTIVITY_SHOWN))
+})
+
+app.delete('/api/canvases/:id', async (req, res) => {
   const c = store.getCanvas(req.params.id)
   if (!c) return res.status(404).json({ error: 'not found' })
   /* only the owner (or an admin of its workspace) may delete; unclaimed
      (legacy) canvases are reachable only by direct link and must be claimed
      before they can be destroyed */
   if (!c.ownerId) return res.status(403).json({ error: 'claim it first' })
-  if (!canManageCanvas(req.user!.id, c)) return res.status(403).json({ error: 'not yours' })
-  actions.deleteCanvas(c.id)
+  if (!(await canManageCanvas(req.user!.id, c))) return res.status(403).json({ error: 'not yours' })
+  await actions.deleteCanvas(c.id)
   res.json({ ok: true })
 })
 
-app.patch('/api/canvases/:id', (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'edit')
+app.patch('/api/canvases/:id', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'edit')
   if (!c) return
   const { name, linkAccess } = req.body ?? {}
   /* the link policy is the owner's alone — collaborators can rename, not lock */
   if (linkAccess !== undefined) {
-    if (c.ownerId !== req.user!.id) return res.status(403).json({ error: 'only the owner can change link access' })
+    if (!(await ownsCanvas(req.user!.id, c)))
+      return res.status(403).json({ error: 'only the owner can change link access' })
     if (!isLinkAccess(linkAccess))
       return res.status(400).json({ error: 'linkAccess must be "none", "view", "comment" or "edit"' })
     if (linkAccess !== 'none' && !workspaces.linkSharingAllowed(c.workspaceId))
       return res.status(403).json({ error: LINK_SHARING_OFF, code: 'link_sharing_off' })
-    store.setLinkAccess(c.id, linkAccess)
-    refreshRoomRoles(c.id)
+    await store.setLinkAccess(c.id, linkAccess)
   }
   if (typeof name === 'string' && name.trim()) {
     const actor = userActor(req)
@@ -1948,7 +2235,7 @@ app.patch('/api/canvases/:id', (req, res) => {
 /* ------------------------------------------------------------------ */
 
 app.get('/api/canvases/:id/members', async (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'view')
+  const c = await requireCanvas(req, res, req.params.id, 'view')
   if (!c) return
   const ids = [...(c.ownerId ? [c.ownerId] : []), ...(c.memberIds ?? [])]
   const rows = ids.length
@@ -1970,6 +2257,7 @@ app.get('/api/canvases/:id/members', async (req, res) => {
       email: byId.get(id)?.email ?? '',
       image: avatarUrl(byId.get(id)?.image),
       owner: id === c.ownerId,
+      ...(id === c.ownerId ? {} : { role: c.memberRoles?.[id] ?? 'edit' }),
     })),
   )
 })
@@ -1977,22 +2265,25 @@ app.get('/api/canvases/:id/members', async (req, res) => {
 /* the people a comment may @mention (owner, members, workspace members),
    names and faces only, for the comment field's picker */
 app.get('/api/canvases/:id/people', async (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'comment')
+  const c = await requireCanvas(req, res, req.params.id, 'comment')
   if (!c) return
   mentionablePeople(c)
     .then((people) => res.json(people))
     .catch((err: unknown) => {
-      console.error(`[comments] could not list the people on ${c.id}`, err)
+      reportError(err, { where: 'canvas.people', req })
       res.status(500).json({ error: 'could not list the people on this canvas' })
     })
 })
 
 app.post('/api/canvases/:id/members', async (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'edit')
+  const c = await requireCanvas(req, res, req.params.id, 'edit')
   if (!c) return
-  if (c.ownerId !== req.user!.id) return res.status(403).json({ error: 'only the owner can invite people' })
+  if (!(await canManageCanvas(req.user!.id, c)))
+    return res.status(403).json({ error: 'only the owner or a workspace admin can invite people' })
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : ''
   if (!email) return res.status(400).json({ error: 'email required' })
+  const role: unknown = req.body?.role ?? 'edit'
+  if (!isCanvasRole(role)) return res.status(400).json({ error: 'role must be view, comment or edit' })
   const [row] = await db
     .select({
       id: authSchema.user.id,
@@ -2005,21 +2296,37 @@ app.post('/api/canvases/:id/members', async (req, res) => {
   if (!row) return res.status(404).json({ error: 'no doop account with that email — ask them to sign up first' })
   if (row.id === c.ownerId) return res.status(400).json({ error: 'the owner already has access' })
   const isNew = !c.memberIds?.includes(row.id)
-  store.addMember(c.id, row.id, req.user!.id)
   if (isNew) {
+    await store.addMember(c.id, row.id, req.user!.id, role)
     void emailShare(req.user!, row.id, c)
     userEvents.notifyUsers([row.id], { type: 'canvases' })
-  }
-  res.json({ userId: row.id, name: row.name, email: row.email, image: avatarUrl(row.image), owner: false })
+  } else await store.setMemberRole(c.id, row.id, role)
+  res.json({ userId: row.id, name: row.name, email: row.email, image: avatarUrl(row.image), owner: false, role })
 })
 
-app.delete('/api/canvases/:id/members/:userId', (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'view')
+/* What one invited person may do on the canvas: view, comment or edit. */
+app.patch('/api/canvases/:id/members/:userId', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'edit')
   if (!c) return
-  if (c.ownerId !== req.user!.id && req.params.userId !== req.user!.id)
-    return res.status(403).json({ error: 'only the owner can remove collaborators' })
-  if (!store.removeMember(c.id, req.params.userId)) return res.status(404).json({ error: 'not a collaborator' })
+  if (!(await canManageCanvas(req.user!.id, c)))
+    return res.status(403).json({ error: 'only the owner or a workspace admin can change what people may do' })
+  const role: unknown = req.body?.role
+  if (!isCanvasRole(role)) return res.status(400).json({ error: 'role must be view, comment or edit' })
+  if (!(await store.setMemberRole(c.id, req.params.userId, role)))
+    return res.status(404).json({ error: 'not a collaborator' })
+  res.json({ ok: true, role })
+})
+
+/* Take someone off the canvas: whoever may invite (its owner, the workspace's
+   admins), or the person themselves, leaving */
+app.delete('/api/canvases/:id/members/:userId', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'view')
+  if (!c) return
+  if (!(await canManageCanvas(req.user!.id, c)) && req.params.userId !== req.user!.id)
+    return res.status(403).json({ error: 'only the owner or a workspace admin can remove collaborators' })
+  if (!(await store.removeMember(c.id, req.params.userId))) return res.status(404).json({ error: 'not a collaborator' })
   userEvents.notifyUsers([req.params.userId], { type: 'canvases' })
+  /* an open tab of theirs stops hearing the room */
   res.json({ ok: true })
 })
 
@@ -2029,10 +2336,10 @@ app.delete('/api/canvases/:id/members/:userId', (req, res) => {
    link must not be able to mint one (or read an existing secret) and
    keep writing frames after the owner turns the link off. */
 
-function requireDurableCanvas(req: express.Request, res: express.Response, canvasId: string) {
-  const c = requireCanvas(req, res, canvasId, 'view')
+async function requireDurableCanvas(req: express.Request, res: express.Response, canvasId: string) {
+  const c = await requireCanvas(req, res, canvasId, 'view')
   if (!c) return null
-  if (!hasDurableCanvasAccess(req.user!.id, c)) {
+  if (!(await hasDurableCanvasAccess(req.user!.id, c))) {
     res.status(403).json({ error: 'sync keys are managed by the owner and invited members' })
     return null
   }
@@ -2040,14 +2347,14 @@ function requireDurableCanvas(req: express.Request, res: express.Response, canva
 }
 
 app.get('/api/canvases/:id/sync-keys', async (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   const keys = await ingest.listSyncKeys(c.id)
   res.json(keys.map((k) => ({ ...k, frames: ingest.syncedFrameCount(c, k.id) })))
 })
 
 app.post('/api/canvases/:id/sync-keys', async (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   const key = await ingest.createSyncKey(c.id, String(req.body?.name ?? ''), req.user!.id)
   res.json({ ...key, frames: 0 })
@@ -2056,13 +2363,13 @@ app.post('/api/canvases/:id/sync-keys', async (req, res) => {
 /* the flow map is design insight, not a credential — anyone who can see the
    frames can see how they connect */
 app.get('/api/canvases/:id/sync-flow', async (req, res) => {
-  const c = requireCanvas(req, res, req.params.id, 'view')
+  const c = await requireCanvas(req, res, req.params.id, 'view')
   if (!c) return
   res.json(await ingest.getSyncFlow(c))
 })
 
 app.delete('/api/canvases/:id/sync-keys/:keyId', async (req, res) => {
-  if (!requireDurableCanvas(req, res, req.params.id)) return
+  if (!(await requireDurableCanvas(req, res, req.params.id))) return
   if (!(await ingest.deleteSyncKey(req.params.id, req.params.keyId)))
     return res.status(404).json({ error: 'sync key not found' })
   res.json({ ok: true })
@@ -2074,7 +2381,7 @@ app.delete('/api/canvases/:id/sync-keys/:keyId', async (req, res) => {
    able to create or exercise a connection. Tokens never leave the server. */
 
 app.get('/api/canvases/:id/github', async (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   const connections = await github.listConnections(c.id)
   res.json(
@@ -2083,7 +2390,7 @@ app.get('/api/canvases/:id/github', async (req, res) => {
 })
 
 app.post('/api/canvases/:id/github', async (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   try {
     /* app mode: a signed pass from the install round-trip stands in for the
@@ -2116,8 +2423,8 @@ app.get('/api/github/app', (req, res) => {
   res.json({ enabled: githubApp.appEnabled(), slug: githubApp.appSlug() })
 })
 
-app.post('/api/canvases/:id/github/app/start', (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+app.post('/api/canvases/:id/github/app/start', async (req, res) => {
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   if (!githubApp.appEnabled()) return res.status(400).json({ error: 'the GitHub App is not configured' })
   /* authorize first: it finds installations the user already has, so a new
@@ -2128,8 +2435,8 @@ app.post('/api/canvases/:id/github/app/start', (req, res) => {
 /* "Add repositories on GitHub" from the repo picker: a plain link the
    picker opens in a new tab, straight to the install screen with a state
    for this canvas, so a fresh install on another account returns here too. */
-app.get('/api/canvases/:id/github/app/install', (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+app.get('/api/canvases/:id/github/app/install', async (req, res) => {
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   if (!githubApp.appEnabled()) return res.status(400).json({ error: 'the GitHub App is not configured' })
   res.redirect(githubApp.installUrl(githubApp.signInstallState(c.id, req.user!.id)))
@@ -2205,7 +2512,7 @@ app.get('/api/github/app/setup', async (req, res) => {
 })
 
 app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   const grants = githubApp.redeemInstallPass(String(req.query.pass ?? ''), c.id)
   if (!grants) return res.status(400).json({ error: 'the GitHub install handoff expired — connect again' })
@@ -2213,14 +2520,14 @@ app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
 })
 
 app.delete('/api/canvases/:id/github/:connId', async (req, res) => {
-  if (!requireDurableCanvas(req, res, req.params.id)) return
+  if (!(await requireDurableCanvas(req, res, req.params.id))) return
   if (!(await github.deleteConnection(req.params.id, req.params.connId)))
     return res.status(404).json({ error: 'connection not found' })
   res.json({ ok: true })
 })
 
 app.post('/api/canvases/:id/github/:connId/analyze', async (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   const conn = await github.getConnection(c.id, req.params.connId)
   if (!conn) return res.status(404).json({ error: 'connection not found' })
@@ -2257,7 +2564,7 @@ async function withConnectionLock<T>(connectionId: string, fn: () => Promise<T>)
 }
 
 app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
-  const c = requireDurableCanvas(req, res, req.params.id)
+  const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
   // The pilot owns this user's routing. Reject before analysis, metering or
   // queueing instead of accepting cards that its canvas-only harness cannot run.
@@ -2286,10 +2593,10 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
        overlapping imports of the same screens cannot both pass the plan and
        both pay while only one queues */
     const outcome = await withConnectionLock(conn.id, async () => {
-      const planned = actions.planRepoCards(c.id, input).length
-      const waiting = actions
-        .waitingOutsideCards(c.id, req.user!.id)
-        .some((card) => card.payload?.connectionId === conn.id)
+      const planned = (await actions.planRepoCards(c.id, input)).length
+      const waiting = (await actions.waitingOutsideCards(c.id, req.user!.id)).some(
+        (card) => card.payload?.connectionId === conn.id,
+      )
       /* nothing new to queue (all rejected, or already on the board) and none
          waiting to hand over costs nothing */
       if (!planned && !waiting) return { cards: [] as string[] }
@@ -2299,16 +2606,16 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
       if (gate.ok) {
         /* a plan connected since an import queued for their own agent: the
            cards still waiting go to the Doop Agent now */
-        const handedOver = actions.handRepoCardsToDoop(c.id, conn.id, req.user!.id)
+        const handedOver = await actions.handRepoCardsToDoop(c.id, conn.id, req.user!.id)
         if (!planned) await allowance.refundResidentTask(gate, req.user!.id)
-        const cards = planned ? actions.addRepoCards(c.id, input, req.user!.name, req.user!.id) : []
+        const cards = planned ? await actions.addRepoCards(c.id, input, req.user!.name, req.user!.id) : []
         return { cards: cards.map((card) => card.id), handedOver }
       }
       /* no Doop Agent plan, but an agent of their own over MCP (Claude Code,
          Codex…): the cards wait for it, the server reads the repo for it */
       if (gate.connected) {
         const cards = planned
-          ? actions.addRepoCards(c.id, { ...input, outside: true }, req.user!.name, req.user!.id)
+          ? await actions.addRepoCards(c.id, { ...input, outside: true }, req.user!.name, req.user!.id)
           : []
         return { cards: cards.map((card) => card.id), outside: true }
       }
@@ -2333,15 +2640,15 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
    model as rename: any signed-in user with access) */
 /* doc history, newest first — '' markdown rows mark deletions */
 app.get('/api/canvases/:id/guidelines/:name/history', async (req, res) => {
-  if (!requireCanvas(req, res, req.params.id, 'view')) return
+  if (!(await requireCanvas(req, res, req.params.id, 'view'))) return
   const rows = await persist.listGuidelineVersions(req.params.id, req.params.name.toLowerCase())
   res.json(rows.map((v) => ({ markdown: v.markdown, savedAt: v.savedAt, savedBy: v.savedBy })))
 })
 
 /* design tokens (shared/designTokens.ts): the canvas's CSS custom properties.
    `?format=css|tailwind|md` exports them for a codebase; the default is JSON. */
-app.get('/api/canvases/:id/tokens', (req, res) => {
-  if (!requireCanvas(req, res, req.params.id, 'view')) return
+app.get('/api/canvases/:id/tokens', async (req, res) => {
+  if (!(await requireCanvas(req, res, req.params.id, 'view'))) return
   const tokens = store.getTokens(req.params.id)
   const themes = store.getTokenThemes(req.params.id)
   switch (req.query.format) {
@@ -2360,7 +2667,7 @@ app.get('/api/canvases/:id/tokens', (req, res) => {
 app.put(
   '/api/canvases/:id/token-themes',
   writeRoute(async (req, res) => {
-    if (!requireCanvas(req, res, req.params.id, 'edit')) return
+    if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     let set: CanvasWriteResults['set-token-themes']
     try {
       set = await runCanvasWrite(req.params.id, {
@@ -2384,7 +2691,7 @@ app.put(
 app.post(
   '/api/canvases/:id/tokens',
   writeRoute(async (req, res) => {
-    if (!requireCanvas(req, res, req.params.id, 'edit')) return
+    if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const inputs = Array.isArray(req.body?.tokens) ? req.body.tokens : [req.body]
     if (inputs.length > 200) return res.status(400).json({ error: 'at most 200 tokens per request' })
     const written = await runCanvasWrite(req.params.id, {
@@ -2404,7 +2711,7 @@ function tokenEditRoute(
   answer: (result: TokenResult | undefined) => Record<string, unknown>,
 ) {
   return writeRoute<{ id: string; name: string }>(async (req, res) => {
-    if (!requireCanvas(req, res, req.params.id, 'edit')) return
+    if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const written = await runCanvasWrite(req.params.id, {
       type: 'set-tokens',
       edits: [edit(req)],
@@ -2437,8 +2744,8 @@ app.delete(
 
 /* the styleguide: the canvas's tokens and its guidelines as one markdown
    document — what a coding agent pulls into a repo as its DESIGN.md */
-app.get('/api/canvases/:id/styleguide.md', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'view')
+app.get('/api/canvases/:id/styleguide.md', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
   if (!canvas) return
   const tokens = store.getTokens(req.params.id)
   const themes = store.getTokenThemes(req.params.id)
@@ -2457,8 +2764,8 @@ app.get('/api/canvases/:id/styleguide.md', (req, res) => {
   res.type('text/markdown').send(parts.join('\n\n') + '\n')
 })
 
-app.put('/api/canvases/:id/guidelines/:name', (req, res) => {
-  if (!requireCanvas(req, res, req.params.id, 'edit')) return
+app.put('/api/canvases/:id/guidelines/:name', async (req, res) => {
+  if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
   const actor = userActor(req)
   const { markdown, x, y, title } = req.body ?? {}
   /* no markdown = metadata patch (position/title): content and history untouched */
@@ -2489,8 +2796,8 @@ app.put('/api/canvases/:id/guidelines/:name', (req, res) => {
 })
 
 /* design memory: pin/unpin reference frames, accept/dismiss rule proposals */
-app.post('/api/canvases/:id/references', (req, res) => {
-  if (!requireCanvas(req, res, req.params.id, 'edit')) return
+app.post('/api/canvases/:id/references', async (req, res) => {
+  if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
   const actor = userActor(req)
   try {
     const ref = actions.pinReference(req.params.id, String(req.body?.frameId ?? ''), actor)
@@ -2501,16 +2808,16 @@ app.post('/api/canvases/:id/references', (req, res) => {
   }
 })
 
-app.delete('/api/canvases/:id/references/:refId', (req, res) => {
-  if (!requireCanvas(req, res, req.params.id, 'edit')) return
+app.delete('/api/canvases/:id/references/:refId', async (req, res) => {
+  if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
   const actor = userActor(req)
   if (!actions.unpinReference(req.params.id, req.params.refId, actor))
     return res.status(404).json({ error: 'reference not found' })
   res.json({ ok: true })
 })
 
-app.post('/api/canvases/:id/proposals/:pid', (req, res) => {
-  if (!requireCanvas(req, res, req.params.id, 'edit')) return
+app.post('/api/canvases/:id/proposals/:pid', async (req, res) => {
+  if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
   const actor = userActor(req)
   const proposal = actions.resolveProposal(req.params.id, req.params.pid, !!req.body?.accept, actor)
   if (!proposal) return res.status(404).json({ error: 'proposal not found' })
@@ -2527,7 +2834,7 @@ app.post(
   '/api/canvases/:id/assets',
   express.raw({ type: () => true, limit: PRO_UPLOAD_BYTES + 1024 }),
   async (req, res) => {
-    const c = requireCanvas(req, res, req.params.id, 'edit')
+    const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     try {
       const asset = await createAsset(
@@ -2544,8 +2851,8 @@ app.post(
   },
 )
 
-app.put('/api/canvases/:id/pages', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+app.put('/api/canvases/:id/pages', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const pages = req.body?.pages
   if (
@@ -2579,14 +2886,14 @@ app.put('/api/canvases/:id/pages', (req, res) => {
   res.json(actions.setCanvasPages(canvas.id, clean, actor))
 })
 
-/* a page's own canvas colour (`#rrggbb`); null puts the theme paper back */
-app.put('/api/canvases/:id/pages/:pageId/background', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+/* a page's own canvas color (`#rrggbb`); null puts the theme paper back */
+app.put('/api/canvases/:id/pages/:pageId/background', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const color: unknown = req.body?.color
   const background = color === null ? null : normalizePageBackground(color)
   if (color !== null && !background)
-    return res.status(400).json({ error: 'color must be a hex colour such as #f5f5f5, or null' })
+    return res.status(400).json({ error: 'color must be a hex color such as #f5f5f5, or null' })
   if (!canvasPages(canvas).some((p) => p.id === req.params.pageId))
     return res.status(404).json({ error: 'page not found' })
   const actor = userActor(req)
@@ -2597,8 +2904,8 @@ app.put('/api/canvases/:id/pages/:pageId/background', (req, res) => {
 })
 
 /* the frame a page's prototype flow starts on; null clears it */
-app.put('/api/canvases/:id/pages/:pageId/flow-start', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+app.put('/api/canvases/:id/pages/:pageId/flow-start', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const frameId: unknown = req.body?.frameId
   if (frameId !== null && typeof frameId !== 'string')
@@ -2621,8 +2928,8 @@ app.put('/api/canvases/:id/pages/:pageId/flow-start', (req, res) => {
 /* Ruler guides, one per request so two people dragging different guides
    never overwrite each other. The id is the client's, which lets undo put
    a removed guide back as itself. */
-app.put('/api/canvases/:id/guides/:guideId', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+app.put('/api/canvases/:id/guides/:guideId', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const guide = parseGuide(
     req.params.guideId,
@@ -2639,8 +2946,8 @@ app.put('/api/canvases/:id/guides/:guideId', (req, res) => {
   }
 })
 
-app.delete('/api/canvases/:id/guides/:guideId', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+app.delete('/api/canvases/:id/guides/:guideId', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const actor = userActor(req)
   /* idempotent: a guide a collaborator already removed is just as gone */
@@ -2649,7 +2956,7 @@ app.delete('/api/canvases/:id/guides/:guideId', (req, res) => {
 })
 
 app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   if (!canvasPages(canvas).some((page) => page.id === req.params.pageId))
     return res.status(404).json({ error: 'page not found' })
@@ -2660,7 +2967,7 @@ app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
     res.json({ page: copy.page, pages: copy.pages, frames: copy.frames })
   } catch (e) {
     if (e instanceof PageLimitError || e instanceof GuideLimitError) return res.status(400).json({ error: e.message })
-    console.error('[pages] duplicate failed', e)
+    reportError(e, { where: 'pages.duplicate', req })
     res.status(500).json({ error: 'Could not duplicate the page. Please try again.' })
   }
 })
@@ -2668,7 +2975,7 @@ app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
 app.post(
   '/api/canvases/:id/frames',
   writeRoute(async (req, res) => {
-    if (!requireCanvas(req, res, req.params.id, 'edit')) return
+    if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const body = validated(res, frameCreateSchema, req.body)
     if (!body) return
     const { name, pageId, x, y, width, height, html, hidden, locked, z, rotation } = body
@@ -2703,7 +3010,7 @@ app.post(
 app.put(
   '/api/canvases/:id/stack',
   writeRoute(async (req, res) => {
-    if (!requireCanvas(req, res, req.params.id, 'edit')) return
+    if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const writes: unknown = req.body?.frames
     if (
       !Array.isArray(writes) ||
@@ -2725,7 +3032,7 @@ app.put(
 app.patch(
   '/api/frames/:id',
   writeRoute(async (req, res) => {
-    const current = requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
+    const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
     if (!current) return
     const body = validated(res, framePatchSchema, req.body)
     if (!body) return
@@ -2910,15 +3217,24 @@ const importRefusal =
     res.status(400).json({ error: error instanceof Error ? error.message : fallback })
   }
 
+/** An access change Postgres did not store (server/accessReads.ts): nothing changed, and the
+ *  person is told to try again. */
+const accessNotSaved: express.ErrorRequestHandler = (error, _req, res, next) => {
+  if (!(error instanceof AccessNotSaved) || res.headersSent) return next(error)
+  res.status(503).json({ error: error.message, code: 'access_not_saved' })
+}
+
 /** A request the component engine refused for costing too much: nothing was written. */
 const workBudgetRefusal: express.ErrorRequestHandler = (error, _req, res, next) => {
   if (!(error instanceof WorkBudgetError) || res.headersSent) return next(error)
   res.status(422).json({ error: error.message, code: 'work_budget_exceeded' })
 }
 
-app.get('/api/canvases/:id/components', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'view')
+app.get('/api/canvases/:id/components', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
   if (!canvas) return
+  /* each one's earlier revisions are listed with it */
+  await store.loadRevisions(canvas.id)
   /* the components in use; the soft-deleted ride along in the canvas itself (canvas.components) */
   res.json(activeComponents(canvas.components).map((def) => componentDetail(canvas, def)))
 })
@@ -2929,13 +3245,12 @@ app.get('/api/canvases/:id/components', (req, res) => {
    components is listed too (the panel shows it greyed), so the list reads like
    Home. Importing takes edit, and this walks every canvas the person can read,
    so a viewer gets no such scan */
-app.get('/api/canvases/:id/component-libraries', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+app.get('/api/canvases/:id/component-libraries', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const shared = librariesForCanvas(canvas)
   const sharedIds = new Set(shared.map((library) => library.canvasId))
-  const others = workspaces
-    .canvasesFor(req.user!.id)
+  const others = (await canvasesFor(req.user!.id))
     .filter((meta) => meta.id !== canvas.id && !sharedIds.has(meta.id))
     .sort((a, b) => b.updatedAt - a.updatedAt)
   res.json([
@@ -2965,10 +3280,19 @@ app.get('/api/canvases/:id/component-libraries', (req, res) => {
 /* this canvas and the workspace library: whether it may have one (and what is
    in the way), what it has published, and which of its linked components have
    a newer published state waiting to be pulled */
-app.get('/api/canvases/:id/library', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'view')
+app.get('/api/canvases/:id/library', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
   if (!canvas) return
   const block = libraryBlock(canvas)
+  /* as a library: the canvases still on an older publication, among those this person can
+     open. A canvas that has published nothing has none behind it, and is not asked */
+  const behind = (isLibrary(canvas.id) ? await libraryConsumers(canvas) : []).filter(
+    (consumer) => consumer.update_waiting,
+  )
+  const visible = await canvasesAllowing(
+    req.user!.id,
+    behind.map((consumer) => consumer.canvas_id),
+  )
   res.json({
     billing: billing.billingEnabled(),
     entitled: !block,
@@ -2983,18 +3307,16 @@ app.get('/api/canvases/:id/library', (req, res) => {
         ? [{ id: def.id, name: def.name, instances: usageOf(canvas, def.id).instances }]
         : []
     }),
-    /* as a library: the canvases still on an older publication, among those this person can open */
-    behind: libraryConsumers(canvas).flatMap((consumer) => {
-      const other = store.getCanvas(consumer.canvas_id)
-      return consumer.update_waiting && other && roleAllows(canvasRole(req.user!.id, other), 'view')
+    behind: behind.flatMap((consumer) =>
+      consumer.update_waiting && visible.has(consumer.canvas_id)
         ? [{ id: consumer.canvas_id, name: consumer.canvas_name, components: consumer.update_waiting }]
-        : []
-    }),
+        : [],
+    ),
   })
 })
 
-app.post('/api/canvases/:id/library/publish', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+app.post('/api/canvases/:id/library/publish', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const body = validated(res, libraryPublishSchema, req.body ?? {})
   if (!body) return
@@ -3015,17 +3337,19 @@ app.post('/api/canvases/:id/library/publish', (req, res) => {
 app.post(
   '/api/canvases/:id/library/update-consumers',
   writeRoute(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const userId = req.user!.id
-    const allowed = (need: CanvasRole) => (id: string) => {
+    const canRead = async (id: string) => roleAllows(await canvasRole(userId, { id }), 'view')
+    /* each canvas's edit right is read as the walk reaches it: access lost meanwhile counts */
+    const canEdit = async (id: string) => {
       const other = store.getCanvas(id)
-      return !!other && roleAllows(canvasRole(userId, other), need)
+      return !!other && (await canEditCanvas(userId, other))
     }
     try {
       const report = await updateLibraryConsumers(canvas.id, userActor(req), {
-        canEdit: allowed('edit'),
-        canRead: allowed('view'),
+        canEdit,
+        canRead,
         publisherId: userId,
       })
       captureFeature(userId, 'library_updated_everywhere', 'ui', {
@@ -3047,44 +3371,53 @@ app.post(
 )
 
 /* stop sharing: the named components, or the whole library */
-app.delete('/api/canvases/:id/library', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'edit')
+app.delete('/api/canvases/:id/library', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   const body = validated(res, libraryPublishSchema, req.body ?? {})
   if (!body) return
   componentRoute(res, () => unpublishFromLibrary(canvas.id, body.components, userActor(req), req.user!.id))
 })
 
-function workspaceLibraryConsumers(libraryCanvasId: string) {
-  const library = store.getCanvas(libraryCanvasId)
-  return library ? libraryConsumers(library) : []
-}
-
 /* a workspace's libraries, for its own page: members only, like its fonts */
-app.get('/api/workspaces/:id/libraries', (req, res) => {
+app.get('/api/workspaces/:id/libraries', async (req, res) => {
   if (!workspaces.isWorkspaceMember(req.params.id, req.user!.id))
     return res.status(404).json({ error: 'workspace not found' })
+  /* a library serves the canvases of its workspace: those are the ones asked what they use.
+     One that cannot be read just now is not counted */
+  const inWorkspace = await workspaceCanvases(req.params.id)
+  /* the ones this person can open: a library in a private folder is listed to the people inside */
+  const libraries = librariesOfWorkspace(req.params.id)
+  const held = await canvasesHeld(
+    req.user!.id,
+    libraries.map((library) => library.canvasId),
+    'view',
+  )
   res.json(
-    librariesOfWorkspace(req.params.id).map((library) => ({
-      id: library.canvasId,
-      name: library.name,
-      components: library.components.length,
-      publishedAt: Math.max(...library.components.map((entry) => entry.publishedAt)),
-      usedBy: store
-        .allCanvases()
-        .filter((other) =>
-          (other.components ?? []).some((def) => def.source?.library && def.source.canvasId === library.canvasId),
-        ).length,
-      /* how many of them are on an older publication: what "Update everywhere" would reach */
-      behind: workspaceLibraryConsumers(library.canvasId).filter((consumer) => consumer.update_waiting).length,
-    })),
+    libraries.flatMap((library) => {
+      const source = store.getCanvas(library.canvasId)
+      if (!source || !held.has(library.canvasId)) return []
+      return [
+        {
+          id: library.canvasId,
+          name: library.name,
+          components: library.components.length,
+          publishedAt: Math.max(...library.components.map((entry) => entry.publishedAt)),
+          usedBy: inWorkspace.filter((other) =>
+            (other.components ?? []).some((def) => def.source?.library && def.source.canvasId === library.canvasId),
+          ).length,
+          /* how many of them are on an older publication: what "Update everywhere" would reach */
+          behind: consumersAmong(source, inWorkspace).filter((consumer) => consumer.update_waiting).length,
+        },
+      ]
+    }),
   )
 })
 
 app.post(
   '/api/canvases/:id/components',
   writeRoute(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const { actor } = componentContext(req, canvas)
     const body = validated(res, componentCreateSchema, req.body)
@@ -3121,13 +3454,13 @@ app.post(
 app.post(
   '/api/canvases/:id/components/import',
   writeRoute(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const source = String(req.body?.sourceCanvasId ?? '')
     const origin = store.getCanvas(source)
     /* a workspace library goes by the canvas, like its fonts: whoever may edit here may use it */
     const shared = librariesForCanvas(canvas).some((library) => library.canvasId === source)
-    if (!shared && (!origin || !roleAllows(canvasRole(req.user!.id, origin), 'view')))
+    if (!shared && (!origin || !roleAllows(await canvasRole(req.user!.id, origin), 'view')))
       return res.status(403).json({ error: 'this account cannot read that canvas' })
     await componentRoute(res, async () => {
       const { component: def } = await runCanvasWrite(canvas.id, {
@@ -3145,7 +3478,7 @@ app.post(
 app.patch(
   '/api/canvases/:id/components/:componentId',
   writeRoute<ComponentParams>(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const body = validated(res, componentPatchSchema, req.body)
     if (!body) return
@@ -3163,7 +3496,7 @@ app.patch(
 app.delete(
   '/api/canvases/:id/components/:componentId',
   writeRoute<ComponentParams>(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     await componentRoute(res, () =>
       runCanvasWrite(canvas.id, { type: 'delete-component', component: req.params.componentId, actor: userActor(req) }),
@@ -3175,7 +3508,7 @@ app.delete(
 app.post(
   '/api/canvases/:id/components/:componentId/undelete',
   writeRoute<ComponentParams>(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     await componentRoute(res, () =>
       runCanvasWrite(canvas.id, {
@@ -3191,7 +3524,7 @@ app.post(
 app.post(
   '/api/canvases/:id/components/:componentId/detach-instances',
   writeRoute<ComponentParams>(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     await componentRoute(res, async () => {
       const { queued, instances, frames } = await runCanvasWrite(canvas.id, {
@@ -3207,7 +3540,7 @@ app.post(
 app.post(
   '/api/canvases/:id/components/:componentId/restore',
   writeRoute<ComponentParams>(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     await componentRoute(res, () =>
       runCanvasWrite(canvas.id, {
@@ -3222,9 +3555,10 @@ app.post(
 
 /* the revisions a component can be put back to, oldest first: what `init` and the
    `component` messages leave out, read when something shows them */
-app.get('/api/canvases/:id/components/:componentId/revisions', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'view')
+app.get('/api/canvases/:id/components/:componentId/revisions', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
   if (!canvas) return
+  await store.loadRevisions(canvas.id)
   const def = canvas.components?.find((candidate) => candidate.id === req.params.componentId)
   if (!def) return res.status(404).json({ error: 'component not found' })
   res.json({ rev: def.rev, revisions: def.history })
@@ -3233,17 +3567,18 @@ app.get('/api/canvases/:id/components/:componentId/revisions', (req, res) => {
 app.post(
   '/api/canvases/:id/components/:componentId/sync',
   writeRoute<ComponentParams>(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
-    const canRead = (id: string) => {
-      const other = store.getCanvas(id)
-      return !!other && roleAllows(canvasRole(req.user!.id, other), 'view')
-    }
+    /* the canvases its components came from that this person may read */
+    const userId = req.user!.id
+    const readable = await readableSources(canvas.id, async (id) =>
+      roleAllows(await canvasRole(userId, { id }), 'view'),
+    )
     await componentRoute(res, async () => {
       const result = await runCanvasWrite(canvas.id, {
         type: 'sync-component',
         component: req.params.componentId,
-        readable: readableSources(canvas.id, canRead),
+        readable,
         actor: userActor(req),
       })
       if (result.updated && result.component.source?.library)
@@ -3253,8 +3588,8 @@ app.post(
   }),
 )
 
-app.get('/api/canvases/:id/components/:componentId/preview', (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'view')
+app.get('/api/canvases/:id/components/:componentId/preview', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
   if (!canvas) return
   /* ?library=<canvas>: a component the workspace library publishes, as published,
      for a canvas that does not use it yet */
@@ -3274,7 +3609,7 @@ app.get('/api/canvases/:id/components/:componentId/preview', (req, res) => {
 app.post(
   '/api/frames/:id/instances',
   writeRoute(async (req, res) => {
-    const current = requireFrame(req, res, req.params.id, 'edit')
+    const current = await requireFrame(req, res, req.params.id, 'edit')
     if (!current) return
     const body = req.body ?? {}
     await componentRoute(res, () =>
@@ -3296,7 +3631,7 @@ app.post(
 app.patch(
   '/api/frames/:id/instances',
   writeRoute(async (req, res) => {
-    const current = requireFrame(req, res, req.params.id, 'edit')
+    const current = await requireFrame(req, res, req.params.id, 'edit')
     if (!current) return
     const changes = Array.isArray(req.body?.changes) ? req.body.changes : []
     await componentRoute(res, () =>
@@ -3313,8 +3648,11 @@ app.patch(
 app.put(
   '/api/frames/:id/approval',
   writeRoute(async (req, res) => {
-    const current = requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
+    const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
     if (!current) return
+    const canvas = store.getCanvas(current.canvasId)
+    if (!canvas || !(await canApproveCanvas(req.user!.id, canvas)))
+      return res.status(403).json({ error: 'not_approver', message: 'only approvers can approve frames here' })
     const { status, expectedUpdatedAt } = req.body ?? {}
     if (expectedUpdatedAt === undefined)
       return res.status(400).json({ error: 'expectedUpdatedAt is required to approve the reviewed version' })
@@ -3337,7 +3675,7 @@ app.put(
 app.post(
   '/api/frames/:id/append',
   writeRoute(async (req, res) => {
-    const current = requireFrame(req, res, req.params.id, 'edit')
+    const current = await requireFrame(req, res, req.params.id, 'edit')
     if (!current) return
     const { html_chunk, start, done } = req.body ?? {}
     const actor = userActor(req)
@@ -3357,7 +3695,7 @@ app.post(
 app.delete(
   '/api/frames/:id',
   writeRoute(async (req, res) => {
-    const current = requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
+    const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
     if (!current) return
     const actor = userActor(req)
     const frame = await runCanvasWrite(current.canvasId, {
@@ -3375,15 +3713,17 @@ app.delete(
    newest first and without HTML; one version in full; restore (same
    permission model as editing — anyone with access to the canvas) */
 app.get('/api/frames/:id/versions', async (req, res) => {
-  if (!requireFrame(req, res, req.params.id, 'view')) return
+  if (!(await requireFrame(req, res, req.params.id, 'view'))) return
   res.json(await persist.listFrameVersions(req.params.id))
 })
 
 app.get('/api/frames/:id/versions/:versionId', async (req, res) => {
-  const frame = requireFrame(req, res, req.params.id, 'view')
+  const frame = await requireFrame(req, res, req.params.id, 'view')
   if (!frame) return
   const version = await persist.getFrameVersion(req.params.id, req.params.versionId)
   if (!version) return res.status(404).json({ error: 'version not found' })
+  /* an older version can hold instances made from an earlier revision of their component */
+  await store.loadRevisions(frame.canvasId)
   /* a preview is shown as a document of its own: the canvas's styles as they are now
      (a version keeps the frame's source, not what the canvas supplied then) */
   /* stored as a frame's row is, its instances as references: rendered from the components
@@ -3395,7 +3735,7 @@ app.get('/api/frames/:id/versions/:versionId', async (req, res) => {
 app.post(
   '/api/frames/:id/versions/:versionId/restore',
   writeRoute<{ id: string; versionId: string }>(async (req, res) => {
-    const current = requireFrame(req, res, req.params.id, 'edit')
+    const current = await requireFrame(req, res, req.params.id, 'edit')
     if (!current) return
     const actor = userActor(req)
     const restored = await runCanvasWrite(current.canvasId, {
@@ -3416,7 +3756,7 @@ app.post(
 app.post(
   '/api/frames/:id/comments',
   writeRoute(async (req, res) => {
-    const frame = requireFrame(req, res, req.params.id, 'comment')
+    const frame = await requireFrame(req, res, req.params.id, 'comment')
     if (!frame) return
     const { selector, elementId, snippet, x, y, elementOrigin } = req.body ?? {}
     const text = String(req.body?.text ?? '').trim()
@@ -3424,7 +3764,7 @@ app.post(
     const mentions = canvas
       ? await resolveCommentMentions(canvas, text, { picked: req.body?.mentions })
       : { ids: [], roleText: text }
-    if (refuseAgentMention(req, res, frame.canvasId, mentions.roleText)) return
+    if (await refuseAgentMention(req, res, frame.canvasId, mentions.roleText)) return
     /* a comment that @mentions a resident agent is a new command to the team,
      so it's metered like a card; plain comments and replies stay free */
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
@@ -3460,7 +3800,7 @@ app.post(
 app.post(
   '/api/frames/:id/element-id',
   writeRoute(async (req, res) => {
-    const frame = requireFrame(req, res, req.params.id, 'comment')
+    const frame = await requireFrame(req, res, req.params.id, 'comment')
     if (!frame) return
     const selector = typeof req.body?.selector === 'string' ? req.body.selector.trim() : ''
     if (!selector || selector.length > actions.MAX_ELEMENT_SELECTOR_CHARS) {
@@ -3482,7 +3822,7 @@ app.post(
 /* a comment pinned to a point on the canvas (world coordinates on one of its
    pages) rather than to an element — metered exactly like an element comment */
 app.post('/api/canvases/:id/comments', async (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'comment')
+  const canvas = await requireCanvas(req, res, req.params.id, 'comment')
   if (!canvas) return
   const { pageId, x, y, text } = req.body ?? {}
   if (typeof pageId !== 'string' || !canvasPages(canvas).some((page) => page.id === pageId)) {
@@ -3492,7 +3832,7 @@ app.post('/api/canvases/:id/comments', async (req, res) => {
   const body = String(text ?? '').trim()
   if (!body) return res.status(400).json({ error: 'empty text' })
   const mentions = await resolveCommentMentions(canvas, body, { picked: req.body?.mentions })
-  if (refuseAgentMention(req, res, canvas.id, mentions.roleText)) return
+  if (await refuseAgentMention(req, res, canvas.id, mentions.roleText)) return
   let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
   if (mentionedRole(mentions.roleText, actions.canvasRoster(canvas.id))) {
     gate = await allowance.consumeResidentTask(req.user!.id)
@@ -3500,7 +3840,7 @@ app.post('/api/canvases/:id/comments', async (req, res) => {
       return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
     }
   }
-  const comment = actions.addCanvasComment(
+  const comment = await actions.addCanvasComment(
     canvas.id,
     { pageId, x: Number(x), y: Number(y), text: body, mentions },
     req.user!.name,
@@ -3520,19 +3860,19 @@ app.post('/api/canvases/:id/comments', async (req, res) => {
 })
 
 app.post('/api/comments/:id/replies', async (req, res) => {
-  const found = actions.findComment(req.params.id)
+  const found = await actions.comment(req.params.id)
   if (!found) return res.status(404).json({ error: 'comment not found' })
-  if (!requireCanvas(req, res, found.canvasId, 'comment')) return
+  if (!(await requireCanvas(req, res, found.canvasId, 'comment'))) return
   const text = String(req.body?.text ?? '').trim()
   const canvas = store.getCanvas(found.canvasId)
-  if (!text || !canvas || !actions.openThread(req.params.id)) {
+  if (!text || !canvas || !(await actions.openThread(req.params.id))) {
     return res.status(404).json({ error: 'thread resolved or empty text' })
   }
   const mentions = await resolveCommentMentions(canvas, text, {
     authorIds: threadAuthorIds(found),
     picked: req.body?.mentions,
   })
-  if (refuseAgentMention(req, res, found.canvasId, mentions.roleText)) return
+  if (await refuseAgentMention(req, res, found.canvasId, mentions.roleText)) return
   /* same rule as a fresh comment: only an @mention costs a resident task */
   let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
   if (mentionedRole(mentions.roleText, actions.canvasRoster(found.canvasId))) {
@@ -3541,7 +3881,7 @@ app.post('/api/comments/:id/replies', async (req, res) => {
       return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
     }
   }
-  const reply = actions.replyToComment(req.params.id, text, req.user!.name, req.user!.id, 'user', mentions)
+  const reply = await actions.replyToComment(req.params.id, text, req.user!.name, req.user!.id, 'user', mentions)
   if (!reply) {
     /* the thread closed while the meter was being written: give the task
        back — a failed refund is logged, never turned into a 500 */
@@ -3555,11 +3895,11 @@ app.post('/api/comments/:id/replies', async (req, res) => {
   res.json(reply)
 })
 
-app.post('/api/comments/:id/resolve', (req, res) => {
-  const found = actions.findComment(req.params.id)
+app.post('/api/comments/:id/resolve', async (req, res) => {
+  const found = await actions.comment(req.params.id)
   if (!found) return res.status(404).json({ error: 'comment not found' })
-  if (!requireCanvas(req, res, found.canvasId, 'comment')) return
-  res.json(actions.resolveComment(req.params.id, req.user!.name))
+  if (!(await requireCanvas(req, res, found.canvasId, 'comment'))) return
+  res.json(await actions.resolveComment(req.params.id, req.user!.name))
 })
 
 /* drag a thread's pin somewhere else: onto an element, a frame as a whole
@@ -3568,9 +3908,9 @@ app.post('/api/comments/:id/resolve', (req, res) => {
 app.patch(
   '/api/comments/:id/anchor',
   writeRoute(async (req, res) => {
-    const found = actions.findComment(req.params.id)
+    const found = await actions.comment(req.params.id)
     if (!found) return res.status(404).json({ error: 'comment not found' })
-    if (!requireCanvas(req, res, found.canvasId, 'comment')) return
+    if (!(await requireCanvas(req, res, found.canvasId, 'comment'))) return
     const { frameId, selector, elementId, snippet, pageId, x, y, elementOrigin } = req.body ?? {}
     let anchor: CommentAnchorInput
     if (typeof frameId === 'string') {
@@ -3595,14 +3935,14 @@ app.patch(
 )
 
 app.post('/api/comments/:id/retry', async (req, res) => {
-  const found = actions.findComment(req.params.id)
+  const found = await actions.comment(req.params.id)
   if (!found) return res.status(404).json({ error: 'comment not found' })
-  if (!requireCanvas(req, res, found.canvasId, 'edit')) return
+  if (!(await requireCanvas(req, res, found.canvasId, 'edit'))) return
   const gate = await allowance.consumeResidentTask(req.user!.id)
   if (!gate.ok) {
     return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
   }
-  res.json(actions.retryComment(req.params.id, req.user!.name))
+  res.json(await actions.retryComment(req.params.id, req.user!.name))
 })
 
 /* Import one page immediately, or discover + import a user-reviewed set of
@@ -3614,7 +3954,7 @@ function takeImportSlot(userId: string): boolean {
 }
 
 app.post('/api/canvases/:id/import/discover', async (req, res) => {
-  if (!requireCanvas(req, res, req.params.id, 'edit')) return
+  if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
   try {
     const { discoverSitePages, assertPublicHttpUrl } = await import('./importer.ts')
     const url = String(req.body?.url ?? '')
@@ -3643,7 +3983,7 @@ for (const extension of extensions) {
 app.post<{ id: string }>(
   '/api/canvases/:id/import',
   writeRoute(async (req, res) => {
-    const canvas = requireCanvas(req, res, req.params.id, 'edit')
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const { importSitePages, assertPublicHttpUrl, isSameSiteUrl, MAX_SITE_PAGES } = await import('./importer.ts')
     const requested: string[] | null = Array.isArray(req.body?.urls)
@@ -3723,7 +4063,7 @@ app.post<{ id: string }>(
 )
 
 app.post('/api/canvases/:id/cards', async (req, res) => {
-  if (!requireCanvas(req, res, req.params.id, 'edit')) return
+  if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
   const title = String(req.body?.title ?? '').trim()
   if (!title) return res.status(400).json({ error: 'empty title' })
   if (exceedsCardTargetLimit(req.body?.scope)) {
@@ -3733,7 +4073,7 @@ app.post('/api/canvases/:id/cards', async (req, res) => {
   if (!gate.ok) {
     return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
   }
-  const card = actions.addQueuedCard(
+  const card = await actions.addQueuedCard(
     req.params.id,
     title,
     req.user!.name,
@@ -3750,59 +4090,63 @@ app.post('/api/canvases/:id/cards', async (req, res) => {
   res.json(card)
 })
 
-app.post('/api/canvases/:canvasId/cards/:id/done', (req, res) => {
-  if (!requireCanvas(req, res, req.params.canvasId, 'edit')) return
-  const card = actions.completeCard(req.params.canvasId, req.params.id)
+app.post('/api/canvases/:canvasId/cards/:id/done', async (req, res) => {
+  if (!(await requireCanvas(req, res, req.params.canvasId, 'edit'))) return
+  const card = await actions.completeCard(req.params.canvasId, req.params.id)
   if (!card) return res.status(404).json({ error: 'card not found' })
   res.json(card)
 })
 
 app.post('/api/canvases/:canvasId/cards/:id/retry', async (req, res) => {
-  if (!requireCanvas(req, res, req.params.canvasId, 'edit')) return
+  if (!(await requireCanvas(req, res, req.params.canvasId, 'edit'))) return
   const gate = await allowance.consumeResidentTask(req.user!.id)
   if (!gate.ok) {
     return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
   }
-  const card = actions.retryCard(req.params.canvasId, req.params.id, req.user!.name)
+  const card = await actions.retryCard(req.params.canvasId, req.params.id, req.user!.name)
   if (!card) return res.status(404).json({ error: 'card not found' })
   res.json(card)
 })
 
-app.post('/api/canvases/:canvasId/cards/:id/stop', (req, res) => {
-  if (!requireCanvas(req, res, req.params.canvasId, 'edit')) return
-  const card = actions.stopCard(req.params.canvasId, req.params.id, req.user!.name)
+app.post('/api/canvases/:canvasId/cards/:id/stop', async (req, res) => {
+  if (!(await requireCanvas(req, res, req.params.canvasId, 'edit'))) return
+  const card = await actions.stopCard(req.params.canvasId, req.params.id, req.user!.name)
   if (!card) return res.status(404).json({ error: 'card not found' })
   res.json(card)
 })
 
 app.post('/api/tasks/:id/feedback', async (req, res) => {
-  const canvasId = actions.taskCanvasId(req.params.id)
+  const canvasId = await persist.taskCanvasId(req.params.id)
   if (!canvasId) return res.status(404).json({ error: 'task not found' })
-  if (!requireCanvas(req, res, canvasId, 'edit')) return
+  if (!(await requireCanvas(req, res, canvasId, 'edit'))) return
+  /* only a task the canvas still shows takes a reply: checked before the reply is charged */
+  if (!(await actions.task(canvasId, req.params.id))) return res.status(404).json({ error: 'task not found' })
   const text = String(req.body?.text ?? '').trim()
   if (!text) return res.status(400).json({ error: 'empty text' })
   const gate = await allowance.consumeResidentTask(req.user!.id)
   if (!gate.ok) {
     return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
   }
-  const fb = actions.addTaskFeedback(req.params.id, req.user!.name, text, req.user!.id)
+  const fb = await actions.addTaskFeedback(canvasId, req.params.id, req.user!.name, text, req.user!.id)
   if (!fb) return res.status(404).json({ error: 'task not found or empty text' })
   res.json(fb)
 })
 
 app.post('/api/feedback/:id/retry', async (req, res) => {
-  const found = actions.findFeedback(req.params.id)
-  if (!found) return res.status(404).json({ error: 'feedback not found' })
-  if (!requireCanvas(req, res, found.canvasId, 'edit')) return
+  const canvasId = await persist.feedbackCanvasId(req.params.id)
+  if (!canvasId) return res.status(404).json({ error: 'feedback not found' })
+  if (!(await requireCanvas(req, res, canvasId, 'edit'))) return
+  if (!(await actions.feedback(canvasId)).some((feedback) => feedback.id === req.params.id))
+    return res.status(404).json({ error: 'feedback not found' })
   const gate = await allowance.consumeResidentTask(req.user!.id)
   if (!gate.ok) {
     return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
   }
-  res.json(actions.retryTaskFeedback(req.params.id, req.user!.name))
+  res.json(await actions.retryTaskFeedback(canvasId, req.params.id, req.user!.name))
 })
 
 app.get('/api/frames/:id/screenshot.png', async (req, res) => {
-  const frame = requireFrame(req, res, req.params.id, 'view')
+  const frame = await requireFrame(req, res, req.params.id, 'view')
   if (!frame) return
   try {
     const { renderFrame } = await import('./screenshot.ts')
@@ -3819,7 +4163,7 @@ app.get('/api/frames/:id/screenshot.png', async (req, res) => {
    first page) takes every visible frame there, in reading order. A GET so a read-only
    impersonation session can export too. */
 app.get('/api/canvases/:id/export.pdf', async (req, res) => {
-  const canvas = requireCanvas(req, res, req.params.id, 'view')
+  const canvas = await requireCanvas(req, res, req.params.id, 'view')
   if (!canvas) return
   const pdf = await import('./pdfExport.ts')
   const frameIds = typeof req.query.frames === 'string' ? req.query.frames.split(',').filter(Boolean) : undefined
@@ -3932,6 +4276,7 @@ if (env.isProduction) {
 /* after every route: a handler that threw is undone, one that ran out of work budget
    answers 422, and whatever is left answers as a JSON error (server/http.ts) */
 app.use(undoRequest)
+app.use(accessNotSaved)
 app.use(workBudgetRefusal)
 app.use(canvasWriteRefusal)
 app.use(routeErrorAnswer)
@@ -3963,22 +4308,36 @@ stopIntake = () => {
    no cursor, nothing it sends is relayed) and without the team's
    conversation (GUEST_HIDDEN). Anything else — a private canvas, a missing
    one — is the same 4401, so the sign-in screen does not reveal which. */
-/** Load a canvas for a join; false (and the socket closed) when it cannot be
- *  read. The browser retries on any close it does not know, so a canvas whose
- *  storage is briefly away opens once it answers, instead of the socket
- *  staying open with no `init` and the person looking at an empty canvas. */
-async function loadForJoin(ws: WebSocket, canvasId: string, pageId: string, onDemand: boolean): Promise<boolean> {
+/** Load a canvas for a join and answer the page it opens on; undefined (and the
+ *  socket closed) when it cannot be read. The browser retries on any close it
+ *  does not know, so a canvas whose storage is briefly away opens once it
+ *  answers, instead of the socket staying open with no `init` and the person
+ *  looking at an empty canvas. */
+async function loadForJoin(
+  ws: WebSocket,
+  canvas: Canvas,
+  msg: { pageId?: unknown; frameId?: unknown },
+  onDemand: boolean,
+  /** a member's join: the canvas's comments are shown as it opens, read beside its page */
+  withComments: boolean,
+): Promise<{ pageId: string; comments: ElementComment[] } | undefined> {
   try {
-    await (onDemand ? store.loadPages(canvasId, [pageId]) : store.load(canvasId))
-    return true
+    /* what is kept with an open canvas (its agent tasks) is sent in `init` */
+    await store.loadContent(canvas.id)
+    const pageId = joinPage(canvas, msg)
+    const [, comments] = await Promise.all([
+      onDemand ? store.loadPages(canvas.id, [pageId]) : store.load(canvas.id),
+      withComments ? actions.comments(canvas.id) : [],
+    ])
+    return { pageId, comments }
   } catch (error) {
-    console.error('[room] could not load canvas for a join', canvasId, error)
+    console.error('[room] could not load canvas for a join', canvas.id, error)
     if (ws.readyState === WebSocket.OPEN) ws.close(1011, 'canvas could not be loaded')
-    return false
+    return undefined
   }
 }
 
-function joinAsGuest(
+async function joinAsGuest(
   ws: WebSocket,
   canvasId: string,
   clientId: string,
@@ -3987,9 +4346,15 @@ function joinAsGuest(
   onDemand: boolean,
   composes: boolean,
 ) {
-  const role = canvas && guestCanvasRole(canvas)
-  if (!canvas || !role || !pageId) {
+  const changes = joinMark(canvasId)
+  const role = canvas && (await guestCanvasRole(canvas))
+  if (!canvas || !role || !pageId || ws.readyState !== WebSocket.OPEN) {
     ws.close(4401, 'unauthorized')
+    return
+  }
+  /* an access change committed while this read was on its way: it joins again, and reads again */
+  if (joinMark(canvasId) !== changes) {
+    ws.close(1011, 'access changed while joining')
     return
   }
   const presence: Presence = { clientId, name: '', color: colorFor(clientId), kind: 'user', activeFrameId: null }
@@ -3999,6 +4364,8 @@ function joinAsGuest(
   conns.set(ws, {
     ws,
     canvasId,
+    role,
+    approver: false,
     presence,
     silent: true,
     pages: new Set(opened.loadedPageIds),
@@ -4008,7 +4375,13 @@ function joinAsGuest(
     composes,
     sent,
   })
-  const { guidelines: _guidelines, references: _references, memberIds: _memberIds, ...shown } = opened.canvas
+  const {
+    guidelines: _guidelines,
+    references: _references,
+    memberIds: _memberIds,
+    memberRoles: _memberRoles,
+    ...shown
+  } = opened.canvas
   send(ws, {
     type: 'init',
     canvas: { ...shown, role, landingPageId: landingPageOf(canvas), team: teamOfCanvas(canvas) },
@@ -4071,6 +4444,8 @@ wss.on('connection', (ws, upgradeReq) => {
   const sessionPromise = auth.api.getSession({ headers: fromNodeHeaders(upgradeReq.headers) }).catch(() => null)
 
   ws.on('message', async (raw) => {
+    /* a socket on its way out (its access gone) is not listened to */
+    if (ws.readyState !== WebSocket.OPEN) return
     const msg = clientMessage(ws, raw)
     if (!msg) return
     const joining = msg.type === 'join' ? beginOperation(joinLabel(msg), msg.canvasId) : undefined
@@ -4085,115 +4460,155 @@ wss.on('connection', (ws, upgradeReq) => {
     const conn = conns.get(ws)
 
     if (msg.type === 'join') {
-      const session = await sessionPromise
-      let canvas = store.getCanvas(msg.canvasId)
-      const onDemand = msg.pagesOnDemand === true
-      const composes = msg.composesFrames === true
-      if (!session) {
-        /* only a canvas the guest may open is loaded for them, and only the page it opens on */
-        let pageId: string | undefined
-        if (canvas && guestCanvasRole(canvas)) {
-          pageId = joinPage(canvas, msg)
-          if (!(await loadForJoin(ws, msg.canvasId, pageId, onDemand))) return
-          canvas = store.getCanvas(msg.canvasId)
+      /* one join per socket (the browser opens a new socket for another canvas): a second one
+         would carry what the first room held into the next */
+      if (conns.has(ws) || joining.has(ws)) {
+        ws.close(1008, 'one join per connection')
+        return
+      }
+      joining.add(ws)
+      try {
+        const session = await sessionPromise
+        let canvas = store.getCanvas(msg.canvasId)
+        const onDemand = msg.pagesOnDemand === true
+        const composes = msg.composesFrames === true
+        if (!session) {
+          /* only a canvas the guest may open is loaded for them, and only the page it opens on */
+          let pageId: string | undefined
+          if (canvas && (await guestCanvasRole(canvas))) {
+            pageId = (await loadForJoin(ws, canvas, msg, onDemand, false))?.pageId
+            if (pageId === undefined) return
+            canvas = store.getCanvas(msg.canvasId)
+          }
+          if (ws.readyState !== WebSocket.OPEN) return
+          await joinAsGuest(ws, msg.canvasId, msg.clientId, canvas, pageId, onDemand, composes)
+          return
         }
+        if (!canvas) {
+          /* a typo'd id or a canvas someone just deleted: say so and close,
+             instead of leaving the socket open with nothing ever coming back.
+             The client used to sit on a blank, unusable canvas UI forever
+             waiting for an 'init' that would never arrive. */
+          ws.close(4404, 'not found')
+          return
+        }
+        /* checked before loading, so a denied join never loads the canvas */
+        if (!(await canvasRole(session.user.id, canvas))) {
+          ws.close(4403, 'no access')
+          return
+        }
+        /* only the page the browser opens on is read; it asks for others as it opens them */
+        const joined = await loadForJoin(ws, canvas, msg, onDemand, true)
+        if (!joined) return
+        /* the canvas's comments as they are in memory: the list stays current until it is sent */
+        const { pageId, comments } = joined
+        /* a socket that closed while it waited must not join: its close
+           already ran, so it would sit in the room and pin the canvas */
         if (ws.readyState !== WebSocket.OPEN) return
-        joinAsGuest(ws, msg.canvasId, msg.clientId, canvas, pageId, onDemand, composes)
+        canvas = store.getCanvas(msg.canvasId)
+        if (!canvas) {
+          ws.close(4404, 'not found')
+          return
+        }
+        /* and again after: access removed while the canvas loaded must not
+           still receive its designs and conversation */
+        const changes = joinMark(msg.canvasId)
+        const { role, approver } = await canvasAccessFor(session.user.id, canvas)
+        if (ws.readyState !== WebSocket.OPEN) return
+        /* an access change committed while this read was on its way, and its re-check may have
+           missed this socket: it joins again, and reads again */
+        if (joinMark(msg.canvasId) !== changes) {
+          ws.close(1011, 'access changed while joining')
+          return
+        }
+        canvas = store.getCanvas(msg.canvasId)
+        if (!canvas) {
+          ws.close(4404, 'not found')
+          return
+        }
+        if (!role) {
+          ws.close(4403, 'no access')
+          return
+        }
+        const presence: Presence = {
+          clientId: msg.clientId,
+          userId: session.user.id,
+          name: session.user.name, // session identity, not whatever the client claims
+          image: avatarUrl(session.user.image),
+          color: colorFor(msg.clientId),
+          kind: 'user',
+          activeFrameId: null,
+        }
+        const silent = !!(session.session as { impersonatedBy?: string | null }).impersonatedBy
+        const sent: SentFrames = new Map()
+        if (!composes) rememberTokens(canvas)
+        const opened = canvasForInit(canvas, onDemand ? pageId : 'all', { composes, sent, canvasId: canvas.id })
+        conns.set(ws, {
+          ws,
+          canvasId: msg.canvasId,
+          userId: session.user.id,
+          role,
+          approver: approver && !silent,
+          presence,
+          silent,
+          pages: new Set(opened.loadedPageIds),
+          joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
+          shown: new Set([pageId]),
+          onDemand,
+          composes,
+          sent,
+        })
+        const others = room(msg.canvasId)
+          .filter((c) => c.ws !== ws && !c.silent)
+          .map((c) => c.presence)
+        const agents = [...(agentPresences.get(msg.canvasId)?.values() ?? [])]
+        send(ws, {
+          type: 'init',
+          canvas: {
+            ...opened.canvas,
+            role,
+            approver: approver && !silent,
+            landingPageId: landingPageOf(canvas),
+            team: teamOfCanvas(canvas),
+          },
+          loadedPageIds: opened.loadedPageIds,
+          presences: [...others, ...agents],
+          /* read when the Activity tab opens (GET /api/canvases/:id/activity); empty for a browser
+             from before that, which shows the lines from here on */
+          activity: [],
+          tasks: await actions.tasks(msg.canvasId),
+          feedback: await actions.feedback(msg.canvasId),
+          comments,
+          decisions: actions.getDecisions(msg.canvasId),
+          proposals: actions.getProposals(msg.canvasId),
+          selfColor: presence.color,
+          serverBuild: BUILD_ID,
+        })
+        /* An admin looking at a canvas must not act on it. Announcing presence
+           would impersonate the owner in the room; maybePlay would have the
+           demo agent perform on an untouched signup canvas; the card kick would
+           start the resident agent working. All three are things the owner's
+           own visit is supposed to trigger, not a support session. */
+        if (silent) return
+        broadcast(msg.canvasId, { type: 'presence:join', presence }, presence.clientId)
+        /* the demo and the card kick are the owner's team at work — a share
+           link visitor without edit rights is only looking */
+        if (role !== 'edit') return
+        demo.maybePlay(msg.canvasId) // first visit to a fresh signup canvas: the demo agent performs
+        /* Start never-attempted cards. Failed/interrupted cards are excluded. */
+        if (
+          (await actions.tasks(msg.canvasId)).some(
+            (t) => t.queuedBy && !t.agentName && !t.endedAt && !actions.isOutsideCard(t),
+          )
+        ) {
+          import('./resident.ts').then((r) => r.onFeedback(msg.canvasId)).catch(() => {})
+        }
         return
-      }
-      if (!canvas) {
-        /* a typo'd id or a canvas someone just deleted: say so and close,
-           instead of leaving the socket open with nothing ever coming back.
-           The client used to sit on a blank, unusable canvas UI forever
-           waiting for an 'init' that would never arrive. */
-        ws.close(4404, 'not found')
-        return
-      }
-      /* checked before loading, so a denied join never loads the canvas */
-      if (!canvasRole(session.user.id, canvas)) {
-        ws.close(4403, 'no access')
-        return
-      }
-      /* only the page the browser opens on is read; it asks for others as it opens them */
-      const pageId = joinPage(canvas, msg)
-      if (!(await loadForJoin(ws, msg.canvasId, pageId, onDemand))) return
-      /* a socket that closed while it waited must not join: its close
-         already ran, so it would sit in the room and pin the canvas */
-      if (ws.readyState !== WebSocket.OPEN) return
-      canvas = store.getCanvas(msg.canvasId)
-      if (!canvas) {
-        ws.close(4404, 'not found')
-        return
-      }
-      /* and again after: access removed while the canvas loaded must not
-         still receive its designs and conversation */
-      const role = canvasRole(session.user.id, canvas)
-      if (!role) {
-        ws.close(4403, 'no access')
-        return
-      }
-      const presence: Presence = {
-        clientId: msg.clientId,
-        userId: session.user.id,
-        name: session.user.name, // session identity, not whatever the client claims
-        image: avatarUrl(session.user.image),
-        color: colorFor(msg.clientId),
-        kind: 'user',
-        activeFrameId: null,
-      }
-      const silent = !!(session.session as { impersonatedBy?: string | null }).impersonatedBy
-      const sent: SentFrames = new Map()
-      if (!composes) rememberTokens(canvas)
-      const opened = canvasForInit(canvas, onDemand ? pageId : 'all', { composes, sent, canvasId: canvas.id })
-      conns.set(ws, {
-        ws,
-        canvasId: msg.canvasId,
-        userId: session.user.id,
-        presence,
-        silent,
-        pages: new Set(opened.loadedPageIds),
-        joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
-        shown: new Set([pageId]),
-        onDemand,
-        composes,
-        sent,
-      })
-      const others = room(msg.canvasId)
-        .filter((c) => c.ws !== ws && !c.silent)
-        .map((c) => c.presence)
-      const agents = [...(agentPresences.get(msg.canvasId)?.values() ?? [])]
-      send(ws, {
-        type: 'init',
-        canvas: { ...opened.canvas, role, landingPageId: landingPageOf(canvas), team: teamOfCanvas(canvas) },
-        loadedPageIds: opened.loadedPageIds,
-        presences: [...others, ...agents],
-        activity: actions.getActivity(msg.canvasId),
-        tasks: actions.getTasks(msg.canvasId),
-        feedback: actions.getFeedback(msg.canvasId),
-        comments: actions.getComments(msg.canvasId),
-        decisions: actions.getDecisions(msg.canvasId),
-        proposals: actions.getProposals(msg.canvasId),
-        selfColor: presence.color,
-        serverBuild: BUILD_ID,
-      })
-      /* An admin looking at a canvas must not act on it. Announcing presence
-         would impersonate the owner in the room; maybePlay would have the
-         demo agent perform on an untouched signup canvas; the card kick would
-         start the resident agent working. All three are things the owner's
-         own visit is supposed to trigger, not a support session. */
-      if (silent) return
-      broadcast(msg.canvasId, { type: 'presence:join', presence }, presence.clientId)
-      /* the demo and the card kick are the owner's team at work — a share
-         link visitor without edit rights is only looking */
-      if (role !== 'edit') return
-      demo.maybePlay(msg.canvasId) // first visit to a fresh signup canvas: the demo agent performs
-      /* Start never-attempted cards. Failed/interrupted cards are excluded. */
-      if (
-        actions
-          .getTasks(msg.canvasId)
-          .some((t) => t.queuedBy && !t.agentName && !t.endedAt && !actions.isOutsideCard(t))
-      ) {
-        import('./resident.ts').then((r) => r.onFeedback(msg.canvasId)).catch(() => {})
+      } catch (error) {
+        joining.delete(ws)
+        /* its access could not be read: it tries again, as after any dropped connection */
+        console.error('[room] join failed', error)
+        ws.close(1011, 'join failed')
       }
       return
     }
@@ -4209,6 +4624,8 @@ wss.on('connection', (ws, upgradeReq) => {
       return
     }
     if (conn.silent) return // view-as connections receive updates but never emit
+    /* its access is being decided again: what it sends waits for nothing, it is dropped */
+    if (held.has(ws)) return
     const { canvasId, presence } = conn
     /* view and comment visitors share cursors and viewports; claiming a
        frame for editing or broadcasting a frame drag is editor-only */
@@ -4256,6 +4673,8 @@ wss.on('connection', (ws, upgradeReq) => {
   }
 
   ws.on('close', () => {
+    held.delete(ws)
+    heldChars.delete(ws)
     const conn = conns.get(ws)
     if (!conn) return
     conns.delete(ws)
@@ -4292,21 +4711,11 @@ server.listen({ port: PORT, host: HOST }, () => {
     () => {
       const dropped = store.evictIdle(env.CANVAS_IDLE_MS)
       if (dropped) console.log(`[store] dropped the frame HTML of ${dropped} idle page(s)`)
+      /* after the pages: a canvas's comments go once it is idle */
+      actions.evictIdleComments(env.CANVAS_IDLE_MS)
     },
     Math.min(60_000, Math.max(1_000, env.CANVAS_IDLE_MS / 2)),
   ).unref()
-  /* definitions that lost their markup to an out-of-order write: given it back from their
-     mains, while serving, one canvas at a time */
-  outsideOperation('boot repair: each hollow definition is re-derived from its main by itself', () =>
-    actions.healHollowComponents(),
-  )
-    .then(({ healed, noMain, failed }) => {
-      if (healed + noMain + failed)
-        console.log(
-          `[components] hollow definitions: ${healed} healed from their mains, ${noMain} with no main, ${failed} still hollow`,
-        )
-    })
-    .catch((err) => console.error('[components] healing hollow definitions failed:', err))
   /* comments anchored before element ids: stamped now, while serving, so a
      slow or failing row can never keep the server from coming up */
   if (data.legacyCommentSelectors.size > 0) {

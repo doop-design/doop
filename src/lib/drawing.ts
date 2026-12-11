@@ -60,7 +60,7 @@ export const DRAWING_INK = '#202124'
 export const DRAWING_INK_ON_DARK = '#f2f2f2'
 
 /** A standalone element sits on the canvas paper, so its ink inverts with the
- *  paper's tone (the theme, or the page's own colour). Inside a frame the
+ *  paper's tone (the theme, or the page's own color). Inside a frame the
  *  document's own background applies, and the frame cannot know the viewer's
  *  theme, so it keeps the dark ink. */
 export function drawingInk(target: DrawingTarget, tone: ResolvedTheme): string {
