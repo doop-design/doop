@@ -175,7 +175,7 @@ struct NativeCanvasView: View {
                 // With a side rail the bar's title is hidden, and items placed in the bar are
                 // moved into its overflow menu once the rail fills up (a collaborator's people
                 // button is enough). The name and the first working agent are pills of our own.
-                if sideRailWidth > 0 {
+                if sideRailWidth > 0 && namePillFits {
                     // The agent gets a line of its own: beside a long canvas name its status had no room.
                     VStack(alignment: .leading, spacing: 8) {
                         Button { openPagePicker() } label: {
@@ -782,6 +782,14 @@ struct NativeCanvasView: View {
 
     /// The panel open beside the canvas: with a side rail, panels are not sheets.
     private var sidePanel: Panel? { sideRailWidth > 0 ? sheet : nil }
+
+    /// Whether the name pill has room beside a panel open next to the canvas. A near-full card
+    /// leaves none: squeezed to its padding, the pill was an empty glass disc over the panel's title.
+    private var namePillFits: Bool {
+        guard sidePanel != nil else { return true }
+        // the pill's 16 pt leading inset and 8 pt gap, the panel's 4 pt trailing one
+        return contentFrame.width - sidePanelWidth - 28 >= 120
+    }
 
     /// A wide layout gets a side panel like a split view; a narrow one a near-full card.
     private var sidePanelWidth: CGFloat {
