@@ -109,6 +109,8 @@ export default defineConfig({
       '/i/': { target: api },
       '/a/': { target: api },
       '/u/': { target: api },
+      /* the UI SDK's stylesheet and element modules, which frames import */
+      '/ui-sdk': { target: api },
       '/ingest': { target: api },
       /* the editor extension's server routes; /editor/connect is the app's page */
       '/editor/exchange': { target: api },

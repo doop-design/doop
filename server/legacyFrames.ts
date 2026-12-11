@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { type ComponentDef } from '../shared/components.ts'
 import type { DesignToken } from '../shared/designTokens.ts'
 import { composeFrame, type ComposeOptions } from '../shared/frameCompose.ts'
+import { UI_SDK_BRIDGE_NAMES, uiSdkTagsUsed } from '../shared/uiSdk.ts'
 import type { Canvas, Frame, WireFrame } from '../shared/types.ts'
 import { carriesHtml, htmlLoaded, withHtml } from './frameHtml.ts'
 import { resourcesOf } from './frameCompose.ts'
@@ -98,6 +99,10 @@ function reaches(html: string, names: ReadonlySet<string> | 'all', components: r
   const named = (text: string) =>
     names === 'all' ? text.includes('var(') : [...names].some((name) => text.includes(name))
   if (named(html)) return true
+  /* an SDK frame is restyled by tokens its source never names (shared/uiSdk.ts), so any
+     change the bridge could read reaches it; over-inclusive, and composing is the cheap part */
+  if (uiSdkTagsUsed(html).length && (names === 'all' || [...names].some((name) => UI_SDK_BRIDGE_NAMES.has(name))))
+    return true
   if (!html.includes(DOOP_ATTR.instance)) return false
   return components.some((def) => named(def.css) && html.includes(instanceOf(def.id)))
 }

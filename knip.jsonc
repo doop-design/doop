@@ -41,6 +41,8 @@
     "puppeteer",
     // run by path from node_modules: the Claude extension bundles it (scripts/build-claude-extension.mjs)
     "mcp-remote",
+    // served, never imported: the frames' <ui-*> elements load it from /ui-sdk (shared/uiSdk.ts)
+    "@ui-sdk/web",
   ],
   "ignoreBinaries": [
     // system tools the CLI calls when present

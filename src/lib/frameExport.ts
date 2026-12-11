@@ -306,8 +306,15 @@ async function exportOutcome(fetched: Promise<Fetched>): Promise<string | null> 
  *  shows, so a draft in progress exports as typed. Nothing to fetch, so it
  *  cannot fail the way the rendered exports can. */
 export function downloadFrameHtml(frame: Frame, html = frame.html): void {
-  /* a file opened by itself: the canvas's token values and component styles go with it */
-  saveBlob(new Blob([composeFrame(html)], { type: 'text/html;charset=utf-8' }), `${frame.name || 'frame'}.html`)
+  /* a file opened by itself: the canvas's token values and component styles go with it,
+     and anything the document loads from the app (the UI SDK's blocks) is addressed to the
+     server, which a file's own origin cannot resolve. The desktop shell's scheme has no
+     server behind it, so it keeps the root-relative paths its host answers */
+  const origin = /^https?:/.test(location.origin) ? location.origin : undefined
+  saveBlob(
+    new Blob([composeFrame(html, { origin })], { type: 'text/html;charset=utf-8' }),
+    `${frame.name || 'frame'}.html`,
+  )
 }
 
 /** Render and download a frame export, reporting through the canvas toast:

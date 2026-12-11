@@ -256,14 +256,19 @@ export function tokensCss(tokens: readonly DesignToken[], themeOrder: readonly s
        theme set, and an alias (substituted where it is declared) resolves
        there; a theme with no overrides still gets its block for the same reason */
     const pairs = sorted.map((t) => [t.name, effectiveValue(t, theme)] as const)
-    blocks.push(`:root[${DOOP_ATTR.theme}="${theme}"],[${DOOP_ATTR.theme}="${theme}"]{${declarations(pairs)}}`)
+    blocks.push(`${themeSelector(theme)}{${declarations(pairs)}}`)
   }
   return blocks.join('\n')
 }
 
 /** The canvas's themes in order, then any a token names that the list lacks. */
-function allThemes(tokens: readonly DesignToken[], order: readonly string[]): string[] {
+export function allThemes(tokens: readonly DesignToken[], order: readonly string[] = []): string[] {
   return [...order, ...themesOf(tokens).filter((theme) => !order.includes(theme))]
+}
+
+/** A theme's block is scoped to the attribute on the root and to any subtree wearing it. */
+export function themeSelector(theme: string): string {
+  return `:root[${DOOP_ATTR.theme}="${theme}"],[${DOOP_ATTR.theme}="${theme}"]`
 }
 
 /** The HTML with the values of the tokens it names in its own

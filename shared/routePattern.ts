@@ -225,6 +225,7 @@ const ROUTES = [
   '/i/:id',
   '/a/:id',
   '/bg/:id',
+  '/ui-sdk/:file',
   '/c/:id',
   '/c/:id/proto',
 ]

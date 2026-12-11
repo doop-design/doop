@@ -1131,6 +1131,20 @@ app.get('/a/:id.:ext', async (req, res) => {
   }
 })
 
+/* The UI SDK's stylesheet and element modules (shared/uiSdk.ts). A frame runs on an
+   opaque origin — its iframe is `srcdoc` with `sandbox="allow-scripts"` — so its
+   module imports of these files are cross-origin and the browser requires CORS
+   (measured: without it every import fails, and with it the tags upgrade). Public
+   and pinned by package.json, so far-future caching is safe. */
+app.use(
+  '/ui-sdk',
+  express.static(path.join(process.cwd(), 'node_modules/@ui-sdk/web/browser'), {
+    immutable: true,
+    maxAge: '30d',
+    setHeaders: (res) => res.setHeader('Access-Control-Allow-Origin', '*'),
+  }),
+)
+
 /* Curated background library (server/backgrounds.ts): /bg/<id>.webp and  */
 /* /bg/<id>-t.webp straight from object storage. Public and immutable —  */
 /* the catalog is checked in, the bytes are put there by the import      */

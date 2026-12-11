@@ -60,6 +60,24 @@ const setToken = (name: string, value: string) => {
 }
 
 describe('restyledFrames', () => {
+  it('sends an SDK frame again when a token its bridge reads changes, though its source names none', () => {
+    /* the frame's HTML has no var(): only the bridge reads --brand, as --ui-primary */
+    canvas.frames = [frame('sdk', '<ui-switch default-checked></ui-switch>')]
+    rememberTokens(canvas)
+    sendAll()
+    setToken('--brand', 'green')
+    expect(restyled({ tokens: true })).toEqual([['sdk', 2]])
+    expect(restyled({ tokens: true })).toEqual([])
+  })
+
+  it('sends an SDK frame again when the theme list changes', () => {
+    canvas.frames = [frame('sdk', '<ui-switch default-checked></ui-switch>')]
+    rememberTokens(canvas)
+    sendAll()
+    canvas.tokenThemes = ['dark']
+    expect(restyled({ tokens: true })).toEqual([['sdk', 2]])
+  })
+
   it('sends the frames naming a changed token, an alias of it included, to every viewer once', () => {
     setToken('--ink', '#222')
     expect(restyled({ tokens: true })).toEqual([

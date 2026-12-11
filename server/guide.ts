@@ -18,6 +18,7 @@ export const GUIDE_TOPICS = [
   'comments-and-agents',
   'export',
   'imported-frames',
+  'ui-sdk',
 ] as const
 
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
@@ -32,6 +33,7 @@ export const GUIDE_TOPIC_SUMMARIES: Record<GuideTopic, string> = {
   'comments-and-agents': "comment threads, and the built-in Doop Agent's roles",
   export: 'images and PDF of a frame or one element',
   'imported-frames': 'frames imported from a GitHub repo or synced from a live app',
+  'ui-sdk': "the UI SDK's behaviour components: select, dialog, menu, tabs, switch — unstyled, you keep the look",
 }
 
 /** The check a frame-writing tool's description asks for, at the moment the HTML is written:
@@ -859,6 +861,57 @@ captured it remembers that and stops sending that screen, reloads included. To c
 again, delete the frame, then on that page in the app run window.doopSync.capture() in the
 browser console (a plain revisit sends nothing). Content marked data-doop-mask arrives
 masked and data-doop-sync-ignore never arrives. Design changes in a separate frame.
+`,
+  'ui-sdk': `# The UI SDK — behaviour for real controls, the canvas keeps the look
+
+Doop frames can use the UI SDK: around 60 unstyled Web Components that carry what a
+hand-built control gets wrong — keyboard handling, focus management, ARIA, form values,
+portals for overlays. Each one is a light-DOM tag: \`<ui-select>\`, \`<ui-dialog>\`,
+\`<ui-switch>\`, \`<ui-tabs>\`, \`<ui-date-picker>\`. Reach for one when a design promises an
+interaction the agent would otherwise have to script by hand, and stay with plain HTML
+and the canvas's components for everything else.
+
+Write only the tags. Any frame whose HTML names a \`ui-*\` tag is composed with the SDK's
+stylesheet, a bridge from the canvas's tokens to the SDK's \`--ui-*\` properties, and a
+static import of exactly the element modules it uses. Never add the script or the
+stylesheet yourself, and never write your own role, aria and keydown wiring beside one:
+the component already owns it.
+
+## What you own
+
+The SDK is unstyled on purpose. It gives structure and behaviour; the canvas decides
+what it looks like. Style the \`[data-slot]\` hooks the component puts on its own elements,
+with the canvas's tokens:
+
+\`\`\`html
+<style>
+  ui-button button { font: inherit; padding: 8px 14px; border-radius: var(--radius-control);
+                     background: var(--accent); color: var(--accent-ink); border: 0 }
+  ui-select-trigger button { display: flex; justify-content: space-between; gap: 12px }
+  ui-select-content { background: var(--surface); border: 1px solid var(--line) }
+  ui-select-item[aria-selected="true"] { background: var(--surface-sunken) }
+</style>
+\`\`\`
+
+Some families need their parts composed rather than a bare tag. Check the composition
+before writing one:
+
+- \`ui-button\` wraps a native button: \`<ui-button><button>Save</button></ui-button>\`; put
+  classes and native attributes on the button, options like \`disabled\` on the wrapper.
+- \`ui-select\`: \`ui-select\` > \`ui-select-label\`, \`ui-select-trigger\` > \`button\` >
+  \`ui-select-value\`, \`ui-select-content\` > \`ui-select-item\`. A trigger with no
+  \`ui-select-value\` shows nothing once something is picked.
+- \`ui-dialog\`, \`ui-menu\`, \`ui-popover\`, \`ui-tooltip\` take a \`-trigger\` and a \`-content\`;
+  overlays place themselves, so nothing in your frame needs \`position: fixed\` for them.
+- \`ui-switch\`, \`ui-checkbox\`, \`ui-radio\`, \`ui-slider\` draw their own track; the indicator
+  parts (\`ui-checkbox-indicator\`, \`ui-switch-thumb\`) are children you add and style.
+
+## Verify
+
+Composition happens where the document renders, so get_frame_screenshot shows the
+upgraded control, not the raw tag — a placeholder-looking screenshot means the tag was
+misspelt or its family module is one the SDK does not ship. If a control shows as plain
+text, fix the markup instead of adding CSS.
 `,
 }
 
