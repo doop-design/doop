@@ -291,7 +291,7 @@ export const inspector: Catalog['inspector'] = {
   // property fields
   scrubHint: '拖动调整数值 · Shift：×10 · Alt/Option：×0.1 · Esc：取消',
   pickLabel: '选择{label}',
-  pickColour: '选择颜色',
+  pickColor: '选择颜色',
   colorNone: '无',
   pageBackground: '背景',
   pageBackgroundFailed: '无法保存页面背景',
