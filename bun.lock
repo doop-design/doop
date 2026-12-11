@@ -11,6 +11,9 @@
         "@electric-sql/pglite": "^0.6.1",
         "@electric-sql/pglite-pg18": "npm:@electric-sql/pglite@0.5.17",
         "@electric-sql/pglite-tools": "^0.5.1",
+        "@fontsource-variable/geist-mono": "^5.3.1",
+        "@fontsource-variable/inter": "^5.3.1",
+        "@fontsource/hanken-grotesk": "^5.3.1",
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@radix-ui/react-alert-dialog": "^1.2.2",
         "@radix-ui/react-collapsible": "^1.2.2",
@@ -335,6 +338,12 @@
     "@floating-ui/react-dom": ["@floating-ui/react-dom@2.1.9", "", { "dependencies": { "@floating-ui/dom": "^1.8.0" }, "peerDependencies": { "react": ">=16.8.0", "react-dom": ">=16.8.0" } }, "sha512-JDjEFGCpImxDCA7JJKviA0M9+RtmJdj0m/NVU5IMgBK+AmZouAQQ7/+2GLH0GXXY0YMw9oXPB8hKdbPYg5QLYg=="],
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.12", "", {}, "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww=="],
+
+    "@fontsource-variable/geist-mono": ["@fontsource-variable/geist-mono@5.3.1", "", {}, "sha512-v56FPkAweNYp/9XlfU2pTs+8nDAKDuP8VGyXty/95BDJjEuGftAY7sWQ58C7iQF2MXM4rL2zGlpzPDIEGJWebw=="],
+
+    "@fontsource-variable/inter": ["@fontsource-variable/inter@5.3.1", "", {}, "sha512-McJ04rv2/XRd98ijTMKdCTKTDn3DLEiKQ3ZwZ2/DZ+SZPLDVyBkmECYEOV322SwIljiiUzis+IZ6NxZ7+bUPQQ=="],
+
+    "@fontsource/hanken-grotesk": ["@fontsource/hanken-grotesk@5.3.1", "", {}, "sha512-y52alRCQgLPrl7ugQZd7COvLfp4oSzgKJtKE/7Gry3gGQa2dsK1yrsHPGQvI3n2aFS83AZSg/kLyhfg/TTZyhQ=="],
 
     "@hono/node-server": ["@hono/node-server@2.1.1", "", { "peerDependencies": { "hono": "^4" } }, "sha512-ELuehkj5VCBdgEw9zs+ivkKwyzzUCSQuE96YmiPvn1ECBoZCczbFXJLeEGMTYjphP6gydh4pHMqEYPVMYUVgQg=="],
 

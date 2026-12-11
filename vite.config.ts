@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
 import { frameRuntime } from './src/frame-runtime/vitePlugin.ts'
+import { fontPreload } from './src/fontPreload.ts'
 
 /* Dev ports. The defaults are the only ones anyone normally needs; the env
    overrides exist so a second worktree can run its own pair without fighting
@@ -26,7 +27,7 @@ const clipboardTests = [
 ]
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), frameRuntime()],
+  plugins: [react(), tailwindcss(), frameRuntime(), fontPreload()],
   test: {
     /* agent worktrees live under .claude/ inside the repo; their copies of the
        suite must not run as ours */

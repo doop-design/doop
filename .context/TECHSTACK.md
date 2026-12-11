@@ -2238,6 +2238,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 - React 19.3.1 + Vite 8 - SPA, entry at `index.html`.
 - Tailwind CSS 4.3.5 (`@tailwindcss/vite` 4.3.5) - styling; `tw-animate-css` 1.4.0 for animation
   utilities. Design tokens in `src/styles.css` (see `.context/DESIGN.md`).
+- Interface fonts (`src/fonts.css`, `src/fontPreload.ts`): Inter and Geist Mono from
+  `@fontsource-variable/*` and Hanken Grotesk from `@fontsource/hanken-grotesk`, woff2 files Vite
+  fingerprints into `/assets` (which the production server serves as immutable), so the shell loads
+  nothing from Google Fonts and the first paint waits on no other origin. The build writes a preload
+  for Inter's latin file into `index.html`; metric-matched fallback faces keep the swap from moving
+  text (#621). Fonts inside frames are a separate system (Hosted fonts, in Core Frameworks and Libraries).
 - Tauri 2.11 (`tauri` crate, `desktop/src-tauri`) with `@tauri-apps/cli` 2.13.0 - desktop app wrapper around the
   web build.
 - Frame runtime (`src/frame-runtime/`): the script every frame iframe runs (morphing posted HTML in,

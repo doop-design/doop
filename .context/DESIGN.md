@@ -33,10 +33,17 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
   aliases). `--font-mono`: `'Geist Mono', ui-monospace, monospace` - values only (ids, sizes,
   numbers, key caps, code); the mono-uppercase caption voice is retired, captions and field labels
   are `text-caption` / `text-label` in sentence case. `--font-hero`: `'Hanken Grotesk'` Light - the
-  home greeting, and nothing else (loaded in `index.html`). Every font stack lists `'Doop Keys'`
+  home greeting, and nothing else. The three faces are served from Doop's origin (`src/fonts.css`,
+  the woff2 files of the `@fontsource` packages, split by `unicode-range`, `font-display: swap`),
+  never from Google Fonts, and the build preloads Inter's latin file from `index.html`
+  (`src/fontPreload.ts`, which finds its hashed name in the bundle). Text drawn before a face
+  arrives uses `'Inter Fallback'` / `'Geist Mono Fallback'`, local Arial and Menlo / Courier New
+  scaled to the face's width and line metrics (the numbers and how they were worked out are in
+  `src/fonts.css`), so the swap does not move the layout. Every font stack lists `'Doop Keys'`
   after its face: a 5 KB cut of the full Inter, inlined in `src/styles.css`, carrying only
   the key symbols (⌘ ⌥ ⇧ ⌃ ⌫ ↩ ⇥ ⎋, arrows) the Google Fonts builds of Inter and Geist Mono drop, so
-  shortcut hints never fall back to the OS font's undersized glyphs. A new symbol in a hint goes
+  shortcut hints never fall back to the OS font's undersized glyphs; it sits before the fallback face,
+  which would otherwise draw those symbols for good. A new symbol in a hint goes
   into its `unicode-range` and the subset (rebuild steps in `src/styles.css`). There is no
   serif: Instrument Serif was retired, and page-level headings outside the dashboard (sign-in,
   not-found, the desktop handoff) use `DashTitle` like every other page title.
