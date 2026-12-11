@@ -287,12 +287,14 @@ describe('a run through the API', () => {
   /** A model whose turns are `turns` in order (no tools: it finishes), and the reminders it was sent. */
   async function runApi(turns: (() => Anthropic.ToolUseBlockParam[])[]) {
     let turn = 0
+    const sessions: (string | undefined)[] = []
     const reminders: string[] = []
     const card = await runCard({
       provider: 'anthropic-key',
       label: 'Claude (sonnet)',
       userId: OWNER,
       run: vi.fn(async (req: AgentTurnRequest) => {
+        sessions.push(req.sessionId)
         const last = req.messages[req.messages.length - 1]
         if (typeof last?.content === 'string' && last.content.includes(REMINDER)) reminders.push(last.content)
         const blocks = turns[turn++]?.() ?? []
@@ -302,8 +304,20 @@ describe('a run through the API', () => {
         }
       }),
     })
-    return { card, reminders }
+    return { card, reminders, sessions }
   }
+
+  it('keeps one provider session through tool calls and starts a new one for the next card run', async () => {
+    const first = await runApi([() => [editNotes()], () => [shot(notesId)]])
+    const second = await runApi([() => [squareCorners()], () => [shot(poolId)]])
+    for (const { card, sessions } of [first, second]) {
+      expect(card.endedAt).toBeDefined()
+      expect(sessions.length).toBeGreaterThan(1)
+      expect(sessions[0]).toEqual(expect.any(String))
+      expect(new Set(sessions).size).toBe(1)
+    }
+    expect(first.sessions[0]).not.toBe(second.sessions[0])
+  })
 
   it.each([
     [
