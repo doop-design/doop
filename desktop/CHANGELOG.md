@@ -6,7 +6,6 @@
 ### Features
 
 * **desktop:** permit the prototype player to enter native fullscreen ([04e9017](https://github.com/doop-design/doop/commit/04e9017b54aa6610f732b5d2d4af0c301f05d356))
-* **editor:** add page search, fullscreen prototypes and desktop activity indicators ([46aad9a](https://github.com/doop-design/doop/commit/46aad9adfc3f0201592cda1de20501d884bca64c))
 * **editor:** add page search, fullscreen prototypes and desktop activity indicators ([#883](https://github.com/doop-design/doop/issues/883)) ([46aad9a](https://github.com/doop-design/doop/commit/46aad9adfc3f0201592cda1de20501d884bca64c))
 
 ## [0.16.0](https://github.com/doop-design/doop/compare/desktop-v0.15.2...desktop-v0.16.0) (2026-12-11)
