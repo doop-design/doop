@@ -6,7 +6,6 @@
 ### Features
 
 * **desktop:** show working agents in canvas tabs ([98dfb0b](https://github.com/doop-design/doop/commit/98dfb0b5d103a75bad51807f85c801869c1098fc))
-* **editor:** add page search, fullscreen prototypes and desktop activity indicators ([46aad9a](https://github.com/doop-design/doop/commit/46aad9adfc3f0201592cda1de20501d884bca64c))
 * **editor:** add page search, fullscreen prototypes and desktop activity indicators ([#883](https://github.com/doop-design/doop/issues/883)) ([46aad9a](https://github.com/doop-design/doop/commit/46aad9adfc3f0201592cda1de20501d884bca64c))
 * **frames:** workspace-defined frame statuses ([#713](https://github.com/doop-design/doop/issues/713)) ([3ea788c](https://github.com/doop-design/doop/commit/3ea788cc821ccdc91a8359e4e25fefba7b6f4646))
 * **i18n:** add Simplified Chinese support ([#815](https://github.com/doop-design/doop/issues/815)) ([d149419](https://github.com/doop-design/doop/commit/d149419ffb82dbcb67e8b50abafa6a824b1511c0))
@@ -34,8 +33,7 @@
 ### Performance
 
 * **canvas:** avoid parsing a selection when another frame changes ([494c296](https://github.com/doop-design/doop/commit/494c2964503e5aa1d9c19cf72611837cf3cc9a38))
-* **canvas:** parse a frame's HTML once per change for every layer view ([#1004](https://github.com/doop-design/doop/issues/1004)) ([0ce646b](https://github.com/doop-design/doop/commit/0ce646bebda00718776c005d8734e44d34b97af1))
-* **canvas:** reuse layer trees and index connections by canvas ([977f721](https://github.com/doop-design/doop/commit/977f721d31a15d91eed902e0ffb612cc4a0b5d6a))
+* **canvas:** parse a frame's HTML once per change for every layer view ([0ce646b](https://github.com/doop-design/doop/commit/0ce646bebda00718776c005d8734e44d34b97af1))
 * **canvas:** reuse layer trees and index connections by canvas ([#882](https://github.com/doop-design/doop/issues/882)) ([977f721](https://github.com/doop-design/doop/commit/977f721d31a15d91eed902e0ffb612cc4a0b5d6a))
 * **canvas:** share one context menu across the Layers panel ([b8417e6](https://github.com/doop-design/doop/commit/b8417e640cbae8d3ee31435757bcc00df9bf7d66))
 * **room:** index connected sockets by canvas ([3d2bb54](https://github.com/doop-design/doop/commit/3d2bb54490ac125bbc31214c0f9521982ff50f3e))
