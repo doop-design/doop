@@ -2,10 +2,12 @@ import { installBleed } from './bleed'
 import { postToEditor } from './channel'
 import { installCommands, installFrameUpdates } from './commands'
 import { installEdit } from './edit'
+import { installHold } from './hold'
 import { installKeyRelay } from './keyRelay'
 import { installWheelRelay } from './wheelRelay'
 import { installProto } from './proto'
 import { installReplay } from './replay'
+import { installImageEvents } from './serialize'
 import { installSheets } from './sheets'
 import { installText } from './text'
 
@@ -21,6 +23,8 @@ import { installText } from './text'
    of any design script. */
 
 installReplay()
+installHold()
+installImageEvents()
 installProto()
 installSheets()
 installBleed()

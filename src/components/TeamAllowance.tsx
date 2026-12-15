@@ -3,7 +3,7 @@ import { api, ApiError } from '../lib/api'
 import type { Allowance } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { useStore } from '../lib/store'
-import { navigate } from '../App'
+import { navigate } from '../lib/navigate'
 import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
@@ -111,7 +111,7 @@ export function LimitWall({
             onClick={() => {
               posthog.capture('resident_limit_connect_clicked')
               /* carry the canvas so Settings can send them straight back */
-              navigate(`/settings?from=${encodeURIComponent(`/c/${canvasId}`)}`)
+              navigate(`/settings?pane=agent&from=${encodeURIComponent(`/c/${canvasId}`)}`)
             }}
           >
             {t('home.wallConnectButton')}
