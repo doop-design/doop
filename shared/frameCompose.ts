@@ -101,6 +101,30 @@ function syncUiSdkHead(
   }
 }
 
+/** `names` plus every token their values read through `var()`, directly or through further
+ *  aliases — themes included, and names the canvas does not have yet. The SDK's linked
+ *  stylesheet reads its role tokens through the bridge, and a role token can itself be
+ *  an alias: the token block needs every link, not only the one the stylesheet names. */
+function referencedNames(names: readonly string[], tokens: readonly DesignToken[]): string[] {
+  const found = new Set(names)
+  const queue = [...names]
+  const seen = new Set<string>()
+  while (queue.length) {
+    const name = queue.pop()!
+    if (seen.has(name)) continue
+    seen.add(name)
+    const token = tokens.find((candidate) => candidate.name === name)
+    if (!token) continue
+    for (const value of [token.value, ...Object.values(token.themes ?? {})]) {
+      for (const ref of referencedTokens(value)) {
+        found.add(ref)
+        if (!seen.has(ref)) queue.push(ref)
+      }
+    }
+  }
+  return [...found]
+}
+
 /** `used` plus the canvas tokens under `names`: what the SDK's linked stylesheet reads
  *  through the bridge, which the document itself never names. */
 function withTokensNamed(
@@ -108,8 +132,9 @@ function withTokensNamed(
   names: readonly string[],
   all: readonly DesignToken[],
 ): DesignToken[] {
+  const wanted = new Set(names)
   const found = new Set(used.map((token) => token.name))
-  const extra = all.filter((token) => names.includes(token.name) && !found.has(token.name))
+  const extra = all.filter((token) => wanted.has(token.name) && !found.has(token.name))
   return extra.length ? [...used, ...extra] : [...used]
 }
 
@@ -215,7 +240,11 @@ export function composeFrame(source: string, resources: FrameResources, options:
   /* the SDK's bridge names tokens too, so it goes in before the token values are read,
      and the ones it reads without the document naming them are added to the block */
   const sdk = syncUiSdkHead(syncComponentHead(design, defs), resources, options.origin)
-  const read = withTokensNamed(tokensUsedBy(sdk.html, resources.tokens), sdk.tokens, resources.tokens)
+  const read = withTokensNamed(
+    tokensUsedBy(sdk.html, resources.tokens),
+    referencedNames(sdk.tokens, resources.tokens),
+    resources.tokens,
+  )
   const tokens = tokensCss(read, resources.themes)
   const html = placeTokenBlock(sdk.html, tokens)
   const shared = [tokens, ...defs.map((def) => `${def.id}\n${def.css}\n${def.head.join('\n')}`)].join('\u0000')
@@ -240,6 +269,7 @@ export function sharedDependencies(
   const sdk = syncUiSdkHead(syncComponentHead(design, defs), resources)
   const tokens = new Set(tokensUsedBy(sdk.html, resources.tokens).map((token) => token.name))
   for (const name of referencedTokens(sdk.html)) tokens.add(name)
+  for (const name of referencedNames(sdk.tokens, resources.tokens)) tokens.add(name)
   for (const name of sdk.candidates) tokens.add(name)
   return { tokens: [...tokens], components: defs.map((def) => def.id) }
 }

@@ -6,6 +6,7 @@ import { UI_SDK_BRIDGE_NAMES, uiSdkTagsUsed } from '../shared/uiSdk.ts'
 import type { Canvas, Frame, WireFrame } from '../shared/types.ts'
 import { carriesHtml, htmlLoaded, withHtml } from './frameHtml.ts'
 import { resourcesOf } from './frameCompose.ts'
+import { env } from './env.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
@@ -36,7 +37,8 @@ export function legacyFrame<F extends WireFrame>(
 ): LegacyFrame<F> {
   if (!canvas || !carriesHtml(frame)) return { frame, key: '' }
   const source = frame.html as string
-  const composed = composeFrame(source, resourcesOf(canvas), options)
+  const origin = new URL(env.BETTER_AUTH_URL).origin
+  const composed = composeFrame(source, resourcesOf(canvas), { origin, ...options })
   return {
     frame: composed.html === source ? frame : (withHtml(frame as unknown as Frame, composed.html) as unknown as F),
     key: keyOf(composed.shared),

@@ -34,6 +34,7 @@ const propagation = await import('../server/propagation.ts')
 const { blankComponent } = await import('../server/components.ts')
 const { compactFrameHtml } = await import('../server/componentActions.ts')
 const { composedHtml, sourceHtml, stampRender } = await import('../server/frameCompose.ts')
+const { env } = await import('../server/env.ts')
 const { renderStamp, stampCurrent } = await import('../server/styleVersion.ts')
 const { transaction } = await import('../server/journal.ts')
 const { printShell } = await import('../server/pdfExport.ts')
@@ -388,5 +389,18 @@ describe.each([
     expect(html(page.id)).toContain('Go further')
     expect(html(page.id)).toContain('★')
     expect(markOf(page.id, button.id)).toBe(defOf(canvasId, button.id).rev)
+  })
+
+  it('addresses the SDK at the app origin even when the frame brings its own <base>', () => {
+    const { canvasId } = setup()
+    const sdk = actions.createFrame(
+      canvasId,
+      { name: 'SDK', html: doc('<base href="https://imported.example/"><ui-switch></ui-switch>') },
+      human,
+    )!
+    const origin = new URL(env.BETTER_AUTH_URL).origin
+    const composed = composedHtml(canvasId, html(sdk.id))
+    expect(composed).toContain(`href="${origin}/ui-sdk/web.css?`)
+    expect(composed).toContain(`import '${origin}/ui-sdk/web/switch.js?`)
   })
 })

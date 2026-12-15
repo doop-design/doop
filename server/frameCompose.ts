@@ -34,7 +34,10 @@ export function resourcesOf(canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'com
  *  export or a client that cannot compose is handed. */
 export function composedHtml(canvasId: string, html: string, options?: ComposeOptions): string {
   const canvas = store.getCanvas(canvasId)
-  return canvas ? composeFrameHtml(html, resourcesOf(canvas), options) : html
+  /* an imported frame may bring its own <base>, which would send the SDK's root-relative
+     links and imports to that site; an absolute app origin keeps them on the server */
+  const origin = new URL(env.BETTER_AUTH_URL).origin
+  return canvas ? composeFrameHtml(html, resourcesOf(canvas), { origin, ...options }) : html
 }
 
 /** A copy of the frame carrying its composed document; the frame itself when

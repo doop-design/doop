@@ -140,6 +140,23 @@ describe('composeFrame with the SDK', () => {
     const once = composeFrame(source, res).html
     expect(composeFrame(once, res).html).toBe(once)
   })
+
+  it('adds the tokens a role token reads through an alias to the token block', () => {
+    const composed = composeFrame(
+      frame('<ui-button>Go</ui-button>'),
+      resources([token('--ui-primary', 'var(--brand-500)'), token('--brand-500', '#0a0')]),
+    )
+    expect(composed.html).toContain('--ui-primary:var(--brand-500)')
+    expect(composed.html).toContain('--brand-500:#0a0')
+  })
+
+  it('counts the tokens a role token would read through an alias missing today', () => {
+    const deps = sharedDependencies(
+      frame('<ui-button>Go</ui-button>'),
+      resources([token('--ui-primary', 'var(--brand-later)')]),
+    )
+    expect(deps.tokens).toContain('--brand-later')
+  })
 })
 
 describe('stripUiSdkBlocks', () => {
