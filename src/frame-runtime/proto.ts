@@ -1,3 +1,4 @@
+import { designRect } from './bleed'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
 import {
@@ -11,8 +12,8 @@ import {
 } from '../../shared/prototype'
 import type { ScannedHotspot } from '../lib/frameBridge'
 import { isTrusted, postToEditor, runtimePort, sendToEditor } from './channel'
-import { cssPath, designRect } from './geometry'
-import { editing } from './edit'
+import { cssPath } from './geometry'
+import { editing } from './textSelection'
 import type { EditorMessage, EditorMessageOf } from './protocol'
 import { cancelAnimationFrame, clearTimeout, requestAnimationFrame, setTimeout } from './timers'
 
@@ -257,7 +258,7 @@ function protoRelease(): void {
   postToEditor({ type: 'doop:proto-release' })
 }
 
-/* A hidden element is left out, since a hidden layer draws nothing:
+/* A hidden element is left out, as Figma draws nothing for a hidden layer:
    its hotspot would sit over whatever lies where it would be (a closed
    menu's item over the card beneath). Its interactions stay in the HTML,
    where the Prototype tab reads them when it is picked. A box with no width

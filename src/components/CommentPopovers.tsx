@@ -6,6 +6,7 @@ import { DEFAULT_ROLE_NAME } from '../../shared/agents'
 import { useRoster } from '../hooks/use-roster'
 import { cn } from '@/lib/utils'
 import { canCommentOpenCanvas, canEditOpenCanvas, useStore } from '../lib/store'
+import { useCamera } from '../lib/camera'
 import { clientToWorld, dropComment, DRAG_THRESHOLD_PX } from '../lib/commentMove'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
@@ -84,8 +85,12 @@ export function CommentPin({
     const pin = pinRef.current
     const anchor = anchorRef.current
     if (!showThread || !threadLayer || !pin || !anchor) return
+    /* a pin with no box (its frame parked far off screen, useParkedFrames) measures as nothing: the anchor keeps
+       following the camera below, and is measured again once the pin has its box back */
+    const hasBox = () => pin.getClientRects().length > 0
     /* the anchor is the pin's box in the layer, the thread hangs under it */
     const place = () => {
+      if (!hasBox()) return
       const p = pin.getBoundingClientRect()
       const l = threadLayer.getBoundingClientRect()
       anchor.style.left = `${p.left - l.left}px`
@@ -93,11 +98,21 @@ export function CommentPin({
       anchor.style.width = `${p.width}px`
       anchor.style.height = `${p.height}px`
     }
-    place()
     /* the pin's pop-in lifts it a few px while it runs: a thread opened
        mid-pop is placed again once it ends */
     let live = true
-    for (const a of pin.getAnimations()) void a.finished.then(() => live && place()).catch(() => {})
+    const placeLanded = () => {
+      place()
+      for (const a of pin.getAnimations()) void a.finished.then(() => live && place()).catch(() => {})
+    }
+    placeLanded()
+    /* a pin back from a parked frame pops in again */
+    let boxed = hasBox()
+    const back = new ResizeObserver(() => {
+      if (hasBox() && !boxed) placeLanded()
+      boxed = hasBox()
+    })
+    back.observe(pin)
     let raf = 0
     const unsub = useStore.subscribe((s, prev) => {
       /* a frame moved or resized (a drag, a peer's edit): measured once the
@@ -106,8 +121,8 @@ export function CommentPin({
         cancelAnimationFrame(raf)
         raf = requestAnimationFrame(place)
       }
-      const v = s.viewport
-      const u = prev.viewport
+    })
+    const unsubCamera = useCamera.subscribe(({ viewport: v }, { viewport: u }) => {
       /* a still pin is not in the canvas's world: the camera moves nothing */
       if (still || v === u) return
       /* the pin is drawn in the world (screen = world × zoom + offset) at a
@@ -122,6 +137,8 @@ export function CommentPin({
     return () => {
       live = false
       unsub()
+      unsubCamera()
+      back.disconnect()
       cancelAnimationFrame(raf)
     }
   }, [showThread, threadLayer, left, top, still])

@@ -115,7 +115,8 @@ export interface TokenEdit {
 
 /** What one entry of a create or set batch came to; errors ride in-band. */
 export type TokenResult =
-  { name: string; result: 'created' | 'updated' | 'deleted' } | { name: string; result: 'error'; message: string }
+  | { name: string; result: 'created' | 'updated' | 'deleted' }
+  | { name: string; result: 'error'; message: string }
 
 export const MAX_TOKENS = 500
 const MAX_TOKEN_VALUE = 512

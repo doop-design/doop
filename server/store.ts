@@ -1,8 +1,9 @@
 import { nanoid } from 'nanoid'
 import { canvasPages, copyPageName, framePageId, pageFrames } from '../shared/pages.ts'
+import { isApproved, reopenedRecord } from '../shared/frameStatuses.ts'
 import * as persist from './db/persist.ts'
 import type { CanvasRole, LinkAccess } from '../shared/canvasRole.ts'
-import { isCanvasElementHtml, pickPreviewFrame } from '../shared/canvasPreview.ts'
+import { isCanvasElementHtml, pickPreviewFrame, preferredPreview } from '../shared/canvasPreview.ts'
 import { MAX_GUIDES } from '../shared/guides.ts'
 import { remapFrameTargets } from '../shared/prototype.ts'
 import {
@@ -248,6 +249,9 @@ class Store {
     })
   }
 
+  // Revisit legacy automatic banners once, only when their dashboard is viewed.
+  private previewsToReview = new WeakSet<Canvas>()
+
   init(canvases: Canvas[]) {
     for (const c of canvases) {
       c.pages = canvasPages(c)
@@ -262,6 +266,15 @@ class Store {
           else persist.saveFramePage(f.id, f.pageId)
         }
         this.frameIndex.set(f.id, c.id)
+      }
+      if (!c.thumbnailFrameId && c.previewFrameId) {
+        const current = c.frames.find((f) => f.id === c.previewFrameId)
+        if (
+          current &&
+          !preferredPreview(current) &&
+          c.frames.some((f) => f.pageId === current.pageId && !f.hidden && !f.demo && preferredPreview(f))
+        )
+          this.previewsToReview.add(c)
       }
       if (c.frames.length && c.frames.every(htmlLoaded))
         this.touchPages(
@@ -766,6 +779,10 @@ class Store {
    *  loaded and changed (none when '': nothing on it to show); before that (a
    *  canvas not loaded since previews were stored), the most recently edited frame. */
   previewFrameOf(c: Canvas): string | undefined {
+    if (this.previewsToReview.delete(c) && !c.thumbnailFrameId) {
+      this.previewWanted.add(c.id)
+      if (this.refreshPreview(c)) persist.saveCanvas(c)
+    }
     if (c.previewFrameId !== undefined)
       return c.previewFrameId && this.frameIndex.get(c.previewFrameId) === c.id ? c.previewFrameId : undefined
     return c.frames.length ? c.frames.reduce((a, b) => (b.updatedAt > a.updatedAt ? b : a)).id : undefined
@@ -803,7 +820,7 @@ class Store {
   }
 
   /** "Set as thumbnail": the frame the canvas is previewed by from now on, or
-   *  null for the default (the first frame). The canvas must hold the frame. */
+   *  null for the automatic preview. The canvas must hold the frame. */
   setThumbnail(canvasId: string, frameId: string | null): Canvas | undefined {
     const c = this.canvases.get(canvasId)
     if (!c) return undefined
@@ -1818,9 +1835,7 @@ class Store {
     Object.assign(frame, patch)
     if (patch.z !== undefined) c.frames.sort(byStack)
     // All writers (including streams, sync and restores) invalidate sign-off.
-    if (designChanged && frame.approval?.status === 'ready_for_dev') {
-      frame.approval = { ...frame.approval, status: 'needs_review' }
-    }
+    if (designChanged && frame.approval && isApproved(frame.approval)) frame.approval = reopenedRecord(frame.approval)
     // Also serves as the optimistic-save version, including writes in the same millisecond.
     // An annotation moves the version a step and leaves the author: nobody edited the design.
     frame.updatedAt = opts.annotation ? frame.updatedAt + 1 : Math.max(Date.now(), frame.updatedAt + 1)

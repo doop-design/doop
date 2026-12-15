@@ -297,4 +297,5 @@ export const inspector: Catalog['inspector'] = {
   colorNone: 'nenhuma',
   pageBackground: 'Fundo',
   pageBackgroundFailed: 'Não foi possível salvar o fundo da página',
+  deleteFailed: 'Não foi possível excluir um ou mais quadros. Tente novamente.',
 }

@@ -365,4 +365,13 @@ export const panels: Catalog['panels'] = {
   protoNothing: '暂无可演示内容',
   protoNothingText: '此画布页面上还没有画框。',
   protoOpenCanvas: '打开画布',
+  pagesFind: '查找页面',
+  pagesFindPlaceholder: '查找…',
+  pagesFindClose: '关闭查找',
+  protoScaleAuto: '自动',
+  protoScaleAutoHint: '适应屏幕，长页面可滚动',
+  protoFullScreen: '全屏',
+  protoFullScreenTitle: '全屏 (F)',
+  protoExitFullScreen: '退出全屏',
+  protoExitFullScreenTitle: '退出全屏 (Esc)',
 }

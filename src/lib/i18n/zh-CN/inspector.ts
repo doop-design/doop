@@ -295,4 +295,5 @@ export const inspector: Catalog['inspector'] = {
   colorNone: '无',
   pageBackground: '背景',
   pageBackgroundFailed: '无法保存页面背景',
+  deleteFailed: '部分画框未能删除。请重试。',
 }

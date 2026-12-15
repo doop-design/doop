@@ -1,6 +1,6 @@
 # CODESTYLE - doop
 
-## Formatting (Prettier, `.prettierrc.json`)
+## Formatting (Oxfmt, `.oxfmtrc.jsonc`)
 
 - No semicolons (`semi: false`).
 - Single quotes (`singleQuote: true`).
@@ -126,8 +126,8 @@ string. A new attribute gets its entry there first. Spelled out on purpose: test
 ## Pre-commit (Husky + lint-staged)
 
 - `.husky/pre-commit` runs `bunx lint-staged`.
-- `*.{ts,tsx,js}` -> `oxlint --type-aware`, then `prettier --write`.
-- `*.{json,css,md,html}` -> `prettier --write`.
+- `*.{ts,tsx,js}` -> `oxlint --type-aware`, then `oxfmt`.
+- `*.{json,css,md,html}` -> `oxfmt`.
 
 ## Commits
 
@@ -141,7 +141,7 @@ string. A new attribute gets its entry there first. Spelled out on purpose: test
 - `strict: true`, `noEmit: true` (type-check only; Vite and Node's type stripping handle the rest).
   `erasableSyntaxOnly` and `verbatimModuleSyntax` are on: Node strips server types at runtime, so no
   parameter properties or enums, and type-only imports use `import type`.
-  `bun run typecheck` runs the native TypeScript 7 compiler (`tsc`, installed as `@typescript/native`).
+  `bun run typecheck` runs the native TypeScript 7 compiler through `bun check`.
   It rejects `baseUrl` - keep path mapping in `paths` only. Storybook uses the TypeScript 6 JavaScript
   compiler API installed under `typescript` to read component props for Controls and Docs.
 - `noUncheckedIndexedAccess`: indexing an array, record, or regex match group yields

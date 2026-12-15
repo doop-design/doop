@@ -14,7 +14,7 @@ give a token a second value, as in Pen's themes and Figma's variable themes. Git
   `normalizeTokenName` (spaces to hyphens, the `--` added when missing), and the UI shows names
   through `tokenLabel`, without the `--`, so people type `color-primary`. `type` is one of
   `color | opacity | radius | spacing | container | breakpoint | fontFamily | fontWeight |
-fontSize | lineHeight | letterSpacing` (`TOKEN_TYPES`, grouped for menus by `TOKEN_GROUPS`).
+  fontSize | lineHeight | letterSpacing` (`TOKEN_TYPES`, grouped for menus by `TOKEN_GROUPS`).
   `value` is one CSS value (`normalizeTokenValue`: trimmed, under 512 chars, no `;{}<>` or line
   breaks, so a value can never end the declaration or the block early) or `var(--other)` to alias
   another token on the canvas. Aliases must resolve (`resolveToken` follows the chain, null on a

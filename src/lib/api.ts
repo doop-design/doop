@@ -6,6 +6,7 @@ import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
 import { frameSource } from './frameCompose'
 import type { StackWrite } from '../../shared/frameStack'
+import type { FrameStatus } from '../../shared/frameStatuses'
 import type {
   CliAgentId,
   CliAgentPreference,
@@ -518,6 +519,10 @@ export function errorMessage(err: unknown, fallback: string): string {
   return fallback
 }
 
+export function noticeFailure(fallback: string): (err: unknown) => void {
+  return (err) => useStore.getState().pushNotice(errorMessage(err, fallback))
+}
+
 export async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await reportedFetch(url, {
     /* this client composes frames itself, so answers carry their source */
@@ -635,6 +640,17 @@ export const api = {
       body: JSON.stringify({ deviceId, ...result }),
     }),
   stopLocalAgent: () => req<{ ok: boolean }>('/api/local-agent/stop', { method: 'POST' }),
+  async workingCanvases(ids: string[]) {
+    const working: string[] = []
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = await req<string[]>('/api/desktop/working-canvases', {
+        method: 'POST',
+        body: JSON.stringify({ canvasIds: ids.slice(i, i + 100) }),
+      })
+      working.push(...batch)
+    }
+    return working
+  },
   listCanvases: () => req<CanvasMeta[]>('/api/canvases'),
   getCanvas: (id: string) => req<ClientCanvas>(`/api/canvases/${id}`),
   deleteCanvas: (id: string) => req(`/api/canvases/${id}`, { method: 'DELETE' }),
@@ -814,7 +830,7 @@ export const api = {
         actor: actor(),
       }),
     }),
-  updateFrame: async (frameId: string, patch: Partial<Frame>, expectedUpdatedAt?: number) => {
+  updateFrame: async (frameId: string, patch: Partial<Frame>, expectedUpdatedAt?: number, after?: Promise<void>) => {
     /* HTML made from a frame whose page this browser has not read (or holds
        stale) would save a blank or old design over the real one */
     if (patch.html !== undefined && !frameHtmlReady(useStore.getState(), frameId))
@@ -824,6 +840,7 @@ export const api = {
        is stored as sent, with no server pass to take composed blocks out again */
     const sent = patch.html === undefined ? patch : { ...patch, html: frameSource(patch.html) }
     try {
+      if (after) await after
       return await req<Frame>('/api/frames/' + frameId, {
         method: 'PATCH',
         body: JSON.stringify({ ...sent, expectedUpdatedAt, actor: actor() }),
@@ -929,11 +946,14 @@ export const api = {
     req<Frame[]>(`/api/canvases/${canvasId}/stack`, { method: 'PUT', body: JSON.stringify({ frames }) }),
   deleteFrame: (frameId: string, expectedUpdatedAt?: number) =>
     req('/api/frames/' + frameId, { method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt, actor: actor() }) }),
-  setFrameApproval: (frameId: string, status: 'ready_for_dev' | 'draft', expectedUpdatedAt: number) =>
+  /* a frame's status: one of its canvas's frame statuses (shared/frameStatuses.ts) */
+  setFrameStatus: (frameId: string, statusId: string, expectedUpdatedAt: number) =>
     req<Frame>(`/api/frames/${frameId}/approval`, {
       method: 'PUT',
-      body: JSON.stringify({ status, expectedUpdatedAt }),
+      body: JSON.stringify({ statusId, expectedUpdatedAt }),
     }),
+  canvasFrameStatuses: (canvasId: string) =>
+    req<{ statuses: FrameStatus[] }>(`/api/canvases/${canvasId}/frame-statuses`),
   /* design history: the states earlier edits replaced, newest first (no HTML) */
   frameVersions: (frameId: string) => req<FrameVersionInfo[]>(`/api/frames/${frameId}/versions`),
   frameVersion: (frameId: string, versionId: string) =>
@@ -1114,6 +1134,12 @@ export const api = {
     req<WorkspaceSummary>(`/api/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   setLibraryPublish: (id: string, libraryPublish: LibraryPublishPolicy) =>
     req<WorkspaceSummary>(`/api/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify({ libraryPublish }) }),
+  /* the workspace's frame statuses; null goes back to the defaults */
+  setWorkspaceFrameStatuses: (id: string, statuses: readonly FrameStatus[] | null) =>
+    req<WorkspaceSummary>(`/api/workspaces/${id}/frame-statuses`, {
+      method: 'PUT',
+      body: JSON.stringify({ statuses }),
+    }),
   setLinkSharing: (id: string, linkSharing: LinkSharingPolicy) =>
     req<WorkspaceSummary>(`/api/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify({ linkSharing }) }),
   setApprovals: (id: string, approvals: ApprovalPolicy) =>

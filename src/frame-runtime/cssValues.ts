@@ -1,5 +1,5 @@
 /* Reading computed CSS values: pure string work, kept apart from the DOM so
-   it can be tested on its own (tests/frameRuntimeCss.test.ts). */
+   it can be tested on its own (tests/frameRuntimeCss.fast.test.ts). */
 
 /** a computed length or number to two decimals; null when it is none */
 export function px(v: string): number | null {

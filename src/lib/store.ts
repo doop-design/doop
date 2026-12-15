@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { FrameStatus } from '../../shared/frameStatuses'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
 import { sortByStack } from '../../shared/frameStack'
@@ -28,12 +29,7 @@ import type { SnapGuide } from './snap'
 import { isDrawingTool, type Tool } from './tools'
 import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
-
-export interface Viewport {
-  x: number
-  y: number
-  zoom: number
-}
+import { useCamera, type Viewport } from './camera'
 
 export type PanelTab = 'tasks' | 'comments' | 'activity' | 'memory'
 
@@ -54,7 +50,7 @@ export interface State {
   cursors: Record<string, { x: number; y: number }>
   /** peers' cameras, keyed by clientId. Kept out of `presences` on purpose:
    *  a camera moves many times a second, and a new presences map re-renders
-   *  everything that reads the roster (every FrameView among them). */
+   *  components that read the whole roster. */
   peerViewports: Record<string, PeerViewport>
   activity: ActivityItem[]
   /** the Activity tab has read the canvas's lines since the room last joined */
@@ -133,7 +129,6 @@ export interface State {
   /** Prototype mode: the element panel shows its Interactions tab and the
    *  stage draws each interaction's connector to its target frame */
   prototypeMode: boolean
-  viewport: Viewport
   /** live alignment guide lines while a frame drag is snapped to a neighbour */
   snapGuides: SnapGuide[]
   /** ⇧R — the rulers along the stage's top and left edges; the choice sticks */
@@ -268,6 +263,8 @@ export interface State {
   setTokensLocal(tokens: DesignToken[], themes: string[]): void
   /** the canvas's Doop Agent team changed (a room `team` message) */
   setTeamLocal(team: AgentRole[]): void
+  /** the canvas's workspace changed its frame statuses */
+  setFrameStatusesLocal(statuses: FrameStatus[]): void
   /** pin (reference set) or unpin (null) a Memory reference on the open canvas */
   setReferenceLocal(id: string, reference: MemoryReference | null): void
   setDecisions(decisions: DesignDecision[]): void
@@ -451,7 +448,6 @@ export const useStore = create<State>((set, get) => ({
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
-  viewport: { x: 0, y: 0, zoom: 1 },
   snapGuides: [],
   rulers: readFlag(RULERS_KEY, false),
   viewOptions: readViewOptions(),
@@ -520,23 +516,25 @@ export const useStore = create<State>((set, get) => ({
       if (!s.canvas || s.stalePages[pageId] || !canvasPages(s.canvas).some((p) => p.id === pageId)) return {}
       return { stalePages: { ...s.stalePages, [pageId]: true as const } }
     }),
-  setActivePage: (id, opts) =>
-    set((s) => {
-      if (!s.canvas || !canvasPages(s.canvas).some((p) => p.id === id) || s.activePageId === id) return {}
-      return {
-        activePageId: id,
-        selectedId: null,
-        selectedIds: [],
-        selectedElement: null,
-        elementPanelOpen: false,
-        inspectorOpen: false,
-        ctxMenu: null,
-        ...(opts?.keepFollow ? {} : UNFOLLOW),
-        snapGuides: [],
-        selectedGuideId: null,
-        viewport: { x: 0, y: 0, zoom: 1 },
-      }
-    }),
+  setActivePage: (id, opts) => {
+    const s = get()
+    if (!s.canvas || !canvasPages(s.canvas).some((p) => p.id === id) || s.activePageId === id) return
+    /* the page switch lands before the camera resets, so a subscriber that sees the page change (the Stage keeps
+       each page's camera) still reads the outgoing page's camera */
+    set({
+      activePageId: id,
+      selectedId: null,
+      selectedIds: [],
+      selectedElement: null,
+      elementPanelOpen: false,
+      inspectorOpen: false,
+      ctxMenu: null,
+      ...(opts?.keepFollow ? {} : UNFOLLOW),
+      snapGuides: [],
+      selectedGuideId: null,
+    })
+    useCamera.setState({ viewport: { x: 0, y: 0, zoom: 1 } })
+  },
   setPageBackgroundLocal: (pageId, background) =>
     set((s) => {
       if (!s.canvas) return {}
@@ -623,7 +621,7 @@ export const useStore = create<State>((set, get) => ({
     if (pageId) get().setActivePage(pageId)
     set({ following: leader || !following ? following : null, followedAgent: leader?.kind === 'agent' ? leader : null })
   },
-  setViewportFollowing: (viewport) => set({ viewport }),
+  setViewportFollowing: (viewport) => useCamera.setState({ viewport }),
   setCursor: (clientId, x, y) => set((s) => ({ cursors: { ...s.cursors, [clientId]: { x, y } } })),
   setEditing: (clientId, frameId) =>
     set((s) => {
@@ -776,6 +774,7 @@ export const useStore = create<State>((set, get) => ({
   setTokensLocal: (tokens, themes) =>
     set((s) => (s.canvas ? { canvas: { ...s.canvas, tokens, tokenThemes: themes } } : {})),
   setTeamLocal: (team) => set((s) => (s.canvas ? { canvas: { ...s.canvas, team } } : {})),
+  setFrameStatusesLocal: (frameStatuses) => set((s) => (s.canvas ? { canvas: { ...s.canvas, frameStatuses } } : {})),
   setReferenceLocal: (id, reference) =>
     set((s) => {
       if (!s.canvas) return {}
@@ -975,7 +974,11 @@ export const useStore = create<State>((set, get) => ({
   toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden, ...(s.uiHidden ? {} : { selectedGuideId: null }) })),
   setPrototypeMode: (prototypeMode) => set({ prototypeMode }),
   /* every ordinary camera move (pan, zoom, fit, fly-to) is ours, so it ends a follow */
-  setViewport: (viewport) => set({ viewport, ...UNFOLLOW }),
+  setViewport: (viewport) => {
+    useCamera.setState({ viewport })
+    const s = get()
+    if (s.following || s.followedAgent) set(UNFOLLOW)
+  },
   /* fires on every pointermove during a drag — skip the no-op transitions
      so unsnapped drags don't render the (empty) guide layer each frame */
   setSnapGuides: (snapGuides) =>

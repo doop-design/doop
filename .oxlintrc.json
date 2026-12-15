@@ -76,6 +76,11 @@
   },
   "overrides": [
     {
+      "files": ["tests/**/*.fast.test.{ts,tsx}"],
+      "jsPlugins": ["./scripts/lint-fast-tests.mjs"],
+      "rules": { "fast-tests/no-isolated-apis": "error" }
+    },
+    {
       "files": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
       "rules": {
         "constructor-super": "off",

@@ -438,7 +438,7 @@ private struct CanvasCard: View {
                         AsyncImage(url: origin.appendingPathComponent("i/\(frameID).jpg").appending(queryItems: [URLQueryItem(name: "preview", value: "")])) { image in
                             // `clipped()` hides the overflow but does not shrink the hit area: a tall
                             // page filled to the card's width reached over the cards above it.
-                            image.resizable().scaledToFill()
+                            image.resizable().aspectRatio(contentMode: canvas.fitPreview == true ? .fit : .fill)
                                 .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                                 .allowsHitTesting(false)
                         } placeholder: {

@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findBrowserPath, launchBrowser } from '../server/screenshot.ts'
 import { jsxDocument } from '../shared/jsxToHtml.ts'
 import { Client, startServer, type Server } from './harness.ts'
-import { reactMarkup } from './jsxOracle.ts'
+import { reactMarkup } from './support/jsxOracle.ts'
 
 /*
  * `doop import paper`, end to end and to the pixel: the built CLI reads artboards from an MCP

@@ -24,7 +24,7 @@ import { DEVICE_FONTS } from '../lib/deviceFonts'
 import { fontStack, libraryFamilies } from '../../shared/fonts'
 import { WEB_FONTS, webFontStack } from '../../shared/webFonts'
 import { api } from '../lib/api'
-import { recordUpdate, trackSave } from '../lib/history'
+import { commitFrameEdit } from '../lib/frameMutations'
 import { usePageCanvas } from '../lib/pages'
 import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
@@ -177,9 +177,7 @@ export function TokensSection() {
       const before = frame.html
       const html = withFrameTheme(before, theme)
       if (html === before) continue
-      useStore.getState().patchFrameLocal(frame.id, { html })
-      recordUpdate(frame.id, { html: before }, { html }, true)
-      trackSave(api.updateFrame(frame.id, { html }).catch(console.error))
+      commitFrameEdit(frame.id, { html: before }, { html }, true)
     }
   }
 

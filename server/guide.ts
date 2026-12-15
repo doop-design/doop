@@ -182,8 +182,10 @@ only run in the player):
   event.preventDefault(): the player then leaves that key press alone.
 - Use real frame ids from the canvas, never invented ones. Size overlay frames to the modal itself, not the page.
 - set_prototype_start picks the frame the flow starts on; get_prototype lists every interaction
-  and flags targets that do not exist — call it after wiring and fix what it flags. The player
-  lives at /c/<canvasId>/proto (append ?frame=<id> to open on a specific screen).`
+  and flags missing targets. After wiring, fix any problems and share the prototype_url returned
+  by set_prototype_start or listed on the chosen page in get_prototype. A ?page=<id> link follows
+  that page's flow start. Bare /c/<canvasId>/proto opens the first page. Use ?frame=<id> to link
+  directly to a screen.`
 
 /** How to use components — shared by the MCP guide and the resident agents' system prompt. */
 /** Where a frame's CSS goes. People edit a frame element by element, and the
@@ -440,16 +442,19 @@ Viewers watch designs assemble live. Stream with append_frame_html:
 
 ## Frames and HTML
 
-- Human sign-off: get_canvas and get_frame expose approvalStatus (draft, ready_for_dev,
-  needs_review) and approval attribution. Filter get_canvas with approval_status="ready_for_dev"
-  to find approved screens, then re-read get_frame before implementing. HTML and size edits
-  move a ready_for_dev frame to needs_review, which requires another human approval. Renames,
+- Frame statuses and sign-off: every frame is in one of the statuses its workspace defines
+  (get_canvas lists them as frameStatuses), each in a fixed category: draft, review, approved
+  (signed off, OK to build) and done (implemented). get_canvas and get_frame give each frame's
+  status, statusCategory and who set it. Only approved and done are human sign-off: filter
+  get_canvas with status="approved" to find screens approved for implementation, then re-read
+  get_frame before implementing. HTML and size edits move a signed-off frame to the first
+  review status, which needs another human sign-off. Renames,
   moves (on its page or to another page), rotation, hiding and locking keep sign-off, and so
   do Doop's own rewrites: a token change restyling the frame, a component it uses changing,
   an element id stamped for a comment or link. Approval alone does not assign an
-  implementation job — follow the human's request. When a human asks you to mark a frame
-  ready for dev (or move it back to draft), set_frame_approval does it in their name; never
-  approve your own work unasked.
+  implementation job — follow the human's request. When a human asks you to move a frame to
+  a status (ready for review, approved, implemented, back to draft), set_frame_approval does
+  it in their name; never change a status, above all never approve your own work, unasked.
 - A frame renders a complete HTML document in a sandboxed iframe. <style> and <script>
   work. Hosted fonts: name a family get_canvas lists under \`webFonts\` in CSS and nothing
   more — Doop adds one <link data-doop-webfonts> for the families the frame uses (keep it,

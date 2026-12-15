@@ -297,4 +297,5 @@ export const inspector = {
   colorNone: 'none',
   pageBackground: 'Background',
   pageBackgroundFailed: 'Could not save the page background',
+  deleteFailed: 'Couldn’t delete one or more frames. Please try again.',
 } as const

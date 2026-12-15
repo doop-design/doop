@@ -403,7 +403,8 @@ const APP_TILE_SHADOW =
 /** A tile's fill and what it carries: a `glyph` drawn on the 24 grid at 56%
  *  of the side, or `art` that sizes itself (a chrome glyph, a full-bleed mark). */
 type AppTile =
-  { tile: string; glyph: (gradientId: string) => JSX.Element } | { tile: string; art: (side: number) => JSX.Element }
+  | { tile: string; glyph: (gradientId: string) => JSX.Element }
+  | { tile: string; art: (side: number) => JSX.Element }
 
 /** A chrome glyph on a tile (white unless told), at the chrome's own hairline. */
 function chromeGlyph(Glyph: typeof WebIcon, color = '#fff') {

@@ -227,7 +227,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(await page.$eval('[data-prototype-player]', (el) => el.getBoundingClientRect().top)).toBe(40)
       const width = () => page.$eval('[data-proto-screen="home"] > div', (el) => el.getBoundingClientRect().width)
       /* the screens get 1000 × 660 less the bar and the pager, room for the 400 × 300 frame
-         nearly twice over, and Fit (the default) draws it at its design size, not larger */
+         nearly twice over, and Auto (the default) draws it at its design size, not larger */
       expect(await width()).toBe(400)
       /* the bar sits above the screens and the pager below, never over them */
       const box = (selector: string) =>
@@ -388,6 +388,79 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     }
   })
 
+  it('fits a long page to the width under Auto, scrolls it, and starts each screen at its top', async () => {
+    const page3000 = (id: string, x: number, body: string): Frame => ({
+      ...frame(id, body, x),
+      width: 800,
+      height: 3000,
+    })
+    const long: Canvas = {
+      ...CANVAS,
+      frames: [
+        page3000('long', 0, '<button>Top</button><div style="height:2900px"></div>'),
+        page3000('next', 1000, '<button>Top</button>'),
+      ],
+    }
+    await page.setViewport({ width: 1000, height: 600 + BAR + PAGER })
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), long)
+    await page.evaluate(() => (window as unknown as Fixture).play('long'))
+    await screen('long')
+    const scroller = (id: string) => `[data-proto-screen="${id}"]`
+    const read = (id: string) =>
+      page.$eval(scroller(id), (el) => {
+        const box = el.firstElementChild!.getBoundingClientRect()
+        return { width: box.width, height: box.height, top: el.scrollTop, room: el.scrollHeight - el.clientHeight }
+      })
+    /* 800 × 3000 in 1000 × 600: whole it would draw at a fifth; at its design
+       width (never enlarged) it scrolls 2400px */
+    const at = await read('long')
+    expect(at).toMatchObject({ width: 800, height: 3000, top: 0 })
+    expect(at.room).toBeGreaterThanOrEqual(2400)
+
+    /* the wheel over the screen's document scrolls the page */
+    const iframe = (await page.$('iframe[data-doop-proto-frame="long"]'))!
+    const box = (await iframe.boundingBox())!
+    await page.mouse.move(box.x + 400, BAR + 300)
+    await page.mouse.wheel({ deltaY: 500 })
+    await page.waitForFunction((sel) => document.querySelector(sel)!.scrollTop > 0, {}, scroller('long'))
+
+    await page.$eval(scroller('long'), (el) => el.scrollTo(0, 1200))
+    await page.click('[aria-label="Next frame"]')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'NEXT')
+    await screen('next')
+    expect((await read('next')).top).toBe(0)
+
+    /* Back lands where the page was left */
+    await page.click('[aria-label="Back"]')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'LONG')
+    await screen('long')
+    expect((await read('long')).top).toBe(1200)
+  })
+
+  it('anchors a menu to its trigger after scrolling a scaled long page in Auto', async () => {
+    const trigger =
+      '<button id="trigger" style="margin-top:1200px" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">Menu</button>'
+    const canvas = {
+      ...CANVAS,
+      frames: [{ ...frame('long', trigger), width: 1250, height: 4000 }, frame('menu', '<button>Item</button>', 1500)],
+    }
+    await page.evaluate((canvas) => {
+      const fixture = window as unknown as Fixture
+      fixture.seed(canvas)
+      fixture.play('long')
+    }, canvas)
+    const long = await screen('long')
+    await page.$eval('[data-proto-screen="long"]', (el) => el.scrollTo(0, 850))
+    const base = (await (await page.$('iframe[data-doop-proto-frame="long"]'))!.boundingBox())!
+    const scale = base.width / 1250
+    expect(scale).toBeLessThan(1)
+    await clickUntil(long, '#trigger', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    const menu = (await (await page.$('[data-proto-overlay="menu"]'))!.boundingBox())!
+    expect(menu.y).toBeCloseTo(base.y + 1260 * scale, 0)
+    expect(menu.width).toBeCloseTo(400 * scale, 0)
+  })
+
   it('closes on Escape when presenting over the editor', async () => {
     await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
     await page.evaluate(() => (window as unknown as Fixture).play('home'))
@@ -395,6 +468,87 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+  })
+
+  it('goes full screen from its button and F, leaving it on Esc before the player', async () => {
+    await page.evaluate(() => document.documentElement.style.setProperty('--app-inset', '40px'))
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    await screen('home')
+    const fullScreen = () => page.evaluate(() => document.fullscreenElement === document.documentElement)
+    const label = () => page.$eval('[data-proto-full-screen]', (el) => el.getAttribute('aria-label'))
+    const top = () => page.$eval('[data-prototype-player]', (el) => el.getBoundingClientRect().top)
+    expect(await label()).toBe('Full screen')
+
+    await page.click('[data-proto-full-screen]')
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+    await page.waitForFunction(
+      () => document.querySelector('[data-proto-full-screen]')?.getAttribute('aria-label') === 'Exit full screen',
+    )
+    /* over the shell's tab strip: the app inset no longer applies */
+    expect(await top()).toBe(0)
+
+    /* the first Esc leaves full screen, and only that */
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.fullscreenElement)
+    await page.waitForFunction(
+      () => document.querySelector('[data-proto-full-screen]')?.getAttribute('aria-label') === 'Full screen',
+    )
+    expect(await page.evaluate(() => (window as unknown as Fixture).playerClosed)).toBe(false)
+    expect(await top()).toBe(40)
+
+    /* F goes full screen once the screen has no key:f of its own; Esc twice
+       leaves full screen, then the player */
+    await (await screen('home')).click('#blank')
+    await page.keyboard.press('f')
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.fullscreenElement)
+    expect(await page.evaluate(() => (window as unknown as Fixture).playerClosed)).toBe(false)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+    expect(await fullScreen()).toBe(false)
+  })
+
+  it('leaves full screen when the player closes', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    await screen('home')
+    await page.click('[data-proto-full-screen]')
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+    await page.click('[aria-label="Exit prototype"]')
+    await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+    await page.waitForFunction(() => !document.fullscreenElement)
+  })
+
+  it('leaves F to a screen with a key:f interaction of its own', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), {
+      ...CANVAS,
+      frames: CANVAS.frames.map((f) =>
+        f.id === 'home'
+          ? {
+              ...f,
+              html: doc(
+                `<button id="go">Open</button><div data-doop-on="key:f" data-doop-action="navigate:detail"></div>`,
+              ),
+            }
+          : f,
+      ),
+    })
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    await screen('home')
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    /* the runtime switches its triggers on a moment after the HTML lands */
+    await page.waitForFunction(() =>
+      (window as unknown as { messages: { type?: string; on?: boolean }[] }).messages.some(
+        (m) => m?.type === 'doop:proto-result' && m.on,
+      ),
+    )
+    await page.keyboard.press('f')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+    await sleep(500)
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false)
   })
 
   it('draws connectors and the flow start in Prototype mode only', async () => {
@@ -1337,30 +1491,34 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     })
 
     /* only the top screen takes input: the screen an overlay covers stays put */
-    const COVERED: Canvas = {
-      ...CANVAS,
-      frames: [
-        frame(
-          'home',
-          `<button id="help" data-doop-on="click" data-doop-action="overlay:menu">Help</button>
-           <div data-doop-on="delay:800" data-doop-action="navigate:detail"></div>
+    /* Only the delay test needs automatic navigation. In the focus test an
+       800ms timer can detach the home iframe before the first interaction. */
+    function coveredCanvas(withDelay: boolean): Canvas {
+      return {
+        ...CANVAS,
+        frames: [
+          frame(
+            'home',
+            `<button id="help" data-doop-on="click" data-doop-action="overlay:menu">Help</button>
+           ${withDelay ? '<div data-doop-on="delay:800" data-doop-action="navigate:detail"></div>' : ''}
            <div data-doop-on="key:k" data-doop-action="navigate:detail"></div>`,
-        ),
-        frame('detail', `<button id="back" data-doop-on="click" data-doop-action="back">Back</button>`, 500),
-        frame(
-          'menu',
-          `<button id="close" data-doop-on="click" data-doop-action="close-overlay">Close</button>
+          ),
+          frame('detail', `<button id="back" data-doop-on="click" data-doop-action="back">Back</button>`, 500),
+          frame(
+            'menu',
+            `<button id="close" data-doop-on="click" data-doop-action="close-overlay">Close</button>
            <button id="more" data-doop-on="click" data-doop-action="overlay:sheet">More</button>
            <div data-doop-on="key:k" data-doop-action="close-overlay"></div>`,
-          1000,
-        ),
-        frame(
-          'sheet',
-          `<button id="done" data-doop-on="click" data-doop-action="close-overlay">Done</button>
+            1000,
+          ),
+          frame(
+            'sheet',
+            `<button id="done" data-doop-on="click" data-doop-action="close-overlay">Done</button>
            <div data-doop-on="key:k" data-doop-action="close-overlay"></div>`,
-          1500,
-        ),
-      ],
+            1500,
+          ),
+        ],
+      }
     }
     const focusedScreen = () =>
       page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.doopProtoFrame)
@@ -1384,7 +1542,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     }
 
     it('runs only the top screen’s delays and keys while an overlay is open', async () => {
-      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), COVERED)
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), coveredCanvas(true))
       await page.evaluate(() => (window as unknown as Fixture).play('home'))
       const home = await screen('home')
       /* a real click focuses the screen that opens the overlay */
@@ -1405,7 +1563,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     })
 
     it('hands the focus back to the uncovered screen as nested overlays close', async () => {
-      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), COVERED)
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), coveredCanvas(false))
       await page.evaluate(() => (window as unknown as Fixture).play('home'))
       const home = await screen('home')
       await home.$eval('#help', (el) => (el as HTMLElement).focus())
@@ -1685,5 +1843,118 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await page.waitForFunction(() => document.body.textContent?.includes('Too tight'))
       expect(await page.$('[data-comment-popover]')).not.toBeNull()
     })
+  })
+  describe('returning to a screen', () => {
+    /* two hotspots on the start screen lead to the same screen, which has no
+       Back of its own: the player's Back button takes the viewer back */
+    const homeBody = (label: string) =>
+      `<h1 id="label">${label}</h1>
+       <button id="go" data-doop-on="click" data-doop-action="navigate:detail" data-doop-transition="push-left" data-doop-duration="120">Open</button>
+       <button id="photo" data-doop-on="click" data-doop-action="navigate:detail" data-doop-transition="push-left" data-doop-duration="120">Photo</button>`
+    const RETURN: Canvas = {
+      ...CANVAS,
+      frames: [frame('home', homeBody('v0')), frame('detail', '<button id="profile">Profile</button>', 500)],
+    }
+
+    /* the screen Back returned to is the only one up, drawn, and shows this HTML */
+    async function shownAgain(label: string) {
+      await page.waitForFunction(
+        () => {
+          const iframes = document.querySelectorAll<HTMLIFrameElement>('iframe[data-doop-proto-frame]')
+          const wrapper = iframes[0]?.closest<HTMLElement>('[data-proto-screen]')
+          return (
+            iframes.length === 1 &&
+            iframes[0]!.dataset.doopProtoFrame === 'home' &&
+            !!wrapper &&
+            getComputedStyle(wrapper).visibility === 'visible'
+          )
+        },
+        { timeout: 3000 },
+      )
+      const home = await screen('home')
+      await home.waitForFunction((want) => document.querySelector('#label')?.textContent === want, {}, label)
+    }
+
+    for (const synced of [false, true]) {
+      it(`renders the screen Back returns to every time, edited meanwhile${synced ? ', with the browser history' : ''}`, async () => {
+        await page.evaluate(
+          (canvas, synced) => {
+            const w = window as unknown as Fixture
+            w.seed(canvas)
+            if (synced) w.playSynced('home')
+            else w.play('home')
+          },
+          RETURN,
+          synced,
+        )
+        for (const [round, hotspot] of ['#go', '#photo', '#go'].entries()) {
+          const home = await screen('home')
+          await clickUntil(home, hotspot, async () => (await current()) === 'DETAIL')
+          await screen('detail')
+          /* an agent edits the screen while it is off the stack */
+          const label = `v${round + 1}`
+          await page.evaluate((html) => (window as unknown as Fixture).editFrame('home', html), doc(homeBody(label)))
+          await page.click('[aria-label="Back"]')
+          await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'HOME')
+          await shownAgain(label)
+        }
+      })
+    }
+  })
+
+  /* A menu opened as an overlay is drawn scaled down when the player is too
+     short for it. A pointer pressed where a link is drawn opens that link:
+     the iframe's transform maps the press into the frame's own coordinates */
+  it('opens the link a real pointer presses in a scaled overlay', async () => {
+    const links = ['Home', 'Founders', 'Newsletter', 'Community', 'Marketplace', 'About']
+    const tall = (f: Frame): Frame => ({ ...f, width: 390, height: 758 })
+    const menu = links
+      .map(
+        (link) =>
+          `<a id="${link}" style="display:block;height:110px" data-doop-on="click" data-doop-action="navigate:${link.toLowerCase()}">${link}</a>`,
+      )
+      .join('')
+    const canvas: Canvas = {
+      ...CANVAS,
+      frames: [
+        tall(frame('base', '<button id="burger" data-doop-on="click" data-doop-action="overlay:menu">Menu</button>')),
+        tall(frame('menu', menu, 500)),
+        ...links.map((link, i) => frame(link.toLowerCase(), `<button>${link}</button>`, 1000 + 500 * i)),
+      ],
+    }
+    /* 704px of stage for a 758px menu: Fit and the overlay margin draw it below 1x */
+    await page.setViewport({ width: 430, height: 800 })
+    await page.evaluate((c) => {
+      const w = window as unknown as Fixture
+      w.seed(c)
+      w.play('base')
+    }, canvas)
+    for (const link of ['Founders', 'Community', 'Marketplace']) {
+      const base = await screen('base')
+      await clickUntil(base, '#burger', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+      const handle = (await page.waitForSelector('[data-proto-overlay="menu"] iframe'))!
+      const content = (await handle.contentFrame())!
+      await content.waitForSelector(`#${link}`)
+      /* the overlay fades in once drawn; a press before its runtime is switched on is retried */
+      await page.waitForFunction(
+        () => getComputedStyle(document.querySelector('[data-proto-overlay]')!).opacity === '1',
+      )
+      const scale = await handle.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a)
+      expect(scale).toBeLessThan(0.95)
+      const box = (await handle.boundingBox())!
+      const at = await content.$eval(`#${link}`, (el) => {
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })
+      const want = link.toUpperCase()
+      for (let attempt = 0; attempt < 20 && (await current()) !== want; attempt++) {
+        if (!(await page.$('[data-proto-overlay="menu"]'))) break
+        await page.mouse.click(box.x + at.x * scale, box.y + at.y * scale)
+        await sleep(50)
+      }
+      expect(await current()).toBe(want)
+      await page.click('[aria-label="Back"]')
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'BASE')
+    }
   })
 })

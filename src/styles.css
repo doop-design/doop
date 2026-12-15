@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
+@import './fonts.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -198,12 +199,12 @@
   --warning-ink: #a8481a;
   /* the silver hairline an active agent's avatar wears in the presence pill */
   --glaze-ring: #c9c9cd;
-  --font-ui: 'Inter', 'Doop Keys', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-ui: 'Inter', 'Doop Keys', 'Inter Fallback', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   /* Display is the SAME sans as the UI — the chrome is quiet by design. The
      home greeting's Hanken Grotesk Light is the one other face (`font-hero`). */
-  --font-display: 'Inter', 'Doop Keys', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  --font-hero: 'Hanken Grotesk', 'Inter', 'Doop Keys', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  --font-mono: 'Geist Mono', 'Doop Keys', ui-monospace, monospace;
+  --font-display: 'Inter', 'Doop Keys', 'Inter Fallback', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-hero: 'Hanken Grotesk', 'Inter', 'Doop Keys', 'Inter Fallback', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-mono: 'Geist Mono', 'Doop Keys', 'Geist Mono Fallback', ui-monospace, monospace;
   /* Ring system: no CSS borders on controls and panels — a 1px shadow ring
      draws the edge, and a soft two-step drop lifts it. --shadow-ring is a
      resting control (inputs, chips, buttons), --shadow-float a panel that
@@ -450,7 +451,7 @@
      shadcn tokens above resolve through these, so only the primitives and
      the shadows are redefined. */
   --paper: #141414;
-  --canvas: var(--paper);
+  --canvas: #2e2e2e;
   --paper-deep: #2a2a2a;
   --surface: #1c1c1c;
   --sub: #242424;
@@ -1031,6 +1032,19 @@ body[data-panel-resizing] * {
   .chip-beam {
     animation: none;
   }
+}
+
+/* Keep the last complete stage visible for the first few paints at a new
+   iframe density. A crossfade would show the incomplete paint through it.
+   Stage clips the capture to the viewport, including on a very large board. */
+.zoom-settle::view-transition {
+  pointer-events: none;
+}
+.zoom-settle::view-transition-group(*) {
+  animation-duration: 64ms;
+}
+.zoom-settle::view-transition-old(*) {
+  animation-timing-function: step-end;
 }
 
 /* Rail icons move once when their row is hovered or focused, each glyph in

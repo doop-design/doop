@@ -7,7 +7,7 @@
    false / no-ops and the app behaves exactly as before. */
 
 import { create } from 'zustand'
-import { navigate } from '../App'
+import { navigate } from '../lib/navigate'
 import { authClient } from './auth'
 import {
   type DesktopSignInProvider,
