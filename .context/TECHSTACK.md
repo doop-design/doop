@@ -186,6 +186,24 @@
   frame as it is now), 422 `refused` (inline data), 400 `invalid` (a body that is not HTML, a bad `If-Match`),
   413 `too_large`. The agent is its account plus the `Doop-Agent` header, the identity an MCP agent of that
   name has. Tested in `tests/agentApi.test.ts`.
+- MCP code mode (`server/mcp/tools/codeMode.ts`, `server/mcp/codeSandbox.ts`): `run_code` takes JavaScript and
+  runs it as the body of an async function in QuickJS (`quickjs-emscripten`, WebAssembly, a module of its own per run),
+  where every other MCP tool of the connection is `await tools.<name>(args)`, so an agent chains, loops and filters
+  calls in one round trip and only the script's return value, its console output, the notes tools added after their
+  data (nudges, at most 12), every human feedback note a call claimed or announced (never capped, put first), up to
+  six images and two files (a PDF export) they returned come back into its context. `captureTools`,
+  installed before `loadToolTargets`, keeps each tool's wrapped handler and input schema, so a call inside checks its
+  arguments against the same zod shape, has the same canvas access and is its own operation, as an MCP call is; a
+  script that fails part way leaves the calls before it committed. `canvas_id` and `agent_name` given to `run_code`
+  are filled into calls that take them; `describeTool(name)` answers a tool's input as JSON Schema. Everything
+  crosses the sandbox as JSON text; the script has no Node, network, files or timers. QuickJS runs on the main thread,
+  so no turn of the script may run past 250 ms without awaiting (its interrupt cannot be caught), keeping the event
+  loop free for everyone else. Bounds: 5 minutes, 10s of its own computing, 64 MB, 100 tool calls, 4 at a time,
+  20,000 characters or 1,000 lines of console output, 8 runs at once per process. A run stops when the client goes away
+  (the request's abort signal reaches the interrupt), and a call still queued for a slot then never starts. A run
+  stopped part way drops its module unfreed (QuickJS asserts on leftover objects). `DOOP_MCP_CODE_MODE=false` leaves it off the tool list;
+  the resident does not get it (`agentToolParity.test.ts`). Tests: `mcpCodeMode.test.ts`,
+  `mcpCodeMode.server.test.ts` (over HTTP: frame writes surviving a restart, access, a client leaving, screenshots).
 - Doop CLI (`cli/doop.ts`, `cli/doop/`, built to `public/cli/doop.mjs` by `bun run build:cli` and served at
   `/cli/doop.mjs`; the same bundle is the npm package `@doop-design/cli`, packed into `cli/dist` by
   `bun run pack:cli` with its own version in `cli/package.json`, released as in

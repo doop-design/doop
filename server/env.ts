@@ -185,6 +185,9 @@ const schema = {
      forms the database holds (server/frameRest.ts). To be removed once compact storage
      has run in production */
   DOOP_COMPACT_FRAME_STORAGE: bool({ default: true }),
+  /* MCP code mode: the run_code tool, where an agent's script calls the other tools in a
+     sandbox (server/mcp/tools/codeMode.ts). false leaves it off the tool list */
+  DOOP_MCP_CODE_MODE: bool({ default: true }),
   /* for tests: serve POST /test/settle-writes, so a test awaits the database writes the
      server has waiting instead of sleeping past their debounce, shut down on a `shutdown`
      message over an IPC channel the way SIGTERM shuts it down, and, outside production,

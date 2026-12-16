@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Request, Response } from 'express'
 import { registerFramePreview } from './chatgptApp.ts'
 import { loadToolTargets } from './toolLoads.ts'
+import { captureTools, registerCodeModeTools } from './mcp/tools/codeMode.ts'
 import { INSTRUCTIONS } from './mcp/instructions.ts'
 import { createToolContext } from './mcp/context.ts'
 import { registerDiscoveryTools } from './mcp/tools/discovery.ts'
@@ -33,6 +34,9 @@ import { serveMcpRequest } from './mcp/http.ts'
  *  records it and agent presence reads its brand from it. */
 export function buildMcpServer(owner?: string, ownerId?: string, clientName?: string): McpServer {
   const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
+
+  /* before loadToolTargets: run_code calls the handlers that wrapper makes */
+  const registry = captureTools(server)
 
   loadToolTargets(server)
 
@@ -75,6 +79,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   registerFrameEditsTools(server, ctx)
 
   registerFrameLifecycleTools(server, ctx)
+
+  /* last: it offers every tool registered above */
+  registerCodeModeTools(registry)
 
   return server
 }

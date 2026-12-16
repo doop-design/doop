@@ -40,6 +40,9 @@ const BY_CONTEXT = [
   'move_canvas',
   'delete_canvas',
   'get_profile',
+  /* code mode drives the other MCP tools from a script, to keep their answers out of an outside
+     agent's context; a resident calls its tools directly and has no use for it */
+  'run_code',
   /* repo import cards queued for a person's own MCP agent; the resident runs
      its repo cards itself (runRepoCards), reading the repo the same way */
   'take_repo_cards',
