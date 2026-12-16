@@ -55,7 +55,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.online.mockReturnValue(true)
   mocks.poll.mockReturnValue(null)
-  mocks.cli.mockResolvedValue({ opencode: { enabled: false, model: 'default', models: ['openai/gpt-5.6'] } })
+  mocks.cli.mockResolvedValue({
+    opencode: { enabled: false, model: 'default', models: ['openai/gpt-5.6'] },
+    devin: { enabled: false, model: 'default', models: [] },
+  })
   /* as the table does it: the settings sent laid over the row, the rest kept */
   mocks.saveCli.mockImplementation(async (_user: string, _agent: string, changes: object) => ({
     enabled: false,
@@ -142,7 +145,10 @@ it("stops a CLI agent's runs when it is switched off, and no other agent's", asy
 })
 
 it('changes only the CLI agent settings a request sends', async () => {
-  mocks.cli.mockResolvedValue({ opencode: { enabled: false, model: 'openai/gpt-5.6', models: [] } })
+  mocks.cli.mockResolvedValue({
+    opencode: { enabled: false, model: 'openai/gpt-5.6', models: [] },
+    devin: { enabled: false, model: 'default', models: [] },
+  })
   await post('/cli/opencode', { models: ['anthropic/claude-sonnet-5'] }, 'PUT')
   expect(mocks.saveCli).toHaveBeenLastCalledWith('alice', 'opencode', { models: ['anthropic/claude-sonnet-5'] })
   expect(mocks.cancel).not.toHaveBeenCalled()
@@ -161,5 +167,6 @@ it('lists the CLI agents with whether a desktop can run each now', async () => {
   const response = await fetch(`${origin}/cli`)
   expect(await response.json()).toEqual({
     opencode: { enabled: false, model: 'default', models: ['openai/gpt-5.6'], online: false },
+    devin: { enabled: false, model: 'default', models: [], online: false },
   })
 })

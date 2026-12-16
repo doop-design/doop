@@ -1,5 +1,5 @@
 /**
- * The CLI agents the desktop app runs tasks on over ACP (OpenCode): what this
+ * The CLI agents the desktop app runs tasks on over ACP: what this
  * computer has installed and agreed to (`native`, from the shell), and what
  * the account has switched on (`preferences`, from the server). The job loop
  * that carries the tasks out is the Claude Plan's (localAgent.ts).
@@ -106,7 +106,7 @@ export async function setCliAgent(agent: CliAgentId, change: { enabled?: boolean
 export async function disconnectCliAgent(userId: string, agent: CliAgentId) {
   await setCliAgent(agent, { enabled: false })
   if (!shellRunsCliAgent(agent)) return
-  await invokeShell('cli_agent_stop')
+  await invokeShell('cli_agent_stop', { agent })
   await invokeShell('cli_agent_connect', { userId, agent, enabled: false })
   await readNative(userId, agent)
 }

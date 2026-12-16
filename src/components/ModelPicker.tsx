@@ -32,6 +32,7 @@ import { MenuButton } from './ui/menu-button'
 const PROVIDER_MARK: Partial<Record<RunnerProvider, Brand>> = {
   'claude-local': 'claude',
   'opencode-local': 'opencode',
+  'devin-local': 'devin',
   'anthropic-key': 'claude',
   chatgpt: 'openai',
   'openai-key': 'openai',

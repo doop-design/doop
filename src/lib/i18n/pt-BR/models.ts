@@ -115,6 +115,8 @@ export const models: Catalog['models'] = {
   cliAgentShort: '{agent} neste computador, com os provedores que ele já usa',
   cliAgentOnlyDoopTools:
     'As tarefas recebem só as ferramentas de canvas do Doop: o {agent} não tem acesso aos seus arquivos nem ao terminal. Os provedores e logins dele ficam neste computador.',
+  devinOnlyDoopTools:
+    'As tarefas recebem só as ferramentas de canvas do Doop. O Doop nega as ferramentas de arquivo, terminal, web, subagentes e MCP não relacionadas do {agent}, e interrompe uma execução se outra ferramenta for concluída. Seus provedores e login ficam neste computador; plugins exigidos pela organização estão fora do controle do Doop.',
   cliAgentUpdateDoop: 'Atualize o app desktop do Doop para conectar o {agent}.',
   cliAgentNotFound: 'O {agent} não foi encontrado neste computador. Instale e clique em Atualizar.',
   cliAgentOutdated:

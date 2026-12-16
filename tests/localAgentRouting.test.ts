@@ -31,7 +31,10 @@ vi.mock('../server/modelAccounts.ts', () => ({
 vi.mock('../server/localAgentRuns.ts', () => ({ localAgentRuns: { online: mocks.online, start: mocks.start } }))
 import { pickModel } from '../server/agentModel.ts'
 
-const cliOff = { opencode: { enabled: false, model: 'default', models: [] } }
+const cliOff = {
+  opencode: { enabled: false, model: 'default', models: [] },
+  devin: { enabled: false, model: 'default', models: [] },
+}
 mocks.cli.mockResolvedValue(cliOff)
 
 afterEach(() => {
@@ -120,7 +123,10 @@ describe('a card with a runner pick', () => {
 
 describe('a CLI agent on the desktop', () => {
   const harness = { canvasId: 'c', prompt: '', system: '', tools: [], maxTurns: 1, execute: vi.fn() }
-  const openCodeOn = { opencode: { enabled: true, model: 'default', models: ['anthropic/claude-sonnet-5'] } }
+  const openCodeOn = {
+    opencode: { enabled: true, model: 'default', models: ['anthropic/claude-sonnet-5'] },
+    devin: { enabled: false, model: 'default', models: [] },
+  }
   const planOff = { enabled: false, model: 'default' }
 
   it('runs a picked task on the agent with a model its CLI listed', async () => {
@@ -137,6 +143,21 @@ describe('a CLI agent on the desktop', () => {
       { agent: 'opencode', model: 'anthropic/claude-sonnet-5' },
       harness,
     )
+  })
+
+  it('runs a picked task on Devin with a model its CLI listed', async () => {
+    mocks.preference.mockResolvedValue(planOff)
+    mocks.account.mockResolvedValue(null)
+    mocks.cli.mockResolvedValue({
+      opencode: { enabled: false, model: 'default', models: [] },
+      devin: { enabled: true, model: 'default', models: ['swe-2.1'] },
+    })
+    mocks.online.mockReturnValue(true)
+    const model = await pickModel('alice', { provider: 'devin-local', model: 'swe-2.1' })
+    expect(model).toMatchObject({ provider: 'devin-local', label: 'Devin (swe-2.1)' })
+    expect(mocks.online).toHaveBeenCalledWith('alice', 'devin')
+    void model?.runHarness?.(harness)
+    expect(mocks.start).toHaveBeenCalledWith('alice', { agent: 'devin', model: 'swe-2.1' }, harness)
   })
 
   it('keeps the model it is set to when the pick names one its CLI never listed', async () => {

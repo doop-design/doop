@@ -64,11 +64,11 @@ export function isClaudeEffort(value: unknown): value is ClaudeEffort {
  * Each is a connection of its own (`CliAgentProvider`), on this person's
  * computer, with the providers and logins that CLI is set up with.
  */
-export const CLI_AGENTS = ['opencode'] as const
+export const CLI_AGENTS = ['opencode', 'devin'] as const
 export type CliAgentId = (typeof CLI_AGENTS)[number]
 export type CliAgentProvider = `${CliAgentId}-local`
 
-export const CLI_AGENT_NAMES: Record<CliAgentId, string> = { opencode: 'OpenCode' }
+export const CLI_AGENT_NAMES: Record<CliAgentId, string> = { opencode: 'OpenCode', devin: 'Devin' }
 
 export function isCliAgentId(value: unknown): value is CliAgentId {
   return CLI_AGENTS.some((agent) => agent === value)
@@ -103,7 +103,8 @@ export function localAgentKindOf(provider: unknown): LocalAgentKind | undefined 
 export const CLI_DEFAULT_MODEL = 'default'
 export const MAX_CLI_MODELS = 400
 
-/** `provider/model` as the CLI lists it. Mirrored by `valid_model` in cli_agents.rs. */
+/** A model id as the CLI lists it (`provider/model` for OpenCode, a family slug for Devin).
+ *  Mirrored by `valid_model` in cli_agents.rs. */
 const CLI_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,199}$/
 
 export function isCliModel(value: unknown): value is string {
@@ -142,7 +143,7 @@ export interface LocalAgentJob {
   token: string
   prompt: string
   system: string
-  /** an alias or pinned id for Claude Code, `provider/model` or `default` for a CLI agent */
+  /** an alias or pinned id for Claude Code, the CLI's model id or `default` for a CLI agent */
   model: string
   effort?: ClaudeEffort
   maxTurns: number

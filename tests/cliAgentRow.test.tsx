@@ -7,8 +7,8 @@ import type { CliAgentStatus } from '../src/lib/api'
 
 const state = vi.hoisted(() => ({
   desktop: false,
-  preferences: null as { opencode: CliAgentStatus } | null,
-  native: {} as { opencode?: CliNativeStatus },
+  preferences: null as { opencode: CliAgentStatus; devin: CliAgentStatus } | null,
+  native: {} as { opencode?: CliNativeStatus; devin?: CliNativeStatus },
   connect: vi.fn().mockResolvedValue(undefined),
   set: vi.fn().mockResolvedValue(undefined),
 }))
@@ -31,12 +31,15 @@ import { CliAgentRow } from '../src/components/CliAgentRow'
 
 let root: Root
 let container: HTMLDivElement
-const mount = () => act(async () => root.render(<CliAgentRow agent="opencode" />))
+const mount = (agent: 'opencode' | 'devin' = 'opencode') => act(async () => root.render(<CliAgentRow agent={agent} />))
 const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === label)
 
 beforeEach(() => {
   state.desktop = false
-  state.preferences = { opencode: { enabled: false, model: 'default', models: [], online: false } }
+  state.preferences = {
+    opencode: { enabled: false, model: 'default', models: [], online: false },
+    devin: { enabled: false, model: 'default', models: [], online: false },
+  }
   state.native = {}
   vi.clearAllMocks()
   container = document.createElement('div')
@@ -59,6 +62,7 @@ it('points a browser at the desktop app while the agent is off', async () => {
 it('shows a browser the agent once it is on, with whether the desktop is there', async () => {
   state.preferences = {
     opencode: { enabled: true, model: 'openai/gpt-5.6', models: ['openai/gpt-5.6'], online: false },
+    devin: { enabled: false, model: 'default', models: [], online: false },
   }
   await mount()
   expect(container.textContent).toContain('offline')
@@ -92,9 +96,22 @@ it('refuses to connect an agent that is not installed, or too old to be locked d
   expect(state.connect).not.toHaveBeenCalled()
 })
 
+it('connects Devin as its own agent with its own version floor', async () => {
+  state.desktop = true
+  state.native = { devin: { installed: true, enabled: false, cliVersion: '3000.17.16' } }
+  await mount('devin')
+  expect(container.textContent).toContain('Devin')
+  expect(container.textContent).not.toContain('OpenCode 1.19.6')
+  await act(async () => button('Connect')!.click())
+  expect(state.connect).toHaveBeenCalledExactlyOnceWith('alice', 'devin')
+})
+
 it('is a connection with its version once this computer agreed to it', async () => {
   state.desktop = true
-  state.preferences = { opencode: { enabled: true, model: 'default', models: ['openai/gpt-5.6'], online: true } }
+  state.preferences = {
+    opencode: { enabled: true, model: 'default', models: ['openai/gpt-5.6'], online: true },
+    devin: { enabled: false, model: 'default', models: [], online: false },
+  }
   state.native = { opencode: { installed: true, enabled: true, cliVersion: '1.19.6' } }
   await mount()
   expect(container.textContent).toContain('This computer · OpenCode 1.19.6')

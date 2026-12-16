@@ -1,5 +1,5 @@
 /**
- * What a person set each CLI agent on their desktop to (OpenCode, driven over
+ * What a person set each CLI agent on their desktop to (driven over
  * ACP): on or off, the model, and the models its CLI listed. The desktop app
  * writes it; every browser of theirs reads it, so the composer can offer the
  * agent and its models wherever they are.

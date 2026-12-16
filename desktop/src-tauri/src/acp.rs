@@ -50,16 +50,40 @@ pub struct McpServer {
     pub token: String,
 }
 
+/// Which tool names may run to completion. OpenCode retitles an MCP tool as
+/// `doop_save_note`; Devin keeps a presentation title and reports the tool as
+/// `mcp__doop__save_note` in metadata. The internal discovery call Devin needs
+/// in between, `mcp_list_tools`, is not itself a canvas tool but can only list
+/// schemas, so it is allowed; every other built-in or MCP tool fails closed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToolGuard {
+    Prefix(String),
+    DevinMcp { server: String },
+}
+
+impl ToolGuard {
+    fn allows(&self, name: &str) -> bool {
+        match self {
+            ToolGuard::Prefix(prefix) => name.starts_with(prefix),
+            ToolGuard::DevinMcp { server } => name == "mcp_list_tools" || name.starts_with(&format!("mcp__{server}__")),
+        }
+    }
+}
+
+
+fn inference_tool_name(update: &Value) -> Option<&str> {
+    update.pointer("/_meta/cognition.ai~1inferenceToolName").and_then(Value::as_str)
+}
+
 /// What one prompt is run with.
 pub struct Session {
     /// the folder the agent is told it works in; an empty one of the run's own
     pub cwd: String,
     pub mcp: McpServer,
     pub prompt: String,
-    /// what the agent prefixes this server's tool names with (`doop_` for a
-    /// server named `doop`); a tool call that completes under any other name
-    /// ends the run
-    pub tool_prefix: String,
+    /// how a completed tool call is recognized as one of Doop's; anything
+    /// else ends the run
+    pub tool_guard: ToolGuard,
     /// the agent's name in what a person reads ("OpenCode")
     pub agent_name: String,
 }
@@ -172,15 +196,40 @@ impl Conversation {
                 // What the agent said before a tool call was not its last word.
                 self.text.clear();
                 let id = update["toolCallId"].as_str()?;
-                self.tools.insert(id.to_owned(), update["title"].as_str().unwrap_or_default().to_owned());
+                let presented = update["title"].as_str().unwrap_or_default();
+                let inferred = inference_tool_name(update);
+                let name = match self.session.tool_guard {
+                    ToolGuard::DevinMcp { .. } => inferred.unwrap_or_default(),
+                    ToolGuard::Prefix(_) => presented,
+                };
+                self.tools.insert(id.to_owned(), name.to_owned());
+                if matches!(self.session.tool_guard, ToolGuard::DevinMcp { .. }) {
+                    self.check_devin_tool_started(id);
+                }
                 self.check_tool(id, update);
                 None
             }
             "tool_call_update" => {
-                self.check_tool(update["toolCallId"].as_str()?, update);
+                let id = update["toolCallId"].as_str()?;
+                if matches!(self.session.tool_guard, ToolGuard::DevinMcp { .. }) {
+                    if let Some(name) = inference_tool_name(update) {
+                        self.tools.insert(id.to_owned(), name.to_owned());
+                    }
+                }
+                self.check_tool(id, update);
                 None
             }
             _ => None,
+        }
+    }
+
+    /// Devin names its real tool when the call starts, before it may finish;
+    /// stop a forbidden one then rather than giving its side effects the whole
+    /// call. A missing name is left to the completion check, which fails closed.
+    fn check_devin_tool_started(&mut self, id: &str) {
+        let name = self.tools.get(id).cloned().unwrap_or_default();
+        if !name.is_empty() && !self.session.tool_guard.allows(&name) {
+            self.fail_tool(&name);
         }
     }
 
@@ -191,13 +240,16 @@ impl Conversation {
         if update["status"] != "completed" {
             return;
         }
-        let name = self.tools.get(id).map(String::as_str).unwrap_or_default();
-        if name.starts_with(&self.session.tool_prefix) {
-            return;
+        let name = self.tools.get(id).cloned().unwrap_or_default();
+        if !self.session.tool_guard.allows(&name) {
+            self.fail_tool(&name);
         }
+    }
+
+    fn fail_tool(&mut self, name: &str) {
         let shown: String = name.chars().take(80).collect();
         self.outcome = Some(Outcome::failed(format!(
-            "{} ran a tool that is not one of Doop's ({shown}), so the run was stopped. Update {} and retry.",
+            "{} called a tool that is not one of Doop's ({shown}), so the run was stopped. Update {} and retry.",
             self.session.agent_name, self.session.agent_name
         )));
     }
@@ -499,7 +551,7 @@ mod tests {
             cwd: "/tmp/run".into(),
             mcp: McpServer { name: "doop".into(), url: "https://doop.test/local-agent/mcp/1".into(), token: "t0ken".into() },
             prompt: "Draw a pricing page".into(),
-            tool_prefix: "doop_".into(),
+            tool_guard: ToolGuard::Prefix("doop_".into()),
             agent_name: "OpenCode".into(),
         }
     }
@@ -634,6 +686,64 @@ mod tests {
         let mut conversation = prompted();
         conversation.receive(&update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "never-announced", "status": "completed"})));
         assert!(conversation.outcome().is_some());
+    }
+
+    #[test]
+    fn devins_mcp_metadata_is_checked_instead_of_its_presentation_title() {
+        let mut conversation = Conversation::new(Session {
+            tool_guard: ToolGuard::DevinMcp { server: "doop".into() },
+            ..session()
+        });
+        conversation.receive(&initialized());
+        conversation.receive(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "ses_1"}}));
+        conversation.receive(&update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c1",
+            "title": "Calling save_note from doop",
+            "_meta": {"cognition.ai/inferenceToolName": "mcp__doop__save_note"},
+        })));
+        conversation.receive(&update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"})));
+        assert!(conversation.outcome().is_none());
+
+        conversation.receive(&update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c2",
+            "title": "Ran echo",
+            "_meta": {"cognition.ai/inferenceToolName": "exec"},
+        })));
+        // A known forbidden Devin tool is stopped as it starts, without waiting
+        // for whatever it would do before its completion event.
+        let outcome = conversation.outcome().unwrap();
+        assert!(!outcome.success && outcome.text.contains("not one of Doop's (exec)"));
+
+        let mut discovery = Conversation::new(Session {
+            tool_guard: ToolGuard::DevinMcp { server: "doop".into() },
+            ..session()
+        });
+        discovery.receive(&initialized());
+        discovery.receive(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "ses_1"}}));
+        discovery.receive(&update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c3",
+            "title": "Listed MCP tools for doop",
+            "_meta": {"cognition.ai/inferenceToolName": "mcp_list_tools"},
+        })));
+        discovery.receive(&update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c3", "status": "completed"})));
+        assert!(discovery.outcome().is_none());
+
+        let mut title_only = Conversation::new(Session {
+            tool_guard: ToolGuard::DevinMcp { server: "doop".into() },
+            ..session()
+        });
+        title_only.receive(&initialized());
+        title_only.receive(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "ses_1"}}));
+        title_only.receive(&update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c4",
+            "title": "mcp__doop__save_note",
+        })));
+        title_only.receive(&update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c4", "status": "completed"})));
+        assert!(title_only.outcome().is_some_and(|outcome| !outcome.success));
     }
 
     fn watch() -> Watch {

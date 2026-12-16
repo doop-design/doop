@@ -429,36 +429,53 @@
   Tests: `runFailure.test.ts`, `localAgentRuns.test.ts`, `result_event_reads_is_error_and_errors` in `claude.rs`.
 - CLI agents on the desktop (`desktop/src-tauri/src/acp.rs`, `desktop/src-tauri/src/cli_agents.rs`,
   `shared/localAgent.ts`, `server/cliAgentPreferences.ts`, `src/lib/cliAgents.ts`,
-  `src/components/CliAgentRow.tsx`): the desktop app also runs tasks on OpenCode (`opencode-local`), with whatever
-  providers and logins that CLI is set up with; no credential of it reaches Doop. Unlike Claude Code it is driven
-  over the Agent Client Protocol: `acp.rs` is a blocking client for newline-delimited JSON-RPC on the CLI's
-  stdin/stdout (`initialize`, `session/new` with Doop's run-scoped MCP server and its token, which is sent on
-  stdin and never written to disk, `session/prompt`, `session/update` text as progress), generic over the agent;
-  `cli_agents.rs` holds one `Agent` entry per CLI (where it installs, the version floor, arguments, environment
-  and the config a run gets), so another ACP agent is an entry, not a runner. A run is locked down to Doop's
-  tools: OpenCode gets a config of its own (`OPENCODE_CONFIG`, a `doop-canvas` agent whose permissions deny
-  everything but `doop_*`, the system prompt as the agent's prompt), project config, Claude Code compatibility
-  and external skills off, the variables that outrank that config removed, and an empty working directory; the
-  client answers every permission request with a refusal and fails a run in which a tool outside `doop_*`
-  completes. OpenCode retries a provider error forever without telling its client, so the runner reads its error
-  log: five provider errors in a row, five idle minutes or thirty minutes in all end the run. The floor is OpenCode
-  1.19.6, the version this was checked against. The person agrees per account and computer in a native dialog
-  (`cli_agent_connect`); shells advertise the agents they run with `__DOOP_CLI_AGENTS__`. The account's side is
-  `cli_agent_preferences` (migration 0068: on/off, model, and the models `opencode models` listed on the desktop,
+  `src/components/CliAgentRow.tsx`): the desktop app also runs tasks on OpenCode (`opencode-local`) and Devin
+  (`devin-local`), with whatever providers and logins that CLI is set up with; no credential of it reaches Doop.
+  Unlike Claude Code they are driven over the Agent Client Protocol: `acp.rs` is a blocking client for
+  newline-delimited JSON-RPC on the CLI's stdin/stdout (`initialize`, `session/new` with Doop's run-scoped MCP
+  server and its token, which is sent on stdin and never written to disk by Doop, `session/prompt`, `session/update`
+  text as progress), generic over the agent; `cli_agents.rs` holds one `Agent` entry per CLI (where it installs,
+  the version floor, arguments, environment and the config a run gets), so another ACP agent is an entry, not a
+  runner. A run is locked down to Doop's tools: OpenCode gets a config of its own (`OPENCODE_CONFIG`, a
+  `doop-canvas` agent whose permissions deny everything but `doop_*`, the system prompt as the agent's prompt),
+  project config, Claude Code compatibility and external skills off, the variables that outrank that config
+  removed, and an empty working directory. Devin gets a controlled user config (`--config`, with its coding,
+  shell, file, web, subagent and MCP-management tools in `disabled_tools` (named one by one, including Devin's
+  ACP workspace, terminal and scripted-tool surfaces; a `*` entry does not cover those ACP surfaces), every personal config source off,
+  cloud config off, and permissions allowing only `mcp__doop__*`), runs `acp --process-model in-process`, and is
+  given the system prompt ahead of the task because Devin has no per-agent prompt setting. The one personal
+  setting carried over is `agent.model`, so a default run still uses the model the person made their CLI's
+  default. Only a small parent environment allowlist reaches it, so DEVIN/CHISEL/provider variables cannot
+  redirect the API, override the model or turn on wire logging; its home, XDG or Windows application-data
+  folders, temporary folder and `DEVIN_SESSIONS_DIR` point into the job folder, with only `credentials.toml`
+  and the installation id copied in, and those artifacts are removed with the run rather than entering the person's normal Devin
+  session list. The job folder's `.devin/config.json` forbids every plugin at repo level; personal plugins are
+  already kept out by the isolated home and `cloud:false`, while organization-required plugins, hooks included, are
+  policy outside Doop's control. The client answers every permission
+  request with a refusal and fails a run over a tool outside Doop's; OpenCode's tools are checked by their
+  `doop_*` titles when one completes, Devin's by `_meta.cognition.ai/inferenceToolName` as `mcp__doop__*` as
+  soon as a call starts (a missing name still fails closed at completion), with only its schema-only
+  `mcp_list_tools` besides. OpenCode retries a provider error forever without telling its client, so
+  the runner reads its error log: five provider errors in a row, five idle minutes or thirty minutes in all end
+  the run. The floors are OpenCode 1.19.6 and Devin 3000.13.4, the versions this was checked against. Devin's
+  model menu is its family slugs (`devin models list --format json`; `--model` accepts a family slug), so its
+  ids have no provider prefix and stay short rather than expanding into the thousands of reasoning/performance variants under them. The person agrees per account and computer in a native
+  dialog (`cli_agent_connect`), which for Devin names the boundaries and the organization-plugin caveat rather
+  than promising a perfect sandbox; shells advertise the agents they run with `__DOOP_CLI_AGENTS__`. The account's
+  side is `cli_agent_preferences` (migration 0068: on/off, model, and the models the CLI listed on the desktop,
   so a browser's menus match), `GET /api/local-agent/cli` and `PUT /api/local-agent/cli/:agent`, which changes
   only the settings sent (the desktop's model-list refresh sends the list alone, so it never undoes a switch made
-  meanwhile). The relay is the
-  Plan's (`server/localAgentRuns.ts`): a job carries `agent` (absent is Claude Code, which older shells read), a
-  desktop's poll names the agents it can run now and is handed only work for those, `online(userId, agent)` is per
-  agent, and switching an agent off, the Plan included, stops its runs alone. The desktop names every agent
-  connected on that computer (`readyCliAgents`) and the server keeps those the account has on, so one switched on
-  from a browser is picked up at the next poll. `acp.rs` writes to the CLI from a thread of its own, so a CLI that
-  stops reading cannot hold up Stop or the time limits. `resolveDefault` takes a CLI agent as a marked default,
-  and as the fallback only after the Plan and every account, since it runs only while the desktop is open; like
-  the Plan it never hands work on while the desktop is away. Not there yet: a file panel for a CLI Doop did not
-  find, an installer, an effort dial, and Antigravity's `agy`, which has no ACP mode. Tests: the unit tests in
-  `acp.rs` and `cli_agents.rs` (an ignored one drives a real OpenCode), `localAgentRuns.test.ts`,
-  `localAgentRouting.test.ts`, `localAgentPreferences.test.ts`, `agentRunners.test.ts`,
+  meanwhile). The relay is the Plan's (`server/localAgentRuns.ts`): a job carries `agent` (absent is Claude Code,
+  which older shells read), a desktop's poll names the agents it can run now and is handed only work for those,
+  `online(userId, agent)` is per agent, and switching an agent off, the Plan included, stops its runs alone. The
+  desktop names every agent connected on that computer (`readyCliAgents`) and the server keeps those the account
+  has on, so one switched on from a browser is picked up at the next poll. `acp.rs` writes to the CLI from a
+  thread of its own, so a CLI that stops reading cannot hold up Stop or the time limits. `resolveDefault` takes a
+  CLI agent as a marked default, and as the fallback only after the Plan and every account, since it runs only
+  while the desktop is open; like the Plan it never hands work on while the desktop is away. Not there yet: a
+  file panel for a CLI Doop did not find, an installer, an effort dial, and Antigravity's `agy`, which has no ACP
+  mode. Tests: the unit tests in `acp.rs` and `cli_agents.rs` (ignored ones drive a real OpenCode or Devin),
+  `localAgentRuns.test.ts`, `localAgentRouting.test.ts`, `localAgentPreferences.test.ts`, `agentRunners.test.ts`,
   `cliAgentPreferences.test.ts`, `cliAgents.test.ts`, `cliAgentRow.test.tsx`.
 - Checked work (`server/changeChecks.ts`, its header has the rules): a resident run on a card must have
   looked at what it changed before it finishes. Tests: `residentChecks.test.ts`.

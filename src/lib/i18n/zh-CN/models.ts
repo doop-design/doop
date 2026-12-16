@@ -113,6 +113,8 @@ export const models: Catalog['models'] = {
   cliAgentShort: '本机上的 {agent}，使用其已配置的提供商',
   cliAgentOnlyDoopTools:
     '任务仅可调用 Doop 的画布工具：{agent} 无权访问你的本地文件或终端，其提供商与登录状态均保留在本机。',
+  devinOnlyDoopTools:
+    '任务仅会获得 Doop 的画布工具。Doop 会禁止 {agent} 的文件、终端、网页、子代理及无关 MCP 工具，并在其他工具执行完成时终止运行。其提供商与登录状态均保留在本机；组织强制要求的插件不受 Doop 控制。',
   cliAgentUpdateDoop: '请更新 Doop 桌面端应用以连接 {agent}。',
   cliAgentNotFound: '未在本机找到 {agent}。请先安装，然后点击“刷新”。',
   cliAgentOutdated: '{agent} {version} 低于 Doop 所需的 {min}。请在终端中更新，然后点击“刷新”。',

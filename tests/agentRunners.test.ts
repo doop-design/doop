@@ -25,7 +25,10 @@ import { accountsView, cliAgentModels, listRunners } from '../server/agentRunner
 import { accountWithPick, type ModelAccount } from '../server/modelAccounts.ts'
 import { resolveDefault } from '../server/agentDefaults.ts'
 
-const cliOff = { opencode: { enabled: false, model: 'default', models: [] } }
+const cliOff = {
+  opencode: { enabled: false, model: 'default', models: [] },
+  devin: { enabled: false, model: 'default', models: [] },
+}
 mocks.cli.mockResolvedValue(cliOff)
 
 afterEach(() => {
@@ -88,13 +91,21 @@ describe('cliAgentModels', () => {
     const menu = cliAgentModels('opencode', { enabled: true, model: 'openai/gone', models: ['openai/here'] })
     expect(menu.map((m) => m.id)).toEqual(['default', 'openai/gone', 'openai/here'])
   })
+  it('lists a Devin model id, which has no provider prefix to strip', () => {
+    const menu = cliAgentModels('devin', { enabled: true, model: 'default', models: ['swe-2.1'] })
+    expect(menu.map((m) => m.id)).toEqual(['default', 'swe-2.1'])
+    expect(menu[1]).toMatchObject({ name: 'swe-2.1', blurb: '' })
+  })
 })
 
 describe('listRunners', () => {
   it('lists a CLI agent that is on, with whether a desktop can run it now', async () => {
     mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
     mocks.accounts.mockResolvedValue([])
-    mocks.cli.mockResolvedValue({ opencode: { enabled: true, model: 'default', models: ['openai/gpt-5.6'] } })
+    mocks.cli.mockResolvedValue({
+      opencode: { enabled: true, model: 'default', models: ['openai/gpt-5.6'] },
+      devin: { enabled: false, model: 'default', models: [] },
+    })
     mocks.online.mockImplementation((_user: string, agent?: string) => agent === 'opencode')
     const { runners, default: byDefault } = await listRunners('alice')
     expect(byDefault).toBe('opencode-local')
@@ -102,6 +113,22 @@ describe('listRunners', () => {
       expect.objectContaining({ provider: 'opencode-local', name: 'OpenCode', online: true, model: 'default' }),
     ])
     expect(runners[0]!.models.map((m) => m.id)).toEqual(['default', 'openai/gpt-5.6'])
+  })
+
+  it('lists Devin as its own local runner when it is on', async () => {
+    mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
+    mocks.accounts.mockResolvedValue([])
+    mocks.cli.mockResolvedValue({
+      opencode: { enabled: false, model: 'default', models: [] },
+      devin: { enabled: true, model: 'default', models: ['swe-2.1'] },
+    })
+    mocks.online.mockImplementation((_user: string, agent?: string) => agent === 'devin')
+    const { runners, default: byDefault } = await listRunners('alice')
+    expect(byDefault).toBe('devin-local')
+    expect(runners).toEqual([
+      expect.objectContaining({ provider: 'devin-local', name: 'Devin', online: true, model: 'default' }),
+    ])
+    expect(runners[0]!.models.map((m) => m.id)).toEqual(['default', 'swe-2.1'])
   })
 
   it('lists the Plan and every account that is on, leaving switched-off ones out', async () => {

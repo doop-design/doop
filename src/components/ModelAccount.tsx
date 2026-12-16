@@ -205,6 +205,7 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
   const { view, refresh, set } = useModelAccounts()
   const localState = useLocalAgent()
   const openCodeConnected = useCliAgentConnected('opencode')
+  const devinConnected = useCliAgentConnected('devin')
   const [showKey, setShowKey] = useState<false | Exclude<ModelAccountKind, 'chatgpt'>>(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -1073,6 +1074,18 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
           agent="opencode"
           isDefault={view.default === 'opencode-local'}
           onMakeDefault={() => void makeDefault('opencode-local')}
+          onChange={refresh}
+        />
+      ),
+    },
+    {
+      connected: devinConnected,
+      node: (
+        <CliAgentRow
+          key="devin-local"
+          agent="devin"
+          isDefault={view.default === 'devin-local'}
+          onMakeDefault={() => void makeDefault('devin-local')}
           onChange={refresh}
         />
       ),

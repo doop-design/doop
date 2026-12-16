@@ -21,7 +21,7 @@ import { DownloadIcon } from './ui/icons'
 import { cn } from '@/lib/utils'
 import { DOWNLOAD_URL } from '../lib/siteLinks'
 
-const AGENT_MARK: Record<CliAgentId, AppIconBrand> = { opencode: 'opencode' }
+const AGENT_MARK: Record<CliAgentId, AppIconBrand> = { opencode: 'opencode', devin: 'devin' }
 
 /** Whether the pane lists the agent under Connected: in the desktop app once
  *  this computer agreed to it, in a browser once the account has it on. */
@@ -33,7 +33,7 @@ export function useCliAgentConnected(agent: CliAgentId): boolean {
 }
 
 /**
- * A CLI agent on the person's computer (OpenCode) as a Settings connection.
+ * A CLI agent on the person's computer as a Settings connection.
  * The desktop app connects it and reads its models; a browser shows it once
  * it is on, with the model still pickable from the list the desktop stored.
  */
@@ -154,7 +154,13 @@ export function CliAgentRow({
                 })}
               </p>
             )}
-            {supported && <p>{t('models.cliAgentOnlyDoopTools', { agent: name })}</p>}
+            {supported && (
+              <p>
+                {agent === 'devin'
+                  ? t('models.devinOnlyDoopTools', { agent: name })
+                  : t('models.cliAgentOnlyDoopTools', { agent: name })}
+              </p>
+            )}
             {supported && native && !usable && (
               <div>
                 <Button

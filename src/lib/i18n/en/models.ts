@@ -113,6 +113,8 @@ export const models = {
   cliAgentShort: '{agent} on this computer, with the providers it is set up with',
   cliAgentOnlyDoopTools:
     'Tasks get Doop’s canvas tools only: {agent} is given no access to your files or terminal. Its providers and logins stay on this computer.',
+  devinOnlyDoopTools:
+    'Tasks are offered Doop’s canvas tools only. Doop denies {agent}’s file, terminal, web, subagent, and unrelated MCP tools, and fails a run if another tool completes. Its providers and sign-in stay on this computer; organization-required plugins are outside Doop’s control.',
   cliAgentUpdateDoop: 'Update the Doop desktop app to connect {agent}.',
   cliAgentNotFound: '{agent} was not found on this computer. Install it, then Refresh.',
   cliAgentOutdated: '{agent} {version} is older than the {min} Doop needs. Update it in a terminal, then Refresh.',
