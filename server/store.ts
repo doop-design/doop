@@ -14,6 +14,7 @@ import {
   type ComponentSnapshot,
 } from '../shared/components.ts'
 import { composeFrameHtml } from '../shared/frameCompose.ts'
+import { env } from './env.ts'
 import {
   THEMES_DEPENDENCY,
   bumpStyle,
@@ -1688,11 +1689,15 @@ class Store {
       id: nanoid(10),
       frameId: frame.id,
       title: frame.name,
-      html: composeFrameHtml(frame.html, {
-        tokens: c.tokens ?? [],
-        themes: c.tokenThemes ?? [],
-        components: c.components ?? [],
-      }),
+      html: composeFrameHtml(
+        frame.html,
+        {
+          tokens: c.tokens ?? [],
+          themes: c.tokenThemes ?? [],
+          components: c.components ?? [],
+        },
+        { origin: new URL(env.BETTER_AUTH_URL).origin },
+      ),
       width: frame.width,
       height: frame.height,
       pinnedBy: by,

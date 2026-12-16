@@ -1,4 +1,5 @@
 import { env } from '../env.ts'
+import path from 'node:path'
 import express from 'express'
 import { fromNodeHeaders } from 'better-auth/node'
 import { store } from '../store.ts'
@@ -34,7 +35,9 @@ export function mountAssetsRoutes(app: express.Express) {
     /* ?element=<data-doop-id> or ?selector=<css>: one layer, cut from the render */
     const layer = layerRefFromQuery(req.query)
     if (layer === null)
-      return res.status(400).json({ error: 'element must be a data-doop-id; selector a CSS selector' })
+      return res.status(400).json({
+        error: 'element must be a data-doop-id; selector a CSS selector',
+      })
     /* any multiplier the export picker offers; a missing or unreadable one
      is 1x, as before there was a picker */
     const requested = fitExportScale(frame, parseExportScale(req.query.scale) ?? 1)
@@ -106,6 +109,20 @@ export function mountAssetsRoutes(app: express.Express) {
     }
   })
 
+  /* The UI SDK's stylesheet and element modules (shared/uiSdk.ts). A frame runs on an
+     opaque origin — its iframe is `srcdoc` with `sandbox="allow-scripts"` — so its
+     module imports of these files are cross-origin and the browser requires CORS
+     (measured: without it every import fails, and with it the tags upgrade). Public
+     and pinned by package.json, so far-future caching is safe. */
+  app.use(
+    '/ui-sdk',
+    express.static(path.join(process.cwd(), 'node_modules/@ui-sdk/web/browser'), {
+      immutable: true,
+      maxAge: '30d',
+      setHeaders: (res) => res.setHeader('Access-Control-Allow-Origin', '*'),
+    }),
+  )
+
   /* Curated background library (server/backgrounds.ts): /bg/<id>.webp and  */
   /* /bg/<id>-t.webp straight from object storage. Public and immutable —  */
   /* the catalog is checked in, the bytes are put there by the import      */
@@ -122,7 +139,9 @@ export function mountAssetsRoutes(app: express.Express) {
       res.send(buf)
     } catch (e) {
       reportError(e, { where: 'backgrounds.read', req })
-      res.status(500).json({ error: e instanceof Error ? e.message : 'background fetch failed' })
+      res.status(500).json({
+        error: e instanceof Error ? e.message : 'background fetch failed',
+      })
     }
   })
 
@@ -146,15 +165,18 @@ export function mountAssetsRoutes(app: express.Express) {
     const token = req.params.token ?? ''
     const ticket = beginTicketUpload(token)
     if (!ticket)
-      return res
-        .status(410)
-        .json({ error: 'invalid, expired or already-used upload ticket — request a new one via the upload_asset tool' })
+      return res.status(410).json({
+        error: 'invalid, expired or already-used upload ticket — request a new one via the upload_asset tool',
+      })
     let success = false
     try {
       /* on any early rejection, destroy the request stream — otherwise curl
        keeps sending a body nobody reads and the connection deadlocks */
       const font = ticket.kind === 'font'
-      const imageCap = uploadCap({ canvasId: ticket.canvasId, userId: ticket.ownerId })
+      const imageCap = uploadCap({
+        canvasId: ticket.canvasId,
+        userId: ticket.ownerId,
+      })
       const cap = font ? MAX_FONT_BYTES : imageCap.bytes
       const tooBig = font ? `file exceeds the ${cap / 1024 / 1024} MB limit` : imageCap.exceeded
       if (Number(req.headers['content-length'] || 0) > cap) {
@@ -186,7 +208,11 @@ export function mountAssetsRoutes(app: express.Express) {
       }
       const asset = await createAsset(
         Buffer.concat(chunks),
-        { canvasId: ticket.canvasId, ownerId: ticket.ownerId, uploadedBy: ticket.uploadedBy },
+        {
+          canvasId: ticket.canvasId,
+          ownerId: ticket.ownerId,
+          uploadedBy: ticket.uploadedBy,
+        },
         imageCap,
       )
       success = true

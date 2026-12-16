@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto'
 import { type ComponentDef } from '../shared/components.ts'
 import type { DesignToken } from '../shared/designTokens.ts'
 import { composeFrame, type ComposeOptions } from '../shared/frameCompose.ts'
+import { UI_SDK_BRIDGE_NAMES, uiSdkTagsUsed } from '../shared/uiSdk.ts'
 import type { Canvas, Frame, WireFrame } from '../shared/types.ts'
 import { carriesHtml, htmlLoaded, withHtml } from './frameHtml.ts'
 import { resourcesOf } from './frameCompose.ts'
+import { env } from './env.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
@@ -35,7 +37,8 @@ export function legacyFrame<F extends WireFrame>(
 ): LegacyFrame<F> {
   if (!canvas || !carriesHtml(frame)) return { frame, key: '' }
   const source = frame.html as string
-  const composed = composeFrame(source, resourcesOf(canvas), options)
+  const origin = new URL(env.BETTER_AUTH_URL).origin
+  const composed = composeFrame(source, resourcesOf(canvas), { origin, ...options })
   return {
     frame: composed.html === source ? frame : (withHtml(frame as unknown as Frame, composed.html) as unknown as F),
     key: keyOf(composed.shared),
@@ -98,6 +101,10 @@ function reaches(html: string, names: ReadonlySet<string> | 'all', components: r
   const named = (text: string) =>
     names === 'all' ? text.includes('var(') : [...names].some((name) => text.includes(name))
   if (named(html)) return true
+  /* an SDK frame is restyled by tokens its source never names (shared/uiSdk.ts), so any
+     change the bridge could read reaches it; over-inclusive, and composing is the cheap part */
+  if (uiSdkTagsUsed(html).length && (names === 'all' || [...names].some((name) => UI_SDK_BRIDGE_NAMES.has(name))))
+    return true
   if (!html.includes(DOOP_ATTR.instance)) return false
   return components.some((def) => named(def.css) && html.includes(instanceOf(def.id)))
 }

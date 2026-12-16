@@ -68,6 +68,10 @@ export const DOOP_ATTR = {
   /** that frozen stylesheet, in the head of the frame holding the detached element */
   detachedCss: 'data-doop-detached-css',
 
+  /* --- the UI SDK (shared/uiSdk.ts) --- */
+  /** the SDK's stylesheet, token bridge or element imports, in a frame whose source names a `ui-*` tag */
+  uiSdk: 'data-doop-ui-sdk',
+
   /* --- tokens, themes and fonts --- */
   /** the `<style>` block of the canvas's design tokens, composed in when a frame is read */
   tokens: 'data-doop-tokens',
