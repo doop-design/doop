@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { runInSandbox, type CallOutcome } from '../server/mcp/codeSandbox.ts'
 import { buildMcpServer } from '../server/mcp.ts'
 import { store } from '../server/store.ts'
@@ -53,7 +54,8 @@ describe('the code mode sandbox', () => {
   it('stops a script that computes too long, outgrows its memory or waits too long', async () => {
     expect((await sandbox('while (true) {}', { cpuMs: 100 })).error).toMatch(/computed for/)
     expect(
-      (await sandbox(`const a = []; while (true) a.push('x'.repeat(1000))`, { memoryBytes: 8e6 })).error,
+      (await sandbox(`const a = []; while (true) a.push('x'.repeat(1000))`, { memoryBytes: 8e6, turnMs: 10_000 }))
+        .error,
     ).toContain('out of memory')
     const slow = await runInSandbox('await tools.wait()', {
       tools: ['wait'],
@@ -64,6 +66,59 @@ describe('the code mode sandbox', () => {
     expect(slow.error).toBe('the run took longer than 50ms and was stopped')
     /* a stopped run leaves the next one unharmed */
     expect((await sandbox('return 1')).result).toBe(1)
+  })
+
+  it('never holds the server’s event loop for long, even when the script catches the stop', async () => {
+    /* QuickJS's interrupt cannot be caught, so a turn ends at turnMs whatever the script does */
+    const started = Date.now()
+    const run = await sandbox('for (;;) { try { while (true) {} } catch {} }')
+    expect(run.error).toContain('without awaiting')
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  it('stops on cancel, while waiting on a tool or mid-loop', async () => {
+    const waiting = new AbortController()
+    const pendingRun = runInSandbox('await tools.wait()', {
+      tools: ['wait'],
+      call: () => new Promise((resolve) => setTimeout(() => resolve({ ok: true, value: 1 }), 2000)),
+      describe: () => undefined,
+      signal: waiting.signal,
+    })
+    setTimeout(() => waiting.abort(), 30)
+    expect((await pendingRun).error).toBe('the run was cancelled')
+
+    const looping = new AbortController()
+    looping.abort()
+    const run = await runInSandbox('while (true) {}', {
+      tools: [],
+      call: echo,
+      describe: () => undefined,
+      signal: looping.signal,
+    })
+    expect(run.error).toBe('the run was cancelled')
+  })
+
+  it('starts no queued call once the run has stopped', async () => {
+    let started = 0
+    const run = await runInSandbox('await Promise.all([1, 2, 3, 4, 5].map((n) => tools.edit({ n })))', {
+      tools: ['edit'],
+      call: async () => {
+        started++
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        return { ok: true, value: null }
+      },
+      describe: () => undefined,
+      limits: { maxConcurrentCalls: 1, wallMs: 50 },
+    })
+    expect(run.error).toContain('took longer than')
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(started).toBe(1)
+  })
+
+  it('counts empty console lines against the budget', async () => {
+    const run = await sandbox(`for (let i = 0; i < 5000; i++) console.log('')`, { maxLogChars: 100 })
+    expect(run.logs.length).toBeLessThanOrEqual(101)
+    expect(run.logs.at(-1)).toContain('console output cut')
   })
 
   it('caps tool calls, concurrency and console output', async () => {
@@ -97,7 +152,10 @@ describe('the code mode sandbox', () => {
 describe('run_code over MCP', () => {
   afterEach(() => unstubAllEnvs())
 
-  async function connect(canvases: { id: string; ownerId: string; name: string }[]) {
+  async function connect(
+    canvases: { id: string; ownerId: string; name: string }[],
+    addTools?: (server: ReturnType<typeof buildMcpServer>) => void,
+  ) {
     for (const canvas of canvases)
       store.canvases.set(canvas.id, {
         createdAt: 0,
@@ -107,6 +165,7 @@ describe('run_code over MCP', () => {
         ...canvas,
       } as never)
     const server = buildMcpServer('Test Owner', 'test-owner-id')
+    addTools?.(server)
     const client = new Client({ name: 'code-mode-test', version: '1.0.0' })
     const [a, b] = InMemoryTransport.createLinkedPair()
     await server.connect(b)
@@ -179,6 +238,63 @@ describe('run_code over MCP', () => {
         code: `return [typeof tools.run_code, typeof tools.get_canvas, describeTool('run_code'), Object.keys(describeTool('update_canvas').properties)]`,
       })
       expect(summary.result).toEqual(['undefined', 'function', null, expect.arrayContaining(['canvas_id', 'name'])])
+    } finally {
+      await close()
+    }
+  })
+
+  it('attaches the files tools return, and says so to the script', async () => {
+    const { run, close } = await connect([], (server) =>
+      server.registerTool('fake_pdf', { inputSchema: {} }, async () => ({
+        content: [
+          {
+            type: 'resource' as const,
+            resource: { uri: 'doop://canvas/x/a.pdf', mimeType: 'application/pdf', blob: 'JVBERi0=' },
+          },
+          { type: 'text' as const, text: 'a.pdf (1 page) is attached' },
+        ],
+      })),
+    )
+    try {
+      const { result, summary } = await run({ code: 'return await tools.fake_pdf({})' })
+      expect(summary.result).toMatchObject({
+        data: 'a.pdf (1 page) is attached',
+        files: [{ uri: 'doop://canvas/x/a.pdf', mimeType: 'application/pdf' }],
+      })
+      expect(result.content).toContainEqual({
+        type: 'resource',
+        resource: { uri: 'doop://canvas/x/a.pdf', mimeType: 'application/pdf', blob: 'JVBERi0=' },
+      })
+    } finally {
+      await close()
+    }
+  })
+
+  it('never drops human feedback a call claimed, however many other notes came first', async () => {
+    const { run, close } = await connect([], (server) => {
+      server.registerTool('noisy', { inputSchema: { n: z.number() } }, async ({ n }) => ({
+        content: [
+          { type: 'text' as const, text: '{}' },
+          { type: 'text' as const, text: `note ${n}` },
+        ],
+      }))
+      server.registerTool('claims', { inputSchema: {} }, async () => ({
+        content: [
+          { type: 'text' as const, text: '{}' },
+          {
+            type: 'text' as const,
+            text: 'HUMAN FEEDBACK — open request(s) on this canvas, now assigned to YOU:\n- Ana: bigger logo',
+          },
+        ],
+      }))
+    })
+    try {
+      const { rest } = await run({
+        code: 'for (let n = 0; n < 20; n++) await tools.noisy({ n }); await tools.claims({})',
+      })
+      const texts = rest.map((block) => block.text ?? '')
+      expect(texts[0]).toContain('Ana: bigger logo')
+      expect(texts.some((text) => text.includes('more notes left out'))).toBe(true)
     } finally {
       await close()
     }

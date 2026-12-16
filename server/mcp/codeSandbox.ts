@@ -22,6 +22,9 @@ type SandboxLimits = {
   wallMs: number
   /** the time the script itself runs, summed over every turn it gets */
   cpuMs: number
+  /** the longest one turn may run: the script runs on the server's main thread, so a turn
+   *  blocks every other request until it yields (awaits a tool call or finishes) */
+  turnMs: number
   memoryBytes: number
   stackBytes: number
   /** tool calls in one run */
@@ -35,6 +38,7 @@ type SandboxLimits = {
 const DEFAULT_SANDBOX_LIMITS: SandboxLimits = {
   wallMs: 5 * 60_000,
   cpuMs: 10_000,
+  turnMs: 250,
   memoryBytes: 64 * 1024 * 1024,
   stackBytes: 1024 * 1024,
   maxCalls: 100,
@@ -106,11 +110,14 @@ const PRELUDE = `(() => {
   globalThis.console = Object.freeze({ log: line('log'), info: line('info'), warn: line('warn'), error: line('error') })
 })()`
 
+const MAX_LOG_LINES = 1000
+
 class Interrupted extends Error {}
 
 /** Run `code` as the body of an async function, so it may `await` and `return`. */
 export async function runInSandbox(code: string, options: SandboxOptions): Promise<SandboxResult> {
   const limits = { ...DEFAULT_SANDBOX_LIMITS, ...options.limits }
+  if (options.signal?.aborted) return { ok: false, error: 'the run was cancelled', logs: [], calls: 0 }
   /* a module of its own per run (a few ms): one stopped part way is dropped whole, unfreed */
   const quickjs = await newQuickJSWASMModule()
   const runtime = quickjs.newRuntime()
@@ -129,7 +136,16 @@ export async function runInSandbox(code: string, options: SandboxOptions): Promi
   const pending = new Set<QuickJSDeferredPromise>()
 
   /* the script computes only inside these turns; the interrupt handler counts their time */
-  runtime.setInterruptHandler(() => cpuUsed + (Date.now() - turnStartedAt) > limits.cpuMs)
+  let interruptedFor: string | undefined
+  runtime.setInterruptHandler(() => {
+    const elapsed = Date.now() - turnStartedAt
+    if (options.signal?.aborted) interruptedFor = 'the run was cancelled'
+    else if (elapsed > limits.turnMs)
+      interruptedFor = `the script computed for ${seconds(limits.turnMs)} without awaiting and was stopped: keep heavy work out of run_code`
+    else if (cpuUsed + elapsed > limits.cpuMs)
+      interruptedFor = `the script computed for longer than ${seconds(limits.cpuMs)} and was stopped`
+    return interruptedFor !== undefined
+  })
   const turn = <T>(work: () => T): T => {
     turnStartedAt = Date.now()
     try {
@@ -158,6 +174,7 @@ export async function runInSandbox(code: string, options: SandboxOptions): Promi
   }
 
   const answer = async (name: string, json: string): Promise<CallOutcome> => {
+    if (disposed || options.signal?.aborted) return { ok: false, error: 'the run had stopped before this call started' }
     if (++calls > limits.maxCalls) return { ok: false, error: `more than ${limits.maxCalls} tool calls in one run` }
     if (!options.tools.includes(name)) return { ok: false, error: `there is no tool named ${name}` }
     let args: unknown
@@ -167,6 +184,12 @@ export async function runInSandbox(code: string, options: SandboxOptions): Promi
       return { ok: false, error: 'arguments must be JSON' }
     }
     await slot()
+    /* a call queued behind the concurrency cap while the run was stopped (cancelled, timed
+       out, finished without awaiting it) never starts: the agent was told the run is over */
+    if (disposed || options.signal?.aborted) {
+      release()
+      return { ok: false, error: 'the run had stopped before this call started' }
+    }
     try {
       return await options.call(name, args)
     } catch (error) {
@@ -214,12 +237,13 @@ export async function runInSandbox(code: string, options: SandboxOptions): Promi
       const level = vm.getString(levelHandle)
       const text = vm.getString(textHandle)
       const entry = level === 'log' || level === 'info' ? text : `[${level}] ${text}`
-      if (logChars + entry.length > limits.maxLogChars) {
-        logs.push(`… console output cut at ${limits.maxLogChars} characters`)
+      /* a line costs its length plus one, so empty lines count against the budget too */
+      if (logChars + entry.length + 1 > limits.maxLogChars || logs.length >= MAX_LOG_LINES) {
+        logs.push(`… console output cut at ${limits.maxLogChars} characters or ${MAX_LOG_LINES} lines`)
         logsCut = true
         return
       }
-      logChars += entry.length
+      logChars += entry.length + 1
       logs.push(entry)
     }),
   )
@@ -234,7 +258,7 @@ export async function runInSandbox(code: string, options: SandboxOptions): Promi
     /* `{` on the first line keeps the agent's line numbers in its stack traces */
     const evaluated = turn(() => vm.evalCode(`(async () => {${code}\n})()`, 'code.js'))
     if ('error' in evaluated && evaluated.error) {
-      const error = errorText(vm, evaluated.error)
+      const error = interruptedFor ?? errorText(vm, evaluated.error)
       evaluated.error.dispose()
       return finish({ ok: false, error })
     }
@@ -246,7 +270,7 @@ export async function runInSandbox(code: string, options: SandboxOptions): Promi
     const outcome = await raceLimits(settled, limits, () => cpuUsed, options.signal)
     settledCleanly = true
     if ('error' in outcome && outcome.error) {
-      const error = errorText(vm, outcome.error)
+      const error = interruptedFor ?? errorText(vm, outcome.error)
       outcome.error.dispose()
       return finish({ ok: false, error })
     }
@@ -256,7 +280,7 @@ export async function runInSandbox(code: string, options: SandboxOptions): Promi
     return finish({ ok: true, result: json })
   } catch (error) {
     if (error instanceof Interrupted) return finish({ ok: false, error: error.message })
-    return finish({ ok: false, error: error instanceof Error ? error.message : String(error) })
+    return finish({ ok: false, error: interruptedFor ?? (error instanceof Error ? error.message : String(error)) })
   } finally {
     disposed = true
     /* calls the script never awaited still run on the host; their answers are dropped */
