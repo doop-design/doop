@@ -970,6 +970,7 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | `get_guide`              | The agent playbook — agents are instructed to load this first                                                       |
 | `set_status`             | Broadcast a one-line "what I'm working on" — shown live in the working-now strip, avatar tooltip, and activity feed |
 | `get_profile`            | The Doop account this connection is signed in as                                                                    |
+| `run_code`               | **Code mode**: run JavaScript that calls the other tools as `await tools.<name>(args)` in one round trip            |
 | **Canvases**             |                                                                                                                     |
 | `list_canvases`          | List the canvases you can open, including workspace canvases                                                        |
 | `create_canvas`          | Create a canvas (optionally in a workspace), returns its shareable id                                               |
@@ -1019,6 +1020,12 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | **Linear**               |                                                                                                                     |
 | `list_linear_issues`     | List tickets through the user's Linear connection (open, most recently updated first)                               |
 | `get_linear_issue`       | Read a Linear ticket and its description by UUID or identifier                                                      |
+
+**Code mode.** `run_code` runs an agent's JavaScript in a QuickJS sandbox (no network, files or timers) where every
+other tool is an async function, so an agent can loop over frames, filter what it reads and chain edits in one call;
+only the script's return value, its console output, the notes tools added and the images they returned come back.
+Each call inside keeps the connection's own access and schema checks and commits on its own. Turn it off with
+`DOOP_MCP_CODE_MODE=false`.
 
 Mutating tools accept `agent_name`; the agent then appears in the presence stack (pulsing square avatar),
 gets an "editing" ring + chip on the frame it touched, and its actions land in the activity feed. Agents
