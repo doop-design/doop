@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { rotateVector, turnedDropRect } from '../../../shared/frameRotation'
-import type { Frame } from '../../../shared/types'
+import type { Frame, FramePatch } from '../../../shared/types'
 import { MOBILE_QUERY } from '../../hooks/use-mobile'
 import { useCamera } from '../../lib/camera'
 import { isCanvasElement } from '../../lib/drawing'
@@ -36,6 +36,7 @@ import { designOffset } from './coordinates'
 import { createDragCopies } from './frameDuplicate'
 import { useDupModifier } from './frameModifiers'
 import { startFrameRotation } from './frameRotation'
+import type { FrameUpdate } from '../../lib/history'
 import { commitFrameGesture } from '../../lib/frameMutations'
 
 type DragRect = { id: string; x: number; y: number; width: number; height: number; rotation?: number }
@@ -425,11 +426,7 @@ export function useFrameDrag({
           setImageDrag({ src: imageSrc, box: imageNow, style: imageStyle, until: html })
         } else setImageDrag(null)
       }
-      const updates: {
-        frameId: string
-        before: typeof orig & { html?: string }
-        after: typeof orig & { html?: string }
-      }[] = []
+      const updates: FrameUpdate[] = []
       /* a click leaves every frame where it was: nothing to save, and no
          update for the room to announce. A drag under the click threshold
          still changed the frame on every move, so what counts is the rect */
@@ -448,8 +445,14 @@ export function useFrameDrag({
           rect.height === g.orig.height
         )
           continue
-        const after = reshaped ? { ...rect, html } : rect
-        const before = reshaped ? { ...g.orig, html: origHtml } : g.orig
+        const after: FramePatch = reshaped ? { ...rect, html } : { ...rect }
+        const before: FramePatch = reshaped ? { ...g.orig, html: origHtml } : { ...g.orig }
+        if (mode === 'move' || rect.height === g.orig.height) delete after.height
+        else if (f.heightMode === 'hug') {
+          before.heightMode = 'hug'
+          after.heightMode = 'fixed'
+          useStore.getState().patchFrameLocal(f.id, { heightMode: 'fixed' })
+        }
         updates.push({ frameId: f.id, before, after })
       }
       commitFrameGesture(updates)
