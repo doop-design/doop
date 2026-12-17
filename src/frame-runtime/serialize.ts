@@ -1,6 +1,7 @@
 import { bleedSheet } from './bleed'
 import { restoreCropBgInClone } from './cropVisibility'
 import { isScriptMadeStyle } from './designHead'
+import { SNAPSHOT_TIMEOUT_MS } from './protocol'
 import { replayScript } from './replay'
 import { clearTimeout, setTimeout } from './timers'
 import { stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
@@ -144,7 +145,20 @@ function stillPending(img: HTMLImageElement): boolean {
    snapshot taken then carried a srcset image with no src at all, and an
    object URL as the bare `blob:` address, which the parent cannot fetch. An
    image that failed has settled too: the parent finds that out for itself. */
-function imagesSettled(): Promise<unknown> {
+async function imagesSettled(deadline = AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS)): Promise<void> {
+  deadline.throwIfAborted()
+  const waiting = new Map<HTMLImageElement, () => void>()
+  // Removing an image or its source can cancel a request without firing an event.
+  const observer = new MutationObserver(() => {
+    for (const [img, settle] of waiting) {
+      if (!img.isConnected || !stillPending(img)) settle()
+    }
+  })
+  observer.observe(document, { subtree: true, childList: true, attributeFilter: ['src', 'srcset', 'loading'] })
+  const stop = (): void => {
+    for (const settle of waiting.values()) settle()
+  }
+  deadline.addEventListener('abort', stop)
   const waits: Promise<void>[] = []
   for (const img of document.querySelectorAll('img')) {
     if (!stillPending(img)) continue
@@ -152,11 +166,13 @@ function imagesSettled(): Promise<unknown> {
       new Promise((resolve) => {
         let grace: number | null = null
         const settled = (): void => {
+          waiting.delete(img)
           img.removeEventListener('load', settled)
           img.removeEventListener('error', settled)
           clearTimeout(grace)
           resolve()
         }
+        waiting.set(img, settled)
         img.addEventListener('load', settled)
         img.addEventListener('error', settled)
         /* complete already: its event is due, but never wait on it for good */
@@ -169,8 +185,15 @@ function imagesSettled(): Promise<unknown> {
       }),
     )
   }
+  try {
+    await Promise.all(waits)
+  } finally {
+    observer.disconnect()
+    deadline.removeEventListener('abort', stop)
+    stop()
+  }
   /* a design's own load handler may have added another image: look again */
-  return waits.length ? Promise.all(waits).then(imagesSettled) : Promise.resolve()
+  if (waits.length) await imagesSettled(deadline)
 }
 
 function snapshotNow(): Promise<string | null> {

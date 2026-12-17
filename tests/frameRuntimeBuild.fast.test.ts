@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ResolvedConfig } from 'vite'
-import { FRAME_BOOTSTRAP } from '../src/lib/frameRuntime'
+import { DESKTOP_FRAME_BOOTSTRAP, FRAME_BOOTSTRAP } from '../src/lib/frameRuntime'
 import { buildFrameRuntime, frameRuntime } from '../src/frame-runtime/vitePlugin'
 
 /* The frame runtime is TypeScript bundled into one inline script
@@ -24,6 +24,7 @@ describe('the built frame runtime', () => {
   it('is what FRAME_BOOTSTRAP inlines, through the vite plugin', async () => {
     const { code } = await buildFrameRuntime()
     expect(FRAME_BOOTSTRAP).toContain(`<script data-v-boot>\n${code}</script>`)
+    expect(DESKTOP_FRAME_BOOTSTRAP).toContain(`<script data-v-boot data-v-preview>\n${code}</script>`)
   })
 
   /* every frame compiles its own copy, so production ships it minified, and

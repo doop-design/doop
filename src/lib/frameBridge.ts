@@ -7,6 +7,7 @@
 import type { DropTarget, FlowPlacement } from './layers'
 import type { Interaction } from '../../shared/prototype'
 import type { TextFormatCommand } from './richText'
+import { SNAPSHOT_TIMEOUT_MS } from '../frame-runtime/protocol'
 import type {
   EditorMessage,
   FrameMessage,
@@ -419,10 +420,6 @@ export function askFrameWindow<K extends FrameRequestType>(
     }, timeoutMs)
   })
 }
-
-/* a snapshot reads every canvas and blob image; a big one takes longer than
-   a hit test */
-const SNAPSHOT_TIMEOUT_MS = 15_000
 
 export interface FrameSnapshot {
   /** the live document with what an image export needs captured in (canvas
