@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { stampRender } from '../../frameCompose.ts'
+import { LayerNotFoundError, screenshotLayer } from '../../layerExport.ts'
 import { FRAME_SCREENSHOT_SHAPE, TOOL_SHAPES } from '../../agentToolShapes.ts'
 import * as actions from '../../actions.ts'
 import { inspectFrame, renderFrame } from '../../screenshot.ts'
@@ -47,7 +48,7 @@ export function registerInspectionTools(
       title: 'Screenshot a frame',
       _meta: previewMeta('Rendering the frame…', 'Frame rendered'),
       description:
-        'Render a frame and return a PNG screenshot of it — this is how you SEE your design. Always review your work with this after creating or updating a frame, then fix what looks wrong (spacing, overflow, contrast, alignment) and check again. Iterate until it actually looks good, not just until the HTML seems right.',
+        'Review the whole frame as a PNG after each edit. Check spacing, overflow, contrast and alignment. For a closer look, pass element_id or selector to crop to one element.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...FRAME_SCREENSHOT_SHAPE,
@@ -58,7 +59,7 @@ export function registerInspectionTools(
         agent_name: agentName.optional(),
       },
     },
-    async ({ frame_id, scale = 1, delay_ms, agent_name }) => {
+    async ({ frame_id, scale = 1, delay_ms, element_id, selector, agent_name }) => {
       const live = await frameFor(frame_id, 'view')
       if (!live) return noFrame(frame_id)
       arrive(live.canvasId, agent_name)
@@ -68,8 +69,9 @@ export function registerInspectionTools(
       const f = { ...live }
       const stamp = stampRender(renderStamp(f), f)
       try {
-        const png = await renderFrame(f, scale, { delayMs: delay_ms })
-        if (delay_ms === undefined) primeImage(f, scale, png, stamp)
+        const layer = screenshotLayer(f, element_id, selector)
+        const png = await renderFrame(f, scale, { delayMs: delay_ms, layer })
+        if (!layer && delay_ms === undefined) primeImage(f, scale, png, stamp)
         const data = png.toString('base64')
         const timing = delay_ms === undefined ? '' : `, ${delay_ms} ms delay`
         const result = await withFeedbackNotice(
@@ -78,20 +80,23 @@ export function registerInspectionTools(
               { type: 'image' as const, data, mimeType: 'image/png' },
               {
                 type: 'text' as const,
-                text: `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale}x, html ${f.html.length} bytes${timing})${croppedNote(f, scale)}`,
+                text: layer
+                  ? `Screenshot of element ${element_id || selector} in “${f.name}” @${scale}x${timing}`
+                  : `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale}x, html ${f.html.length} bytes${timing})${croppedNote(f, scale)}`,
               },
             ],
           },
           f.canvasId,
           agent_name ? actorFrom(agent_name) : undefined,
         )
-        if (!embedsCard) return result
+        if (layer || !embedsCard) return result
         const response = attachPreview(result, f.canvasId, [f])
         if (delay_ms !== undefined) {
           response.structuredContent.frames[0]!.image_url = cacheCapture(f, png, stamp)
         }
         return response
       } catch (e) {
+        if (e instanceof LayerNotFoundError) return err(e.message)
         return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`)
       }
     },

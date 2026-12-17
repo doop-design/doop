@@ -5,7 +5,7 @@ import { isAgentsTask } from '../shared/agentIdentity.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from './store.ts'
 import { wholeDocument } from './frameCompose.ts'
-import { layerExport } from './layerExport.ts'
+import { layerExport, screenshotLayer } from './layerExport.ts'
 import { fontsForCanvas } from './fonts.ts'
 import { skillsForCanvas } from './skills.ts'
 import { skillsBlock } from '../shared/skills.ts'
@@ -1758,7 +1758,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'screenshot_frame',
     description:
-      'Render a frame and SEE it as an image. Call this after every visual change to verify the feedback is actually addressed. It also shows a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).',
+      'Review the whole frame after each visual change. Pass element_id or selector to zoom in on one element. You can also view frames on other canvases you can read.',
     input_schema: jsonSchemaOf(SCREENSHOT_FRAME_PARAMETERS),
   },
   {
@@ -1955,11 +1955,12 @@ function imageBlocks(image: Buffer, big: boolean, note: string): ImageBlocks {
   ]
 }
 
-async function frameImageBlocks(f: Frame, delayMs?: number): Promise<ImageBlocks> {
+async function frameImageBlocks(f: Frame, delayMs?: number, layer?: string): Promise<ImageBlocks> {
   const shot = shotOf(f)
-  const image = await renderFrame(f, shot.scale, { ...shot.opts, delayMs })
-  const note =
-    f.height > MAX_SHOT_HEIGHT
+  const image = await renderFrame(f, shot.scale, { ...shot.opts, delayMs, layer })
+  const note = layer
+    ? `Cropped to ${layer}. Take a whole-frame screenshot to clear the check.`
+    : f.height > MAX_SHOT_HEIGHT
       ? `Note: this frame is ${Math.round(f.height)}px tall — the screenshot shows only the top ${MAX_SHOT_HEIGHT}px.`
       : ''
   return imageBlocks(image, shot.big, note)
@@ -2733,13 +2734,14 @@ async function runResidentTool(
         const { delay_ms } = block.input as { delay_ms?: number }
         const f = readableFrame(input.frame_id)
         if (!f) return fail(FRAME_NOT_READABLE)
+        const layer = screenshotLayer(f, input.element_id, input.selector)
         /* a text-only model cannot see the render — skip the (paid, slow)
            screenshot entirely and point it at the textual surfaces, while
            keeping the verified-frames bookkeeping coherent */
         const blocks = runState.vision
-          ? await frameImageBlocks(f, delay_ms)
+          ? await frameImageBlocks(f, delay_ms, layer)
           : `Screenshot skipped: the selected model cannot view images. Frame "${f.name}" is ${f.width}×${f.height}px. Verify your work with get_frame_html and inspect_frame instead.`
-        noteFrameScreenshot(runState, f.id, (componentId) => frameShows(canvasId, f.id, componentId))
+        if (!layer) noteFrameScreenshot(runState, f.id, (componentId) => frameShows(canvasId, f.id, componentId))
         return ok(blocks)
       }
       case 'screenshot_component': {

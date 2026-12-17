@@ -14,7 +14,9 @@ vi.mock('../server/db/persist.ts', async (importOriginal) => ({
 }))
 
 import { buildMcpServer } from '../server/mcp.ts'
+import { LayerNotFoundError } from '../server/layerExport.ts'
 import { cachedCapture, getImage } from '../server/previews.ts'
+import { bumpStyle, tokenDependency } from '../server/styleVersion.ts'
 import { store } from '../server/store.ts'
 
 const ownerId = 'test-owner-id'
@@ -23,7 +25,8 @@ let frame: Frame
 
 beforeEach(() => {
   frame = {
-    id: 'shot-frame',
+    id: crypto.randomUUID(),
+    pageId: `${canvasId}:page1`,
     canvasId,
     name: 'Hero',
     x: 0,
@@ -39,7 +42,7 @@ beforeEach(() => {
   mocks.renderFrame.mockReset()
 })
 
-async function screenshot(delay_ms?: number, clientName?: string) {
+async function screenshot(args: Record<string, unknown> = {}, clientName?: string) {
   const server = buildMcpServer('Test Owner', ownerId, clientName)
   const client = new Client({ name: 'screenshot-cache-test', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()
@@ -48,13 +51,16 @@ async function screenshot(delay_ms?: number, clientName?: string) {
   try {
     return await client.callTool({
       name: 'get_frame_screenshot',
-      arguments: { frame_id: frame.id, agent_name: 'Agent', delay_ms },
+      arguments: { frame_id: frame.id, agent_name: 'Agent', ...args },
     })
   } finally {
     await client.close()
     await server.close()
   }
 }
+
+const textOf = (result: Awaited<ReturnType<typeof screenshot>>) =>
+  (result.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('\n')
 
 const request = (ip: string) => ({
   ext: 'png' as const,
@@ -67,8 +73,9 @@ const request = (ip: string) => ({
 
 it('primes the image cache so the preview card’s load is a free cached serve', async () => {
   mocks.renderFrame.mockResolvedValue(Buffer.from('first'))
-  const result = await screenshot()
+  const result = await screenshot({ element_id: '  ', selector: '' }, 'ChatGPT')
   expect(result.isError).toBeFalsy()
+  expect(result.structuredContent).toBeDefined()
   expect(await getImage(frame, request('ip-a'))).toEqual({ status: 'ok', buf: Buffer.from('first') })
   expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
 })
@@ -76,7 +83,7 @@ it('primes the image cache so the preview card’s load is a free cached serve',
 it.each([0, 1500, 10_000])('captures after %i ms without replacing the ordinary preview', async (delay) => {
   mocks.renderFrame.mockResolvedValueOnce(Buffer.from('ordinary')).mockResolvedValue(Buffer.from('timed'))
   await screenshot()
-  const result = await screenshot(delay)
+  const result = await screenshot({ delay_ms: delay })
   expect(result.isError).toBeFalsy()
   expect(result.content).toContainEqual(
     expect.objectContaining({ type: 'image', data: Buffer.from('timed').toString('base64') }),
@@ -87,14 +94,14 @@ it.each([0, 1500, 10_000])('captures after %i ms without replacing the ordinary 
 })
 
 it.each([-1, 0.5, 10_001])('rejects delay_ms of %s before starting a render', async (delay) => {
-  expect((await screenshot(delay)).isError).toBe(true)
+  expect((await screenshot({ delay_ms: delay })).isError).toBe(true)
   expect(mocks.renderFrame).not.toHaveBeenCalled()
 })
 
 it('gives each embedded card its own timed PNG without triggering another render', async () => {
   const capture = async (label: string) => {
     mocks.renderFrame.mockResolvedValueOnce(Buffer.from(label))
-    const result = await screenshot(1500, 'ChatGPT')
+    const result = await screenshot({ delay_ms: 1500 }, 'ChatGPT')
     const { frames } = result.structuredContent as { frames: { image_url: string }[] }
     const url = new URL(frames[0]!.image_url)
     expect(url.pathname).toBe(`/i/${frame.id}.png`)
@@ -108,15 +115,53 @@ it('gives each embedded card its own timed PNG without triggering another render
   expect(mocks.renderFrame).toHaveBeenCalledTimes(2)
 })
 
-it('never files a screenshot under an edit that landed while it rendered', async () => {
+it.each(['frame', 'token'])('rejects stale pixels after a mid-render %s edit', async (edit) => {
+  frame.html = '<p style="color:var(--brand)">one</p>'
   mocks.renderFrame.mockImplementationOnce(async () => {
-    /* a collaborator edits the frame while Chromium is still rendering the old HTML */
-    frame.html = '<p>two</p>'
-    frame.updatedAt = 2
+    if (edit === 'token') bumpStyle(canvasId, tokenDependency('--brand'))
+    else {
+      frame.html = '<p>two</p>'
+      frame.updatedAt++
+    }
     return Buffer.from('stale')
   })
   mocks.renderFrame.mockResolvedValue(Buffer.from('fresh'))
   await screenshot()
   expect(await getImage(frame, request('ip-b'))).toEqual({ status: 'ok', buf: Buffer.from('fresh') })
   expect(mocks.renderFrame).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  [{ element_id: 'card01' }, '[data-doop-id="card01"]'],
+  [{ selector: '.note', delay_ms: 1500 }, '.note'],
+  [{ element_id: '  ', selector: '.note' }, '.note'],
+] as const)('returns a crop for %o without priming the whole-frame cache', async (args, layer) => {
+  frame.html = '<div data-doop-id="card01" class="note">hi</div>'
+  mocks.renderFrame.mockResolvedValueOnce(Buffer.from('crop')).mockResolvedValue(Buffer.from('whole'))
+  const result = await screenshot(args, 'ChatGPT')
+  expect(result.isError).toBeFalsy()
+  expect(mocks.renderFrame).toHaveBeenCalledWith(expect.anything(), 1, {
+    layer,
+    delayMs: 'delay_ms' in args ? args.delay_ms : undefined,
+  })
+  expect(result.structuredContent).toBeUndefined()
+  expect(textOf(result)).toContain('Screenshot of element')
+  expect(await getImage(frame, request('ip-c'))).toEqual({ status: 'ok', buf: Buffer.from('whole') })
+})
+
+it.each([
+  [{ element_id: 'card01', selector: '.note' }, 'at most one'],
+  [{ element_id: 'zzzzzz' }, 'zzzzzz'],
+] as const)('rejects %o before rendering', async (args, message) => {
+  const result = await screenshot(args, 'ChatGPT')
+  expect(result.isError).toBe(true)
+  expect(textOf(result)).toContain(message)
+  expect(mocks.renderFrame).not.toHaveBeenCalled()
+})
+
+it('says so plainly when the named element is not in the render', async () => {
+  mocks.renderFrame.mockRejectedValue(new LayerNotFoundError('no element matches .missing'))
+  const result = await screenshot({ selector: '.missing' })
+  expect(result.isError).toBe(true)
+  expect(textOf(result)).toContain('no element matches .missing')
 })

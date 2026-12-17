@@ -27,6 +27,7 @@ export const OPTIONS = {
   'delay-ms': { type: 'string' },
   quality: { type: 'string' },
   selector: { type: 'string', multiple: true },
+  element: { type: 'string' },
   'fail-on-problems': { type: 'boolean' },
   feedback: { type: 'boolean' },
   comments: { type: 'boolean' },
@@ -66,6 +67,7 @@ export interface Flags {
   'delay-ms'?: string
   quality?: string
   selector?: string[]
+  element?: string
   'fail-on-problems'?: boolean
   feedback?: boolean
   comments?: boolean
