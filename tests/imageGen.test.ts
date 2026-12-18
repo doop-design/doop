@@ -272,6 +272,36 @@ describe('the image-model registry', () => {
     expect(String(fetchSpy.mock.calls[1]![0])).toBe('https://api.imagine.art/v1/generations/gen-1/status')
   })
 
+  it('waits the full Retry-After on a rate-limited ImagineArt poll', async () => {
+    mockedGetAccounts.mockResolvedValue([])
+    mockedGetImagePref.mockResolvedValue('imagineart-2.0')
+    stubEnv('IMAGINEART_API_KEY', 'ia-server')
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: { id: 'gen-1', status: 'pending' } }), { status: 202 }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '60' } }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ data: { id: 'gen-1', status: 'completed', images: [{ url: 'https://cdn.imagine.art/x.png' }] } }),
+          { status: 200 },
+        ),
+      )
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const drawing = generateImage('u1', { prompt: 'a hero backdrop' })
+      await vi.advanceTimersByTimeAsync(59_000)
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1_000)
+      const image = await drawing
+      expect(image.billedTo).toBe('server')
+      expect(fetchSpy).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('refuses an ImagineArt prompt over its cap before submitting anything billed', async () => {
     mockedGetAccounts.mockResolvedValue([])
     mockedGetImagePref.mockResolvedValue('imagineart-2.0')

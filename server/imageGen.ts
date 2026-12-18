@@ -422,10 +422,18 @@ function imagineArtGenerator(apiKey: string, label: string, model: string): Gene
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         })
         if (res.status === 429) {
-          /* polls count toward the rate limit; wait as told, then keep polling */
-          const wait = Math.min(Number(res.headers.get('retry-after')) || 3, 30)
-          if (Date.now() + wait * 1000 > deadline) break
-          await new Promise((resolve) => setTimeout(resolve, wait * 1000))
+          /* polls count toward the rate limit; wait as told (seconds or an
+             HTTP date), then keep polling — never poll early */
+          const retryAfter = res.headers.get('retry-after')
+          const seconds = Number(retryAfter)
+          const waitMs =
+            retryAfter && Number.isFinite(seconds)
+              ? seconds * 1000
+              : retryAfter && !Number.isNaN(Date.parse(retryAfter))
+                ? Date.parse(retryAfter) - Date.now()
+                : IMAGINEART_POLL_MS
+          if (Date.now() + waitMs > deadline) break
+          await new Promise((resolve) => setTimeout(resolve, Math.max(waitMs, 0)))
           continue
         }
         if (!res.ok) throw await responseError(res, 'ImagineArt')
