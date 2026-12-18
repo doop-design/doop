@@ -787,7 +787,7 @@ This is the short list a self-hoster usually touches:
 | Doop Agent         | `ANTHROPIC_API_KEY`, `RESIDENT_TASK_LIMIT`, `DOOP_AGENT_*`, `AZURE_OPENAI_*` ([The Doop Agent](#the-doop-agent))                                                     | Runs only on accounts users connect                                                |
 | Image generation   | `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ARK_API_KEY` (Seedream), `DOOP_IMAGE_MODEL`                                                                                     | Runs only on accounts users connect; Seedream off                                  |
 | Agent search tools | `PEXELS_API_KEY` (photos), `BRANDFETCH_CLIENT_ID` (logos), `BACKGROUNDS_ORIGIN`, `CONTEXT_DEV_API_KEY`                                                               | No photo search; open-source and favicon logos; local Chromium                     |
-| Screenshots        | `CHROME_PATH`, `CHROME_NO_SANDBOX` (the Docker image sets both up)                                                                                                   | Auto-detected Chrome/Chromium                                                      |
+| Screenshots        | `CHROME_PATH`, `CHROME_NO_SANDBOX`, `REMOTE_BROWSER_URL`, `REMOTE_BROWSER_TOKEN`                                                                                     | Auto-detected Chrome/Chromium                                                      |
 | Integrations       | `META_APP_ID`/`_SECRET`, `LINEAR_*` ([setup](docs/linear.md)), `SLACK_*` ([setup](docs/slack.md)), `GITHUB_APP_*`                                                    | That integration is unavailable; GitHub import uses a personal token               |
 | Billing            | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_TEAM_*`, `STRIPE_WEBHOOK_SECRET` ([billing](#workspaces-and-billing-team-plan))                                                   | Billing off, every workspace active                                                |
 | Rate limits        | `MCP_UPLOADS_PER_MIN`, `MCP_SEARCHES_PER_MIN`, `MCP_GENERATIONS_PER_MIN`, `MCP_IMPORTS_PER_MIN`, `SYNC_INGESTS_PER_MIN`, `PREVIEW_RENDERS_PER_MIN`, `SYNC_FREEZE_MS` | Defaults sized for the hosted service; requests over a cap get `429`               |
@@ -795,6 +795,15 @@ This is the short list a self-hoster usually touches:
 | Analytics          | `VITE_POSTHOG_KEY` (build time: a Docker build `ARG`), `POSTHOG_KEY`, `POSTHOG_*_HOST`                                                                               | No analytics; when set, the browser reports through the same-origin `/relay` proxy |
 | iOS push           | `DOOP_APNS_TEAM_ID`, `DOOP_APNS_KEY_ID`, `DOOP_APNS_PRIVATE_KEY`, `DOOP_APNS_BUNDLE_ID`                                                                              | No Live Activity pushes; the app polls                                             |
 | Gemini cloud pilot | `DOOP_GEMINI_CLOUD_WORKERS` ([pilot guide](docs/gemini-cloud-pilot.md))                                                                                              | Off                                                                                |
+
+To render frame screenshots and PDF exports in remote Chromium, set `REMOTE_BROWSER_URL` to the provider’s
+browser-level CDP WebSocket endpoint. If the provider requires a bearer token, set `REMOTE_BROWSER_TOKEN`.
+The remote browser must be able to reach `BETTER_AUTH_URL` to load frame assets.
+
+Use an endpoint that supplies dedicated browser sessions. Doop closes a remote browser after five seconds
+with no render pages, and a later render connects again using the same URL. A fixed WebSocket URL tied to
+one Chrome process stops working when that process closes. To check your setup, export a frame, wait until
+the browser closes, and export it again.
 
 ### Optional canvas actors
 
@@ -906,8 +915,8 @@ Then tell the agent something like:
 > build up live. Complete HTML with inline CSS. After finishing, call `get_frame_screenshot` to see it,
 > fix what looks wrong, and re-check. Pick an `agent_name` and reuse it on every call.
 
-Screenshots render in your system Chrome/Chromium via `puppeteer-core` (set `CHROME_PATH` if it isn't
-auto-detected). Humans can hit the same renderer at `GET /api/frames/:id/screenshot.png?scale=2`.
+Screenshots use the remote renderer when `REMOTE_BROWSER_URL` is set. Otherwise they use system Chrome/Chromium
+via `puppeteer-core` (set `CHROME_PATH` if it isn't auto-detected). Humans can hit the same renderer at `GET /api/frames/:id/screenshot.png?scale=2`.
 For website viewing/imports, setting `CONTEXT_DEV_API_KEY` makes Context.dev acquire the rendered
 HTML while Doop still sanitizes it and renders the preview locally; without the key, Doop navigates
 to the public page directly in Chromium.
