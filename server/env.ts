@@ -285,6 +285,8 @@ const schema = {
   GEMINI_API_KEY: str({ default: undefined }),
   ARK_API_KEY: str({ default: undefined }),
   ARK_IMAGES_URL: str({ default: 'https://ark.ap-southeast.bytepluses.com/api/v3/images/generations' }),
+  IMAGINEART_API_KEY: str({ default: undefined }),
+  IMAGINEART_API_URL: str({ default: 'https://api.imagine.art/v1' }),
   GEMINI_MODELS_URL: str({ default: 'https://generativelanguage.googleapis.com/v1beta/models' }),
   DOOP_IMAGE_MODEL: str({ default: 'gpt-image-2' }),
   DOOP_IMAGE_ROUTER_MODEL: str({ default: undefined }),
