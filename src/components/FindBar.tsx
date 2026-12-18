@@ -7,6 +7,7 @@ import { canEditOpenCanvas, useStore } from '../lib/store'
 import { saveFrameHtml } from '../lib/layerEdits'
 import { findInHtml, replaceInHtml, type TextMatch } from '../lib/actions/findText'
 import { saveFramesHtml } from '../lib/actions/edits'
+import { useFindMarks } from '../lib/findMarks'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
@@ -67,6 +68,17 @@ export function FindBar({
     )
   }, [page?.frames, query, matchCase])
   const active = hits.length ? Math.min(cursor, hits.length - 1) : -1
+
+  /* the canvas dims around the matches and the frames paint them (FindOverlay) */
+  const current = hits[active]
+  const currentFrameId = current?.frame.id ?? null
+  const currentN = current?.n ?? -1
+  useEffect(() => {
+    useFindMarks.setState({
+      marks: { query, matchCase, current: currentFrameId ? { frameId: currentFrameId, n: currentN } : null },
+    })
+  }, [query, matchCase, currentFrameId, currentN])
+  useEffect(() => () => useFindMarks.setState({ marks: null }), [])
 
   function go(index: number) {
     const hit = hits[index]

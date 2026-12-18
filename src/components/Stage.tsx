@@ -67,6 +67,7 @@ import {
 import { TOOLS, isDrawingTool, toolForKey, type Tool } from '../lib/tools'
 import { useCanvasDrawing } from './CanvasDrawing'
 import { CommentThreadLayer, FrameLabelLayer, FramePopoverLayer } from './FrameLabelLayer'
+import { FindOverlay } from './FindOverlay'
 import { pixelGridLines } from './PixelGrid'
 import { visibleFrameZoom } from '../lib/visibleFrameZoom'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutZoomFor, MAX_ZOOM, MIN_ZOOM } from '../lib/layoutZoom'
@@ -1114,6 +1115,8 @@ export function Stage({
               )}
             </CommentThreadLayer.Provider>
           </div>
+          {/* ⌘F dims the canvas around its matches, in screen px over every frame */}
+          <FindOverlay />
           {/* the selected frame's size badge, in screen px (FrameLabelLayer); after
                 the world so no frame, however it stacks, covers it */}
           <div className="pointer-events-none absolute inset-0" ref={bindLabelLayer} />

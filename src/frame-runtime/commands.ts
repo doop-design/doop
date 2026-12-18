@@ -41,6 +41,7 @@ import {
   probeTarget,
 } from './hit'
 import { setCropEditing } from './cropVisibility'
+import { findMarks } from './findMarks'
 import { imageCropTarget, replaceImage } from './images'
 import { inspect, rootFill } from './inspect'
 import { render } from './morph'
@@ -463,6 +464,10 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     }
   },
   'doop:locate': locate,
+  'doop:find-marks': (d) =>
+    answer('doop:find-marks-result', d.reqId, {
+      rects: findMarks(String(d.query ?? ''), d.matchCase === true, typeof d.current === 'number' ? d.current : null),
+    }),
   'doop:zoom-ready': zoomReady,
 }
 

@@ -6,8 +6,7 @@
 import { elementPath } from '../layers'
 import { USE_TAG } from '../../../shared/components'
 import { DOOP_ATTR } from '../../../shared/doopAttrs'
-
-const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TITLE', 'TEXTAREA'])
+import { matchesIn, readableTextNodes as textNodes } from '../../../shared/textMatch'
 
 export interface FindOptions {
   matchCase?: boolean
@@ -28,35 +27,9 @@ function parse(html: string): Document {
   return new DOMParser().parseFromString(html, 'text/html')
 }
 
-function textNodes(doc: Document): Text[] {
-  const out: Text[] = []
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) => {
-      for (let el = node.parentElement; el; el = el.parentElement) {
-        if (SKIPPED.has(el.tagName)) return NodeFilter.FILTER_REJECT
-      }
-      return NodeFilter.FILTER_ACCEPT
-    },
-  })
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n as Text)
-  return out
-}
-
 // Linked text is searchable. Only the guarded editor can change its assignments.
 const protectedText = `[${DOOP_ATTR.locked}], [${DOOP_ATTR.instance}], [${DOOP_ATTR.lostUse}], ${USE_TAG}`
 const isLocked = (node: Text) => !!node.parentElement?.closest(protectedText)
-
-/** Every match of `query` in `text`, left to right, never overlapping, as
- *  offsets and lengths in `text` itself. Matched by a case-insensitive
- *  regular expression rather than by lower-casing both sides: lower-casing
- *  can change a string's length (İ becomes i plus a dot), which would shift
- *  every offset after it. */
-function matchesIn(text: string, query: string, matchCase: boolean): { at: number; length: number }[] {
-  if (!query) return []
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = new RegExp(escaped, matchCase ? 'gu' : 'giu')
-  return [...text.matchAll(pattern)].map((m) => ({ at: m.index, length: m[0].length }))
-}
 
 const CONTEXT = 24
 

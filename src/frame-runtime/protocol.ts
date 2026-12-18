@@ -102,6 +102,8 @@ export interface FrameRequests {
   }
   'doop:visibility': { send: { selector: string; hidden: boolean }; reply: { ok: boolean } }
   'doop:lock': { send: { selector: string; locked: boolean }; reply: { ok: boolean } }
+  /** ⌘F's matches highlighted in the frame (the n-th as `current`), their boxes answered; '' clears */
+  'doop:find-marks': { send: { query: string; matchCase: boolean; current: number | null }; reply: { rects: Rect[] } }
   /** what a click at (x, y) picks; `grouped` picks a group as a whole */
   'doop:probe': { send: { x: number; y: number; grouped?: boolean } & Picked; reply: { hit: HitInfo | null } }
   'doop:link-hit': { send: { x: number; y: number }; reply: { href: string | null } }
