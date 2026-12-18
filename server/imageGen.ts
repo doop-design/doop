@@ -432,8 +432,9 @@ function imagineArtGenerator(apiKey: string, label: string, model: string): Gene
               : retryAfter && !Number.isNaN(Date.parse(retryAfter))
                 ? Date.parse(retryAfter) - Date.now()
                 : IMAGINEART_POLL_MS
-          if (Date.now() + waitMs > deadline) break
-          await new Promise((resolve) => setTimeout(resolve, Math.max(waitMs, 0)))
+          const wait = Math.max(waitMs, IMAGINEART_POLL_MS)
+          if (Date.now() + wait > deadline) break
+          await new Promise((resolve) => setTimeout(resolve, wait))
           continue
         }
         if (!res.ok) throw await responseError(res, 'ImagineArt')
