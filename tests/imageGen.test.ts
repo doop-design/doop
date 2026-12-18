@@ -13,6 +13,16 @@ vi.mock('../server/modelAccounts.ts', () => ({
   withFreshToken: vi.fn((account: unknown) => Promise.resolve(account)),
 }))
 
+/* ImagineArt returns a signed URL; the SSRF-guarded download is stubbed */
+vi.mock('../server/assets.ts', () => ({
+  fetchRemote: vi.fn(async () =>
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  ),
+}))
+
 /* the image-model preference lives in the DB; tests pick per-case */
 vi.mock('../server/imagePrefs.ts', () => ({
   getImagePref: vi.fn(() => Promise.resolve(undefined)),
@@ -224,6 +234,61 @@ describe('the image-model registry', () => {
     expect(body.size).toBe('1536x2304')
     expect(body.response_format).toBe('b64_json')
     expect(body.watermark).toBe(false)
+  })
+
+  it('draws ImagineArt on the server key: submit, poll, then download the signed URL', async () => {
+    mockedGetAccounts.mockResolvedValue([])
+    mockedGetImagePref.mockResolvedValue('imagineart-2.0')
+    stubEnv('IMAGINEART_API_KEY', 'ia-server')
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: 'success', data: { id: 'gen-1', status: 'pending' } }), {
+          status: 202,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: 'success',
+            data: { id: 'gen-1', status: 'completed', images: [{ url: 'https://cdn.imagine.art/x.png' }] },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+
+    const image = await generateImage('u1', { prompt: 'a hero backdrop', aspect: 'landscape' })
+
+    expect(image.billedTo).toBe('server')
+    expect(image.mime).toBe('image/webp')
+    const [submitUrl, submitInit] = fetchSpy.mock.calls[0]!
+    expect(String(submitUrl)).toBe('https://api.imagine.art/v1/image/generate')
+    expect((submitInit!.headers as Record<string, string>).Authorization).toBe('Bearer ia-server')
+    expect(JSON.parse(String(submitInit!.body))).toEqual({
+      model: 'imagineart-2.0',
+      input: { prompt: 'a hero backdrop', aspect_ratio: '3:2' },
+    })
+    expect(String(fetchSpy.mock.calls[1]![0])).toBe('https://api.imagine.art/v1/generations/gen-1/status')
+  })
+
+  it('refuses an ImagineArt prompt over its cap before submitting anything billed', async () => {
+    mockedGetAccounts.mockResolvedValue([])
+    mockedGetImagePref.mockResolvedValue('imagineart-2.0')
+    stubEnv('IMAGINEART_API_KEY', 'ia-server')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    await expect(generateImage('u1', { prompt: 'x'.repeat(2001) })).rejects.toThrow(/capped at 2000/)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('names IMAGINEART_API_KEY when an ImagineArt pick has no server key', async () => {
+    mockedGetAccounts.mockResolvedValue([
+      { enabled: true, userId: 'u1', kind: 'openai-key', apiKey: 'sk-user', connectedAt: 1 },
+    ])
+    mockedGetImagePref.mockResolvedValue('imagineart-2.0')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    await expect(generateImage('u1', { prompt: 'x' })).rejects.toThrow(/IMAGINEART_API_KEY/)
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 
   it('refuses an explicit pick whose provider has no credentials, naming the fix', async () => {

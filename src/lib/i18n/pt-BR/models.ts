@@ -192,6 +192,7 @@ export const models: Catalog['models'] = {
     'Precisa de uma chave de API do Gemini conectada acima, ou de um provedor personalizado que o ofereça (ou de uma chave do servidor).',
   imageNeedsArk:
     'Precisa de um provedor personalizado que o ofereça, ou de uma chave do servidor (o operador define ARK_API_KEY).',
+  imageNeedsImagineArt: 'Precisa de um provedor personalizado que o sirva, ou de uma chave do servidor (o operador define IMAGINEART_API_KEY).',
   imageVia: 'Desenha pelo {name}, seu provedor personalizado.',
   imageGptBlurb: 'O ChatGPT escolhe o modelo (hoje o GPT Image 2). Também funciona com uma chave de API da OpenAI.',
   imageFamilyChatgpt: 'GPT Image pela assinatura do ChatGPT',
@@ -206,6 +207,7 @@ export const models: Catalog['models'] = {
   imageNanoBananaBlurb: 'O modelo de imagem do Google — cenas fotorrealistas, edição, 4K.',
   imageSeedreamProBlurb: 'O melhor modelo de imagem da ByteDance — qualidade rica, quase pictórica.',
   imageSeedreamLiteBlurb: 'Versão mais rápida e barata do Seedream.',
+  imageImagineArtBlurb: 'O modelo de imagem da ImagineArt — pôsteres, embalagens e texto preciso.',
   imageOwnTitle: 'Seu próprio provedor de imagens',
   imageOwnShort: 'Qualquer endpoint com a OpenAI Images API',
   imageOwnAction: 'Adicionar',

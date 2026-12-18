@@ -21,6 +21,7 @@ const TILES: Record<ImageProvider, ReactNode> = {
   'openai-api': <AppIcon brand="openai" />,
   gemini: <AppIcon brand="gemini" />,
   ark: <AppIcon brand="seedream" />,
+  imagineart: <AppIcon brand="imagineart" />,
 }
 
 /** Why an entry is disabled, phrased as the fix. */
@@ -29,6 +30,7 @@ const UNAVAILABLE_HINTS: Record<ImageProvider, PlainMessageKey> = {
   'openai-api': 'models.imageNeedsOpenaiKey',
   gemini: 'models.imageNeedsGemini',
   ark: 'models.imageNeedsArk',
+  imagineart: 'models.imageNeedsImagineArt',
 }
 
 /** The registry's blurbs, in the reader's language; an entry added to the
@@ -45,6 +47,7 @@ const BLURBS: Partial<Record<string, PlainMessageKey>> = {
   'gemini-3.1-flash-image': 'models.imageNanoBananaBlurb',
   'seedream-5-0-pro': 'models.imageSeedreamProBlurb',
   'seedream-5-0-lite': 'models.imageSeedreamLiteBlurb',
+  'imagineart-2.0': 'models.imageImagineArtBlurb',
 }
 
 /** The rows' names, in the reader's language; a family added later shows
