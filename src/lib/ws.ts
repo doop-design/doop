@@ -148,7 +148,12 @@ function open() {
          it is missing; otherwise this close is retried like any other, rather
          than throwing the page into a reload loop (seen on iOS). */
       void websocketSessionMissing().then((missing) => {
-        if (missing) location.reload()
+        if (!missing) return
+        /* the answer can arrive after a retry has already recovered, or after
+           navigation disconnected this socket: only the still-current failed
+           connection may turn its own 4401 into a reload */
+        if (socket !== s || currentCanvasId !== canvasId) return
+        location.reload()
       })
     } else if (ev.code === 4403) {
       /* the owner locked this canvas — retrying would loop forever */
