@@ -42,8 +42,9 @@ function button(label: string): HTMLButtonElement {
 async function openDialog(providers: string[]) {
   auth.listAccounts.mockResolvedValue({ data: providers.map((providerId) => ({ providerId })), error: null })
   await act(async () => root.render(<DeleteAccountCard />))
-  expect(container.textContent).toContain('cannot be undone')
-  await act(async () => button('Delete account…').click())
+  /* the card is one row; what deleting takes away is said in the dialog */
+  expect(container.textContent).not.toContain('cannot be undone')
+  await act(async () => button('Delete…').click())
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('This action cannot be undone.')
 }
 

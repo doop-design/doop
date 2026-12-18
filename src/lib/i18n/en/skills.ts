@@ -1,16 +1,13 @@
 /** The skills card (Settings → Doop Agent, Workspace → Agents). */
 export const skills = {
   title: 'Skills',
-  descriptionWorkspace: 'Instructions everyone in this workspace can ask for by name, on any of its canvases.',
-  descriptionPersonal: 'Your own instructions to ask for by name, on the canvases in your personal space.',
-  usage: 'Write /handle in a request to use it.',
   yours: 'Skills',
   loading: 'Loading…',
   count: { one: '{count} skill', other: '{count} skills' },
   full: 'There is room for {count} skills. Remove one to add another.',
   emptyTitle: 'No skills yet',
-  emptyWorkspace: 'Write instructions your team repeats once, then ask for them with /handle.',
-  emptyPersonal: 'Write instructions you repeat once, then ask for them with /handle.',
+  emptyWorkspace: 'Write it once, then ask for it with /handle.',
+  emptyPersonal: 'Write it once, then ask for it with /handle.',
   add: 'New skill',
   edit: 'Edit',
   remove: 'Remove',

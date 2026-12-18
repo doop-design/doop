@@ -26,18 +26,13 @@ export const webhooks = {
   rotateFailed: 'The secret could not be rotated',
   removeFailed: 'That webhook could not be removed',
 
-  title: 'Webhooks',
-  descriptionBefore:
-    'doop POSTs a signed JSON event to each URL below when something happens on a canvas you own, were invited to, or that lives in one of your workspaces — route it to Slack, n8n, an issue tracker, anything with an HTTP endpoint. Each delivery carries an ',
-  descriptionAfter:
-    ' header (HMAC-SHA256 with the webhook’s secret) so the receiver can trust it. Failed deliveries are retried three times; a hook that keeps failing pauses itself.',
   newWebhookRow: 'New webhook',
   adding: 'Adding…',
   addWebhook: 'Add webhook',
   urlAria: 'Webhook URL',
 
   signingSecretRow: 'Signing secret',
-  copyNow: 'Copy it now — it is shown once. Verify deliveries with it on your side.',
+  copyNow: 'Copy it now. It won’t be shown again.',
   signatureFormula:
     'signature = “sha256=” + HMAC-SHA256(secret, X-Doop-Timestamp + “.” + raw body). The docs have a ready-made check.',
 
@@ -48,7 +43,6 @@ export const webhooks = {
   removeAria: 'Remove webhook for {host}',
   remove: 'Remove',
   noWebhooksRow: 'No webhooks yet',
-  noWebhooksNote: 'Add one above — a quick way to try it is an n8n Webhook node or a request bin.',
 
   rotateConfirmTitle: 'Rotate the secret for {host}?',
   removeConfirmTitle: 'Remove the webhook for {host}?',

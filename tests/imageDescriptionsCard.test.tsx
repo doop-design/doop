@@ -34,26 +34,26 @@ afterEach(() => {
 it('shows the mode and the model that would run, and saves a pick', async () => {
   await act(async () => root.render(<ImageDescriptionsCard />))
   expect(button('My model').getAttribute('data-state')).toBe('on')
-  expect(container.textContent).toContain('Ready: Claude API (claude-haiku-4-5-20251001)')
-  expect(container.textContent).toContain('Runs on your connected account')
+  expect(container.textContent).toContain('Uses Claude API (claude-haiku-4-5-20251001)')
+  expect(container.textContent).toContain('Your provider’s charges apply.')
   mocks.write.mockResolvedValue({ mode: 'server', describer: { label: null, reason: 'no-model' }, paidBy: null })
   await act(async () => button('Server model').click())
   expect(mocks.write).toHaveBeenCalledWith('server')
   expect(button('Server model').getAttribute('data-state')).toBe('on')
-  expect(container.textContent).toContain('No model is available for this.')
+  expect(container.textContent).toContain('No model is available.')
 })
 
 it('explains an off switch', async () => {
   mocks.read.mockResolvedValue({ mode: 'off', describer: { label: null, reason: 'off' }, paidBy: null })
   await act(async () => root.render(<ImageDescriptionsCard />))
   expect(button('Off').getAttribute('data-state')).toBe('on')
-  expect(container.textContent).toContain('Your uploads and images on canvases you own are not described.')
+  expect(container.textContent).toContain('Your images aren’t described.')
 })
 
 it('says when My model falls back to the server, which pays', async () => {
   mocks.read.mockResolvedValue({ mode: 'account', describer: { label: 'Doop (haiku)' }, paidBy: 'server' })
   await act(async () => root.render(<ImageDescriptionsCard />))
-  expect(container.textContent).toContain('Ready: Doop (haiku)')
-  expect(container.textContent).toContain('your account is not charged')
-  expect(container.textContent).not.toContain('Runs on your connected account')
+  expect(container.textContent).toContain('Uses Doop (haiku)')
+  expect(container.textContent).toContain('Your account isn’t charged.')
+  expect(container.textContent).not.toContain('Your provider’s charges apply.')
 })

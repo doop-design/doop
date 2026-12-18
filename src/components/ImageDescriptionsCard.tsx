@@ -8,8 +8,7 @@ import {
   type ImageDescriptionMode,
   type ImageDescriptionPreference,
 } from '../../shared/imageDescriptions'
-import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
-import { Disclosure } from './ui/collapsible'
+import { CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
 import { Note } from './ui/note'
 import { StatusLabel } from './ui/status-label'
 import { ToggleChipGroup, ToggleChipItem } from './ui/toggle-chip'
@@ -71,7 +70,6 @@ export function ImageDescriptionsCard() {
     <SettingsCard>
       <CardHeader>
         <CardTitle>{t('settings.imageDescriptionsTitle')}</CardTitle>
-        <CardDescription>{t('settings.imageDescriptionsDescription')}</CardDescription>
       </CardHeader>
       <CardRow label={t('settings.imageDescriptionsRow')}>
         <ToggleChipGroup
@@ -105,9 +103,6 @@ export function ImageDescriptionsCard() {
           <Note>{t(REASONS[describer.reason])}</Note>
         )}
         {error && <Note tone="error">{error}</Note>}
-        <Disclosure label={t('settings.imageDescriptionsHowTitle')} className="text-caption text-ink-faint">
-          <p className="max-w-[62em] text-caption text-ink-soft">{t('settings.imageDescriptionsHow')}</p>
-        </Disclosure>
       </div>
     </SettingsCard>
   )

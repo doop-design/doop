@@ -18,7 +18,7 @@ import { useSkillMenu } from './SkillMenu'
 import { ConfirmDialog } from './ui/alert-dialog'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
-import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
+import { CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
 import { EmptyState } from './ui/empty-state'
 import { Field } from './ui/field'
 import { EditIcon, PlusIcon, TrashIcon } from './ui/icons'
@@ -112,15 +112,13 @@ export function CustomAgents({ workspaceId }: { workspaceId?: string }) {
     <SettingsCard>
       <CardHeader>
         <CardTitle>{t('agents.title')}</CardTitle>
-        <CardDescription>
-          {workspaceId ? t('agents.descriptionWorkspace') : t('agents.descriptionPersonal')}{' '}
-          {t('agents.descriptionRest')}
-        </CardDescription>
       </CardHeader>
 
-      <CardRow label={t('agents.builtIn')}>
-        {error ? <Note tone="error">{error}</Note> : <Note>{t('agents.builtInNote')}</Note>}
-      </CardRow>
+      {error && (
+        <CardRow label={t('agents.builtIn')}>
+          <Note tone="error">{error}</Note>
+        </CardRow>
+      )}
 
       {builtIns?.map((agent) => (
         <AgentRow
@@ -240,9 +238,9 @@ function AgentRow({
           <span className="truncate">
             <span className="font-mono text-ink-soft">@{agent.id}</span> · {agent.blurb}
           </span>
+          {agent.reviewer && <Badge>{t('agents.reviewerBadge')}</Badge>}
           {badge}
         </p>
-        {agent.reviewer && <p className="text-caption text-ink-faint">{t('agents.reviewerBadge')}</p>}
       </div>
     </CardRow>
   )

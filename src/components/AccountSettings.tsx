@@ -12,7 +12,7 @@ import { Input } from './ui/input'
 import { Badge } from './ui/badge'
 import { Note } from './ui/note'
 import { Checkbox } from './ui/checkbox'
-import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
+import { CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
 import { DeleteAccountCard } from './DeleteAccount'
 import { ChangeEmailDialog } from './ChangeEmail'
 import { accountHasPassword } from '../lib/accountPassword'
@@ -239,7 +239,6 @@ export function AccountSettings() {
       <SettingsCard>
         <CardHeader>
           <CardTitle>{t('account.profileTitle')}</CardTitle>
-          <CardDescription>{t('account.profileDescription')}</CardDescription>
         </CardHeader>
 
         <CardRow
@@ -278,9 +277,7 @@ export function AccountSettings() {
             <Note tone="error">{noticeText(t, photoError)}</Note>
           ) : photoNote ? (
             <Note tone="success">{noticeText(t, photoNote)}</Note>
-          ) : (
-            <Note>{t('account.photoHint')}</Note>
-          )}
+          ) : null}
         </CardRow>
 
         <CardRow
@@ -354,7 +351,6 @@ export function AccountSettings() {
       <SettingsCard>
         <CardHeader>
           <CardTitle>{t('account.notificationsTitle')}</CardTitle>
-          <CardDescription>{t('account.notificationsDescription')}</CardDescription>
         </CardHeader>
         <CardRow label={t('account.commentEmailsRow')}>
           <label className="relative flex cursor-pointer items-center gap-2.5 text-body text-ink">
@@ -377,7 +373,6 @@ export function AccountSettings() {
       <SettingsCard>
         <CardHeader>
           <CardTitle>{t('account.passwordTitle')}</CardTitle>
-          <CardDescription>{t('account.passwordDescription')}</CardDescription>
         </CardHeader>
         <CardRow
           label={t('account.currentPassword')}

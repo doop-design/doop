@@ -13,10 +13,7 @@ export const account = {
   photoTooLarge: 'Choose a photo under 2 MB',
 
   profileTitle: 'Profile',
-  profileDescription:
-    'Your name is the identity shown on cursors, in the activity feed, and on everything you leave for an agent. Agents see the change within a minute.',
   photoRow: 'Photo',
-  photoHint: 'Shown in place of your initials wherever your face appears. PNG, JPG, WebP or GIF, under 2 MB.',
   uploadPhoto: 'Upload photo',
   changePhoto: 'Change photo',
   removePhoto: 'Remove',
@@ -45,8 +42,8 @@ export const account = {
   emailChangeTitle: 'Change your sign-in email',
   emailChangeLede:
     'We send a link to {email} to confirm it is you, then one to the new address. Your email changes once you have opened both.',
-  emailChangeVerifyFirst: 'Verify this address before you change it',
-  emailChangeNeedsMail: 'This doop has no email set up, so the address cannot be changed here',
+  emailChangeVerifyFirst: 'Verify it to change it',
+  emailChangeNeedsMail: 'Email isn’t set up on this server, so this address can’t be changed yet',
   newEmailLabel: 'New email',
   emailChangePasswordLabel: 'Your password',
   emailChangeSend: 'Send link',
@@ -58,28 +55,20 @@ export const account = {
   emailChangeDomain: 'Sign-in emails here are {domains} addresses',
 
   notificationsTitle: 'Notifications',
-  notificationsDescription:
-    'Email about what happens on your canvases while you are not looking at them. Your own comments never trigger one.',
   commentEmailsRow: 'Comment emails',
   commentEmailsAria: 'Email me about new comments and replies',
-  commentEmailsLabel:
-    'New comments and replies on canvases you own, were invited to, or wrote in — bundled into one email per canvas every couple of minutes.',
-  emailNotConfigured: 'This doop has no email set up (SMTP_HOST), so nothing is sent either way.',
+  commentEmailsLabel: 'New comments and replies on your canvases',
+  emailNotConfigured: 'Email isn’t set up on this server yet.',
 
   passwordTitle: 'Password',
-  passwordDescription: 'Changing it signs out every other browser and device — this one stays signed in.',
   currentPassword: 'Current password',
   newPassword: 'New password',
   updatingPassword: 'Updating…',
   updatePassword: 'Update password',
   passwordMinLength: 'At least 8 characters',
 
-  deleteTitle: 'Delete account',
-  deleteDescription: 'Permanently deletes your account on this server. This action cannot be undone.',
   deleteRow: 'Delete account',
-  deleteHint:
-    'Canvases only you can reach are deleted with it; canvases shared with others or living in a workspace stay with them.',
-  deleteButton: 'Delete account…',
+  deleteButton: 'Delete…',
   deleteCheckFailed: 'Your account could not be checked — try again',
   deleteDialogTitle: 'Delete your account?',
   deleteDialogLede:

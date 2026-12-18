@@ -99,7 +99,6 @@ export const plans = {
 
   /* Settings → Plan */
   settingsTitle: 'Plan',
-  settingsBlurb: 'What you’re on, and what Pro adds.',
   currentPlan: 'Current plan',
   freeSummary: 'Unlimited canvases and agents. Uploads up to {size}, {fonts} in your font library.',
   proSummary: 'Through {name}. Uploads up to {size} and unlimited fonts.',
@@ -109,6 +108,5 @@ export const plans = {
   comparePlans: 'Compare plans',
   supportLine: 'Write to us and a person answers first thing, ahead of the queue.',
   emailSupport: 'Email support',
-  billingIncluded: 'Billing isn’t set up on this server, so everything is included.',
   fontLimitAction: 'Upgrade for unlimited fonts',
 } as const

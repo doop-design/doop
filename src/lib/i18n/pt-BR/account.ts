@@ -14,11 +14,7 @@ export const account: Catalog['account'] = {
   photoTooLarge: 'Escolha uma foto com menos de 2 MB',
 
   profileTitle: 'Perfil',
-  profileDescription:
-    'Seu nome é a identidade mostrada nos cursores, no feed de atividades e em tudo o que você deixa para um agente. Os agentes veem a mudança em até um minuto.',
   photoRow: 'Foto',
-  photoHint:
-    'Aparece no lugar das suas iniciais onde quer que seu rosto apareça. PNG, JPG, WebP ou GIF, com menos de 2 MB.',
   uploadPhoto: 'Enviar foto',
   changePhoto: 'Trocar foto',
   removePhoto: 'Remover',
@@ -47,8 +43,8 @@ export const account: Catalog['account'] = {
   emailChangeTitle: 'Alterar seu e-mail de acesso',
   emailChangeLede:
     'Enviamos um link para {email} para confirmar que é você e depois outro para o novo endereço. O e-mail muda quando você tiver aberto os dois.',
-  emailChangeVerifyFirst: 'Verifique este endereço antes de alterá-lo',
-  emailChangeNeedsMail: 'Este doop não tem e-mail configurado, então o endereço não pode ser alterado aqui',
+  emailChangeVerifyFirst: 'Verifique-o para alterá-lo',
+  emailChangeNeedsMail: 'O e-mail não está configurado neste servidor, então este endereço ainda não pode ser alterado',
   newEmailLabel: 'Novo e-mail',
   emailChangePasswordLabel: 'Sua senha',
   emailChangeSend: 'Enviar link',
@@ -60,29 +56,20 @@ export const account: Catalog['account'] = {
   emailChangeDomain: 'Os e-mails de acesso aqui são endereços {domains}',
 
   notificationsTitle: 'Notificações',
-  notificationsDescription:
-    'E-mails sobre o que acontece nos seus canvases enquanto você não está olhando para eles. Seus próprios comentários nunca geram um.',
   commentEmailsRow: 'E-mails de comentários',
   commentEmailsAria: 'Enviar e-mail sobre novos comentários e respostas',
-  commentEmailsLabel:
-    'Novos comentários e respostas em canvases que são seus, para os quais você foi convidado ou em que você escreveu — reunidos em um e-mail por canvas a cada poucos minutos.',
-  emailNotConfigured: 'Este doop não tem e-mail configurado (SMTP_HOST), então nada é enviado de qualquer forma.',
+  commentEmailsLabel: 'Novos comentários e respostas nos seus canvases',
+  emailNotConfigured: 'O e-mail ainda não está configurado neste servidor.',
 
   passwordTitle: 'Senha',
-  passwordDescription:
-    'Alterá-la encerra a sessão em todos os outros navegadores e dispositivos — este continua conectado.',
   currentPassword: 'Senha atual',
   newPassword: 'Nova senha',
   updatingPassword: 'Atualizando…',
   updatePassword: 'Atualizar senha',
   passwordMinLength: 'Pelo menos 8 caracteres',
 
-  deleteTitle: 'Excluir conta',
-  deleteDescription: 'Exclui sua conta neste servidor permanentemente. Esta ação não pode ser desfeita.',
   deleteRow: 'Excluir conta',
-  deleteHint:
-    'Os canvases que só você acessa são excluídos junto; os compartilhados com outras pessoas ou que estão em um workspace ficam com elas.',
-  deleteButton: 'Excluir conta…',
+  deleteButton: 'Excluir…',
   deleteCheckFailed: 'Não foi possível verificar sua conta — tente novamente',
   deleteDialogTitle: 'Excluir sua conta?',
   deleteDialogLede:
