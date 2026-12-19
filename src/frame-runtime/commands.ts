@@ -42,7 +42,7 @@ import {
 } from './hit'
 import { setCropEditing } from './cropVisibility'
 import { imageCropTarget, replaceImage } from './images'
-import { inspect, rootFill } from './inspect'
+import { inspect, rootFill, transparentOverlayScheme } from './inspect'
 import { render } from './morph'
 import { editGeometry } from './move'
 import { pathInfo, setMovingDrawing, setPathEditing } from './paths'
@@ -64,9 +64,20 @@ import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
 import type { Rect } from './types'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 
-/** the document's look changed outside a render: the editor refreshes what it measured */
+/* Only overlays need a background check on render or when a linked stylesheet loads. */
+let overlay = false
+
 function notifyFrameUpdated(): void {
-  postToEditor({ type: 'doop:frame-updated' })
+  const scheme = overlay ? transparentOverlayScheme() : undefined
+  postToEditor({ type: 'doop:frame-updated', transparentOverlayScheme: scheme })
+}
+
+/* transitionstart fires before this frame's animation callbacks. Read the next frame,
+   when the color has begun to fade, and check the final fill on end or cancellation. */
+function onBackgroundTransition(event: TransitionEvent): void {
+  if (event.target !== event.currentTarget || event.propertyName !== 'background-color') return
+  if (event.type === 'transitionstart') requestAnimationFrame(() => requestAnimationFrame(notifyFrameUpdated))
+  else notifyFrameUpdated()
 }
 
 export function installFrameUpdates(): void {
@@ -372,7 +383,21 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       if (d.reqId) answer('doop:html-result', d.reqId, { outdated: true })
       return
     }
+    overlay = d.overlay === true
     render(d.html)
+    /* :focus-within and :hover can change the fill. Listen for pointer entry on the roots
+       so moving between menu items does no work. Live edits reuse the same listeners. */
+    if (overlay) {
+      document.addEventListener('focusin', notifyFrameUpdated, true)
+      document.addEventListener('focusout', notifyFrameUpdated, true)
+      for (const root of [document.documentElement, document.body]) {
+        root?.addEventListener('pointerenter', notifyFrameUpdated)
+        root?.addEventListener('pointerleave', notifyFrameUpdated)
+        root?.addEventListener('transitionstart', onBackgroundTransition)
+        root?.addEventListener('transitionend', onBackgroundTransition)
+        root?.addEventListener('transitioncancel', onBackgroundTransition)
+      }
+    }
     notifyFrameUpdated()
     protoHtmlChanged()
     if (d.reqId) answer('doop:html-result', d.reqId, {})
