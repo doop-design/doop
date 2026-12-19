@@ -1053,7 +1053,7 @@ dependencies = [
 
 [[package]]
 name = "doop-desktop-chromium"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "block2",
  "cef",
@@ -1062,6 +1062,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
+ "raw-window-handle",
  "reqwest",
  "rfd",
  "rustls",
@@ -1077,6 +1078,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml_edit",
+ "x11rb",
 ]
 
 [[package]]
