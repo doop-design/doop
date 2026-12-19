@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/doop-design/doop/compare/desktop-v0.17.1...desktop-v0.18.0) (2026-12-19)
+
+
+### Features
+
+* **canvas:** add optional actors and shared component editing ([0a0ba73](https://github.com/doop-design/doop/commit/0a0ba731178f94cd791ebab5781793b0e53d6b0e))
+
 ## [0.17.1](https://github.com/doop-design/doop/compare/desktop-v0.17.0...desktop-v0.17.1) (2026-12-14)
 
 
