@@ -2,6 +2,7 @@ import { editorSession } from './editorSession'
 import { trackSave } from './editorMutation'
 import type { Frame } from '../../shared/types'
 import { api } from './api'
+import { createFrameCopies, type FrameRequest } from './copiedFrames'
 import { useStore } from './store'
 import { useCamera } from './camera'
 import { frameHtmlReady } from './pages'
@@ -18,6 +19,8 @@ import { DOOP_ATTR } from '../../shared/doopAttrs'
 /** One copied frame, positioned relative to the top-left of the copied group
  *  so a multi-frame paste keeps the frames' layout. */
 interface ClipFrame {
+  /** Missing on old clips and on frames made from individual layers. */
+  id?: string
   name: string
   html: string
   x: number
@@ -51,6 +54,7 @@ export function relativeFrames(frames: ClipFrame[]): FrameClip {
   const top = Math.min(...frames.map((f) => f.y))
   return {
     frames: frames.map((f) => ({
+      id: f.id,
       name: f.name,
       html: f.html,
       x: f.x - left,
@@ -86,16 +90,16 @@ export function clipBounds(frames: ClipFrame[]) {
 /** Create several frames at once. The requests are independent, so one
  *  failing must not orphan its siblings: whatever landed is still recorded
  *  in history (undoable as a group) and becomes the selection. */
-async function createFrames(requests: { canvasId: string; frame: Parameters<typeof api.createFrame>[1] }[]) {
+async function createFrames(requests: FrameRequest[]) {
   return (await settleFrames(requests)).flatMap((frame) => (frame ? [frame] : []))
 }
 
 /** Like `createFrames`, but says which request each frame came from: a
  *  `null` where that request failed. */
-async function settleFrames(requests: { canvasId: string; frame: Parameters<typeof api.createFrame>[1] }[]) {
+async function settleFrames(requests: FrameRequest[]) {
   const session = editorSession()
   const page = useStore.getState().activePageId
-  const results = await Promise.allSettled(requests.map((r) => api.createFrame(r.canvasId, r.frame)))
+  const { results } = await createFrameCopies(requests)
   const created = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
   const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
   if (failed) console.error(`${requests.length - created.length} of ${requests.length} frame(s) failed`, failed.reason)
@@ -106,23 +110,26 @@ async function settleFrames(requests: { canvasId: string; frame: Parameters<type
   return results.map((r) => (r.status === 'fulfilled' ? r.value : null))
 }
 
+function clipRequests(canvasId: string, frames: ClipFrame[], x: number, y: number): FrameRequest[] {
+  return frames.map((f) => ({
+    canvasId,
+    sourceId: f.id,
+    frame: {
+      name: f.name,
+      html: f.html,
+      width: f.width,
+      height: f.height,
+      x: Math.round(x + f.x),
+      y: Math.round(y + f.y),
+      ...(f.rotation ? { rotation: f.rotation } : {}),
+    },
+  }))
+}
+
 /** Create the copied frames with the group's top-left at a world point. */
 function createFromClip(canvasId: string, frames: ClipFrame[], x: number, y: number) {
   if (!frames.length) return
-  const pending = createFrames(
-    frames.map((f) => ({
-      canvasId,
-      frame: {
-        name: f.name,
-        html: f.html,
-        width: f.width,
-        height: f.height,
-        x: Math.round(x + f.x),
-        y: Math.round(y + f.y),
-        ...(f.rotation ? { rotation: f.rotation } : {}),
-      },
-    })),
-  ).then((created) => {
+  const pending = createFrames(clipRequests(canvasId, frames, x, y)).then((created) => {
     if (created.length) posthog.capture('frame_pasted', { count: created.length })
   })
   trackSave(pending)
@@ -479,8 +486,9 @@ function trackFileImports(landed: Landed, pdfPages: number, via: 'paste' | 'drop
  *  several frames land as one undo step and become the new selection. */
 export function duplicateFrames(frames: Frame[]) {
   if (!frames.length) return
-  void createFrames(
+  const pending = createFrames(
     frames.map((frame) => ({
+      sourceId: frame.id,
       canvasId: frame.canvasId,
       frame: {
         name: `${frame.name} copy`,
@@ -495,6 +503,7 @@ export function duplicateFrames(frames: Frame[]) {
   ).then((created) => {
     if (created.length) posthog.capture('frame_duplicated', { count: created.length })
   })
+  trackSave(pending)
 }
 
 /** ⇧⌘V on frames: the copied frames centred over the selected ones. */
@@ -527,25 +536,14 @@ export function replaceFramesWithClip(canvasId: string, targets: Frame[]): boole
   /* the canvas and history this replacement belongs to: left behind, it
      must not land in another canvas's history */
   const session = editorSession()
-  void Promise.all(
+  const pending = Promise.all(
     replaceable.map(async (target) => {
-      const results = await Promise.allSettled(
-        frames.map((f) =>
-          api.createFrame(canvasId, {
-            name: f.name,
-            html: f.html,
-            width: f.width,
-            height: f.height,
-            x: Math.round(target.x + f.x),
-            y: Math.round(target.y + f.y),
-            ...(f.rotation ? { rotation: f.rotation } : {}),
-          }),
-        ),
-      )
+      const { results, linkFailed } = await createFrameCopies(clipRequests(canvasId, frames, target.x, target.y))
       const created = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-      if (created.length === frames.length) return { target, created, leftovers: [] }
-      console.error(`replacing ${target.id}: ${frames.length - created.length} frame(s) failed`)
-      const removed = await Promise.allSettled(created.map((f) => api.deleteFrame(f.id)))
+      if (!linkFailed && created.length === frames.length) return { target, created, leftovers: [] }
+      if (created.length !== frames.length)
+        console.error(`replacing ${target.id}: ${frames.length - created.length} frame(s) failed`)
+      const removed = await Promise.allSettled(created.map((f) => api.deleteFrame(f.id, f.updatedAt)))
       const leftovers = created.filter((_, i) => removed[i]?.status === 'rejected')
       return { target, created: null, leftovers }
     }),
@@ -585,5 +583,6 @@ export function replaceFramesWithClip(canvasId: string, targets: Frame[]): boole
     useStore.getState().selectMany(created.map((f) => f.id))
     posthog.capture('frame_pasted', { count: created.length })
   })
+  trackSave(pending)
   return true
 }

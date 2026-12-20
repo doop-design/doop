@@ -341,7 +341,10 @@ page: [INDEX.md](INDEX.md).
   computed looks (`doop:computed`), text styles only between text layers; ⇧⌘V / ⇧⌘R paste over or
   replace the selection from the canvas clip (a frame goes only once all its replacements land; one
   undo step, a single `transfer` (`replaceFramesTracked`), so undo never removes a replacement
-  before its original is back; tests in `replaceFrames.test.ts`); ⇧⌘U links (`setElementLink`: an
+  before its original is back; tests in `replaceFrames.test.ts`). Frame clips keep source IDs.
+  Paste, duplicate and ⌥-drag use `copiedFrames.ts` to point prototype links within each copied
+  group at the new frames before recording history. Undo and redo relink recreated groups too.
+  ⇧⌘U links (`setElementLink`: an
   image or SVG is wrapped in the link, other layers' content is); ⌃C is the EyeDropper. ⌘F / ⌥⌘F is
   the find bar (`FindBar.tsx`, `findText.ts`: text nodes only, locked layers found but never
   replaced, identical matches skipped, replace-all is one undo step across frames).

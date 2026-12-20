@@ -9,8 +9,9 @@ vi.mock('../src/lib/api', async (importOriginal) => ({
 }))
 const { api } = await import('../src/lib/api')
 const { useStore } = await import('../src/lib/store')
-const { clearHistory, undo } = await import('../src/lib/history')
-const { copyFrames, replaceFramesWithClip } = await import('../src/lib/frameClipboard')
+const { clearHistory, undo, redo } = await import('../src/lib/history')
+const { copyFrames, duplicateFrames, pasteFrameCentered, pasteFramesOver, replaceFramesWithClip } =
+  await import('../src/lib/frameClipboard')
 
 const frame = (id: string, x: number): Frame => ({
   id,
@@ -48,8 +49,96 @@ beforeEach(() => {
     db.set(made.id, made)
     return made
   })
+  vi.mocked(api.updateFrame).mockImplementation(async (id, patch, expected) => {
+    const current = db.get(id)!
+    if (expected !== current.updatedAt) throw new Error('version mismatch')
+    const saved = { ...current, ...patch, updatedAt: current.updatedAt + 1 }
+    db.set(id, saved)
+    return saved
+  })
   vi.mocked(api.deleteFrame).mockImplementation(async (id) => {
     db.delete(id)
+  })
+})
+
+const { createDragCopies } = await import('../src/components/frame/frameDuplicate')
+const { settleSaves } = await import('../src/lib/editorMutation')
+const { editorSession } = await import('../src/lib/editorSession')
+
+function flow() {
+  return [
+    { ...frame('start', 0), html: '<a data-doop-action="navigate:end"></a><i data-doop-action="overlay:outside"></i>' },
+    { ...frame('end', 150), html: '<b data-doop-action="overlay:start"></b>' },
+  ]
+}
+
+function expectFlow(start: string, end: string) {
+  expect(db.get(start)?.html).toBe(
+    `<a data-doop-action="navigate:${end}"></a><i data-doop-action="overlay:outside"></i>`,
+  )
+  expect(db.get(end)?.html).toBe(`<b data-doop-action="overlay:${start}"></b>`)
+}
+
+describe('prototype links between frame copies', () => {
+  it.each(['paste', 'paste over', 'duplicate', 'drag'])(
+    'keeps the links within the group on %s and redo',
+    async (action) => {
+      const frames = flow()
+      if (action === 'drag') {
+        const group = frames.map(({ id, x, y, width, height }) => ({ id, orig: { x, y, width, height } }))
+        createDragCopies(frames, group, vi.fn()).commit(frames)
+      } else if (action === 'duplicate') duplicateFrames(frames)
+      else {
+        copyFrames(frames)
+        if (action === 'paste') pasteFrameCentered('c')
+        else pasteFramesOver('c', [db.get('a')!])
+      }
+      await settleSaves(editorSession())
+      expectFlow('new-1', 'new-2')
+      await undo()
+      expect(db.has('new-1')).toBe(false)
+      await redo()
+      expect(vi.mocked(api.createFrame).mock.calls[2]?.[1].html).toContain('navigate:new-2')
+      expectFlow('new-3', 'new-4')
+      await undo()
+      await redo()
+      expectFlow('new-5', 'new-6')
+    },
+  )
+
+  it('saves a self-link before an immediate undo and relinks it on redo', async () => {
+    duplicateFrames([{ ...frame('self', 0), html: '<a data-doop-action="swap-overlay:self"></a>' }])
+    await undo()
+    expect(db.has('new-1')).toBe(false)
+    await redo()
+    expect(db.get('new-2')?.html).toContain('swap-overlay:new-2')
+  })
+
+  it('gives each replaced target an independent copy of the flow', async () => {
+    copyFrames(flow())
+    replaceFramesWithClip('c', [db.get('a')!, db.get('b')!])
+    await vi.waitFor(() => expect(db.has('a') || db.has('b')).toBe(false))
+    expectFlow('new-1', 'new-2')
+    expectFlow('new-3', 'new-4')
+    await undo()
+    await redo()
+    expectFlow('new-7', 'new-8')
+    expectFlow('new-9', 'new-10')
+  })
+
+  it('keeps the target if saving a replacement link fails', async () => {
+    vi.mocked(api.updateFrame).mockRejectedValueOnce(new Error('save failed'))
+    copyFrames(flow())
+    replaceFramesWithClip('c', [db.get('a')!])
+    await settleSaves(editorSession())
+    expect([...db.keys()]).toEqual(['copied', 'a', 'b'])
+  })
+
+  it('remaps surviving targets by source ID when a create fails', async () => {
+    failCreates = 1
+    duplicateFrames([frame('outside', 0), ...flow()])
+    await settleSaves(editorSession())
+    expectFlow('new-1', 'new-2')
   })
 })
 

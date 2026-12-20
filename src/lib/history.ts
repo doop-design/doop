@@ -8,6 +8,7 @@ import type { Entry, Patch, Snapshot, Direction } from './history/entries'
 import { apply, PrerequisiteFailed } from './history/replay'
 import { t } from './i18n'
 import { api } from './api'
+import { relinkCopies } from './copiedFrames'
 import { settleFrames } from './frameBridge'
 import { useStore } from './store'
 import { frameHtmlReady } from './pages'
@@ -438,6 +439,32 @@ function pagesCanvasId(e: Entry): string | undefined {
   return first ? pagesCanvasId(first) : undefined
 }
 
+/* A recreation changes the entry's ID in place. Keep the previous ID
+   until the whole step has run so links can follow their peers, including
+   cycles and self-links, on every undo or redo. */
+function recreations(
+  e: Entry,
+  direction: Direction,
+): { entry: Extract<Entry, { type: 'create' | 'delete' }>; sourceId: string }[] {
+  if (e.type === 'group' || e.type === 'transfer') return e.entries.flatMap((child) => recreations(child, direction))
+  return e.type === (direction === 'redo' ? 'create' : 'delete') ? [{ entry: e, sourceId: e.frameId }] : []
+}
+
+async function relinkRecreations(pending: ReturnType<typeof recreations>) {
+  const copies = pending.flatMap(({ entry, sourceId }) =>
+    entry.frameId !== sourceId && entry.version !== undefined
+      ? [{ sourceId, frame: { id: entry.frameId, html: entry.snapshot.html, updatedAt: entry.version } }]
+      : [],
+  )
+  const { saved } = await relinkCopies(copies)
+  for (const { entry } of pending) {
+    const frame = saved.get(entry.frameId)
+    if (!frame) continue
+    entry.snapshot.html = frame.html
+    entry.version = frame.updatedAt
+  }
+}
+
 async function step(direction: Direction) {
   const session = editorSession()
   const { history } = session
@@ -451,7 +478,9 @@ async function step(direction: Direction) {
     const from = direction === 'undo' ? history.undo : history.redo
     entry = from.pop()
     if (!entry) return
+    const pending = recreations(entry, direction)
     const applied = await apply(entry, direction)
+    if (applied && !session.disposed && pending.length) await relinkRecreations(pending)
     if (applied && !session.disposed) {
       const to = direction === 'undo' ? history.redo : history.undo
       to.push(applied)
