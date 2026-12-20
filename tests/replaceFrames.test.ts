@@ -9,7 +9,7 @@ vi.mock('../src/lib/api', async (importOriginal) => ({
 }))
 const { api } = await import('../src/lib/api')
 const { useStore } = await import('../src/lib/store')
-const { clearHistory, undo, redo } = await import('../src/lib/history')
+const { clearHistory, undo, redo, recordUpdate } = await import('../src/lib/history')
 const { copyFrames, duplicateFrames, pasteFrameCentered, pasteFramesOver, replaceFramesWithClip } =
   await import('../src/lib/frameClipboard')
 
@@ -51,7 +51,7 @@ beforeEach(() => {
   })
   vi.mocked(api.updateFrame).mockImplementation(async (id, patch, expected) => {
     const current = db.get(id)!
-    if (expected !== current.updatedAt) throw new Error('version mismatch')
+    if (expected !== undefined && expected !== current.updatedAt) throw new Error('version mismatch')
     const saved = { ...current, ...patch, updatedAt: current.updatedAt + 1 }
     db.set(id, saved)
     return saved
@@ -105,6 +105,25 @@ describe('prototype links between frame copies', () => {
       expectFlow('new-5', 'new-6')
     },
   )
+
+  it('keeps a later HTML edit linked to the recreated copies when both steps are replayed', async () => {
+    duplicateFrames(flow())
+    await settleSaves(editorSession())
+    const first = db.get('new-1')!
+    const next = { html: first.html + '<p>Revised</p>' }
+    const edited = await api.updateFrame(first.id, next)
+    useStore.getState().upsertFrame(edited)
+    recordUpdate(first.id, { html: first.html }, next)
+    await undo()
+    await undo()
+    await redo()
+    expectFlow('new-3', 'new-4')
+    await redo()
+    expect(db.get('new-3')?.html).toContain('Revised')
+    expect(db.get('new-3')?.html).toContain('navigate:new-4')
+    await undo()
+    expectFlow('new-3', 'new-4')
+  })
 
   it('saves a self-link before an immediate undo and relinks it on redo', async () => {
     duplicateFrames([{ ...frame('self', 0), html: '<a data-doop-action="swap-overlay:self"></a>' }])

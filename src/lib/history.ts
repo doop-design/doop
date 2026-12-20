@@ -3,6 +3,7 @@ import { beginMutation, settleSaves, trackSave } from './editorMutation'
 import { editorSession } from './editorSession'
 import { stackOf, type StackWrite } from '../../shared/frameStack'
 import { samePages } from '../../shared/pages'
+import { remapFrameTargets } from '../../shared/prototype'
 import type { CanvasGuide, CanvasPageInfo, Frame } from '../../shared/types'
 import type { Entry, Patch, Snapshot, Direction } from './history/entries'
 import { apply, PrerequisiteFailed } from './history/replay'
@@ -450,13 +451,34 @@ function recreations(
   return e.type === (direction === 'redo' ? 'create' : 'delete') ? [{ entry: e, sourceId: e.frameId }] : []
 }
 
+/* A later HTML edit of a copy can be replayed after the copy itself.
+   Its before and after documents must follow the same ID change. */
+function relinkHistory(entries: Entry[], ids: ReadonlyMap<string, string>) {
+  const recreated = new Set(ids.values())
+  function visit(e: Entry) {
+    if (e.type === 'group' || e.type === 'transfer') e.entries.forEach(visit)
+    else if (e.type === 'update' && recreated.has(e.frameId)) {
+      for (const patch of [e.before, e.after]) {
+        if (patch.html) patch.html = remapFrameTargets(patch.html, ids)
+      }
+    } else if ((e.type === 'create' || e.type === 'delete') && recreated.has(e.frameId)) {
+      e.snapshot.html = remapFrameTargets(e.snapshot.html, ids)
+    }
+  }
+  entries.forEach(visit)
+}
+
 async function relinkRecreations(pending: ReturnType<typeof recreations>) {
+  const session = editorSession()
   const copies = pending.flatMap(({ entry, sourceId }) =>
     entry.frameId !== sourceId && entry.version !== undefined
       ? [{ sourceId, frame: { id: entry.frameId, html: entry.snapshot.html, updatedAt: entry.version } }]
       : [],
   )
-  const { saved } = await relinkCopies(copies)
+  const { ids, saved } = await relinkCopies(copies)
+  if (session.disposed) return
+  const { undo, redo } = session.history
+  relinkHistory([...undo, ...redo], ids)
   for (const { entry } of pending) {
     const frame = saved.get(entry.frameId)
     if (!frame) continue

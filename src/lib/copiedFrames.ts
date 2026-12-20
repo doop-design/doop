@@ -39,7 +39,7 @@ export async function relinkCopies(copies: Copy[]) {
     console.error('Saving copied prototype links failed', failure.reason)
     if (!session.disposed) useStore.getState().pushNotice(t('inspector.saveFailed'))
   }
-  return { saved, failed: !!failure }
+  return { ids, saved, failed: !!failure }
 }
 
 /** Keep the request positions even if some creates failed. A link to a
