@@ -1011,18 +1011,22 @@ describe('setting up a component system in one call', () => {
     const made = await kit(canvas_id, [
       { name: 'Button', html: BUTTON },
       { name: 'Card', html: '<div><doop-use component="Button"></doop-use></div>' },
+      { name: 'Badge', html: '<span>New</span>' },
       { name: 'Panel', html: '<section class="panel"><doop-use component="Card"></doop-use></section>' },
     ])
     const panel = { canvas_id, component: 'Panel' }
-    const frame = store.getFrame(made.data.results[2].main_frame_id)!
+    const frame = store.getFrame(made.data.results[3].main_frame_id)!
     stubEnv('DOOP_DEFER_COMPONENT_PROPAGATION', 'true')
     onTestFinished(unstubAllEnvs)
-    await call('update_component', { canvas_id, component: 'Card', html: '<div>Empty</div>' })
+    await call('update_component', { canvas_id, component: 'Card', html: '<div>Updated</div>' })
     expect(frame.html).toContain('Start')
     const styled = await call('update_component', { ...panel, css: '.panel { color: blue }' })
-    expect(store.getFrame(frame.id)!.html).toContain('Empty')
+    expect(store.getFrame(frame.id)!.html).toContain('Updated')
     expect(styled.text).not.toContain('COMPONENT:')
-    const removed = await call('update_component', { ...panel, html: '<section class="panel"></section>' })
+    const removed = await call('update_component', {
+      ...panel,
+      html: '<section class="panel"><div>Updated</div><doop-use component="Badge"></doop-use></section>',
+    })
     expect(removed.text).toContain(`COMPONENT: In frame “${frame.name}” (${frame.id}), 1 instance of “Card” is gone`)
   })
 

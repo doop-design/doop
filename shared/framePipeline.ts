@@ -370,14 +370,10 @@ export function prepareFrameHtml(
   }
 }
 
-/* the leading space: an element's attribute, not a selector in a stylesheet */
-const INSTANCE_ID = new RegExp(`\\s${DOOP_ATTR.instance}="[^"]+"`, 'g')
-
 const VOID_ELEMENT =
   /^(area|base|basefont|bgsound|br|col|embed|frame|hr|img|input|keygen|link|meta|param|source|track|wbr)$/
 
-function placementIds(html: string): string[] {
-  const ids: string[] = []
+function* placementIds(html: string): Generator<string> {
   let root = ''
   let depth = 0
   for (const token of htmlTokens(html)) {
@@ -390,28 +386,25 @@ function placementIds(html: string): string[] {
     if (closing || !html.slice(start, end).includes(DOOP_ATTR.instance)) continue
     for (const attr of valuesInTag(html, name, start, end)) {
       if (attr.name !== DOOP_ATTR.instance) continue
-      ids.push(html.slice(attr.start, attr.end))
+      yield html.slice(attr.start, attr.end)
       root = name
       depth = VOID_ELEMENT.test(name) ? 0 : 1
       break
     }
   }
-  return ids
 }
 
 function removedInstanceIssues(store: FrameWriteStore, prior: string, next: string): ComponentIssue[] {
-  if (!prior.includes(DOOP_ATTR.instance)) return []
-  const before = prior.match(INSTANCE_ID)?.length ?? 0
-  const after = next.match(INSTANCE_ID)?.length ?? 0
-  if (after >= before) return []
-
-  const previous = placementIds(prior)
-  const current = after ? placementIds(next) : []
-  if (current.length >= previous.length) return []
+  if (prior === next || !prior.includes(DOOP_ATTR.instance)) return []
   const removed = new Map<string, number>()
-  for (const id of previous) removed.set(id, (removed.get(id) ?? 0) + 1)
-  for (const id of current) removed.set(id, (removed.get(id) ?? 0) - 1)
-  const gone = [...removed].filter(([, count]) => count > 0)
+  for (const id of placementIds(prior)) removed.set(id, (removed.get(id) ?? 0) + 1)
+  for (const id of placementIds(next)) {
+    const count = removed.get(id)
+    if (count === 1) removed.delete(id)
+    else if (count) removed.set(id, count - 1)
+  }
+  if (!removed.size) return []
+  const gone = [...removed]
   const single = gone.length === 1 && gone[0]?.[1] === 1
   const names = new Map(store.components().map((def) => [def.id, def.name]))
   const labels = gone.map(([id, count]) => `${count} instance${count === 1 ? '' : 's'} of “${names.get(id) ?? id}”`)
