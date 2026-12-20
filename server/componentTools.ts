@@ -421,13 +421,15 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'update_component',
     title: 'Update a component',
     description:
-      "Change a component's main; every instance on the canvas follows in the background within moments, keeping its props and overrides, so this is how a sweeping design change is one call rather than one edit per screen. Small changes to the markup: find + replace on the template (from get_component). CSS is not searched: to change a style, pass the whole stylesheet as css. Rewrites: html (or template, the name get_component reads it back under; never both), keeping data-doop-part and data-doop-prop attributes where you can so overrides and prop values stay attached; a binding left out is carried over from the old main where the element lines up, and a prop that ends up bound to nothing is named in the result. The result reports the impact: which frames hold instances and are queued to follow (propagation), and how many of them are approved (they keep their sign-off). get_component shows where a component is used before you change it. A changed main is one undo-able revision: restore_component_version goes back.",
+      "Change a component's main; every instance on the canvas follows in the background within moments, keeping its props and overrides, so this is how a sweeping design change is one call rather than one edit per screen. For small changes use find + replace on the template or css_find + css_replace on the CSS from get_component. Each must match exactly once. Pass css to replace the entire stylesheet. Rewrites: html (or template, the name get_component reads it back under; never both), keeping data-doop-part and data-doop-prop attributes where you can so overrides and prop values stay attached; a binding left out is carried over from the old main where the element lines up, and a prop that ends up bound to nothing is named in the result. The result reports the impact: which frames hold instances and are queued to follow (propagation), and how many of them are approved (they keep their sign-off). get_component shows where a component is used before you change it. A changed main is one undo-able revision: restore_component_version goes back.",
     readOnly: false,
     destructive: true,
     shape: {
       component: COMPONENT_REF,
       find: z.string().optional().describe('Exact text in the template; must occur once'),
       replace: z.string().optional(),
+      css_find: z.string().optional().describe('Exact text in the CSS from get_component. Must occur once. Omit css.'),
+      css_replace: z.string().optional().describe('Literal replacement for css_find. Use an empty string to delete.'),
       html: z.string().optional().describe('New template markup, one root element'),
       template: z.string().optional().describe('The same as html, under the name get_component returns it by'),
       css: z
@@ -461,6 +463,8 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
           ...(input.find !== undefined ? { find: String(input.find), replace: String(input.replace ?? '') } : {}),
           ...(html !== undefined ? { html: String(html) } : {}),
           ...(input.css !== undefined ? { css: String(input.css) } : {}),
+          ...(input.css_find !== undefined ? { cssFind: String(input.css_find) } : {}),
+          ...(input.css_replace !== undefined ? { cssReplace: String(input.css_replace) } : {}),
           ...(input.name !== undefined ? { name: String(input.name) } : {}),
           ...(input.description !== undefined ? { description: String(input.description) } : {}),
           ...(input.props !== undefined ? { props: input.props as never } : {}),

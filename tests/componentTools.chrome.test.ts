@@ -369,6 +369,49 @@ describe('an agent working with components', () => {
     expect(result.text).toContain('no prop “nope”')
   })
 
+  it('replaces a literal CSS snippet without resending the stylesheet, and restores it in one revision', async () => {
+    const { id: canvas_id } = newCanvas()
+    await button(canvas_id)
+    const target = { canvas_id, component: 'Button' }
+    const read = async () => (await call('get_component', target)).data
+    const before = await read()
+    const css_find = 'padding: 8px 14px'
+    const css_replace = 'padding: 9px 14px; --price: "$&"'
+    const updated = await call('update_component', { ...target, css_find, css_replace, expected_rev: before.rev })
+    expect(updated.isError).toBe(false)
+    expect(await read()).toMatchObject({
+      css: before.css.replace(css_find, () => css_replace),
+      template: before.template,
+      rev: before.rev + 1,
+    })
+    await call('restore_component_version', { ...target, rev: before.rev })
+    expect((await read()).css).toBe(before.css)
+  })
+
+  it('refuses missing, ambiguous or conflicting CSS edits before changing the template', async () => {
+    const { id: canvas_id } = newCanvas()
+    await button(canvas_id)
+    const target = { canvas_id, component: 'Button' }
+    const before = (await call('get_component', target)).data
+    for (const edit of [
+      { css_find: 'absent', css_replace: 'new' },
+      { css_find: '#111', css_replace: '#222' },
+      { css_find: '', css_replace: 'new' },
+      { css_find: '8px' },
+      { css_replace: '9px' },
+      { css_find: '8px', css_replace: '9px', css: '' },
+    ]) {
+      const result = await call('update_component', { ...target, find: 'Start', replace: 'Next', ...edit })
+      expect(result.isError, JSON.stringify(edit)).toBe(true)
+      expect(result.text).toContain('css_find')
+    }
+    expect((await call('get_component', target)).data).toMatchObject({
+      template: before.template,
+      css: before.css,
+      rev: before.rev,
+    })
+  })
+
   it('changes every instance with one call, and sees the impact first', async () => {
     const canvas = newCanvas()
     const created = await button(canvas.id)

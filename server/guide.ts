@@ -352,7 +352,8 @@ needs a reusable piece the system lacks, add it, then use it.
   Check overrides_json, then send {"instance_id":"abc123","instance_reset":<binding>} alone to update_instances.
   This keeps the instance in its parent, including a swap chosen by the parent. It excludes instances that own slots.
   Retry with the same binding. If the assignments have changed, read the instance again before resetting it.
-- To change them all, call update_component with find + replace, and read the impact it reports.
+- To change them all, use update_component with find + replace for markup or css_find + css_replace
+  for styles. Match one exact snippet from get_component and read the impact the update reports.
   Approved frames keep their sign-off: following a component is not an edit. Never edit each
   instance by hand.
 - After changing a component, use get_component_preview to check the appearance you edited. Omit props

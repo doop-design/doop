@@ -115,6 +115,9 @@ page: [INDEX.md](INDEX.md).
   its subject, when it is anchored to the component (a state, a script-added element), and left out
   as `css_not_kept` when not (`extractComponentCss`'s `own`, `sortUnmatched`, #517). Tests: `componentCssEscapes.fast.test.ts`,
   the state and script-added cases in `componentTools.chrome.test.ts`.
+- For a small stylesheet edit, `update_component` takes `css_find` and `css_replace` together instead of
+  `css`. The former must match exactly once in the unscoped CSS returned by `get_component`. Replacement
+  text is literal and may be empty. A template edit in the same call shares the revision and undo.
 - Rewriting a main (`update_component` html, `updateComponentIn`): `alignParts` carries old part keys
   onto the new markup where tag and place line up, then `carryBindings` gives an element that took an
   old key and has no `data-doop-prop` of its own the old element's bindings back (create's inferred
