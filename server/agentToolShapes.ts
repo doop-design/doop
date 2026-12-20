@@ -253,6 +253,12 @@ export const TOOL_SHAPES = {
   set_frame_html: {
     frame_id: z.string(),
     html: z.string(),
+    expected_updated_at: z.iso
+      .datetime({ precision: 3 })
+      .optional()
+      .describe(
+        'Copy updatedAt from the frame you read. Required after the frame changes. Re-read and preserve newer edits on conflict.',
+      ),
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
   },
   export_layer: {

@@ -13,7 +13,7 @@ export interface RunState extends CheckState {
   /** One standalone prompt can ask for an answer alone. A write attempt removes that option. */
   noChange?: { answer?: string }
   sourceFrames: Set<string>
-  rewriteDrafts: Map<string, string>
+  rewriteDrafts: Map<string, { html: string; version: number }>
   /** the websites the run could not reach, by URL, each with why and the run's work then
    *  (`workKey`): work delivered after it, or that website reached on a later call, gets past it */
   blockedWebsites: Map<string, { reason: string; workThen: string }>

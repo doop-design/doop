@@ -306,12 +306,15 @@ describe('fit_to_content around the measure', () => {
       fit_to_content: 'height',
     })
     expect(created.isError).toBeFalsy()
-    const { frame } = JSON.parse(created.content[0]!.text!) as { frame: { id: string; height: number } }
+    const { frame } = JSON.parse(created.content[0]!.text!) as {
+      frame: { id: string; height: number; updatedAt: string }
+    }
     expect(frame.height).toBe(333)
     expect(created.content[1]!.text).toContain('now 333px tall')
 
     const set = await callTool('set_frame_html', {
       frame_id: frame.id,
+      expected_updated_at: frame.updatedAt,
       html: doc(block(512)),
       fit_to_content: 'height',
     })

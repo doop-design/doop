@@ -214,6 +214,7 @@ export function dryRunOf(command: CanvasWrite, before: Known): DryRunCommand | u
         type: 'append-frame-html',
         frameId: command.frameId,
         chunk: command.chunk,
+        ...(command.ifUpdatedAt !== undefined ? { ifUpdatedAt: command.ifUpdatedAt } : {}),
         actor: { name: command.actor.name, kind: command.actor.kind, color: command.actor.color },
         ...(command.start !== undefined ? { start: command.start } : {}),
         ...(command.done !== undefined ? { done: command.done } : {}),

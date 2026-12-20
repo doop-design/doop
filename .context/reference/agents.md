@@ -191,6 +191,11 @@ page: [INDEX.md](INDEX.md).
   bounds zod 4 also checks. An MCP call is checked by the SDK and answers in zod 4's own words. A free-keyed object
   is `keyed` (`shared/schemaFields.ts`), whose JSON Schema leaves out zod 4's `propertyNames`; objects no longer
   carry `additionalProperties: false` (unknown parameters were always dropped, never refused).
+- A whole design replacement takes `expected_updated_at`, the ISO `updatedAt` from MCP `get_frame` or the
+  Doop Agent's `get_frame_html` or `inspect_frame`. Pass it to `set_frame_html`, the `start=true` chunk of
+  `append_frame_html` or `begin_frame_rewrite`. Omission targets the frame as created. After any change,
+  read again and incorporate the current edits. The write host checks the version when replacing the HTML,
+  including at `commit_frame_rewrite`. Later stream chunks append to the current document.
 - The Doop Agent's `create_frame` and `set_frame_html` take a complete document of 80 to 12,000 characters after
   trimming (`server/resident/frameHtml.ts`). For a larger new design it first creates a small, visible version.
   With the returned ID or an existing frame's ID, `begin_frame_rewrite` starts a draft, `append_frame_rewrite`

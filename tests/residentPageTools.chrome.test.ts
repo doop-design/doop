@@ -6,6 +6,7 @@ vi.mock('../server/db/persist.ts', () => ({
   readTasks: async () => ({ tasks: [], feedback: [] }),
   refreshAssetRefs: () => {},
   saveFrame: () => {},
+  saveFrameVersion: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
   saveTask: () => {},
@@ -179,6 +180,28 @@ describe('large documents in the resident agent', () => {
     const end = `Dashboard of ${size} characters</body></html>`
     return '<html><body>'.padEnd(size - end.length, ' ') + end
   }
+
+  it('keeps a manual edit made while a rewrite draft is being assembled', async () => {
+    const state = newRunState()
+    const run = (name: string, input: Record<string, string> = {}) =>
+      execTool(call(name, { frame_id: frameId, ...input }), canvasId, actor(), state)
+    expect((await run('begin_frame_rewrite')).is_error).toBeUndefined()
+    expect((await run('append_frame_rewrite', { chunk: documentOfSize(200) })).is_error).toBeUndefined()
+    actions.updateFrame(frameId, { html: '<p>Manual</p>' }, actions.resolveActor({ name: 'Ada', kind: 'user' }))
+    const result = await run('commit_frame_rewrite')
+    expect(result.is_error).toBe(true)
+    expect(result.content).toContain('begin_frame_rewrite')
+    expect(store.getFrame(frameId)!.html).toContain('Manual')
+    expect(deliveredWork(state)).toBe(false)
+
+    const read = await run('get_frame_html')
+    const expected_updated_at = new Date(store.getFrame(frameId)!.updatedAt).toISOString()
+    expect(read.content).toContain(expected_updated_at)
+    const replacement = documentOfSize(200).replace('Dashboard', 'Manual')
+    expect((await run('set_frame_html', { html: replacement })).is_error).toBe(true)
+    expect((await run('set_frame_html', { html: replacement, expected_updated_at })).is_error).toBeUndefined()
+    expect(store.getFrame(frameId)!.html).toContain('Manual of 200 characters')
+  })
 
   it.each(['new', 'existing'])('recovers on the same frame after an oversized %s design', async (kind) => {
     const state = newRunState()

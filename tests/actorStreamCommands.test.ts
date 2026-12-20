@@ -218,7 +218,7 @@ function expectSameFrame(run: Run, frameId: string) {
 function chunk(
   frameId: string,
   text: string,
-  opts: { start?: boolean; done?: boolean; inline?: 'mcp' | 'resident' } = {},
+  opts: { ifUpdatedAt?: number; start?: boolean; done?: boolean; inline?: 'mcp' | 'resident' } = {},
   actor = agent,
   fromRow = false,
 ) {
@@ -261,6 +261,17 @@ describe.skipIf(!!sqliteUnavailable)('a stream command run by the server and as 
 
   const newFrame = (name: string, html = '<!doctype html><html><head></head><body><p>Old</p></body></html>') =>
     actions.createFrame(canvas.id, { name, html }, human)!.id
+
+  it('rejects a stale stream start on both hosts before clearing the frame', async () => {
+    const id = newFrame('Edited')
+    const ifUpdatedAt = frameOf(id).updatedAt
+    actions.updateFrame(id, { html: '<p>Manual</p>' }, human)
+    const stale = await chunk(id, OPEN, { start: true, ifUpdatedAt })
+    expect(stale.actor).toMatchObject({ ok: false, conflict: { updatedAt: frameOf(id).updatedAt } })
+    expect(stale.server).toMatchObject({ name: 'FrameVersionConflict' })
+    expect(frameOf(id).html).toContain('Manual')
+    expect(streamNow(id)).toBeNull()
+  })
 
   it('opens a stream with its first chunk, extends it with the middle ones and settles it with done', async () => {
     const id = newFrame('Streamed')

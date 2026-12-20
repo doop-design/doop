@@ -62,6 +62,11 @@ const OTHER_CANVAS = z
     'Another canvas to read instead of this one, by id: one the person you work for can view, such as a canvas they point you at as the style to follow. Leave it out for this canvas.',
   )
 
+const beginRewriteParameters = z.object({
+  frame_id: z.string(),
+  expected_updated_at: TOOL_SHAPES.set_frame_html.expected_updated_at,
+})
+
 /** Each shared tool's parameters, with the Doop Agent's own wording where its run reads one differently. A shared
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
@@ -243,11 +248,7 @@ const TOOLS: Anthropic.Tool[] = [
     description:
       'Start an atomic full-frame rewrite. This creates an empty server-side draft and does not change the live frame. Follow with one or more append_frame_rewrite calls, then commit_frame_rewrite. ' +
       COMPOSE_CHECK,
-    input_schema: {
-      type: 'object',
-      properties: { frame_id: { type: 'string' } },
-      required: ['frame_id'],
-    },
+    input_schema: jsonSchemaOf(beginRewriteParameters),
   },
   {
     name: 'append_frame_rewrite',
@@ -532,6 +533,7 @@ export function toolsForRun(postHogConnected: boolean, allowNoChange: boolean) {
 const TOOL_PARAMETERS = new Map<string, z.ZodObject>(
   [
     ...Object.entries(SHARED_PARAMETERS),
+    ['begin_frame_rewrite', beginRewriteParameters] as const,
     ['list_frames', frameListParameters] as const,
     ['get_frame_images', frameImageParameters] as const,
     ['screenshot_frame', frameScreenshotParameters] as const,
