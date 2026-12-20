@@ -821,7 +821,11 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   store.saveComponent(meta)
 
   if (root) {
-    const write = () => writeMain(store, meta, root, input.css, input.head ? def.head : undefined)
+    const replaced = {
+      head: input.head ? def.head : undefined,
+      css: input.css === undefined ? undefined : def.rawCss,
+    }
+    const write = () => writeMain(store, meta, root, input.css, replaced)
     /* the props above opened a revision: the main's write is the rest of it, not another */
     if (propsChanged) withinRevision(store.canvasId, def.id, write)
     else write()
@@ -896,7 +900,7 @@ function writeMain(
   def: ComponentDef,
   root: Element,
   css: string | undefined,
-  replacedHead?: string[],
+  replaced: Pick<UpdateInput, 'css' | 'head'> = {},
 ) {
   const frameHtml = def.mainFrameId && store.frame(def.mainFrameId) ? store.readHtml(def.mainFrameId) : undefined
   const rendered = serializeOuter(root)
@@ -920,11 +924,11 @@ function writeMain(
       )
   }
   const edits = [{ start: located.start, end: located.end, text }]
-  if (css !== undefined && frameHtml.includes(DOOP_ATTR.carried))
-    edits.push(...carriedStyleEdits(doc, located, def.rawCss, css))
+  if (css !== undefined && replaced.css !== undefined && frameHtml.includes(DOOP_ATTR.carried))
+    edits.push(...carriedStyleEdits(doc, located, replaced.css, css))
   let html = splice(frameHtml, edits)
   if (css !== undefined) html = withSourceCss(html, def.id, css)
-  if (replacedHead) html = withHeadTags(html, replacedHead, def.head)
+  if (replaced.head) html = withHeadTags(html, replaced.head, def.head)
   store.writeFrame(def.mainFrameId, { html })
 }
 
