@@ -404,10 +404,13 @@ function removedInstanceIssues(store: FrameWriteStore, prior: string, next: stri
     else if (count) removed.set(id, count - 1)
   }
   if (!removed.size) return []
-  const gone = [...removed]
-  const single = gone.length === 1 && gone[0]?.[1] === 1
-  const names = new Map(store.components().map((def) => [def.id, def.name]))
-  const labels = gone.map(([id, count]) => `${count} instance${count === 1 ? '' : 's'} of “${names.get(id) ?? id}”`)
+  const gone = store.components().flatMap((def) => {
+    const count = removed.get(def.id)
+    return count && !isDeleted(def) && !isHollow(def) ? [{ name: def.name, count }] : []
+  })
+  if (!gone.length) return []
+  const single = gone.length === 1 && gone[0]?.count === 1
+  const labels = gone.map(({ name, count }) => `${count} instance${count === 1 ? '' : 's'} of “${name}”`)
   return [
     {
       code: 'instance_removed',
