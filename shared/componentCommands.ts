@@ -924,8 +924,8 @@ function writeMain(
       )
   }
   const edits = [{ start: located.start, end: located.end, text }]
-  if (css !== undefined && replaced.css !== undefined && frameHtml.includes(DOOP_ATTR.carried))
-    edits.push(...carriedStyleEdits(doc, located, replaced.css, css))
+  if (css !== undefined && frameHtml.includes(DOOP_ATTR.carried))
+    edits.push(...carriedStyleEdits(doc, located, replaced.css ?? '', css))
   let html = splice(frameHtml, edits)
   if (css !== undefined) html = withSourceCss(html, def.id, css)
   if (replaced.head) html = withHeadTags(html, replaced.head, def.head)

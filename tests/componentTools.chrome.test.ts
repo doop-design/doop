@@ -885,13 +885,16 @@ describe('an agent working with components', () => {
     const carried = `${selector} { color: red !important; padding: 5px; animation: pulse 1s }
       @keyframes pulse { to { opacity: 0.5 } }
       @media print { ${selector} { color: black } }`
-    const other = '[data-doop-carried-scope="other"] { animation: pulse 1s infinite; padding: 9px }'
+    const other = `[data-doop-carried-scope="other"] { animation: pulse 1s infinite }
+      @keyframes drift { to { opacity: 0.75 } }`
     const html = frame.html
       .replace('</head>', `<style data-doop-carried="">${carried}${other}</style></head>`)
       .replace('class="btn"', 'class="btn" data-doop-carried-scope="paste"')
       .replace(
         '</body>',
-        '<p data-doop-carried-scope="other">Other</p><p data-doop-carried-scope="inline" style="animation: pulse 1s infinite">Inline</p></body>',
+        `<button class="btn copy" data-doop-carried-scope="paste">Copy</button>
+          <p data-doop-carried-scope="other">Other</p>
+          <p data-doop-carried-scope="inline" style="animation: drift 1s infinite">Inline</p></body>`,
       )
     updateFrame(frame.id, { html }, resolveActor({ name: 'Designer', kind: 'user' }))
     const read = async () => String((await call('get_component', target)).data.css)
@@ -916,8 +919,10 @@ describe('an agent working with components', () => {
       const loaded = await screenshot.loadFramePage(store.getFrame(id)!)
       try {
         return await loaded.page.evaluate(() => {
+          const copy = document.querySelector('.copy')
           return {
             color: getComputedStyle(document.querySelector('.btn')!).color,
+            padding: copy && getComputedStyle(copy).paddingLeft,
             opacities: [...document.querySelectorAll('p')].map((sibling) => {
               const animation = sibling.getAnimations()[0]?.effect as KeyframeEffect | undefined
               return animation?.getKeyframes().at(-1)?.opacity
@@ -928,10 +933,13 @@ describe('an agent working with components', () => {
         await loaded.close()
       }
     }
-    expect(await styles(frame.id)).toMatchObject({ color: 'rgb(0, 0, 255)', opacities: ['0.5', '0.5'] })
+    const siblings = { padding: '5px', opacities: ['0.5', '0.75'] }
+    expect(await styles(frame.id)).toEqual({ color: 'rgb(0, 0, 255)', ...siblings })
     expect((await styles(instance)).color).toBe('rgb(0, 0, 255)')
     expect(await save('.box { display: flex }')).toBe('.box { display: flex }')
-    expect((await styles(frame.id)).opacities).toEqual(['0.5', '0.5'])
+    const later = '@keyframes drift{ to { opacity: 0.1 } }\n.box { animation: drift 1s }'
+    expect(await save(later)).toBe(later)
+    expect(await styles(frame.id)).toMatchObject(siblings)
   })
 
   it('says where it could not read a component’s CSS past', async () => {
