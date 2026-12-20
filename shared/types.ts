@@ -762,6 +762,7 @@ export type ServerMessage =
       tasks: AgentTask[]
       feedback: TaskFeedback[]
       comments: ElementComment[]
+      olderComments?: string
       decisions: DesignDecision[]
       proposals: MemoryProposal[]
       selfColor: string

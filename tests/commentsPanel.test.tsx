@@ -347,3 +347,53 @@ it('keeps a failed reply for retry and preserves edits made during the retry', a
   act(() => useStore.getState().upsertComment({ ...note, resolvedAt: 2, resolvedBy: 'Ada' }))
   expect(useStore.getState().commentReplyDrafts[note.id]).toBeUndefined()
 })
+
+it('keeps a live thread and its draft across 100 replies and loads older resolved threads on demand', async () => {
+  const { api } = await import('../src/lib/api')
+  const first: ElementComment = {
+    id: 'open',
+    canvasId: 'review',
+    pageId: 'p',
+    x: 1,
+    y: 2,
+    from: 'Ada',
+    text: 'Original',
+    at: 1,
+    snippet: '',
+  }
+  useStore.setState({
+    canvas: {
+      id: 'review',
+      name: 'Review',
+      createdAt: 1,
+      updatedAt: 1,
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: [],
+    },
+    activePageId: 'p',
+    comments: [first],
+    openCommentThreadId: first.id,
+    commentReplyDrafts: { open: { text: 'Draft', mentions: [] } },
+    olderComments: 'boundary',
+  })
+  for (let i = 0; i < 100; i++) {
+    useStore.getState().upsertComment({ ...first, id: 'reply' + i, parentId: first.id, at: i + 2 })
+  }
+  expect(useStore.getState().openCommentThreadId).toBe('open')
+  expect(useStore.getState().commentReplyDrafts.open?.text).toBe('Draft')
+  const people = vi.spyOn(api, 'canvasPeople').mockResolvedValue([])
+  const load = vi.spyOn(api, 'olderComments').mockResolvedValueOnce({
+    comments: [{ ...first, id: 'old', at: 0, resolvedAt: 100, text: 'Older review' }],
+  })
+  act(() => root.render(<CommentsPanel />))
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find((el) => el.textContent?.startsWith(label))
+  act(() => button('Resolved')!.click())
+  await act(async () => button('Load older')!.click())
+  expect(load).toHaveBeenCalledWith('review', 'boundary')
+  expect(container.textContent).toContain('Older review')
+  expect(button('Load older')).toBeUndefined()
+  expect(useStore.getState().comments).toHaveLength(102)
+  load.mockRestore()
+  people.mockRestore()
+})

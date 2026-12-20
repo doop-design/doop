@@ -323,3 +323,29 @@ describe('get_comments MCP tool', () => {
     }
   })
 })
+
+it('pages whole threads only when requested and checks access before reading older comments', async () => {
+  const persist = await import('../server/db/persist.ts')
+  const root = comment({ id: 'last', at: 1 })
+  const read = vi
+    .spyOn(persist, 'readCommentPage')
+    .mockResolvedValueOnce({ comments: [root], nextCursor: root.id })
+    .mockResolvedValueOnce({ comments: [] })
+  const { client, close } = await connect()
+  try {
+    const args = { canvas_id: CANVAS.id, frame_id: FRAME_A.id, include_resolved: false, limit: 1 }
+    const denied = await callComments(client, { ...args, canvas_id: 'missing' })
+    expect(denied.isError).toBe(true)
+    expect(read).not.toHaveBeenCalled()
+    expect((await callComments(client, args)).parsed).toEqual({ comments: [root], next_cursor: root.id })
+    expect((await callComments(client, { ...args, cursor: root.id })).parsed).toEqual({ comments: [] })
+    expect(read).toHaveBeenLastCalledWith(CANVAS.id, {
+      frameId: FRAME_A.id,
+      resolved: 'exclude',
+      limit: 1,
+      cursor: root.id,
+    })
+  } finally {
+    await close()
+  }
+})

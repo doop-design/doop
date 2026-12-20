@@ -93,6 +93,7 @@ export interface State {
   feedback: TaskFeedback[]
   /** element-anchored comments (newest first) */
   comments: ElementComment[]
+  olderComments?: string
   commentReplyDrafts: Record<string, CommentReplyDraft>
   /** design decisions captured into Memory (newest first) */
   decisions: DesignDecision[]
@@ -272,7 +273,7 @@ export interface State {
   upsertTask(task: AgentTask): void
   setFeedback(feedback: TaskFeedback[]): void
   upsertFeedback(fb: TaskFeedback): void
-  setComments(comments: ElementComment[]): void
+  setComments(comments: ElementComment[], olderComments?: string): void
   upsertComment(c: ElementComment): void
   updateCommentReplyDraft(
     canvasId: string,
@@ -741,7 +742,7 @@ export const useStore = create<State>((set, get) => ({
       return { tasks }
     }),
   setFeedback: (feedback) => set({ feedback }),
-  setComments: (comments) => set((s) => withComments(s, comments)),
+  setComments: (comments, olderComments) => set((s) => ({ ...withComments(s, comments), olderComments })),
   updateCommentReplyDraft: (canvasId, threadId, update) =>
     set((s) => {
       if (s.canvas?.id !== canvasId) return s
@@ -757,7 +758,7 @@ export const useStore = create<State>((set, get) => ({
     set((s) => {
       const comments = s.comments.some((x) => x.id === c.id)
         ? s.comments.map((x) => (x.id === c.id ? c : x))
-        : [c, ...s.comments].slice(0, 100)
+        : [c, ...s.comments]
       return withComments(s, comments)
     }),
   upsertFeedback: (fb) =>

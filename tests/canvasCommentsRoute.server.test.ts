@@ -473,3 +473,21 @@ describe('GET /api/canvases/:id/people', () => {
     expect((await stranger.get(`/api/canvases/${canvasId}/people`)).status).toBeGreaterThanOrEqual(400)
   })
 })
+
+it('restricts older resolved threads to canvas viewers and does not return open comments', async () => {
+  const url = `/api/canvases/${canvasId}/comments`
+  const post = async (text: string) =>
+    (await (await owner.post(url, { pageId, x: 0, y: 0, text })).json()) as ElementComment
+  const old = await post('An archived thread')
+  const open = await post('Still open')
+  const boundary = await post('More recent')
+  for (const id of [old.id, boundary.id]) expect((await owner.post(`/api/comments/${id}/resolve`, {})).status).toBe(200)
+  const page = url + '?cursor=' + boundary.id
+  expect((await stranger.get(page)).status).toBe(403)
+  expect((await owner.get(url)).status).toBe(400)
+  const result = (await (await owner.get(page)).json()) as { comments: ElementComment[] }
+  const ids = result.comments.map((c) => c.id)
+  expect(ids).toContain(old.id)
+  expect(ids).not.toContain(open.id)
+  expect(ids).not.toContain(boundary.id)
+})

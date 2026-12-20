@@ -28,6 +28,7 @@ const emptyNote = 'px-4 py-6 text-center text-label text-ink-faint'
  *  never has to hunt pins across the canvas. */
 export function CommentsPanel() {
   const comments = useStore((s) => s.comments)
+  const cursor = useStore((s) => s.olderComments)
   const canvas = useStore((s) => s.canvas)
   const activePageId = useStore((s) => s.activePageId)
   const [filter, setFilter] = useState<ThreadState>('open')
@@ -38,7 +39,7 @@ export function CommentsPanel() {
   for (const thread of threads) counts[threadState(thread)] += 1
   const shown = threads.filter((thread) => threadState(thread) === filter)
 
-  if (threads.length === 0) {
+  if (threads.length === 0 && !cursor) {
     return (
       <PanelBody className="py-2">
         <div className={emptyNote}>{t('stage.noComments')}</div>
@@ -53,16 +54,57 @@ export function CommentsPanel() {
         <FilterTab active={filter === 'open'} count={counts.open} onClick={() => setFilter('open')}>
           {t('stage.filterOpen')}
         </FilterTab>
-        <FilterTab active={filter === 'resolved'} count={counts.resolved} onClick={() => setFilter('resolved')}>
+        <FilterTab
+          active={filter === 'resolved'}
+          count={cursor ? `${counts.resolved}+` : counts.resolved}
+          onClick={() => setFilter('resolved')}
+        >
           {t('stage.filterResolved')}
         </FilterTab>
       </div>
-      {shown.length === 0 ? (
+      {shown.length === 0 && !(filter === 'resolved' && cursor) ? (
         <div className={emptyNote}>{t(filter === 'open' ? 'stage.noOpenThreads' : 'stage.noResolvedThreads')}</div>
       ) : (
         shown.map((thread) => <ThreadRow key={thread.root.id} thread={thread} />)
       )}
+      {filter === 'resolved' && cursor && canvas && (
+        <OlderComments key={canvas.id + ':' + cursor} canvasId={canvas.id} cursor={cursor} />
+      )}
     </PanelBody>
+  )
+}
+
+function OlderComments({ canvasId, cursor }: { canvasId: string; cursor: string }) {
+  const t = useT()
+  const [status, setStatus] = useState<'idle' | 'loading' | 'failed'>('idle')
+  async function load() {
+    setStatus('loading')
+    try {
+      const page = await api.olderComments(canvasId, cursor)
+      const s = useStore.getState()
+      if (s.canvas?.id !== canvasId || s.olderComments !== cursor) return
+      // A live resolution can arrive while the request is in flight. Keep the live copy.
+      const seen = new Set(s.comments.map((c) => c.id))
+      const older = page.comments.filter((c) => !seen.has(c.id))
+      s.setComments(
+        [...s.comments, ...older].sort((a, b) => b.at - a.at),
+        page.nextCursor,
+      )
+    } catch {
+      setStatus('failed')
+    }
+  }
+
+  return (
+    <div className="flex justify-center py-2">
+      <Button variant="link" size="inline" disabled={status === 'loading'} onClick={() => void load()}>
+        {status === 'loading'
+          ? t('common.loading')
+          : status === 'failed'
+            ? t('common.retry')
+            : t('stage.olderComments')}
+      </Button>
+    </div>
   )
 }
 
@@ -73,7 +115,7 @@ function FilterTab({
   onClick,
 }: {
   active: boolean
-  count: number
+  count: number | string
   children: string
   onClick: () => void
 }) {

@@ -64,3 +64,19 @@ it('never registers a socket that closes while its tasks are loading', async () 
   expect(connectionFor(ws)).toBeUndefined()
   expect(messages).toEqual([])
 })
+
+it('sends every open pin with its replies and a boundary for older resolved threads', async () => {
+  const { canvasId, ws, join, messages } = visitor()
+  const pin = { id: 'root', canvasId, at: 1, from: 'Ada', snippet: '', text: 'Review' }
+  actions.setComments(canvasId, [
+    { ...pin, id: 'reply', parentId: pin.id, at: 200 },
+    ...Array.from({ length: 101 }, (_, i) => ({ ...pin, id: 'closed' + i, at: 102 - i, resolvedAt: 150 })),
+    pin,
+  ])
+  await join()
+  const init = messages.find((m) => m.type === 'init')
+  expect(init?.comments).toHaveLength(102)
+  expect(init?.comments.map((c) => c.id)).toEqual(expect.arrayContaining(['root', 'reply', 'closed99']))
+  expect(init?.olderComments).toBe('closed99')
+  ws.close()
+})

@@ -80,3 +80,28 @@ it('reads a canvas’s comments for a caller that never loaded them', async () =
   expect((await actions.comments('canvas-2')).map((c) => c.id)).toEqual(['n1'])
   expect((await actions.comment('n1'))?.text).toBe('Hi')
 })
+
+it('loads full open threads alongside recent resolved ones and pages older threads without splitting replies', async () => {
+  const canvasId = 'reviews'
+  const note = { canvasId, from: 'Ada', snippet: '', text: 'Review', frameId: 'hero' }
+  await persist.saveCommentNow({ ...note, id: 'first', at: 1 })
+  await persist.saveCommentNow({ ...note, id: 'answered', at: 2, parentId: 'first', resolvedAt: 5 })
+  for (let at = 3; at <= 104; at++) {
+    await persist.saveCommentNow({ ...note, id: 'r' + at, at, resolvedAt: 200 })
+  }
+  await persist.saveCommentNow({ ...note, id: 'late', parentId: 'r3', at: 110, resolvedAt: 200 })
+  const loaded = await persist.readComments(canvasId)
+  expect(loaded.map((c) => c.id)).toContain('first')
+  expect(loaded.map((c) => c.id)).toContain('answered')
+  expect(loaded.map((c) => c.id)).not.toContain('r3')
+  const first = actions.liveCommentPage(loaded)
+  expect(first.nextCursor).toBe('r5')
+  expect(first.comments).toHaveLength(102)
+  const rest = await persist.readCommentPage(canvasId, { cursor: first.nextCursor, resolved: 'only' })
+  expect(rest.comments.map((c) => c.id)).toEqual(['late', 'r4', 'r3'])
+  expect(rest.nextCursor).toBeUndefined()
+  const open = await persist.readCommentPage(canvasId, { resolved: 'exclude', limit: 1 })
+  expect(open.comments.map((c) => c.id)).toEqual(['first'])
+  expect((await persist.readCommentPage(canvasId, { frameId: 'other' })).comments).toEqual([])
+  expect((await persist.readCommentPage(canvasId, { cursor: 'q1' })).comments).toEqual([])
+})

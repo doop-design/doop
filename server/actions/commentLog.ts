@@ -117,7 +117,8 @@ export function dropComments(canvasId: string) {
 }
 
 export function prependComment(canvasId: string, comment: ElementComment) {
-  prepend(commentLog, canvasId, comment)
+  /* A cutoff by message count can evict the root of the reply we just added. */
+  prepend(commentLog, canvasId, comment, Infinity)
 }
 
 export function commentLists() {

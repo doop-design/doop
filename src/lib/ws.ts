@@ -423,7 +423,7 @@ function handle(msg: ServerMessage) {
       s.resetActivity()
       s.setTasks(msg.tasks)
       s.setFeedback(msg.feedback)
-      s.setComments(msg.comments)
+      s.setComments(msg.comments, msg.olderComments)
       s.setDecisions(msg.decisions)
       s.setProposals(msg.proposals)
       joined = true

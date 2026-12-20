@@ -42,10 +42,12 @@ import {
   ne,
   notExists,
   notInArray,
+  or,
   sql,
 } from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 import { db, type Db } from './index.ts'
+import { COMMENT_PAGE_SIZE, commentPage } from '../commentHistory.ts'
 import { pendingActorRevoke } from '../accessReads.ts'
 import {
   actorCanvasOf,
@@ -1829,9 +1831,6 @@ async function writeComment(c: ElementComment): Promise<void> {
 /* A canvas's comments are read into memory when the canvas is in use (actions.comments) and
    dropped when it is left; boot reads none. What spans canvases asks the table. */
 
-/** How many comments of a canvas memory keeps, newest first. */
-const COMMENTS_KEPT = 100
-
 function commentOf(row: typeof t.comments.$inferSelect): ElementComment {
   return {
     id: row.id,
@@ -1861,16 +1860,69 @@ function commentOf(row: typeof t.comments.$inferSelect): ElementComment {
   }
 }
 
-/** A canvas's newest `COMMENTS_KEPT` comments, newest first, with the writes still on their way. */
-export async function readComments(canvasId: string): Promise<ElementComment[]> {
+interface CommentQuery {
+  cursor?: string
+  frameId?: string
+  limit?: number
+  resolved?: 'only' | 'exclude'
+}
+
+/** Page by root creation time and id, never by a reply's position. A cursor from a different
+ *  canvas cannot select a boundary. One extra root tells the reader whether there is another page. */
+async function commentRows(canvasId: string, query: CommentQuery, keepOpen = false): Promise<ElementComment[]> {
   await pendingRowWrites(canvasId, t.comments)
+  const c = t.comments
+  const canvas = eq(c.canvasId, canvasId)
+  const root = and(canvas, isNull(c.parentId))
+  const boundary = query.cursor
+    ? db
+        .select({ at: c.at, id: c.id })
+        .from(c)
+        .where(and(root, eq(c.id, query.cursor)))
+    : undefined
+  const roots = db
+    .select({ id: c.id })
+    .from(c)
+    .where(
+      and(
+        root,
+        query.frameId !== undefined ? eq(c.frameId, query.frameId) : undefined,
+        query.resolved === 'only'
+          ? isNotNull(c.resolvedAt)
+          : query.resolved === 'exclude'
+            ? isNull(c.resolvedAt)
+            : undefined,
+        boundary ? sql`(${c.at}, ${c.id}) < ${boundary}` : undefined,
+      ),
+    )
+    .orderBy(desc(c.at), desc(c.id))
+    .limit((query.limit ?? COMMENT_PAGE_SIZE) + 1)
+  const thread = sql<string>`coalesce(${c.parentId}, ${c.id})`
+  const openRoots = db
+    .select({ id: c.id })
+    .from(c)
+    .where(and(root, isNull(c.resolvedAt)))
   const rows = await db
     .select()
-    .from(t.comments)
-    .where(eq(t.comments.canvasId, canvasId))
-    .orderBy(desc(t.comments.at))
-    .limit(COMMENTS_KEPT)
+    .from(c)
+    .where(
+      and(
+        canvas,
+        query.resolved === 'exclude' ? isNull(c.resolvedAt) : undefined,
+        keepOpen ? or(inArray(thread, roots), inArray(thread, openRoots)) : inArray(thread, roots),
+      ),
+    )
+    .orderBy(desc(c.at), desc(c.id))
   return rows.map(commentOf)
+}
+
+/** The working set for pins and agents. Resolved replies belonging to open roots stay with them. */
+export function readComments(canvasId: string) {
+  return commentRows(canvasId, { resolved: 'only' }, true)
+}
+
+export async function readCommentPage(canvasId: string, query: CommentQuery) {
+  return commentPage(await commentRows(canvasId, query), query.limit ?? COMMENT_PAGE_SIZE)
 }
 
 /** Is a comment write of this canvas queued, in flight, or given up with no later one landed?
