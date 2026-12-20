@@ -1213,6 +1213,15 @@ describe('rewriting a main', () => {
     expect(dropped.text).not.toContain('has no prop')
   })
 
+  it('inserts dollar signs literally when replacing text in a component', async () => {
+    const { id: canvas_id } = newCanvas()
+    await button(canvas_id)
+    const target = { canvas_id, component: 'Button' }
+    const edit = await call('update_component', { ...target, find: 'Start', replace: 'Cost $& or $$' })
+    expect(edit.isError).toBe(false)
+    expect((await call('get_component', target)).data.template).toContain('Cost $&amp; or $$')
+  })
+
   it('leaves a find + replace that removes a binding as written', async () => {
     const canvas = newCanvas()
     await kitButton(canvas.id)
