@@ -20,16 +20,26 @@ export function commentPage(rows: ElementComment[], limit: number): CommentPage 
   )
 }
 
-export function resolvedWindow(rows: ElementComment[], budget = COMMENT_PAGE_SIZE) {
+function resolvedThreads(rows: ElementComment[]) {
   const roots: ElementComment[] = []
   const replies = new Map<string, number>()
   for (const row of rows) {
     if (row.parentId) replies.set(row.parentId, (replies.get(row.parentId) ?? 0) + 1)
     else if (row.resolvedAt !== undefined) roots.push(row)
   }
+  return { roots, size: (root: ElementComment) => 1 + (replies.get(root.id) ?? 0) }
+}
+
+export function expandedCommentLimit(rows: ElementComment[]) {
+  const { roots, size } = resolvedThreads(rows)
+  return roots.reduce((limit, root) => limit + size(root), COMMENT_PAGE_SIZE)
+}
+
+export function resolvedWindow(rows: ElementComment[], budget = COMMENT_PAGE_SIZE) {
+  const { roots, size } = resolvedThreads(rows)
   let count = 0
   for (const root of roots) {
-    budget -= 1 + (replies.get(root.id) ?? 0)
+    budget -= size(root)
     if (budget < 0 && count > 0) break
     count++
   }

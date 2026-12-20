@@ -24,7 +24,9 @@ page: [INDEX.md](INDEX.md).
   As threads close, the server and browser keep that same window. The server keeps one extra
   thread for the cursor and retains threads with unsaved rows. Addressing an archived comment
   by ID loads its thread. The Resolved tab and the empty page fetch earlier threads across
-  pages with GET /api/canvases/:id/comments?cursor=… and expand only that browser’s window.
+  pages with `GET /api/canvases/:id/comments?cursor=…`. After each load, the browser counts all
+  messages in the resolved threads it holds, including oversized threads, and reserves room for
+  100 more messages as other threads close.
   Paged reads retry abandoned comment writes from memory before returning a database page.
   New comments never evict open roots. Threads are paged by root creation time, breaking ties by id.
   Callers of `server/actions.ts` use actions that read them

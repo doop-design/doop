@@ -379,7 +379,7 @@ it('drops whole resolved threads on live updates and advances the archive bounda
   expect(state.commentReplyDrafts.pin?.text).toBe('Draft')
 })
 
-it('loads older resolved threads from an empty page without counting other pages', async () => {
+it('keeps loaded reviews when another thread closes after an oversized resolved thread', async () => {
   const { api } = await import('../src/lib/api')
   const canvas = {
     id: 'many',
@@ -399,18 +399,23 @@ it('loads older resolved threads from an empty page without counting other pages
     y: 0,
     snippet: '',
     id: 'boundary',
-    at: 2,
-    resolvedAt: 3,
+    at: 11,
+    resolvedAt: 212,
     from: 'Ada',
     text: 'Other page',
   }
-  const recent = Array.from({ length: 98 }, (_, i) => ({ ...note, id: 'new' + i, at: 100 - i }))
-  const open = { ...note, id: 'open', at: 101, resolvedAt: undefined }
+  const replies = Array.from({ length: 200 }, (_, i) => ({ ...note, id: 'reply' + i, parentId: note.id, at: 211 - i }))
+  const open = { ...note, id: 'open', at: 213, resolvedAt: undefined }
   useStore.setState({ canvas, activePageId: 'b' })
-  useStore.getState().setComments([open, ...recent, note], note.id)
-  const load = vi.spyOn(api, 'olderComments').mockResolvedValueOnce({
-    comments: [{ ...note, id: 'old', pageId: 'b', at: 1, text: 'Older review' }],
-  })
+  useStore.getState().setComments([open, ...replies, note], note.id)
+  const reviews = Array.from({ length: 10 }, (_, i) => ({
+    ...note,
+    id: 'old' + i,
+    pageId: 'b',
+    at: 10 - i,
+    text: 'Older review ' + i,
+  }))
+  const load = vi.spyOn(api, 'olderComments').mockResolvedValueOnce({ comments: reviews })
   try {
     act(() => root.render(<CommentsPanel />))
     expect(container.textContent).toContain('No comments on this page')
@@ -418,8 +423,10 @@ it('loads older resolved threads from an empty page without counting other pages
     const older = [...container.querySelectorAll('button')].find((el) => el.textContent?.includes('all pages'))
     await act(async () => older!.click())
     expect(load).toHaveBeenCalledWith(canvas.id, note.id)
-    act(() => useStore.getState().upsertComment({ ...open, resolvedAt: 102 }))
-    expect(container.textContent).toContain('Older review')
+    expect(container.textContent).toContain('Older review 9')
+    act(() => useStore.getState().upsertComment({ ...open, resolvedAt: 214 }))
+    expect(useStore.getState().comments).toHaveLength(212)
+    expect(container.textContent).toContain('Older review 9')
     expect(container.textContent).not.toContain('Other page')
     expect(container.textContent).not.toContain('Load older')
   } finally {

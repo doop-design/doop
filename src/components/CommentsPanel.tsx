@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { timeAgo } from '../lib/time'
 import { isComposingEnter } from '../lib/keys'
+import { expandedCommentLimit } from '../../shared/commentHistory'
 import { isCanvasComment } from '../../shared/comments'
 import { pageThreads, threadState, type CommentThreadGroup, type ThreadState } from '../lib/comments'
 import { cn } from '@/lib/utils'
@@ -89,12 +90,9 @@ function OlderComments({ canvasId, cursor, onLoad }: { canvasId: string; cursor:
       if (s.canvas?.id !== canvasId || s.olderComments !== cursor) return
       const seen = new Set(s.comments.map((c) => c.id))
       const older = page.comments.filter((c) => !seen.has(c.id))
+      const comments = [...s.comments, ...older].sort((a, b) => b.at - a.at)
       onLoad?.()
-      s.setComments(
-        [...s.comments, ...older].sort((a, b) => b.at - a.at),
-        page.nextCursor,
-        s.resolvedCommentLimit + older.length,
-      )
+      s.setComments(comments, page.nextCursor, expandedCommentLimit(comments))
     } catch {
       setStatus('failed')
     }
