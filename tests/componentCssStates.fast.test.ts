@@ -80,3 +80,14 @@ describe('a main taking rules for states it is not in yet', () => {
     expect(unmatchedSelectors(sheet, root)).toEqual(['.other.is-on .light', '.panel[open] .light'])
   })
 })
+
+it('keeps unrelated declarations and print styles when a main overrides part of a pasted rule', () => {
+  const root = mainIn(frame('<p data-main data-doop-carried-scope="s">Label</p>'))
+  const selector = '[data-doop-carried-scope="s"]'
+  const sheet = `${selector} { color: red; padding: 5px } @media print { ${selector} { color: black } }`
+  const own = `${selector} { color: blue }`
+  const { css } = extractComponentCss(sheet, root, 'cmp', [], own)
+  expect(css).toContain('padding: 5px')
+  expect(css).toContain('color: black')
+  expect(css).toContain('color: blue')
+})

@@ -677,15 +677,17 @@ export function extractComponentCss(
   }
   collectDocumentRules(nodes)
 
+  // Pasted rules can come back through get_component. Keep a frame rule only while it still supplies a property.
+  const carriedProperties = new Set<string>()
   /* a rule written for the component that names nothing in the main as it stands (a state it is
      not in yet, an element a script adds, one under a theme class on <html>) is kept as written
      and scoped by its subject, so it reaches nothing outside the instances; but only when it is
      anchored to the component: a page's rule pasted along (.hero h1), a typo or a rule for a
      nested component alone (.btn .label) is left out, as before */
-  const keptRules = (list: CssNode[], write: (relevant: Kept) => string, trusted: boolean): string[] =>
+  const keptRules = (list: CssNode[], write: (relevant: Kept) => string, trusted: boolean, context = ''): string[] =>
     list.flatMap((node) => {
       if (node.kind === 'group') {
-        const inner = keptRules(node.nodes, write, trusted)
+        const inner = keptRules(node.nodes, write, trusted, `${context}${node.prelude}{`)
         return inner.length ? [`${node.prelude} {\n${inner.join('\n')}\n}`] : []
       }
       if (node.kind === 'atomic') return []
@@ -696,7 +698,14 @@ export function extractComponentCss(
           (trusted && anchored(selector, tokens.own, root.tagName)
             ? { selector: selector.trim(), prefix: '', subject: true }
             : null)
-        return relevant ? [write(relevant)] : []
+        if (!relevant) return []
+        if (node.declarations.length && selector.includes(`[${DOOP_ATTR.carriedScope}=`)) {
+          const prefix = `${context}${selector}{`
+          if (trusted) {
+            for (const { name } of node.declarations) carriedProperties.add(prefix + name)
+          } else if (node.declarations.every(({ name }) => carriedProperties.has(prefix + name))) return []
+        }
+        return [write(relevant)]
       })
       return selectors.length ? [`${selectors.join(', ')} {${node.body}}`] : []
     })
@@ -706,8 +715,12 @@ export function extractComponentCss(
   /* the page's rules first, then the component's own: the order they cascade in on the main's frame.
      A component made from a page and later given css can hold a rule twice: kept once */
   const unique = (list: string[]) => [...new Set(list)]
-  const rules = unique([...keptRules(pageNodes, scoped, false), ...keptRules(ownNodes, scoped, true)])
-  const rawRules = unique([...keptRules(pageNodes, raw, false), ...keptRules(ownNodes, raw, true)])
+  const combined = (write: (relevant: Kept) => string) => {
+    const component = keptRules(ownNodes, write, true)
+    return unique([...keptRules(pageNodes, write, false), ...component])
+  }
+  const rules = combined(scoped)
+  const rawRules = combined(raw)
   const ruleText = rules.join('\n')
 
   /* inherited and custom properties land on the instance root, so its text
@@ -730,6 +743,7 @@ export function extractComponentCss(
 
   /* @keyframes and @font-face the kept rules name, wherever they were declared */
   const fonts = usedFonts(`${ruleText} ${rootStyle.join(';')} ${inlineStyle}`)
+  const imports: string[] = []
   const atomics: string[] = []
   const scopedAtomics: string[] = []
   const keyframes: string[] = []
@@ -742,8 +756,7 @@ export function extractComponentCss(
       if (node.kind === 'group') collectAtomics(node.nodes)
       if (node.kind !== 'atomic') continue
       if (node.name === 'import') {
-        atomics.unshift(node.text)
-        scopedAtomics.unshift(node.text)
+        imports.unshift(node.text)
       }
       if (node.name === 'keyframes') {
         const name = node.prelude.replace(/^@\S+\s*/, '').trim()
@@ -770,17 +783,19 @@ export function extractComponentCss(
     }
   }
   collectAtomics(nodes)
+  // Repeated definitions keep their last position in the cascade.
+  const definitions = (items: string[]) => [...imports, ...unique([...items].reverse()).reverse()]
 
   const declarations = rootDeclarations.join('; ')
   return {
     css: [
-      ...scopedAtomics,
+      ...definitions(scopedAtomics),
       ...(declarations ? [`:where(${scope}) {${declarations}}`] : []),
       withOwnAnimations(ruleText, keyframes, componentId),
     ]
       .filter(Boolean)
       .join('\n'),
-    rawCss: [...atomics, ...(declarations ? [`:root {${declarations}}`] : []), ...rawRules].join('\n'),
+    rawCss: [...definitions(atomics), ...(declarations ? [`:root {${declarations}}`] : []), ...rawRules].join('\n'),
   }
 }
 

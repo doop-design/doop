@@ -24,7 +24,7 @@ import { DEFAULT_ROLE_ID, roleName } from '../shared/agents.ts'
 import { store } from '../server/store.ts'
 import { renderedHtml } from './rendered.ts'
 import * as propagation from '../server/propagation.ts'
-import { resolveActor, takeComponentIssues } from '../server/actions.ts'
+import { resolveActor, takeComponentIssues, updateFrame } from '../server/actions.ts'
 import { findComponent } from '../server/componentActions.ts'
 import { COPIES_STAY_PLAIN } from '../server/componentTools.ts'
 import { previewCombinations, previewDocument, previewFrame } from '../server/componentPreview.ts'
@@ -868,6 +868,53 @@ describe('an agent working with components', () => {
     expect(findComponent(canvas.id, 'A')!.rawCss).not.toContain('color: red')
     expect(findComponent(canvas.id, 'B')!.rawCss).toContain('color: red')
     expect(findComponent(canvas.id, 'B')!.rawCss).not.toContain('rotate: 90deg')
+  })
+
+  it('keeps one edited copy of a pasted button’s styles on the main and its instances', async () => {
+    const { id: canvas_id } = newCanvas()
+    await button(canvas_id)
+    const target = { canvas_id, component: 'Box' }
+    const made = await call('create_component', {
+      canvas_id,
+      name: 'Box',
+      html: '<div class="box"><doop-use component="Button"></doop-use></div>',
+      css: '.box { display: flex }',
+    })
+    const frame = store.getFrame(made.data.main_frame_id)!
+    const selector = ':is([data-doop-carried-scope="paste"], [data-doop-carried-scope="paste"] *):is(.btn)'
+    const carried = `${selector} { color: red !important; animation: pulse 1s }
+      @keyframes pulse { to { opacity: 0.5 } }
+      @media print { ${selector} { color: black } }`
+    const html = frame.html
+      .replace('</head>', `<style data-doop-carried="">${carried}</style></head>`)
+      .replace('class="btn"', 'class="btn" data-doop-carried-scope="paste"')
+    updateFrame(frame.id, { html }, resolveActor({ name: 'Designer', kind: 'user' }))
+    const read = async () => String((await call('get_component', target)).data.css)
+    const initial = await read()
+    expect(initial).toContain('color: red')
+    expect(initial).toContain('@keyframes pulse')
+    const css = initial.replace('color: red', 'color: blue')
+    const save = async (sheet: string) => {
+      const result = await call('update_component', { ...target, css: sheet })
+      expect(result.isError).toBe(false)
+      return read()
+    }
+    const updated = await save(css)
+    expect(updated).toBe(css)
+    expect(await save(updated)).toBe(updated)
+
+    if (!screenshot.findBrowserPath()) return
+    const instance = await framed(canvas_id, '<doop-use component="Box"></doop-use>')
+    for (const id of [frame.id, instance]) {
+      const loaded = await screenshot.loadFramePage(store.getFrame(id)!)
+      try {
+        expect(await loaded.page.evaluate(() => getComputedStyle(document.querySelector('.btn')!).color)).toBe(
+          'rgb(0, 0, 255)',
+        )
+      } finally {
+        await loaded.close()
+      }
+    }
   })
 
   it('says where it could not read a component’s CSS past', async () => {

@@ -935,11 +935,31 @@ function withHeadTags(html: string, previous: string[], next: string[]): string 
   return placeInHead(out, `${missing.join('\n')}\n`, 'end')
 }
 
+const CARRIED_SCOPE = new RegExp(`\\[${DOOP_ATTR.carriedScope}="[^"]+"\\]`, 'g')
+
 function withSourceCss(html: string, id: string, css: string): string {
   const block = `<style ${DOOP_ATTR.componentSource}="${id}">\n${css}\n</style>`
   const existing = new RegExp(`<style[^>]*\\b${DOOP_ATTR.componentSource}="${id}"[^>]*>[\\s\\S]*?</style>`, 'i')
-  if (existing.test(html)) return html.replace(existing, () => block)
-  return placeInHead(html, `${block}\n`, 'end')
+  const source = existing.exec(html)
+  if (!source) return placeInHead(html, `${block}\n`, 'end')
+
+  // A paste appends its styles to the head. Keep the original rules before their component overrides.
+  const scopes = new Set(css.match(CARRIED_SCOPE))
+  if (!scopes.size) return html.replace(existing, () => block)
+  const carried = findMarked(html, DOOP_ATTR.carried).filter(
+    ({ el, start, end }) =>
+      start > source.index &&
+      el.tagName === 'style' &&
+      html
+        .slice(start, end)
+        .match(CARRIED_SCOPE)
+        ?.some((scope) => scopes.has(scope)),
+  )
+  const pasted = carried.map(({ start, end }) => html.slice(start, end)).join('\n')
+  return splice(html, [
+    { start: source.index, end: source.index + source[0].length, text: pasted + block },
+    ...carried.map(({ start, end }) => ({ start, end, text: '' })),
+  ])
 }
 
 /** A component put back to one of its earlier revisions, as a new revision. */
