@@ -658,7 +658,16 @@ export const comments = pgTable(
     resolvedAt: bigint('resolved_at', { mode: 'number' }),
     parentId: text('parent_id'),
   },
-  (t) => [index('comments_canvas_idx').on(t.canvasId)],
+  (t) => [
+    index('comments_canvas_idx').on(t.canvasId),
+    index('comments_thread_idx').on(t.canvasId, sql`coalesce(${t.parentId}, ${t.id})`),
+    index('comments_roots_idx')
+      .on(t.canvasId, t.at, t.id)
+      .where(sql`${t.parentId} is null`),
+    index('comments_open_roots_idx')
+      .on(t.canvasId, t.at, t.id)
+      .where(sql`${t.parentId} is null and ${t.resolvedAt} is null`),
+  ],
 )
 
 /** Uploaded image assets: metadata only — bytes live in object storage (or

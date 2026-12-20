@@ -15,6 +15,7 @@ import {
   loadedComments,
   loadedComment,
   prependComment,
+  noteThreadResolution,
   commentLists,
   requireComments,
 } from './commentLog.ts'
@@ -368,7 +369,8 @@ export function handBackComment(commentId: string, by: string): ElementComment |
 }
 
 export async function resolveComment(commentId: string, by: string): Promise<ElementComment | undefined> {
-  await locateComment(commentId)
+  const found = await locateComment(commentId)
+  if (found?.resolvedAt !== undefined) return found
   return resolveLoadedComment(commentId, by)
 }
 
@@ -397,6 +399,7 @@ const resolveLoadedComment = atomic(function resolveComment(commentId: string, b
         })
       }
     }
+    if (!c.parentId) noteThreadResolution(c, list)
     emitEvent(canvasId, {
       type: 'comment.resolved',
       comment: c,

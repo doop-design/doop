@@ -42,12 +42,11 @@ import {
   ne,
   notExists,
   notInArray,
-  or,
   sql,
 } from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 import { db, type Db } from './index.ts'
-import { COMMENT_PAGE_SIZE, commentPage } from '../commentHistory.ts'
+import { COMMENT_PAGE_SIZE, commentPage } from '../../shared/commentHistory.ts'
 import { pendingActorRevoke } from '../accessReads.ts'
 import {
   actorCanvasOf,
@@ -1903,7 +1902,7 @@ async function commentRows(canvasId: string, query: CommentQuery, keepOpen = fal
       and(
         canvas,
         query.resolved === false ? isNull(c.resolvedAt) : undefined,
-        keepOpen ? or(inArray(thread, roots), inArray(thread, openRoots)) : inArray(thread, roots),
+        inArray(thread, keepOpen ? roots.unionAll(openRoots) : roots),
       ),
     )
     .orderBy(desc(c.at), desc(c.id))
@@ -1947,6 +1946,10 @@ export async function readCommentPage(canvasId: string, query: CommentQuery, cur
  *  Then memory holds what the table does not, and its comments stay in memory. */
 export function commentWritePending(canvasId: string): boolean {
   return hasRowWrites(canvasId, t.comments)
+}
+
+export function unsavedComment(id: string) {
+  return pendingRow(t.comments, id) ?? (rowCanvas(t.comments, id) ? 'lost' : undefined)
 }
 
 /** The canvas a comment is on, by its id alone (a link, a route), or undefined for none. */

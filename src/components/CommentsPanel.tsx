@@ -93,6 +93,7 @@ function OlderComments({ canvasId, cursor, onLoad }: { canvasId: string; cursor:
       s.setComments(
         [...s.comments, ...older].sort((a, b) => b.at - a.at),
         page.nextCursor,
+        s.resolvedCommentLimit + older.length,
       )
     } catch {
       setStatus('failed')

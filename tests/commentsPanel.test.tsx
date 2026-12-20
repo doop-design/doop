@@ -363,6 +363,22 @@ it('keeps a pin and its draft after 100 live replies', () => {
   expect(useStore.getState().commentReplyDrafts.open?.text).toBe('Draft')
 })
 
+it('drops whole resolved threads on live updates and advances the archive boundary without losing drafts', () => {
+  const pin = { id: 'pin', canvasId: 'busy', from: 'Ada', text: 'Review', at: 1, snippet: '' }
+  const first = { ...pin, id: 'first', at: 2, resolvedAt: 3 }
+  const late = { ...first, id: 'late', parentId: first.id, at: 110 }
+  const recent = Array.from({ length: 99 }, (_, i) => ({ ...pin, id: 'recent' + i, at: 101 - i }))
+  const s = useStore.getState()
+  s.setComments([late, ...recent, first, pin], 'previous')
+  useStore.setState({ openCommentThreadId: pin.id, commentReplyDrafts: { pin: { text: 'Draft', mentions: [] } } })
+  for (const root of recent) s.upsertComment({ ...root, resolvedAt: 111 })
+  s.upsertComment({ ...late, resolvedAt: 112 })
+  const state = useStore.getState()
+  expect(state.comments.map((c) => c.id)).toEqual([...recent.map((c) => c.id), pin.id])
+  expect(state.olderComments).toBe('recent98')
+  expect(state.commentReplyDrafts.pin?.text).toBe('Draft')
+})
+
 it('loads older resolved threads from an empty page without counting other pages', async () => {
   const { api } = await import('../src/lib/api')
   const canvas = {
@@ -388,7 +404,10 @@ it('loads older resolved threads from an empty page without counting other pages
     from: 'Ada',
     text: 'Other page',
   }
-  useStore.setState({ canvas, activePageId: 'b', comments: [note], olderComments: note.id })
+  const recent = Array.from({ length: 98 }, (_, i) => ({ ...note, id: 'new' + i, at: 100 - i }))
+  const open = { ...note, id: 'open', at: 101, resolvedAt: undefined }
+  useStore.setState({ canvas, activePageId: 'b' })
+  useStore.getState().setComments([open, ...recent, note], note.id)
   const load = vi.spyOn(api, 'olderComments').mockResolvedValueOnce({
     comments: [{ ...note, id: 'old', pageId: 'b', at: 1, text: 'Older review' }],
   })
@@ -399,6 +418,7 @@ it('loads older resolved threads from an empty page without counting other pages
     const older = [...container.querySelectorAll('button')].find((el) => el.textContent?.includes('all pages'))
     await act(async () => older!.click())
     expect(load).toHaveBeenCalledWith(canvas.id, note.id)
+    act(() => useStore.getState().upsertComment({ ...open, resolvedAt: 102 }))
     expect(container.textContent).toContain('Older review')
     expect(container.textContent).not.toContain('Other page')
     expect(container.textContent).not.toContain('Load older')

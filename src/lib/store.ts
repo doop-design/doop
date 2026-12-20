@@ -9,6 +9,7 @@ import type { Mentionable } from '../../shared/personMentions'
 import { sourceOf, type SharedComponent } from '../../shared/frameCompose'
 import type { DesignToken } from '../../shared/designTokens'
 import type { AgentRole } from '../../shared/agents'
+import { COMMENT_PAGE_SIZE, liveCommentPage } from '../../shared/commentHistory'
 import { ACTIVITY_SHOWN } from '../../shared/types'
 import type {
   ActivityItem,
@@ -94,6 +95,7 @@ export interface State {
   /** element-anchored comments (newest first) */
   comments: ElementComment[]
   olderComments?: string
+  resolvedCommentLimit: number
   commentReplyDrafts: Record<string, CommentReplyDraft>
   /** design decisions captured into Memory (newest first) */
   decisions: DesignDecision[]
@@ -273,7 +275,7 @@ export interface State {
   upsertTask(task: AgentTask): void
   setFeedback(feedback: TaskFeedback[]): void
   upsertFeedback(fb: TaskFeedback): void
-  setComments(comments: ElementComment[], olderComments?: string): void
+  setComments(comments: ElementComment[], olderComments?: string, resolvedCommentLimit?: number): void
   upsertComment(c: ElementComment): void
   updateCommentReplyDraft(
     canvasId: string,
@@ -478,6 +480,7 @@ export const useStore = create<State>((set, get) => ({
   tasks: [],
   feedback: [],
   comments: [],
+  resolvedCommentLimit: COMMENT_PAGE_SIZE,
   commentReplyDrafts: {},
   decisions: [],
   proposals: [],
@@ -742,7 +745,8 @@ export const useStore = create<State>((set, get) => ({
       return { tasks }
     }),
   setFeedback: (feedback) => set({ feedback }),
-  setComments: (comments, olderComments) => set((s) => ({ ...withComments(s, comments), olderComments })),
+  setComments: (comments, olderComments, resolvedCommentLimit = COMMENT_PAGE_SIZE) =>
+    set((s) => ({ ...withComments(s, comments), olderComments, resolvedCommentLimit })),
   updateCommentReplyDraft: (canvasId, threadId, update) =>
     set((s) => {
       if (s.canvas?.id !== canvasId) return s
@@ -756,10 +760,13 @@ export const useStore = create<State>((set, get) => ({
     }),
   upsertComment: (c) =>
     set((s) => {
-      const comments = s.comments.some((x) => x.id === c.id)
-        ? s.comments.map((x) => (x.id === c.id ? c : x))
-        : [c, ...s.comments]
-      return withComments(s, comments)
+      const existing = s.comments.find((x) => x.id === c.id)
+      if (!existing && c.resolvedAt !== undefined) return s
+      const comments = existing ? s.comments.map((x) => (x.id === c.id ? c : x)) : [c, ...s.comments]
+      if (c.parentId || c.resolvedAt === undefined || existing?.resolvedAt !== undefined)
+        return withComments(s, comments)
+      const page = liveCommentPage(comments, s.resolvedCommentLimit)
+      return { ...withComments(s, page.comments), olderComments: page.nextCursor ?? s.olderComments }
     }),
   upsertFeedback: (fb) =>
     set((s) => {

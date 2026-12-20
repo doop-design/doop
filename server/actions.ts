@@ -1,5 +1,5 @@
 /** Public canvas actions shared by HTTP, MCP, agents and realtime rooms. */
-export { liveCommentPage } from './commentHistory.ts'
+export { liveCommentPage } from '../shared/commentHistory.ts'
 export { wire, resolveActor, heartbeatAgent, agentSummary } from './actions/effects.ts'
 export { fileReplacedVersion, AGENT_VERSION_MS, agentWroteFrame } from './actions/versions.ts'
 export {
