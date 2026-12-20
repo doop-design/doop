@@ -756,6 +756,10 @@ function alignedRoot(html: string, def: ComponentDef): Element {
 function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
   if (input.find !== undefined) {
     const count = def.template.split(input.find).length - 1
+    if (count === 0 && /[<>]/.test(input.find) && !def.rawCss.includes(input.find))
+      fail(
+        'find text is not in the stored template. Doop normalizes markup on save by adding data-doop-part keys and expanding self-closing tags such as <path/>. Call get_component and copy an exact snippet from template into find.',
+      )
     if (count === 0)
       fail(
         def.rawCss.includes(input.find)
