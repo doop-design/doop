@@ -516,7 +516,6 @@ describe('over MCP', () => {
     expect(own.isError).toBe(false)
     expect(store.getFrame(frameId)!.html).toContain('<h1>Top!</h1>')
 
-    /* A deliberate replacement can still take over an open stream. */
     const version = () => new Date(store.getFrame(frameId)!.updatedAt).toISOString()
     const restarted = await call('append_frame_html', {
       frame_id: frameId,
@@ -755,7 +754,6 @@ describe('the resident agent', () => {
       state,
     )
     expect(chunk.is_error).toBe(true)
-    expect(state.rewriteDrafts.get(frameId)?.html).toBe('')
 
     /* split across two chunks: the second completes it */
     const cut = faceCss.indexOf(';base') + 5

@@ -324,6 +324,7 @@ export async function runResidentTool(
         if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
         const pending = runState.rewriteDrafts.get(input.frame_id)
         if (!pending) return fail('no rewrite draft; call begin_frame_rewrite first')
+        if (pending.version !== f.updatedAt) throw new FrameVersionConflict(f)
         const raw = block.input as { chunk?: unknown }
         if (typeof raw.chunk !== 'string' || raw.chunk.length === 0) return fail('chunk must be a non-empty string')
         if (raw.chunk.length > MAX_REWRITE_CHUNK_CHARS) {
@@ -913,7 +914,10 @@ export async function runResidentTool(
     }
   } catch (e) {
     before.undo()
-    if (e instanceof FrameVersionConflict && block.name === 'commit_frame_rewrite') {
+    if (
+      e instanceof FrameVersionConflict &&
+      (block.name === 'append_frame_rewrite' || block.name === 'commit_frame_rewrite')
+    ) {
       runState.rewriteDrafts.delete(input.frame_id)
       return fail(
         'Frame changed. Read get_frame_html, preserve the latest edits and restart begin_frame_rewrite with updatedAt as expected_updated_at.',

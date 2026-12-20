@@ -276,17 +276,9 @@ describe('the doop CLI', () => {
     const { frames } = await json<{ frames: { id: string; updatedAt: string }[] }>(['frames'])
     const { id, updatedAt } = frames[0]!
     writeFileSync(join(work, 'theirs.html'), '<main><h1>Changed on the canvas</h1></main>')
-    expect(
-      (
-        await doop([
-          'call',
-          'set_frame_html',
-          `frame_id=${id}`,
-          `expected_updated_at=${updatedAt}`,
-          'html@=theirs.html',
-        ])
-      ).code,
-    ).toBe(0)
+    const version = `expected_updated_at=${updatedAt}`
+    const changed = await doop(['call', 'set_frame_html', `frame_id=${id}`, version, 'html@=theirs.html'])
+    expect(changed.code).toBe(0)
 
     writeFileSync(file, readFileSync(file, 'utf8').replace('Hello again', 'Mine'))
     const conflict = await doop(['push'])

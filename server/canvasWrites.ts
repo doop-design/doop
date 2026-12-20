@@ -478,8 +478,6 @@ export class FrameVersionConflict extends Error {
   }
 }
 
-/* An unversioned replacement can only target the original frame. Even a move or
-   annotation advances its version. The write host checks it again at commit. */
 export function replacementVersion(frame: Frame, expected: string | undefined, read: 'get_frame' | 'get_frame_html') {
   const version = expected === undefined ? frame.createdAt : Date.parse(expected)
   if (version !== frame.updatedAt)

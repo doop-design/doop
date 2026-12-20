@@ -126,8 +126,8 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
         if (read.error) return err(read.error)
         return withFeedbackNotice(text(read), f.canvasId, agent_name ? actorFrom(agent_name) : undefined)
       }
-      const instances = f.html.includes(DOOP_ATTR.instance) ? instancesIn(f) : []
       const images = (await imagesForFrames([f.id])).get(f.id)
+      const instances = f.html.includes(DOOP_ATTR.instance) ? instancesIn(f) : []
       return await withFeedbackNotice(
         text({
           ...frameSummary(f, images),
@@ -230,15 +230,17 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
     async ({ frame_id, html_chunk, expected_updated_at, start, done, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
+      if (!start && expected_updated_at !== undefined)
+        return err(
+          'Pass expected_updated_at only with start=true. For a continuation, check the current stream with get_frame and omit the field.',
+        )
       /* refused there if the chunk adds inline data, read joined to the end of the stream so
          far, with the wording for a chunk that only completes a block (server/canvasWrites.ts) */
       const appended = await runCanvasWrite(current.canvasId, {
         type: 'append-frame-html',
         frameId: frame_id,
         chunk: html_chunk,
-        ...(start || expected_updated_at !== undefined
-          ? { ifUpdatedAt: replacementVersion(current, expected_updated_at, 'get_frame') }
-          : {}),
+        ...(start ? { ifUpdatedAt: replacementVersion(current, expected_updated_at, 'get_frame') } : {}),
         actor: actorFrom(agent_name),
         ...(start !== undefined ? { start } : {}),
         ...(done !== undefined ? { done } : {}),
