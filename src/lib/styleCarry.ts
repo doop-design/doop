@@ -9,6 +9,7 @@
  *  enclosed. It travels as one `<style data-doop-carried>` in the
  *  destination head, deduplicated by content. Uploaded capture sheets participate in the same selection as inline sheets. */
 
+import { carriedStyleRenamer } from '../../shared/carriedStyleNames'
 import { componentsUsedBy, syncComponentHead } from '../../shared/frameCompose'
 import { useStore } from './store'
 import { captureSheet } from './captureStyleAssets'
@@ -876,95 +877,6 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   return out.join('\n')
 }
 
-const KEYFRAMES = /@(-webkit-)?keyframes\s+([\w-]+)/g
-
-/* `text` with the animation names in `renamed` replaced, inside animation
-   declarations, @keyframes heads and the custom properties an animation
-   reads (`animationVars`) only */
-function renameAnimations(text: string, renamed: Map<string, string>, animationVars: Set<string>): string {
-  const swap = (value: string) => value.replace(/[\w-]+/g, (token) => renamed.get(token) ?? token)
-  return text
-    .replace(KEYFRAMES, (hit, prefix: string, name: string) =>
-      renamed.has(name) ? `@${prefix ?? ''}keyframes ${renamed.get(name)}` : hit,
-    )
-    .replace(ANIMATION_DECLARATION, (_, head: string, value: string) => `${head}${swap(value)}`)
-    .replace(/((--[\w-]+)\s*:\s*)([^;}]*)/g, (hit, head: string, name: string, value: string) =>
-      animationVars.has(name) ? `${head}${swap(value)}` : hit,
-    )
-}
-
-/* an animation or animation-name declaration, -webkit- prefixed or not, and
-   not a custom property whose name ends in one */
-const ANIMATION_DECLARATION = /((?<![\w-])(?:-webkit-)?animation(?:-name)?\s*:\s*)([^;}]*)/g
-
-/* the families the @font-face rules of `css` define */
-function fontFaceFamilies(css: string): string[] {
-  const out: string[] = []
-  for (const face of css.matchAll(/@font-face\s*\{[^}]*\}/g)) {
-    const m = /font-family\s*:\s*(["']?)([^;"']+)\1/i.exec(face[0])
-    if (m) out.push(m[2]!.trim())
-  }
-  return out
-}
-
-/* `text` with the families in `renamed` replaced wherever a family is
-   named: @font-face heads, font-family and font declarations */
-/* the custom properties a text reads where a font family goes, chains
-   (`--type: var(--brand-type)`) followed */
-function fontVariables(text: string): Set<string> {
-  return variablesReadIn(text, /font(?:-family)?\s*:\s*([^;}]*)/gi)
-}
-
-/* the custom properties a text reads where an animation name goes, chains followed */
-function animationVariables(text: string): Set<string> {
-  return variablesReadIn(text, ANIMATION_DECLARATION)
-}
-
-/* the custom properties the values of `declaration` read, and the ones
-   those read in turn; the value is the regex's last group */
-function variablesReadIn(text: string, declaration: RegExp): Set<string> {
-  const vars = new Set<string>()
-  for (const m of text.matchAll(declaration)) for (const v of m[m.length - 1]!.matchAll(VAR)) vars.add(v[1]!)
-  let grew = true
-  while (grew) {
-    grew = false
-    for (const m of text.matchAll(/(--[\w-]+)\s*:\s*([^;}]*)/g))
-      if (vars.has(m[1]!))
-        for (const v of m[2]!.matchAll(VAR))
-          if (!vars.has(v[1]!)) {
-            vars.add(v[1]!)
-            grew = true
-          }
-  }
-  return vars
-}
-
-function renameFamilies(text: string, renamed: Map<string, string>, fontVars: Set<string>): string {
-  const lower = new Map([...renamed].map(([k, v]) => [k.toLowerCase(), v]))
-  const swapList = (value: string) =>
-    value
-      .split(',')
-      .map((item) => {
-        const bare = item.trim().replace(/^["']|["']$/g, '')
-        const next = lower.get(bare.toLowerCase())
-        return next ? item.replace(bare, next) : item
-      })
-      .join(',')
-  return (
-    text
-      .replace(/(font-family\s*:\s*)([^;}]*)/gi, (_, head: string, value: string) => `${head}${swapList(value)}`)
-      /* a family kept in a custom property a font reads (`--type: Inter`)
-         is renamed there too; one that names something else is not */
-      .replace(/((--[\w-]+)\s*:\s*)([^;}]*)/g, (hit, head: string, name: string, value: string) =>
-        fontVars.has(name) ? `${head}${swapList(value)}` : hit,
-      )
-      .replace(/(\bfont\s*:\s*)([^;}]*)/gi, (_, head: string, value: string) => {
-        const m = /^(.*?[\d.]+[a-z%]*(?:\s*\/\s*[\w.%-]+)?\s+)(.+)$/i.exec(value)
-        return m ? `${head}${m[1]}${swapList(m[2]!)}` : `${head}${value}`
-      })
-  )
-}
-
 /** `destHtml` with `css` in its head as a carried sheet; unchanged when
  *  empty or when the same sheet is already there. A carried @keyframes or
  *  @font-face whose name the destination already defines is renamed, in
@@ -1021,23 +933,6 @@ export function withCarriedCss(destHtml: string, css: string, scopes?: string | 
   const marks = scopes === undefined ? [] : Array.isArray(scopes) ? scopes : [scopes]
   const suffix = marks[0] ?? 'carried'
   const existing = [...doc.querySelectorAll('style')].map((style) => style.textContent ?? '').join('\n')
-  const fresh = (name: string, taken: Set<string>) => {
-    let next = `${name}-${suffix}`
-    for (let n = 2; taken.has(next); n++) next = `${name}-${suffix}-${n}`
-    taken.add(next)
-    return next
-  }
-  const animations = new Set([...existing.matchAll(KEYFRAMES)].map((m) => m[2]!))
-  const renamedAnimations = new Map<string, string>()
-  for (const m of css.matchAll(KEYFRAMES)) {
-    const name = m[2]!
-    if (animations.has(name) && !renamedAnimations.has(name)) renamedAnimations.set(name, fresh(name, animations))
-  }
-  const families = new Set(fontFaceFamilies(existing).map((f) => f.toLowerCase()))
-  const renamedFamilies = new Map<string, string>()
-  for (const family of fontFaceFamilies(css))
-    if (families.has(family.toLowerCase()) && !renamedFamilies.has(family))
-      renamedFamilies.set(family, fresh(family, families))
   const inlineStyles = marks
     .flatMap((mark) => [
       ...doc.querySelectorAll(
@@ -1046,21 +941,16 @@ export function withCarriedCss(destHtml: string, css: string, scopes?: string | 
     ])
     .map((el) => `{${el.getAttribute('style') ?? ''}}`)
     .join('\n')
-  const fontVars = fontVariables(`${css}\n${inlineStyles}`)
-  const animationVars = animationVariables(`${css}\n${inlineStyles}`)
-  let sheet = css
-  if (renamedAnimations.size) sheet = renameAnimations(sheet, renamedAnimations, animationVars)
-  if (renamedFamilies.size) sheet = renameFamilies(sheet, renamedFamilies, fontVars)
-  if (renamedAnimations.size || renamedFamilies.size)
+  const rename = carriedStyleRenamer(existing, css, suffix, inlineStyles)
+  const sheet = rename ? rename(css) : css
+  if (rename)
     for (const mark of marks)
       /* every root wearing a scope: a paste of several layers marks each */
       for (const root of doc.querySelectorAll(`[${DOOP_ATTR.carriedScope}="${mark}"]`))
         for (const el of [root, ...root.querySelectorAll('[style]')]) {
           const inline = el.getAttribute('style')
           if (!inline || !/animation|font|--/.test(inline)) continue
-          let next = `{${inline}}`
-          if (renamedAnimations.size) next = renameAnimations(next, renamedAnimations, animationVars)
-          if (renamedFamilies.size) next = renameFamilies(next, renamedFamilies, fontVars)
+          const next = rename(`{${inline}}`)
           el.setAttribute('style', next.slice(1, -1))
         }
   const style = doc.createElement('style')

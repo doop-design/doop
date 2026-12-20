@@ -1,7 +1,7 @@
 import { DependencyIndex } from './dependencyIndex.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { refuseUnclosedTemplate, refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
-import { sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
+import { carriedStyleEdits, sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
 import {
   alignParts,
   attrOf,
@@ -900,11 +900,10 @@ function writeMain(
 ) {
   const frameHtml = def.mainFrameId && store.frame(def.mainFrameId) ? store.readHtml(def.mainFrameId) : undefined
   const rendered = serializeOuter(root)
+  const doc = frameHtml === undefined ? undefined : parseHtml(frameHtml, { sourceCodeLocationInfo: true })
   const located =
-    frameHtml === undefined
-      ? undefined
-      : findMarked(frameHtml, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
-  if (frameHtml === undefined || !located || !def.mainFrameId) {
+    doc && findMarked(doc, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
+  if (frameHtml === undefined || !doc || !located || !def.mainFrameId) {
     writeNewMain(store, def, rendered, css ?? def.rawCss)
     return
   }
@@ -920,7 +919,10 @@ function writeMain(
         `the main of “${def.name}” sits inside a <${parent}>, which cannot hold a <${leadingTagOf(rendered)}>: keep a root a <${parent}> can hold (it is a <${located.el.tagName}> now), or move the main out of the table first`,
       )
   }
-  let html = splice(frameHtml, [{ start: located.start, end: located.end, text }])
+  const edits = [{ start: located.start, end: located.end, text }]
+  if (css !== undefined && frameHtml.includes(DOOP_ATTR.carried))
+    edits.push(...carriedStyleEdits(doc, located, def.rawCss, css))
+  let html = splice(frameHtml, edits)
   if (css !== undefined) html = withSourceCss(html, def.id, css)
   if (replacedHead) html = withHeadTags(html, replacedHead, def.head)
   store.writeFrame(def.mainFrameId, { html })
@@ -935,31 +937,11 @@ function withHeadTags(html: string, previous: string[], next: string[]): string 
   return placeInHead(out, `${missing.join('\n')}\n`, 'end')
 }
 
-const CARRIED_SCOPE = new RegExp(`\\[${DOOP_ATTR.carriedScope}="[^"]+"\\]`, 'g')
-
 function withSourceCss(html: string, id: string, css: string): string {
   const block = `<style ${DOOP_ATTR.componentSource}="${id}">\n${css}\n</style>`
   const existing = new RegExp(`<style[^>]*\\b${DOOP_ATTR.componentSource}="${id}"[^>]*>[\\s\\S]*?</style>`, 'i')
-  const source = existing.exec(html)
-  if (!source) return placeInHead(html, `${block}\n`, 'end')
-
-  // A paste appends its styles to the head. Keep the original rules before their component overrides.
-  const scopes = new Set(css.match(CARRIED_SCOPE))
-  if (!scopes.size) return html.replace(existing, () => block)
-  const carried = findMarked(html, DOOP_ATTR.carried).filter(
-    ({ el, start, end }) =>
-      start > source.index &&
-      el.tagName === 'style' &&
-      html
-        .slice(start, end)
-        .match(CARRIED_SCOPE)
-        ?.some((scope) => scopes.has(scope)),
-  )
-  const pasted = carried.map(({ start, end }) => html.slice(start, end)).join('\n')
-  return splice(html, [
-    { start: source.index, end: source.index + source[0].length, text: pasted + block },
-    ...carried.map(({ start, end }) => ({ start, end, text: '' })),
-  ])
+  if (existing.test(html)) return html.replace(existing, () => block)
+  return placeInHead(html, `${block}\n`, 'end')
 }
 
 /** A component put back to one of its earlier revisions, as a new revision. */

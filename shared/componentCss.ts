@@ -7,7 +7,8 @@ import { Input, type AtRule, type ChildNode, type Node, type Root, type Rule } f
 import tokenizer from 'postcss/lib/tokenize'
 import safeParse from 'postcss-safe-parser'
 import selectorParser, { type Node as SelectorNode } from 'postcss-selector-parser'
-import { parseHtml as parse } from './componentEngine.ts'
+import { carriedStyleRenamer } from './carriedStyleNames.ts'
+import { attrOf, escapeAttr, parseHtml as parse, type Located } from './componentEngine.ts'
 import { elementIs } from './parse5Select.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 
@@ -610,6 +611,97 @@ const MANAGED_STYLE_ATTRS = new Set<string>([
   DOOP_ATTR.componentSource,
 ])
 
+const CARRIED_SCOPE = new RegExp(`\\[${DOOP_ATTR.carriedScope}="([^"]+)"\\]`, 'g')
+
+function carriedScopes(text: string) {
+  return new Set([...text.matchAll(CARRIED_SCOPE)].map((m) => m[1]!))
+}
+
+export function carriedStyleEdits(doc: Tree.Document, main: Located, previous: string, css: string) {
+  const copied = carriedScopes(previous)
+  if (!copied.size) return []
+  const owned = new Set<string>()
+  const styles: Element[] = []
+  const others: Element[] = []
+  walkElements(doc, (el) => {
+    const offset = el.sourceCodeLocation?.startOffset
+    if (offset === undefined) return
+    const scope = attrOf(el, DOOP_ATTR.carriedScope)
+    if (offset >= main.start && offset < main.end) {
+      if (scope && copied.has(scope)) owned.add(scope)
+    } else if (el.tagName === 'style' && el.attrs.some((attr) => attr.name === DOOP_ATTR.carried)) {
+      styles.push(el)
+    } else if (scope) others.push(el)
+  })
+  if (!owned.size) return []
+
+  const inline = new Map<Element, string>()
+  const remember = (node: Element) => {
+    const offset = node.sourceCodeLocation?.startOffset
+    if (offset === undefined || (offset >= main.start && offset < main.end)) return
+    const value = attrOf(node, 'style')
+    if (value) inline.set(node, `{${value}}`)
+  }
+  for (const other of others) {
+    if (owned.has(attrOf(other, DOOP_ATTR.carriedScope)!)) continue
+    remember(other)
+    walkElements(other, remember)
+  }
+
+  const edits: { start: number; end: number; text: string }[] = []
+  for (const el of styles) {
+    const loc = el.sourceCodeLocation
+    const first = el.childNodes[0]
+    if (!loc?.startTag || !loc.endTag || !first || !('value' in first)) continue
+    const root = safeParse(first.value)
+    if (root.toString() !== first.value) continue
+    let changed = false
+    root.walkRules((rule) => {
+      const selectors = selectorsOf(rule.selector)
+      const keep = selectors.filter((selector) => !owned.has(carriedScopes(selector).values().next().value ?? ''))
+      if (keep.length === selectors.length) return
+      changed = true
+      if (keep.length) rule.selector = keep.join(', ')
+      else rule.remove()
+    })
+    if (!changed) continue
+    root.walkAtRules((rule) => {
+      if (rule.nodes?.length === 0 && groupOf(rule)) rule.remove()
+    })
+    const remaining = root.toString()
+    const marks = carriedScopes(remaining)
+    if (
+      !root.nodes.length ||
+      (!inline.size &&
+        root.nodes.every(
+          (node) => node.type === 'atrule' && ['font-face', 'keyframes'].includes(atName(`@${node.name}`)),
+        ))
+    ) {
+      edits.push({ start: loc.startOffset, end: loc.endOffset, text: '' })
+      continue
+    }
+    const rename = carriedStyleRenamer(
+      css,
+      remaining,
+      (marks.values().next().value ?? 'carried').replace(/[^\w-]/g, '-'),
+      [...inline.values()].join('\n'),
+    )
+    edits.push({
+      start: loc.startTag.endOffset,
+      end: loc.endTag.startOffset,
+      text: rename ? rename(remaining) : remaining,
+    })
+    if (rename) for (const [node, value] of inline) inline.set(node, rename(value))
+  }
+  for (const [node, value] of inline) {
+    const range = node.sourceCodeLocation?.attrs?.style
+    const next = value.slice(1, -1)
+    if (range && next !== attrOf(node, 'style'))
+      edits.push({ start: range.startOffset, end: range.endOffset, text: `style="${escapeAttr(next)}"` })
+  }
+  return edits
+}
+
 /** Everything in a frame's own stylesheets (never another component's copy, nor a managed block). */
 export function frameStylesheets(html: string): string {
   const doc = parse(html)
@@ -677,17 +769,15 @@ export function extractComponentCss(
   }
   collectDocumentRules(nodes)
 
-  // Pasted rules can come back through get_component. Keep a frame rule only while it still supplies a property.
-  const carriedProperties = new Set<string>()
   /* a rule written for the component that names nothing in the main as it stands (a state it is
      not in yet, an element a script adds, one under a theme class on <html>) is kept as written
      and scoped by its subject, so it reaches nothing outside the instances; but only when it is
      anchored to the component: a page's rule pasted along (.hero h1), a typo or a rule for a
      nested component alone (.btn .label) is left out, as before */
-  const keptRules = (list: CssNode[], write: (relevant: Kept) => string, trusted: boolean, context = ''): string[] =>
+  const keptRules = (list: CssNode[], write: (relevant: Kept) => string, trusted: boolean): string[] =>
     list.flatMap((node) => {
       if (node.kind === 'group') {
-        const inner = keptRules(node.nodes, write, trusted, `${context}${node.prelude}{`)
+        const inner = keptRules(node.nodes, write, trusted)
         return inner.length ? [`${node.prelude} {\n${inner.join('\n')}\n}`] : []
       }
       if (node.kind === 'atomic') return []
@@ -698,14 +788,7 @@ export function extractComponentCss(
           (trusted && anchored(selector, tokens.own, root.tagName)
             ? { selector: selector.trim(), prefix: '', subject: true }
             : null)
-        if (!relevant) return []
-        if (node.declarations.length && selector.includes(`[${DOOP_ATTR.carriedScope}=`)) {
-          const prefix = `${context}${selector}{`
-          if (trusted) {
-            for (const { name } of node.declarations) carriedProperties.add(prefix + name)
-          } else if (node.declarations.every(({ name }) => carriedProperties.has(prefix + name))) return []
-        }
-        return [write(relevant)]
+        return relevant ? [write(relevant)] : []
       })
       return selectors.length ? [`${selectors.join(', ')} {${node.body}}`] : []
     })
@@ -715,12 +798,8 @@ export function extractComponentCss(
   /* the page's rules first, then the component's own: the order they cascade in on the main's frame.
      A component made from a page and later given css can hold a rule twice: kept once */
   const unique = (list: string[]) => [...new Set(list)]
-  const combined = (write: (relevant: Kept) => string) => {
-    const component = keptRules(ownNodes, write, true)
-    return unique([...keptRules(pageNodes, write, false), ...component])
-  }
-  const rules = combined(scoped)
-  const rawRules = combined(raw)
+  const rules = unique([...keptRules(pageNodes, scoped, false), ...keptRules(ownNodes, scoped, true)])
+  const rawRules = unique([...keptRules(pageNodes, raw, false), ...keptRules(ownNodes, raw, true)])
   const ruleText = rules.join('\n')
 
   /* inherited and custom properties land on the instance root, so its text
@@ -743,7 +822,6 @@ export function extractComponentCss(
 
   /* @keyframes and @font-face the kept rules name, wherever they were declared */
   const fonts = usedFonts(`${ruleText} ${rootStyle.join(';')} ${inlineStyle}`)
-  const imports: string[] = []
   const atomics: string[] = []
   const scopedAtomics: string[] = []
   const keyframes: string[] = []
@@ -756,7 +834,8 @@ export function extractComponentCss(
       if (node.kind === 'group') collectAtomics(node.nodes)
       if (node.kind !== 'atomic') continue
       if (node.name === 'import') {
-        imports.unshift(node.text)
+        atomics.unshift(node.text)
+        scopedAtomics.unshift(node.text)
       }
       if (node.name === 'keyframes') {
         const name = node.prelude.replace(/^@\S+\s*/, '').trim()
@@ -783,19 +862,17 @@ export function extractComponentCss(
     }
   }
   collectAtomics(nodes)
-  // Repeated definitions keep their last position in the cascade.
-  const definitions = (items: string[]) => [...imports, ...unique([...items].reverse()).reverse()]
 
   const declarations = rootDeclarations.join('; ')
   return {
     css: [
-      ...definitions(scopedAtomics),
+      ...scopedAtomics,
       ...(declarations ? [`:where(${scope}) {${declarations}}`] : []),
       withOwnAnimations(ruleText, keyframes, componentId),
     ]
       .filter(Boolean)
       .join('\n'),
-    rawCss: [...definitions(atomics), ...(declarations ? [`:root {${declarations}}`] : []), ...rawRules].join('\n'),
+    rawCss: [...atomics, ...(declarations ? [`:root {${declarations}}`] : []), ...rawRules].join('\n'),
   }
 }
 
