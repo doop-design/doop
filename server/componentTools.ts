@@ -428,7 +428,10 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       component: COMPONENT_REF,
       find: z.string().optional().describe('Exact text in the template; must occur once'),
       replace: z.string().optional(),
-      css_find: z.string().optional().describe('Exact text in the CSS from get_component. Must occur once. Omit css.'),
+      css_find: z
+        .string()
+        .optional()
+        .describe('Exact text from get_component CSS. Must occur once in the component’s own rules. Omit css.'),
       css_replace: z.string().optional().describe('Literal replacement for css_find. Use an empty string to delete.'),
       html: z.string().optional().describe('New template markup, one root element'),
       template: z.string().optional().describe('The same as html, under the name get_component returns it by'),

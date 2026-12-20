@@ -1,7 +1,8 @@
 import { DependencyIndex } from './dependencyIndex.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { refuseUnclosedTemplate, refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
-import { sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
+import { newInlineData } from './inlineData.ts'
+import { extractComponentCss, frameStylesheets, sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
 import {
   alignParts,
   attrOf,
@@ -755,14 +756,51 @@ function alignedRoot(html: string, def: ComponentDef): Element {
   return root
 }
 
-function nextCss(def: ComponentDef, { css, cssFind, cssReplace }: UpdateInput): string | undefined {
+function editableCss(def: ComponentDef, html: string | undefined, find: string) {
+  if (!html) return def.rawCss
+  const doc = parseHtml(html, { sourceCodeLocationInfo: true })
+  const blocks = findMarked(doc, DOOP_ATTR.componentSource).filter(
+    ({ el }) => el.tagName === 'style' && attrOf(el, DOOP_ATTR.componentSource) === def.id,
+  )
+  if (blocks.length > 1) fail('css_find needs a single component stylesheet. Edit the style blocks in the main frame.')
+  const text = blocks[0]?.el.childNodes[0]
+  const source = text && 'value' in text ? text.value.trim() : ''
+  const page = frameStylesheets(html)
+  if (page) {
+    const main = findMarked(doc, DOOP_ATTR.component).find(({ el }) => attrOf(el, DOOP_ATTR.component) === def.id)
+    if (!main) return def.rawCss
+    const variants = def.props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
+    if (extractComponentCss(page, main.el, def.id, variants).rawCss.includes(find))
+      fail(
+        'css_find includes styles from the page. Edit the rule in the main frame or pass a component override as css.',
+      )
+  } else if (!source.includes(find) && source.replace(/\s+/g, ' ') === def.rawCss.replace(/\s+/g, ' ')) {
+    return def.rawCss
+  }
+  if (!source.includes(find) || source.indexOf(find) !== source.lastIndexOf(find))
+    fail('css_find must match once in the component’s own source. Try a shorter snippet or edit the main frame.')
+  return source
+}
+
+function nextCss(
+  store: ComponentCommandStore,
+  def: ComponentDef,
+  { css, cssFind, cssReplace }: UpdateInput,
+): string | undefined {
   if (cssFind === undefined && cssReplace === undefined) return css
   if (css !== undefined) fail('pass either css or css_find + css_replace')
   if (!cssFind || cssReplace === undefined) fail('pass non-empty css_find and a css_replace string')
   const start = def.rawCss.indexOf(cssFind)
   if (start < 0) fail('css_find text is not in the stylesheet — read css with get_component')
   if (start !== def.rawCss.lastIndexOf(cssFind)) fail('css_find matches more than once — include more context')
-  return def.rawCss.slice(0, start) + cssReplace + def.rawCss.slice(start + cssFind.length)
+
+  const html = def.mainFrameId && store.frame(def.mainFrameId) ? store.readHtml(def.mainFrameId) : undefined
+  const source = editableCss(def, html, cssFind)
+  const result = source.replace(cssFind, () => cssReplace)
+  const held = () => [def.template, def.css, def.rawCss, ...def.head, html].join('\n')
+  if (store.agent && newInlineData(result, held).length)
+    fail('A CSS edit cannot add base64 data. Use an asset or font URL instead.')
+  return result
 }
 
 function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
@@ -772,7 +810,7 @@ function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
       fail(
         def.rawCss.includes(input.find)
           ? 'find text is in the CSS — use css_find + css_replace or pass the whole stylesheet as css'
-          : 'find text is not in the template — read it with get_component. find + replace works on the template markup only; CSS is replaced whole through css',
+          : 'find text is not in the template — read it with get_component',
       )
     if (count > 1) fail(`find text occurs ${count} times — include more context so it matches once`)
     return def.template.replace(input.find, input.replace ?? '')
@@ -799,7 +837,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   if (input.expectedDescription !== undefined && input.expectedDescription !== (def.description ?? ''))
     fail(`component “${def.name}” has a new description — someone changed it; read it again`)
   const html = nextHtml(def, input)
-  const css = nextCss(def, input)
+  const css = nextCss(store, def, input)
   /* the template as it would stand (a find + replace applied) */
   if (html !== undefined && store.agent) refuseUnclosedTemplate(html)
   const nextRoot = html !== undefined ? alignedRoot(html, def) : undefined
