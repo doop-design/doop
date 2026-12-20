@@ -328,7 +328,13 @@ export function prepareFrameHtml(
   if (!touchesComponents(incoming)) {
     const lost = frameId && priorHtml.includes(`${DOOP_ATTR.component}="`)
     const moved = lost ? prepareMains(store, frameId, incoming, by, contextFor(store)).moved : []
-    return { html: incoming, issues: removedInstanceIssues(priorHtml, incoming), changed: [], moved, adopted: [] }
+    return {
+      html: incoming,
+      issues: removedInstanceIssues(store, priorHtml, incoming),
+      changed: [],
+      moved,
+      adopted: [],
+    }
   }
   const adoption: LibraryAdoption = { by, added: [] }
   const ctx = contextFor(store, adoption)
@@ -341,7 +347,7 @@ export function prepareFrameHtml(
     const html = syncComponentHead(instances, closureOf(usedComponentIds(instances), store))
     return {
       html,
-      issues: dedupeIssues([...ctx.issues, ...removedInstanceIssues(priorHtml, html)]),
+      issues: dedupeIssues([...ctx.issues, ...removedInstanceIssues(store, priorHtml, html)]),
       changed: mains.changed,
       moved: mains.moved,
       adopted: adoption.added,
@@ -366,16 +372,34 @@ export function prepareFrameHtml(
 /* the leading space: an element's attribute, not a selector in a stylesheet */
 const INSTANCE_ID = new RegExp(`\\s${DOOP_ATTR.instance}="[^"]+"`, 'g')
 
-function removedInstanceIssues(prior: string, next: string): ComponentIssue[] {
+function removedInstanceIssues(store: FrameWriteStore, prior: string, next: string): ComponentIssue[] {
   if (!prior.includes(DOOP_ATTR.instance)) return []
   const before = prior.match(INSTANCE_ID)?.length ?? 0
   const after = next.match(INSTANCE_ID)?.length ?? 0
   if (after >= before) return []
-  const gone = before - after
+
+  // A nested instance can disappear when its parent renders a newer revision. Only compare frame placements.
+  const previous = findMarked(prior, DOOP_ATTR.instance)
+  const current = after ? findMarked(next, DOOP_ATTR.instance) : []
+  if (current.length >= previous.length) return []
+  const removed = new Map<string, number>()
+  for (const [instances, delta] of [
+    [previous, 1],
+    [current, -1],
+  ] as const) {
+    for (const { el } of instances) {
+      const id = attrOf(el, DOOP_ATTR.instance)!
+      removed.set(id, (removed.get(id) ?? 0) + delta)
+    }
+  }
+  const gone = [...removed].filter(([, count]) => count > 0)
+  const single = gone.length === 1 && gone[0]?.[1] === 1
+  const names = new Map(store.components().map((def) => [def.id, def.name]))
+  const labels = gone.map(([id, count]) => `${count} instance${count === 1 ? '' : 's'} of “${names.get(id) ?? id}”`)
   return [
     {
       code: 'instance_removed',
-      message: `${gone} component instance${gone === 1 ? ' is' : 's are'} gone from this frame. If you meant to keep ${gone === 1 ? 'it' : 'them'}, write <doop-use> (get_frame shows it) rather than plain markup.`,
+      message: `${labels.join(', ')} ${single ? 'is' : 'are'} gone. If you meant to keep ${single ? 'it' : 'them'}, write <doop-use> as shown by get_frame.`,
     },
   ]
 }

@@ -22,6 +22,7 @@ import { execTool, newRunState } from '../server/resident.ts'
 import * as screenshot from '../server/screenshot.ts'
 import { DEFAULT_ROLE_ID, roleName } from '../shared/agents.ts'
 import { store } from '../server/store.ts'
+import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { renderedHtml } from './rendered.ts'
 import * as propagation from '../server/propagation.ts'
 import { resolveActor, takeComponentIssues } from '../server/actions.ts'
@@ -1003,6 +1004,29 @@ describe('setting up a component system in one call', () => {
     expect(icon).toEqual({ width: 64 + 48, height: 70 + 48 })
     /* a main asked no size keeps the frame it always had */
     expect(panel).toEqual({ width: 480, height: 240 })
+  })
+
+  it('warns about a removed placement but not a nested refresh on a CSS edit', async () => {
+    const { id: canvas_id } = newCanvas()
+    const made = await kit(canvas_id, [
+      { name: 'Button', html: BUTTON },
+      { name: 'Card', html: '<div><doop-use component="Button"></doop-use></div>' },
+      { name: 'Panel', html: '<section class="panel"><doop-use component="Card"></doop-use></section>' },
+    ])
+    const panel = { canvas_id, component: 'Panel' }
+    const frame = store.getFrame(made.data.results[2].main_frame_id)!
+    stubEnv('DOOP_DEFER_COMPONENT_PROPAGATION', 'true')
+    try {
+      await call('update_component', { canvas_id, component: 'Card', html: '<div>Empty</div>' })
+      expect(frame.html).toContain('Start')
+      const styled = await call('update_component', { ...panel, css: '.panel { color: blue }' })
+      expect(store.getFrame(frame.id)!.html).toContain('Empty')
+      expect(styled.text).not.toContain('COMPONENT:')
+      const removed = await call('update_component', { ...panel, html: '<section class="panel"></section>' })
+      expect(removed.text).toContain(`COMPONENT: In frame “${frame.name}” (${frame.id}), 1 instance of “Card” is gone`)
+    } finally {
+      unstubAllEnvs()
+    }
   })
 
   it('makes a kit in order, so a pattern can nest the primitive listed before it', async () => {
