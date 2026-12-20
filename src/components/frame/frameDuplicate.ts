@@ -108,7 +108,7 @@ export function createDragCopies(frames: Frame[], group: { id: string; orig: Rec
             ...rect,
           },
         })),
-      ).then(({ results }) => {
+      ).then(({ results, retryHtml }) => {
         if (session.disposed) {
           for (const copy of dropping) ephemeralFrames.delete(copy.temp)
           return
@@ -152,7 +152,7 @@ export function createDragCopies(frames: Frame[], group: { id: string; orig: Rec
         })
         if (created.length) {
           posthog.capture('frame_duplicated', { via: 'drag' })
-          recordCreates(created)
+          recordCreates(created, retryHtml)
           const after = useStore.getState()
           const sameSelection =
             after.selectedIds.length === selectionAtRelease.length &&

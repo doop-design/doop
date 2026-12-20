@@ -3,6 +3,9 @@ import type { Frame } from '../../shared/types'
 import { api } from './api'
 import { editorSession } from './editorSession'
 import { t } from './i18n'
+import { frameHtmlReady } from './pages'
+import { loadFramePages } from './ws'
+import { isConflict } from './history/entries'
 import { useStore } from './store'
 
 export interface FrameRequest {
@@ -16,17 +19,21 @@ interface Copy {
   frame: Pick<Frame, 'id' | 'html' | 'updatedAt'>
 }
 
-/** Only the server knows the new IDs. Once the group has landed, save
- *  changed links against the version we created, before recording history. */
 export async function relinkCopies(copies: Copy[]) {
   const session = editorSession()
   const ids = new Map(copies.map(({ sourceId, frame }) => [sourceId, frame.id]))
+  const retryHtml = new Map<string, string>()
   const saved = new Map<string, Frame>()
   const results = await Promise.allSettled(
     copies.map(async ({ frame }) => {
       const html = remapFrameTargets(frame.html, ids)
       if (html === frame.html) return
+      // A room can deliver metadata before the POST returns the frame's HTML.
+      retryHtml.set(frame.id, html)
+      if (!frameHtmlReady(useStore.getState(), frame.id)) await loadFramePages([frame.id])
+      if (session.disposed) return
       const updated = await api.updateFrame(frame.id, { html }, frame.updatedAt)
+      retryHtml.delete(frame.id)
       saved.set(frame.id, updated)
       if (session.disposed) return
       const state = useStore.getState()
@@ -39,11 +46,9 @@ export async function relinkCopies(copies: Copy[]) {
     console.error('Saving copied prototype links failed', failure.reason)
     if (!session.disposed) useStore.getState().pushNotice(t('inspector.saveFailed'))
   }
-  return { ids, saved, failed: !!failure }
+  return { ids, saved, retryHtml, failed: !!failure }
 }
 
-/** Keep the request positions even if some creates failed. A link to a
- *  frame with no copy keeps its original target. */
 export async function createFrameCopies(requests: FrameRequest[]) {
   const session = editorSession()
   const results = await Promise.allSettled(requests.map((r) => api.createFrame(r.canvasId, r.frame)))
@@ -53,9 +58,17 @@ export async function createFrameCopies(requests: FrameRequest[]) {
     return sourceId && result.status === 'fulfilled' ? [{ sourceId, frame: result.value }] : []
   })
   if (!copies.length) return { results, linkFailed: false }
-  const { saved, failed } = await relinkCopies(copies)
+  const { saved, failed, retryHtml } = await relinkCopies(copies)
   for (const result of results) {
     if (result.status === 'fulfilled') result.value = saved.get(result.value.id) ?? result.value
   }
-  return { results, linkFailed: failed }
+  return { results, linkFailed: failed, retryHtml }
+}
+
+export async function discardCopies<T extends Pick<Frame, 'id' | 'updatedAt'>>(frames: T[]) {
+  const removed = await Promise.allSettled(frames.map((f) => api.deleteFrame(f.id, f.updatedAt)))
+  return frames.filter((_, i) => {
+    const result = removed[i]
+    return result?.status === 'rejected' && result.reason?.status !== 404 && !isConflict(result.reason)
+  })
 }

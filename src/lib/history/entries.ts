@@ -10,6 +10,8 @@ export type Snapshot = Pick<
   'canvasId' | 'pageId' | 'name' | 'html' | 'x' | 'y' | 'width' | 'height' | 'hidden' | 'locked' | 'z' | 'rotation'
 >
 
+export type Replacement = { cleanup: Pick<Frame, 'id' | 'updatedAt'>[] }
+
 export type Entry =
   | {
       type: 'property'
@@ -60,7 +62,7 @@ export type Entry =
      a failed request can never remove the only copy of a drawing. */
   /* `guarded`: undo and redo refuse once a frame they would overwrite or
      delete was saved by someone else since this history last wrote it */
-  | { type: 'transfer'; canvasId: string; entries: Entry[]; guarded?: boolean }
+  | { type: 'transfer'; canvasId: string; entries: Entry[]; guarded?: boolean; replacement?: Replacement }
   /* one multi-frame action (a group move, a group delete): undone and
      redone as a unit. An `ordered` group's members depend on each other (a
      page and the frames on it), so they run one after another: forward on

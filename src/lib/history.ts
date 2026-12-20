@@ -3,9 +3,9 @@ import { beginMutation, settleSaves, trackSave } from './editorMutation'
 import { editorSession } from './editorSession'
 import { stackOf, type StackWrite } from '../../shared/frameStack'
 import { samePages } from '../../shared/pages'
-import { remapFrameTargets } from '../../shared/prototype'
+import { relinkHistory } from './history/frameCommands'
 import type { CanvasGuide, CanvasPageInfo, Frame } from '../../shared/types'
-import type { Entry, Patch, Snapshot, Direction } from './history/entries'
+import type { Command, Entry, Patch, Snapshot, Direction } from './history/entries'
 import { apply, PrerequisiteFailed } from './history/replay'
 import { t } from './i18n'
 import { api } from './api'
@@ -33,12 +33,12 @@ export function clearHistory() {
   editorSession().dispose()
 }
 
-function snapshot(f: Frame): Snapshot {
+function snapshot(f: Frame, html = f.html): Snapshot {
   return {
     canvasId: f.canvasId,
     pageId: f.pageId,
     name: f.name,
-    html: f.html,
+    html,
     x: f.x,
     y: f.y,
     width: f.width,
@@ -346,9 +346,13 @@ export function recordPageCopy(
 }
 
 /** Several frames created together (a multi-frame paste): one undo step. */
-export function recordCreates(frames: Frame[]) {
+export function recordCreates(frames: Frame[], retryHtml?: ReadonlyMap<string, string>) {
   if (!frames.length) return
-  const entries: Entry[] = frames.map((f) => ({ type: 'create', frameId: f.id, snapshot: snapshot(f) }))
+  const entries: Entry[] = frames.map((f) => ({
+    type: 'create',
+    frameId: f.id,
+    snapshot: snapshot(f, retryHtml?.get(f.id)),
+  }))
   const [first] = entries
   push(entries.length === 1 && first ? first : { type: 'group', entries })
 }
@@ -370,6 +374,7 @@ export function replaceFramesTracked(replacements: { target: Frame; created: Fra
   const entry: Entry & { type: 'transfer' } = {
     type: 'transfer',
     canvasId: first.canvasId,
+    replacement: { cleanup: [] },
     entries: [
       ...created.map((f): Entry => ({ type: 'create', frameId: f.id, snapshot: snapshot(f) })),
       ...removed.map((f): Entry => ({ type: 'delete', frameId: f.id, snapshot: snapshot(f) })),
@@ -440,32 +445,10 @@ function pagesCanvasId(e: Entry): string | undefined {
   return first ? pagesCanvasId(first) : undefined
 }
 
-/* A recreation changes the entry's ID in place. Keep the previous ID
-   until the whole step has run so links can follow their peers, including
-   cycles and self-links, on every undo or redo. */
-function recreations(
-  e: Entry,
-  direction: Direction,
-): { entry: Extract<Entry, { type: 'create' | 'delete' }>; sourceId: string }[] {
+function recreations(e: Entry, direction: Direction): { entry: Command<'create' | 'delete'>; sourceId: string }[] {
+  if (e.type === 'transfer' && e.replacement) return []
   if (e.type === 'group' || e.type === 'transfer') return e.entries.flatMap((child) => recreations(child, direction))
   return e.type === (direction === 'redo' ? 'create' : 'delete') ? [{ entry: e, sourceId: e.frameId }] : []
-}
-
-/* A later HTML edit of a copy can be replayed after the copy itself.
-   Its before and after documents must follow the same ID change. */
-function relinkHistory(entries: Entry[], ids: ReadonlyMap<string, string>) {
-  const recreated = new Set(ids.values())
-  function visit(e: Entry) {
-    if (e.type === 'group' || e.type === 'transfer') e.entries.forEach(visit)
-    else if (e.type === 'update' && recreated.has(e.frameId)) {
-      for (const patch of [e.before, e.after]) {
-        if (patch.html) patch.html = remapFrameTargets(patch.html, ids)
-      }
-    } else if ((e.type === 'create' || e.type === 'delete') && recreated.has(e.frameId)) {
-      e.snapshot.html = remapFrameTargets(e.snapshot.html, ids)
-    }
-  }
-  entries.forEach(visit)
 }
 
 async function relinkRecreations(pending: ReturnType<typeof recreations>) {
@@ -475,15 +458,13 @@ async function relinkRecreations(pending: ReturnType<typeof recreations>) {
       ? [{ sourceId, frame: { id: entry.frameId, html: entry.snapshot.html, updatedAt: entry.version } }]
       : [],
   )
-  const { ids, saved } = await relinkCopies(copies)
+  const { ids, saved, retryHtml } = await relinkCopies(copies)
   if (session.disposed) return
-  const { undo, redo } = session.history
-  relinkHistory([...undo, ...redo], ids)
+  relinkHistory(ids)
   for (const { entry } of pending) {
     const frame = saved.get(entry.frameId)
-    if (!frame) continue
-    entry.snapshot.html = frame.html
-    entry.version = frame.updatedAt
+    entry.snapshot.html = frame?.html ?? retryHtml.get(entry.frameId) ?? entry.snapshot.html
+    if (frame) entry.version = frame.updatedAt
   }
 }
 
