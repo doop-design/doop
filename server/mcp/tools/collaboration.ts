@@ -1,7 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../store.ts'
-import { readCommentPage } from '../../db/persist.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import * as actions from '../../actions.ts'
 import { mentionedRole } from '../../../shared/agents.ts'
@@ -37,7 +36,7 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
     {
       title: 'Read comments',
       description:
-        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. By default returns an array of open threads and the 100 most recently started resolved threads. For full history, pass limit (1-100 threads) to get { comments, next_cursor }. Repeat with cursor set to next_cursor and the same filters until next_cursor is absent. Pages follow root creation time, newest first, keeping replies with their root. Reading does not claim feedback or comments, or mark them resolved.',
+        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. By default returns an array of open threads and recent resolved threads (up to 100 resolved messages in whole threads, always including the most recently started resolved thread in full). For full history, pass limit (1-100 threads) to get { comments, next_cursor }. Repeat with cursor set to next_cursor and the same filters until next_cursor is absent. Pages follow root creation time, newest first, keeping replies with their root. Reading does not claim feedback or comments, or mark them resolved.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -61,11 +60,11 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
       }
       arrive(canvas_id, agent_name)
       if (limit !== undefined || cursor !== undefined) {
-        const page = await readCommentPage(canvas_id, {
+        const page = await actions.readCommentPage(canvas_id, {
           cursor,
           limit,
           frameId: frame_id,
-          resolved: include_resolved ? undefined : 'exclude',
+          resolved: include_resolved ? undefined : false,
         })
         return text({ comments: page.comments, next_cursor: page.nextCursor })
       }

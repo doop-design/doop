@@ -91,17 +91,58 @@ it('loads full open threads alongside recent resolved ones and pages older threa
   }
   await persist.saveCommentNow({ ...note, id: 'late', parentId: 'r3', at: 110, resolvedAt: 200 })
   const loaded = await persist.readComments(canvasId)
-  expect(loaded.map((c) => c.id)).toContain('first')
-  expect(loaded.map((c) => c.id)).toContain('answered')
-  expect(loaded.map((c) => c.id)).not.toContain('r3')
   const first = actions.liveCommentPage(loaded)
+  expect(first.comments.map((c) => c.id)).toEqual(expect.arrayContaining(['first', 'answered']))
   expect(first.nextCursor).toBe('r5')
   expect(first.comments).toHaveLength(102)
-  const rest = await persist.readCommentPage(canvasId, { cursor: first.nextCursor, resolved: 'only' })
+  const rest = await actions.readCommentPage(canvasId, { cursor: first.nextCursor, resolved: true })
   expect(rest.comments.map((c) => c.id)).toEqual(['late', 'r4', 'r3'])
   expect(rest.nextCursor).toBeUndefined()
-  const open = await persist.readCommentPage(canvasId, { resolved: 'exclude', limit: 1 })
+  await persist.saveCommentNow({ ...note, canvasId: 'another', id: 'other-canvas', at: 107 })
+  const open = await actions.readCommentPage(canvasId, { resolved: false, limit: 1 })
   expect(open.comments.map((c) => c.id)).toEqual(['first'])
-  expect((await persist.readCommentPage(canvasId, { frameId: 'other' })).comments).toEqual([])
-  expect((await persist.readCommentPage(canvasId, { cursor: 'q1' })).comments).toEqual([])
+  expect((await actions.readCommentPage(canvasId, { frameId: 'other' })).comments).toEqual([])
+  expect((await actions.readCommentPage(canvasId, { cursor: 'other-canvas' })).comments).toEqual([])
+})
+
+it('looks up a paged reply and treats the archived root as already resolved', async () => {
+  const canvasId = 'archive'
+  const canvas = { id: canvasId, name: 'Archive', createdAt: 0, updatedAt: 0, frames: [] }
+  const open = vi.spyOn(store, 'open').mockResolvedValue(canvas)
+  const note = { canvasId, from: 'Ada', snippet: '', text: 'Review', frameId: 'hero', resolvedAt: 8 }
+  const archived = { ...note, id: 'archived', at: 1 }
+  const reply = { ...note, id: 'archived-reply', at: 3, parentId: archived.id }
+  await persist.saveCommentNow(archived)
+  await persist.saveCommentNow(reply)
+  actions.setComments(canvasId, [{ ...note, id: 'recent', at: 2 }])
+  const found = await actions.comment(reply.id)
+  open.mockRestore()
+  expect(found).toMatchObject(reply)
+  expect(await actions.openThread(reply.id)).toBeUndefined()
+  expect(await actions.resolveComment(archived.id, 'Other')).toMatchObject(archived)
+  expect(actions.commentThread(archived).map((c) => c.id)).toEqual([archived.id, reply.id])
+})
+
+it('reads the current resolution after a background comment write exhausted its retries', async () => {
+  const queue = await import('../server/db/writes/rowQueue.ts')
+  const lifecycle = await import('../server/db/writes/lifecycle.ts')
+  const schema = await import('../server/db/schema.ts')
+  const canvasId = 'lost-review'
+  const note = { id: 'lost', canvasId, from: 'Ada', text: 'Latest', snippet: '', at: 1 }
+  await persist.saveCommentNow(note)
+  actions.setComments(canvasId, [{ ...note, resolvedAt: 2 }])
+  const delay = vi.spyOn(lifecycle, 'pause').mockResolvedValue(undefined)
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    queue.queueRowWrite(schema.comments, note.id, canvasId, async () => {
+      throw new Error('outage')
+    })
+    expect((await actions.readCommentPage(canvasId, { resolved: false })).comments).toEqual([])
+    expect((await actions.readCommentPage(canvasId, { resolved: true })).comments).toMatchObject([
+      { id: 'lost', resolvedAt: 2 },
+    ])
+  } finally {
+    delay.mockRestore()
+    errors.mockRestore()
+  }
 })

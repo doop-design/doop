@@ -1230,10 +1230,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ selector, ...(snippet ? { snippet } : {}) }),
     }),
-  /** a comment pinned to a point on the canvas (world coordinates on a page) rather than to an element */
   olderComments: (canvasId: string, cursor: string) =>
     req<CommentPage>(`/api/canvases/${canvasId}/comments?cursor=${encodeURIComponent(cursor)}`),
 
+  /** a comment pinned to a point on the canvas (world coordinates on a page) rather than to an element */
   addCanvasComment: (
     canvasId: string,
     input: { pageId: string; x: number; y: number; text: string; mentions?: string[] },

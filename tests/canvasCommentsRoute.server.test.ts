@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { Client, startServer, type Server } from './harness.ts'
+import type { CommentPage } from '../shared/comments.ts'
 import type { ElementComment } from '../shared/types.ts'
 import { until } from './support/until.ts'
 
@@ -485,7 +486,7 @@ it('restricts older resolved threads to canvas viewers and does not return open 
   const page = url + '?cursor=' + boundary.id
   expect((await stranger.get(page)).status).toBe(403)
   expect((await owner.get(url)).status).toBe(400)
-  const result = (await (await owner.get(page)).json()) as { comments: ElementComment[] }
+  const result = (await (await owner.get(page)).json()) as CommentPage
   const ids = result.comments.map((c) => c.id)
   expect(ids).toContain(old.id)
   expect(ids).not.toContain(open.id)

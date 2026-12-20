@@ -325,10 +325,9 @@ describe('get_comments MCP tool', () => {
 })
 
 it('pages whole threads only when requested and checks access before reading older comments', async () => {
-  const persist = await import('../server/db/persist.ts')
   const root = comment({ id: 'last', at: 1 })
   const read = vi
-    .spyOn(persist, 'readCommentPage')
+    .spyOn(actions, 'readCommentPage')
     .mockResolvedValueOnce({ comments: [root], nextCursor: root.id })
     .mockResolvedValueOnce({ comments: [] })
   const { client, close } = await connect()
@@ -341,7 +340,7 @@ it('pages whole threads only when requested and checks access before reading old
     expect((await callComments(client, { ...args, cursor: root.id })).parsed).toEqual({ comments: [] })
     expect(read).toHaveBeenLastCalledWith(CANVAS.id, {
       frameId: FRAME_A.id,
-      resolved: 'exclude',
+      resolved: false,
       limit: 1,
       cursor: root.id,
     })

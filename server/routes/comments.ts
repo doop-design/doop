@@ -3,7 +3,6 @@ import { canvasPages } from '../../shared/pages.ts'
 import { canEditComment, type CommentAnchorInput } from '../../shared/comments.ts'
 import type express from 'express'
 import { store } from '../store.ts'
-import { readCommentPage } from '../db/persist.ts'
 import * as actions from '../actions.ts'
 import { readCommentPeople, resolveCommentMentions, threadAuthorIds } from '../canvasPeople.ts'
 import { refundUnlessDone } from '../chargedWork.ts'
@@ -19,7 +18,7 @@ export function mountCommentRoutes(app: express.Express): void {
     if (!canvas) return
     const cursor = req.query.cursor
     if (typeof cursor !== 'string' || !cursor) return res.status(400).json({ error: 'comment cursor required' })
-    res.json(await readCommentPage(canvas.id, { cursor, resolved: 'only' }))
+    res.json(await actions.readCommentPage(canvas.id, { cursor, resolved: true }))
   })
 
   /* An element comment stamps the element’s id. If the stamp fails, the request rolls back. */

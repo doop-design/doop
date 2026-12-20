@@ -1860,17 +1860,14 @@ function commentOf(row: typeof t.comments.$inferSelect): ElementComment {
   }
 }
 
-interface CommentQuery {
+export interface CommentQuery {
   cursor?: string
   frameId?: string
   limit?: number
-  resolved?: 'only' | 'exclude'
+  resolved?: boolean
 }
 
-/** Page by root creation time and id, never by a reply's position. A cursor from a different
- *  canvas cannot select a boundary. One extra root tells the reader whether there is another page. */
 async function commentRows(canvasId: string, query: CommentQuery, keepOpen = false): Promise<ElementComment[]> {
-  await pendingRowWrites(canvasId, t.comments)
   const c = t.comments
   const canvas = eq(c.canvasId, canvasId)
   const root = and(canvas, isNull(c.parentId))
@@ -1887,11 +1884,8 @@ async function commentRows(canvasId: string, query: CommentQuery, keepOpen = fal
       and(
         root,
         query.frameId !== undefined ? eq(c.frameId, query.frameId) : undefined,
-        query.resolved === 'only'
-          ? isNotNull(c.resolvedAt)
-          : query.resolved === 'exclude'
-            ? isNull(c.resolvedAt)
-            : undefined,
+        query.resolved === true ? isNotNull(c.resolvedAt) : undefined,
+        query.resolved === false ? isNull(c.resolvedAt) : undefined,
         boundary ? sql`(${c.at}, ${c.id}) < ${boundary}` : undefined,
       ),
     )
@@ -1908,7 +1902,7 @@ async function commentRows(canvasId: string, query: CommentQuery, keepOpen = fal
     .where(
       and(
         canvas,
-        query.resolved === 'exclude' ? isNull(c.resolvedAt) : undefined,
+        query.resolved === false ? isNull(c.resolvedAt) : undefined,
         keepOpen ? or(inArray(thread, roots), inArray(thread, openRoots)) : inArray(thread, roots),
       ),
     )
@@ -1916,12 +1910,36 @@ async function commentRows(canvasId: string, query: CommentQuery, keepOpen = fal
   return rows.map(commentOf)
 }
 
-/** The working set for pins and agents. Resolved replies belonging to open roots stay with them. */
-export function readComments(canvasId: string) {
-  return commentRows(canvasId, { resolved: 'only' }, true)
+export async function readComments(canvasId: string) {
+  await pendingRowWrites(canvasId, t.comments)
+  return commentRows(canvasId, { resolved: true }, true)
 }
 
-export async function readCommentPage(canvasId: string, query: CommentQuery) {
+export async function readCommentThread(canvasId: string, id: string) {
+  const c = t.comments
+  const canvas = eq(c.canvasId, canvasId)
+  const thread = sql<string>`coalesce(${c.parentId}, ${c.id})`
+  const target = db
+    .select({ root: thread })
+    .from(c)
+    .where(and(canvas, eq(c.id, id)))
+  const rows = await db
+    .select()
+    .from(c)
+    .where(and(canvas, inArray(thread, target)))
+    .orderBy(desc(c.at), desc(c.id))
+  return rows.map(commentOf)
+}
+
+export async function readCommentPage(canvasId: string, query: CommentQuery, current: () => ElementComment[]) {
+  await pendingRowWrites(canvasId, t.comments)
+  // The row queue can drain with failed writes, leaving Postgres behind the live log.
+  const lost = new Set(lostRowIds(canvasId, t.comments))
+  if (lost.size) {
+    const rows = current().filter((c) => lost.has(c.id))
+    if (rows.length !== lost.size) throw new Error('Comment history unavailable')
+    await Promise.all(rows.map(saveCommentNow))
+  }
   return commentPage(await commentRows(canvasId, query), query.limit ?? COMMENT_PAGE_SIZE)
 }
 

@@ -853,7 +853,8 @@ with a frame but no elementId and no x, y is one whose element is gone; its snip
 what it looked like.
 Add frame_id to focus on one frame. Resolved comments are included by default to preserve
 conversation context; include_resolved: false returns only unresolved entries. The result
-lists messages newest first from open threads and the 100 newest resolved threads. For full
+lists messages newest first from all open threads and recent resolved threads. It includes
+up to 100 resolved messages in whole threads, always keeping the newest thread intact. For full
 history, pass limit (1–100 threads), then repeat with cursor set to next_cursor until absent.
 Pages are ordered by root creation time and keep each thread together.
 

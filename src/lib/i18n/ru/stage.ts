@@ -134,7 +134,7 @@ export const stage: Catalog['stage'] = {
   filterOpen: 'Открытые',
   filterResolved: 'Закрытые',
   noOpenThreads: 'Нет открытых обсуждений на странице.',
-  olderComments: 'Загрузить более ранние закрытые обсуждения',
+  olderComments: 'Загрузить старые обсуждения (все страницы)',
   noResolvedThreads: 'Нет закрытых обсуждений на странице.',
   goToFrame: 'Перейти к «{name}»',
   goToPin: 'К метке на холсте',

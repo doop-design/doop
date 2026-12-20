@@ -20,8 +20,6 @@ export function threadState(thread: Pick<CommentThreadGroup, 'root'>): ThreadSta
   return thread.root.resolvedAt ? 'resolved' : 'open'
 }
 
-/** The threads on one page — pinned to its frames or to the canvas itself —
- *  newest activity first. Ignore replies if their root is missing. */
 export function pageThreads(
   comments: ElementComment[],
   canvas: Pick<ClientCanvas, 'id' | 'pages' | 'frames'> | null,

@@ -140,7 +140,7 @@ export const stage: Catalog['stage'] = {
   filterOpen: '未解决',
   filterResolved: '已解决',
   noOpenThreads: '此页面没有未解决的评论。',
-  olderComments: '加载更早的已解决讨论',
+  olderComments: '加载更早的讨论（所有页面）',
   noResolvedThreads: '此页面没有已解决的评论。',
   goToFrame: '定位到“{name}”',
   goToPin: '定位到画布上的评论标记',

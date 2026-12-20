@@ -20,8 +20,11 @@ page: [INDEX.md](INDEX.md).
   `commentsPanel.test.tsx`, `commentThreadStack.browser.test.ts`.
 - Comments in memory (`server/actions/commentLog.ts`, `persist.readComments`): a canvas loads all open threads, including
   their replies, plus the newest 100 resolved threads and one extra thread for pagination. A room join
-  sends the first window and an optional olderComments cursor. The Resolved tab fetches earlier
-  threads with GET /api/canvases/:id/comments?cursor=… without adding them to the live server log.
+  sends open threads, up to 100 messages in whole resolved threads (always including the newest
+  resolved thread in full) and an optional olderComments cursor. The Resolved tab and the empty
+  page fetch earlier threads across pages with GET /api/canvases/:id/comments?cursor=… without
+  adding them to the live server log. Addressing an archived comment by ID loads its thread.
+  Paged reads retry abandoned comment writes from memory before returning a database page.
   New comments never evict open roots. Threads are paged by root creation time, breaking ties by id.
   Callers of `server/actions.ts` use actions that read them
   when they are not in memory: `actions.comments(canvasId)`, `actions.comment(id)` (which finds the canvas from the

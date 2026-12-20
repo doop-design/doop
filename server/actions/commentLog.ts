@@ -49,6 +49,10 @@ async function canvasComments(canvasId: string): Promise<ElementComment[]> {
   return loadedComments(canvasId)
 }
 
+export function readCommentPage(canvasId: string, query: persist.CommentQuery) {
+  return persist.readCommentPage(canvasId, query, () => loadedComments(canvasId))
+}
+
 /** A comment by its id alone, its canvas opened and its comments read first when they are not in
  *  memory. */
 export async function locateComment(commentId: string): Promise<ElementComment | undefined> {
@@ -60,6 +64,14 @@ export async function locateComment(commentId: string): Promise<ElementComment |
   const canvasId = await persist.readCommentCanvas(commentId)
   if (!canvasId || !(await store.open(canvasId))) return undefined
   await loadComments(canvasId)
+  const current = loadedComment(commentId)
+  if (current) return current
+  const archived = await persist.readCommentThread(canvasId, commentId)
+  const list = commentLog.get(canvasId)
+  if (!list) return undefined
+  const seen = new Set(list.map((c) => c.id))
+  for (const row of archived) if (!seen.has(row.id)) list.push(row)
+  list.sort((a, b) => b.at - a.at)
   return loadedComment(commentId)
 }
 
@@ -117,7 +129,6 @@ export function dropComments(canvasId: string) {
 }
 
 export function prependComment(canvasId: string, comment: ElementComment) {
-  /* A cutoff by message count can evict the root of the reply we just added. */
   prepend(commentLog, canvasId, comment, Infinity)
 }
 

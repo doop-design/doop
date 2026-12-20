@@ -348,52 +348,61 @@ it('keeps a failed reply for retry and preserves edits made during the retry', a
   expect(useStore.getState().commentReplyDrafts[note.id]).toBeUndefined()
 })
 
-it('keeps a live thread and its draft across 100 replies and loads older resolved threads on demand', async () => {
-  const { api } = await import('../src/lib/api')
-  const first: ElementComment = {
-    id: 'open',
-    canvasId: 'review',
-    pageId: 'p',
-    x: 1,
-    y: 2,
-    from: 'Ada',
-    text: 'Original',
-    at: 1,
-    snippet: '',
-  }
+it('keeps a pin and its draft after 100 live replies', () => {
+  const pin = { id: 'open', canvasId: 'review', from: 'Ada', text: 'Original', at: 1, snippet: '' }
   useStore.setState({
-    canvas: {
-      id: 'review',
-      name: 'Review',
-      createdAt: 1,
-      updatedAt: 1,
-      pages: [{ id: 'p', name: 'Page' }],
-      frames: [],
-    },
-    activePageId: 'p',
-    comments: [first],
-    openCommentThreadId: first.id,
+    canvas: { id: pin.canvasId, name: 'Review', createdAt: 0, updatedAt: 0, frames: [] },
+    comments: [pin],
+    openCommentThreadId: pin.id,
     commentReplyDrafts: { open: { text: 'Draft', mentions: [] } },
-    olderComments: 'boundary',
   })
   for (let i = 0; i < 100; i++) {
-    useStore.getState().upsertComment({ ...first, id: 'reply' + i, parentId: first.id, at: i + 2 })
+    useStore.getState().upsertComment({ ...pin, id: 'reply' + i, parentId: pin.id, at: i + 2 })
   }
-  expect(useStore.getState().openCommentThreadId).toBe('open')
+  expect(useStore.getState().openCommentThreadId).toBe(pin.id)
   expect(useStore.getState().commentReplyDrafts.open?.text).toBe('Draft')
-  const people = vi.spyOn(api, 'canvasPeople').mockResolvedValue([])
+})
+
+it('loads older resolved threads from an empty page without counting other pages', async () => {
+  const { api } = await import('../src/lib/api')
+  const canvas = {
+    id: 'many',
+    name: 'Many',
+    frames: [],
+    createdAt: 0,
+    updatedAt: 0,
+    pages: [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B' },
+    ],
+  }
+  const note = {
+    canvasId: canvas.id,
+    pageId: 'a',
+    x: 0,
+    y: 0,
+    snippet: '',
+    id: 'boundary',
+    at: 2,
+    resolvedAt: 3,
+    from: 'Ada',
+    text: 'Other page',
+  }
+  useStore.setState({ canvas, activePageId: 'b', comments: [note], olderComments: note.id })
   const load = vi.spyOn(api, 'olderComments').mockResolvedValueOnce({
-    comments: [{ ...first, id: 'old', at: 0, resolvedAt: 100, text: 'Older review' }],
+    comments: [{ ...note, id: 'old', pageId: 'b', at: 1, text: 'Older review' }],
   })
-  act(() => root.render(<CommentsPanel />))
-  const button = (label: string) =>
-    [...container.querySelectorAll('button')].find((el) => el.textContent?.startsWith(label))
-  act(() => button('Resolved')!.click())
-  await act(async () => button('Load older')!.click())
-  expect(load).toHaveBeenCalledWith('review', 'boundary')
-  expect(container.textContent).toContain('Older review')
-  expect(button('Load older')).toBeUndefined()
-  expect(useStore.getState().comments).toHaveLength(102)
-  load.mockRestore()
-  people.mockRestore()
+  try {
+    act(() => root.render(<CommentsPanel />))
+    expect(container.textContent).toContain('No comments on this page')
+    expect(container.textContent).not.toContain('0+')
+    const older = [...container.querySelectorAll('button')].find((el) => el.textContent?.includes('all pages'))
+    await act(async () => older!.click())
+    expect(load).toHaveBeenCalledWith(canvas.id, note.id)
+    expect(container.textContent).toContain('Older review')
+    expect(container.textContent).not.toContain('Other page')
+    expect(container.textContent).not.toContain('Load older')
+  } finally {
+    load.mockRestore()
+  }
 })
