@@ -371,12 +371,17 @@ describe('an agent working with components', () => {
 
   it('replaces a literal CSS snippet without resending the stylesheet, and restores it in one revision', async () => {
     const { id: canvas_id } = newCanvas()
-    await button(canvas_id)
     const target = { canvas_id, component: 'Button' }
+    await call('create_component', {
+      canvas_id,
+      name: 'Button',
+      html: BUTTON,
+      css: '.btn{padding:8px}.btn:hover{color:red}',
+    })
     const read = async () => (await call('get_component', target)).data
     const { css, template, rev } = await read()
-    const css_find = 'padding: 8px 14px'
-    const css_replace = 'padding: 9px 14px; --price: "$&"'
+    const css_find = '.btn {padding:8px}'
+    const css_replace = '.btn {padding:9px; --price: "$&"}'
     const updated = await call('update_component', { ...target, css_find, css_replace, expected_rev: rev })
     expect(updated.isError).toBe(false)
     expect(await read()).toMatchObject({

@@ -2,7 +2,14 @@ import { DependencyIndex } from './dependencyIndex.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { refuseUnclosedTemplate, refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
 import { newInlineData } from './inlineData.ts'
-import { extractComponentCss, frameStylesheets, sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
+import {
+  extractComponentCss,
+  frameStylesheets,
+  sortUnmatched,
+  unmatchedSelectors,
+  unreadCss,
+  withComponentRuleSpacing,
+} from './componentCss.ts'
 import {
   alignParts,
   attrOf,
@@ -774,12 +781,11 @@ function editableCss(def: ComponentDef, html: string | undefined, find: string) 
       fail(
         'css_find includes styles from the page. Edit the rule in the main frame or pass a component override as css.',
       )
-  } else if (!source.includes(find) && source.replace(/\s+/g, ' ') === def.rawCss.replace(/\s+/g, ' ')) {
-    return def.rawCss
   }
-  if (!source.includes(find) || source.indexOf(find) !== source.lastIndexOf(find))
+  const sheet = source.includes(find) ? source : withComponentRuleSpacing(source)
+  if (!sheet.includes(find) || sheet.indexOf(find) !== sheet.lastIndexOf(find))
     fail('css_find must match once in the component’s own source. Try a shorter snippet or edit the main frame.')
-  return source
+  return sheet
 }
 
 function nextCss(
