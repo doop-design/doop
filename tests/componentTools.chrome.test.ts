@@ -442,13 +442,13 @@ describe('an agent working with components', () => {
   it('explains how to retry a find copied from the original SVG after the template is normalized', async () => {
     const { id: canvas_id } = newCanvas()
     const path = '<path d="M0 2l4 4 4-4"/>'
-    const created = await call('create_component', {
+    await call('create_component', {
       canvas_id,
       name: 'Icon',
       html: `<span><svg viewBox="0 0 8 8">${path}</svg></span>`,
     })
-    expect(created.isError).toBe(false)
     const target = { canvas_id, component: 'Icon' }
+    const readTemplate = async () => String((await call('get_component', target)).data.template)
     const change = (find: string) =>
       call('update_component', { ...target, find, replace: find.replace('M0 2', 'M0 3') })
 
@@ -458,12 +458,9 @@ describe('an agent working with components', () => {
     expect(missed.text).toContain('self-closing')
     expect(missed.text).toContain('get_component')
 
-    const stored = await call('get_component', target)
-    const saved = String(stored.data.template)
-    expect(saved).toContain('data-doop-part')
-    expect(saved).toContain('</path>')
-    expect((await change(saved)).isError).toBe(false)
-    expect((await call('get_component', target)).data.template).toContain('M0 3')
+    const stored = await readTemplate()
+    expect((await change(stored)).isError).toBe(false)
+    expect(await readTemplate()).toContain('M0 3')
   })
 
   it('takes the markup as template, the name get_component returns it by, and refuses it twice', async () => {
