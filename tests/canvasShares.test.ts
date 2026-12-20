@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { LocalAgentRuns } from '../server/localAgentRuns.ts'
 import { describe, expect, it, vi } from 'vitest'
 import type { Request, Response } from 'express'
 
@@ -48,6 +49,35 @@ describe('user event streams', () => {
     a1.close()
     a2.close()
     b.close()
+  })
+
+  it('pings only the job owner and leaves the prompt and token for the claiming device', async () => {
+    const alice = openStream('alice')
+    const bob = openStream('bob')
+    const runs = new LocalAgentRuns()
+    try {
+      const result = runs.start(
+        'alice',
+        { model: 'default' },
+        {
+          canvasId: 'canvas-a',
+          prompt: 'Edit a private design',
+          system: 'Use tools',
+          maxTurns: 4,
+          tools: [],
+          execute: async (block) => ({ type: 'tool_result', tool_use_id: block.id, content: 'ok' }),
+        },
+      )
+      expect(alice.writes.filter((line) => line.startsWith('data:'))).toEqual(['data: {"type":"local-agent"}\n\n'])
+      expect(bob.writes.some((line) => line.startsWith('data:'))).toBe(false)
+      const job = runs.poll('alice', 'desktop')!
+      expect(job.prompt).toBe('Edit a private design')
+      await runs.finish(job.id, 'alice', 'desktop', { success: true, text: 'Done' })
+      expect((await result).success).toBe(true)
+    } finally {
+      alice.close()
+      bob.close()
+    }
   })
 
   it('forgets a stream once its connection closes', () => {

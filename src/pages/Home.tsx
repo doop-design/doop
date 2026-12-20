@@ -141,8 +141,7 @@ export function Home() {
 
   /* a canvas shared with (or taken from) this account, elsewhere: refetch so
      "Shared with me" follows without a reload */
-  useUserEvents((event) => {
-    if (event.type !== 'canvases') return
+  useUserEvents(session?.user.id, 'canvases', () => {
     reload()
     /* a folder shared with them, or taken away */
     const workspaceId = workspaceOf(scope)

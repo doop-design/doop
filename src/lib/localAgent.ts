@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { api, ApiError } from './api'
+import { subscribeUserEvents } from './userEvents'
 import { useStore } from './store'
 import type { LocalAgentJob, LocalAgentKind, LocalAgentPreference, LocalAgentResult } from '../../shared/localAgent'
 import { readyCliAgents, refreshCliAgents, resetCliAgents, runCliAgentJob, stopCliAgentJob } from './cliAgents'
@@ -106,6 +107,7 @@ export function startLocalAgent(userId: string): () => void {
   const deviceId = crypto.randomUUID()
   let disposed = false
   let polling = false
+  let pending = false
   let activeId: string | null = null
   let completed: { id: string; result: LocalAgentResult } | null = null
   const unlisten: (() => void)[] = []
@@ -142,23 +144,19 @@ export function startLocalAgent(userId: string): () => void {
     result.text = result.text.slice(0, 100_000)
     completed = { id: job.id, result }
     useLocalAgent.setState({ running: false, progress: result.text, error: result.success ? '' : result.text })
+    void poll()
   }
 
   const poll = async () => {
-    if (disposed || polling) return
+    if (disposed) return
+    /* A wakeup can arrive while an empty poll is returning, or the shell
+       can finish during a heartbeat. Run one more pass after that request. */
+    if (polling) {
+      pending = true
+      return
+    }
     polling = true
     try {
-      const native = useLocalAgent.getState().native
-      if (!native) {
-        await Promise.all([refreshLocalAgent(userId), refreshCliAgents(userId)])
-        return
-      }
-      /* what this computer can run now: Claude Code, and each CLI agent connected here */
-      const agents: LocalAgentKind[] = [
-        ...(native.enabled && native.connected ? (['claude'] as const) : []),
-        ...readyCliAgents(),
-      ]
-      if (agents.length === 0) return
       if (completed) {
         try {
           await api.finishLocalAgent(completed.id, deviceId, completed.result)
@@ -168,8 +166,18 @@ export function startLocalAgent(userId: string): () => void {
         completed = null
         activeId = null
       }
-      const { job, enabled } = await api.pollLocalAgent(deviceId, agents)
       if (disposed) return
+      if (!useLocalAgent.getState().native) await Promise.all([refreshLocalAgent(userId), refreshCliAgents(userId)])
+      const native = useLocalAgent.getState().native
+      if (disposed || !native) return
+      /* what this computer can run now: Claude Code, and each CLI agent connected here */
+      const agents: LocalAgentKind[] = [
+        ...(native.enabled && native.connected ? (['claude'] as const) : []),
+        ...readyCliAgents(),
+      ]
+      if (agents.length === 0) return
+      const { job, enabled } = await api.pollLocalAgent(deviceId, agents)
+      if (disposed || completed) return
       if ((!enabled || !job || job.id !== activeId) && activeId) {
         await stopRuns()
         return
@@ -179,11 +187,21 @@ export function startLocalAgent(userId: string): () => void {
       if (!disposed) useLocalAgent.setState({ error: error instanceof Error ? error.message : String(error) })
     } finally {
       polling = false
+      if (pending) {
+        pending = false
+        void poll()
+      }
     }
   }
+  unlisten.push(
+    subscribeUserEvents(userId, 'local-agent', () => {
+      if (!activeId) void poll()
+    }),
+  )
   void poll()
+  /* Maintain the lease and cover missed pings and older servers. */
   const timer = window.setInterval(() => {
-    void poll()
+    if (!polling) void poll()
   }, 3000)
   return () => {
     disposed = true

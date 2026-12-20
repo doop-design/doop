@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
+import { notifyUsers } from './userEvents.ts'
 import {
   CLI_AGENT_NAMES,
   type LocalAgentJob,
@@ -126,6 +127,9 @@ export class LocalAgentRuns {
         },
       }
       this.runs.set(id, run)
+      /* A wakeup only. The authenticated poll still picks one eligible
+         device and is the only way to obtain the job and its token. */
+      notifyUsers([userId], { type: 'local-agent' })
       request.signal?.addEventListener(
         'abort',
         () => void this.close(run, { success: false, text: 'Task stopped.', fromDoop: true }),
