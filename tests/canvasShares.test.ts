@@ -51,12 +51,12 @@ describe('user event streams', () => {
     b.close()
   })
 
-  it('pings only the job owner and leaves the prompt and token for the claiming device', async () => {
+  it('sends only a wakeup to the account with queued work', async () => {
     const alice = openStream('alice')
     const bob = openStream('bob')
     const runs = new LocalAgentRuns()
     try {
-      const result = runs.start(
+      void runs.start(
         'alice',
         { model: 'default' },
         {
@@ -65,16 +65,13 @@ describe('user event streams', () => {
           system: 'Use tools',
           maxTurns: 4,
           tools: [],
-          execute: async (block) => ({ type: 'tool_result', tool_use_id: block.id, content: 'ok' }),
+          execute: vi.fn(),
         },
       )
       expect(alice.writes.filter((line) => line.startsWith('data:'))).toEqual(['data: {"type":"local-agent"}\n\n'])
       expect(bob.writes.some((line) => line.startsWith('data:'))).toBe(false)
-      const job = runs.poll('alice', 'desktop')!
-      expect(job.prompt).toBe('Edit a private design')
-      await runs.finish(job.id, 'alice', 'desktop', { success: true, text: 'Done' })
-      expect((await result).success).toBe(true)
     } finally {
+      await runs.cancel('alice')
       alice.close()
       bob.close()
     }

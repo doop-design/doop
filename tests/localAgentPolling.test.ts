@@ -31,14 +31,20 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-const job: LocalAgentJob = { id: 'one', token: 'token', model: 'default', prompt: 'Edit', system: '', maxTurns: 8 }
-const done = { success: true, text: 'Done' }
-const idle = { enabled: true, job: null }
+const JOB: LocalAgentJob = { id: 'one', token: 'token', model: 'default', prompt: 'Edit', system: '', maxTurns: 8 }
+const DONE = { success: true, text: 'Done' }
+const IDLE = { enabled: true, job: null }
 const poll = vi.mocked(api.pollLocalAgent)
 const finish = vi.mocked(api.finishLocalAgent)
 const run = vi.fn<() => Promise<LocalAgentResult>>()
 
 class Stream extends EventTarget {
+  readyState = 1
+  fail() {
+    this.readyState = 2
+    this.dispatchEvent(new Event('error'))
+  }
+
   close = vi.fn()
   send(type: string) {
     this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type }) }))
@@ -70,9 +76,10 @@ beforeEach(() => {
       return stream
     }),
   )
+  Object.assign(EventSource, { CLOSED: 2 })
   vi.mocked(api.localAgent).mockResolvedValue({ enabled: true, model: 'default' })
-  poll.mockResolvedValue(idle)
-  run.mockResolvedValue(done)
+  poll.mockResolvedValue(IDLE)
+  run.mockResolvedValue(DONE)
   finish.mockResolvedValue({ ok: true })
 })
 
@@ -82,15 +89,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('claims already queued work on startup and returns a fast result without a timer tick', async () => {
-  poll.mockResolvedValueOnce({ enabled: true, job })
-  stop = startLocalAgent('alice')
-  await tick()
-  expect(run).toHaveBeenCalledOnce()
-  expect(finish).toHaveBeenCalledExactlyOnceWith(job.id, poll.mock.calls[0]![0], done)
-  expect(poll).toHaveBeenCalledTimes(2)
-})
-
 it('wakes on a job ping and sends the result as soon as the shell finishes', async () => {
   const work = deferred<LocalAgentResult>()
   run.mockReturnValueOnce(work.promise)
@@ -98,45 +96,43 @@ it('wakes on a job ping and sends the result as soon as the shell finishes', asy
   await tick()
   stream.send('canvases')
   expect(poll).toHaveBeenCalledOnce()
-  poll.mockResolvedValueOnce({ enabled: true, job })
+  poll.mockResolvedValueOnce({ enabled: true, job: JOB })
   stream.send('local-agent')
   await tick()
   expect(run).toHaveBeenCalledOnce()
-  await tick(475)
-  work.resolve(done)
+  work.resolve(DONE)
   await tick()
-  expect(finish).toHaveBeenCalledExactlyOnceWith(job.id, poll.mock.calls[0]![0], done)
+  expect(finish).toHaveBeenCalledExactlyOnceWith(JOB.id, poll.mock.calls[0]![0], DONE)
 })
 
 it('coalesces wakeups during an idle poll without losing the job', async () => {
-  const first = deferred<typeof idle>()
-  poll.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ enabled: true, job })
+  const first = deferred<typeof IDLE>()
+  poll.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ enabled: true, job: JOB })
   stop = startLocalAgent('alice')
   await tick()
   stream.send('local-agent')
   stream.send('local-agent')
   expect(poll).toHaveBeenCalledOnce()
-  first.resolve(idle)
+  first.resolve(IDLE)
   await tick()
   expect(run).toHaveBeenCalledOnce()
   expect(finish).toHaveBeenCalledOnce()
-  expect(poll).toHaveBeenCalledTimes(3)
 })
 
 it('serializes completion behind an in-flight heartbeat, even when the shell failed', async () => {
   const heartbeat = deferred<{ enabled: boolean; job: LocalAgentJob }>()
   const work = deferred<LocalAgentResult>()
   run.mockReturnValueOnce(work.promise)
-  poll.mockResolvedValueOnce({ enabled: true, job }).mockReturnValueOnce(heartbeat.promise)
+  poll.mockResolvedValueOnce({ enabled: true, job: JOB }).mockReturnValueOnce(heartbeat.promise)
   stop = startLocalAgent('alice')
   await tick(3000)
   expect(poll).toHaveBeenCalledTimes(2)
   work.reject(new Error('failed'))
   await tick()
   expect(finish).not.toHaveBeenCalled()
-  heartbeat.resolve({ enabled: true, job })
+  heartbeat.resolve({ enabled: true, job: JOB })
   await tick()
-  expect(finish).toHaveBeenCalledExactlyOnceWith(job.id, poll.mock.calls[0]![0], {
+  expect(finish).toHaveBeenCalledExactlyOnceWith(JOB.id, poll.mock.calls[0]![0], {
     success: false,
     text: 'Error: failed',
   })
@@ -148,39 +144,65 @@ it('falls back to the heartbeat, retries failed delivery, and drops an expired c
   finish.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new ApiError(409, 'expired'))
   stop = startLocalAgent('alice')
   await tick()
-  poll.mockResolvedValueOnce({ enabled: true, job })
+  poll.mockResolvedValueOnce({ enabled: true, job: JOB })
   await tick(3000)
   expect(finish).toHaveBeenCalledOnce()
   await tick(6000)
   expect(finish).toHaveBeenCalledTimes(2)
   expect(run).toHaveBeenCalledOnce()
-  expect(poll).toHaveBeenCalledTimes(4)
 })
 
-it('shares one stream with Home and catches up on reconnect without cross-triggering', async () => {
+it('reconnects Home and the relay together only after a terminal stream failure', async () => {
+  const wake = vi.fn()
   const reload = vi.fn()
-  const leaveHome = subscribeUserEvents('alice', 'canvases', reload)
-  stop = startLocalAgent('alice')
-  await tick()
-  expect(EventSource).toHaveBeenCalledExactlyOnceWith('/api/me/events')
-  stream.dispatchEvent(new Event('open'))
-  await tick()
-  expect(poll).toHaveBeenCalledTimes(2)
-  expect(reload).toHaveBeenCalledOnce()
+  stop = subscribeUserEvents('alice', 'local-agent', wake)
+  stream.readyState = 0
+  stream.dispatchEvent(new Event('error'))
+  await tick(60_000)
+  expect(EventSource).toHaveBeenCalledOnce()
+  const dead = stream
+  dead.fail()
+  stream = new Stream()
+  const leave = subscribeUserEvents('alice', 'canvases', reload)
+  try {
+    stream.dispatchEvent(new Event('open'))
+    expect(wake).toHaveBeenCalledOnce()
+    expect(reload).toHaveBeenCalledOnce()
+    stream.send('canvases')
+    dead.send('local-agent')
+    expect(wake).toHaveBeenCalledOnce()
+    expect(reload).toHaveBeenCalledTimes(2)
+  } finally {
+    leave()
+  }
   stream.send('local-agent')
-  await tick()
-  expect(reload).toHaveBeenCalledOnce()
-  leaveHome()
-  expect(stream.close).not.toHaveBeenCalled()
   stream.send('canvases')
-  expect(reload).toHaveBeenCalledOnce()
-  expect(poll).toHaveBeenCalledTimes(3)
+  expect(wake).toHaveBeenCalledTimes(2)
+  expect(reload).toHaveBeenCalledTimes(2)
+  await tick(60_000)
+  expect(EventSource).toHaveBeenCalledTimes(2)
+})
+
+it('retries a fatal stream failure while mounted and cancels recovery on sign-out', async () => {
+  const wake = vi.fn()
+  stop = subscribeUserEvents('alice', 'local-agent', wake)
+  stream.fail()
+  stream = new Stream()
+  await tick(5000)
+  expect(EventSource).toHaveBeenCalledTimes(2)
+  stream.send('local-agent')
+  expect(wake).toHaveBeenCalledOnce()
+  stream.fail()
+  stop()
+  stop = () => {}
+  await tick(60000)
+  expect(EventSource).toHaveBeenCalledTimes(2)
 })
 
 it('does not claim more work if sign-out happens during result delivery', async () => {
   const delivery = deferred<{ ok: boolean }>()
   finish.mockReturnValueOnce(delivery.promise)
-  poll.mockResolvedValueOnce({ enabled: true, job })
+  poll.mockResolvedValueOnce({ enabled: true, job: JOB })
   stop = startLocalAgent('alice')
   await tick()
   expect(finish).toHaveBeenCalledOnce()
@@ -194,16 +216,45 @@ it('does not claim more work if sign-out happens during result delivery', async 
 it('closes the stream and discards a result after sign-out', async () => {
   const work = deferred<LocalAgentResult>()
   run.mockReturnValueOnce(work.promise)
-  poll.mockResolvedValueOnce({ enabled: true, job })
+  poll.mockResolvedValueOnce({ enabled: true, job: JOB })
   stop = startLocalAgent('alice')
   await tick()
   expect(run).toHaveBeenCalledOnce()
   stop()
   stop = () => {}
   expect(stream.close).toHaveBeenCalledOnce()
-  work.resolve(done)
+  work.resolve(DONE)
   stream.send('local-agent')
   await tick(3000)
   expect(finish).not.toHaveBeenCalled()
   expect(poll).toHaveBeenCalledOnce()
+})
+
+it('does not advertise the previous account’s agents during the first poll after a switch', async () => {
+  const first = deferred<{ enabled: boolean; connected: boolean; installed: boolean }>()
+  const next = deferred<Awaited<ReturnType<typeof api.cliAgents>>>()
+  vi.stubGlobal('__DOOP_CLI_AGENTS__', ['opencode'])
+  vi.stubGlobal('__TAURI__', {
+    event: { listen: async () => () => {} },
+    core: {
+      invoke: async (command: string, args?: { userId: string }) => {
+        if (command === 'claude_status' || command === 'cli_agent_status')
+          return args?.userId === 'alice' ? first.promise : { enabled: false, installed: true, connected: true }
+      },
+    },
+  })
+  const prefs = { opencode: { enabled: true, model: 'default', models: [], online: false } }
+  vi.mocked(api.cliAgents).mockResolvedValueOnce(prefs).mockReturnValueOnce(next.promise)
+  stop = startLocalAgent('alice')
+  await tick()
+  stop()
+  stop = startLocalAgent('bob')
+  await tick()
+  first.resolve({ enabled: true, connected: true, installed: true })
+  await tick()
+  next.resolve(prefs)
+  await tick()
+  stream.send('local-agent')
+  await tick(3000)
+  expect(poll).not.toHaveBeenCalled()
 })

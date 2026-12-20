@@ -64,12 +64,12 @@ export const useLocalAgent = create<{
 }>(() => ({ preference: null, native: null, running: false, agent: null, progress: '', error: '' }))
 
 /** `fresh` asks the login shell again for the `claude` it runs (the Refresh button). */
-export async function refreshLocalAgent(userId: string, fresh = false) {
+export async function refreshLocalAgent(userId: string, fresh = false, signal?: AbortSignal) {
   const [preference, native] = await Promise.all([
     api.localAgent(),
     hasLocalClaude() ? invokeClaude<NativeStatus>('claude_status', { userId, fresh }) : Promise.resolve(null),
   ])
-  useLocalAgent.setState({ preference, native })
+  if (!signal?.aborted) useLocalAgent.setState({ preference, native })
   return { preference, native }
 }
 
@@ -105,7 +105,8 @@ export async function disconnectLocalAgent(userId: string) {
 export function startLocalAgent(userId: string): () => void {
   if (!hasLocalClaude()) return () => {}
   const deviceId = crypto.randomUUID()
-  let disposed = false
+  const lifetime = new AbortController()
+  const { signal } = lifetime
   let polling = false
   let pending = false
   let activeId: string | null = null
@@ -117,11 +118,11 @@ export function startLocalAgent(userId: string): () => void {
   for (const event of ['claude-progress', 'cli-agent-progress'])
     bridge
       .__TAURI__!.event.listen<{ id: string; text: string }>(event, ({ payload }) => {
-        if (!disposed && payload.id === activeId)
+        if (!signal.aborted && payload.id === activeId)
           useLocalAgent.setState((s) => ({ progress: (s.progress + payload.text).slice(-6000) }))
       })
       .then((stop) => {
-        if (disposed) stop()
+        if (signal.aborted) stop()
         else unlisten.push(stop)
       })
       .catch(() => {})
@@ -140,7 +141,7 @@ export function startLocalAgent(userId: string): () => void {
     } catch (error) {
       result = { success: false, text: String(error) }
     }
-    if (disposed) return
+    if (signal.aborted) return
     result.text = result.text.slice(0, 100_000)
     completed = { id: job.id, result }
     useLocalAgent.setState({ running: false, progress: result.text, error: result.success ? '' : result.text })
@@ -148,9 +149,7 @@ export function startLocalAgent(userId: string): () => void {
   }
 
   const poll = async () => {
-    if (disposed) return
-    /* A wakeup can arrive while an empty poll is returning, or the shell
-       can finish during a heartbeat. Run one more pass after that request. */
+    if (signal.aborted) return
     if (polling) {
       pending = true
       return
@@ -166,25 +165,23 @@ export function startLocalAgent(userId: string): () => void {
         completed = null
         activeId = null
       }
-      if (disposed) return
-      if (!useLocalAgent.getState().native) await Promise.all([refreshLocalAgent(userId), refreshCliAgents(userId)])
+      if (signal.aborted) return
+      if (!useLocalAgent.getState().native)
+        await Promise.all([refreshLocalAgent(userId, false, signal), refreshCliAgents(userId, {}, signal)])
       const native = useLocalAgent.getState().native
-      if (disposed || !native) return
-      /* what this computer can run now: Claude Code, and each CLI agent connected here */
+      if (signal.aborted || !native) return
       const agents: LocalAgentKind[] = [
         ...(native.enabled && native.connected ? (['claude'] as const) : []),
         ...readyCliAgents(),
       ]
       if (agents.length === 0) return
       const { job, enabled } = await api.pollLocalAgent(deviceId, agents)
-      if (disposed || completed) return
-      if ((!enabled || !job || job.id !== activeId) && activeId) {
-        await stopRuns()
-        return
-      }
-      if (job && !activeId) void launch(job)
+      if (signal.aborted || completed) return
+      if (activeId) {
+        if (!enabled || job?.id !== activeId) await stopRuns()
+      } else if (job) void launch(job)
     } catch (error) {
-      if (!disposed) useLocalAgent.setState({ error: error instanceof Error ? error.message : String(error) })
+      if (!signal.aborted) useLocalAgent.setState({ error: error instanceof Error ? error.message : String(error) })
     } finally {
       polling = false
       if (pending) {
@@ -199,12 +196,11 @@ export function startLocalAgent(userId: string): () => void {
     }),
   )
   void poll()
-  /* Maintain the lease and cover missed pings and older servers. */
   const timer = window.setInterval(() => {
     if (!polling) void poll()
   }, 3000)
   return () => {
-    disposed = true
+    lifetime.abort()
     window.clearInterval(timer)
     for (const stop of unlisten) stop()
     // Revocation on the server follows lease expiry; never send the old user's

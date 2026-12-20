@@ -1,35 +1,67 @@
 import type { UserEvent } from '../../shared/userEvents'
 
-/* Home and the desktop relay share a single connection across navigation.
-   A different signed-in account always opens a fresh stream. */
-const streams = new Map<string, { source: EventSource; listeners: number }>()
+type Listener = { type: UserEvent['type']; notify: () => void }
+const RETRY_MS = 5000
 
-export function subscribeUserEvents(userId: string, type: UserEvent['type'], notify: () => void) {
-  if (typeof EventSource === 'undefined') return () => {}
-  let stream = streams.get(userId)
-  if (!stream) {
-    stream = { source: new EventSource('/api/me/events'), listeners: 0 }
-    streams.set(userId, stream)
-  }
-  const { source } = stream
-  stream.listeners++
-  const receive = (message: MessageEvent<string>) => {
-    let event: UserEvent
+const streams = new Map<string, UserStream>()
+
+class UserStream {
+  readonly listeners = new Set<Listener>()
+  private source?: EventSource
+  private retry?: ReturnType<typeof setTimeout>
+  private delay = RETRY_MS
+
+  connect() {
+    if (this.source && this.source.readyState !== EventSource.CLOSED) return
+    clearTimeout(this.retry)
+    let source: EventSource
     try {
-      event = JSON.parse(message.data) as UserEvent
+      source = new EventSource('/api/me/events')
     } catch {
       return
     }
-    if (event?.type === type) notify()
+    this.source = source
+    source.addEventListener('open', () => {
+      if (this.source !== source) return
+      this.delay = RETRY_MS
+      for (const listener of this.listeners) listener.notify()
+    })
+    source.addEventListener('message', (message) => {
+      if (this.source !== source) return
+      let event: UserEvent
+      try {
+        event = JSON.parse(message.data) as UserEvent
+      } catch {
+        return
+      }
+      for (const listener of this.listeners) if (event?.type === listener.type) listener.notify()
+    })
+    source.addEventListener('error', () => {
+      // EventSource retries CONNECTING streams itself, but a proxy 503 can leave it CLOSED.
+      if (this.source !== source || source.readyState !== EventSource.CLOSED) return
+      this.source = undefined
+      this.retry = setTimeout(() => this.connect(), this.delay)
+      this.delay = Math.min(this.delay * 2, 60000)
+    })
   }
-  /* Catch up on pings missed while the stream was opening or reconnecting. */
-  source.addEventListener('open', notify)
-  source.addEventListener('message', receive)
+
+  close() {
+    clearTimeout(this.retry)
+    this.source?.close()
+    this.source = undefined
+  }
+}
+
+export function subscribeUserEvents(userId: string, type: UserEvent['type'], notify: () => void) {
+  if (typeof EventSource === 'undefined') return () => {}
+  const stream = streams.get(userId) ?? new UserStream()
+  streams.set(userId, stream)
+  const listener = { type, notify }
+  stream.listeners.add(listener)
+  stream.connect()
   return () => {
-    source.removeEventListener('open', notify)
-    source.removeEventListener('message', receive)
-    if (--stream.listeners === 0) {
-      source.close()
+    if (stream.listeners.delete(listener) && !stream.listeners.size) {
+      stream.close()
       streams.delete(userId)
     }
   }

@@ -127,8 +127,6 @@ export class LocalAgentRuns {
         },
       }
       this.runs.set(id, run)
-      /* A wakeup only. The authenticated poll still picks one eligible
-         device and is the only way to obtain the job and its token. */
       notifyUsers([userId], { type: 'local-agent' })
       request.signal?.addEventListener(
         'abort',
