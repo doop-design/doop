@@ -31,7 +31,7 @@ interface QuotedValue {
 }
 
 /* every quoted attribute value of the start tag from `start` to `end` */
-function* valuesInTag(html: string, tag: string, start: number, end: number): Generator<QuotedValue> {
+export function* valuesInTag(html: string, tag: string, start: number, end: number): Generator<QuotedValue> {
   let value = false
   let nameStart = -1
   let nameEnd = -1

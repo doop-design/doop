@@ -73,6 +73,14 @@ afterEach(async () => {
 })
 
 describe('the work budget', () => {
+  it('can replace a large frame with plain markup and still report removed instances', () => {
+    const id = setup(1).frames[0]!.id
+    actions.updateFrame(id, { html: doc(`${filler(1100 * 1024)}<doop-use component="Button"></doop-use>`) }, actor)
+    stubEnv('DOOP_WORK_BUDGET_PARSE_MB', '1')
+    runOperation('replace', undefined, () => actions.updateFrame(id, { html: doc('empty') }, actor))
+    expect(actions.takeComponentIssues(id).some((issue) => issue.code === 'instance_removed')).toBe(true)
+  })
+
   it('leaves a normal edit alone, and far below the limit', async () => {
     const { mainFrame, frames } = setup()
     const spent = runOperation('PATCH /api/frames/main', undefined, () => {

@@ -1006,7 +1006,7 @@ describe('setting up a component system in one call', () => {
     expect(panel).toEqual({ width: 480, height: 240 })
   })
 
-  it('warns about a removed placement but not a nested refresh on a CSS edit', async () => {
+  it('warns about a removed placement but not a nested refresh on a CSS edit', async ({ onTestFinished }) => {
     const { id: canvas_id } = newCanvas()
     const made = await kit(canvas_id, [
       { name: 'Button', html: BUTTON },
@@ -1016,17 +1016,14 @@ describe('setting up a component system in one call', () => {
     const panel = { canvas_id, component: 'Panel' }
     const frame = store.getFrame(made.data.results[2].main_frame_id)!
     stubEnv('DOOP_DEFER_COMPONENT_PROPAGATION', 'true')
-    try {
-      await call('update_component', { canvas_id, component: 'Card', html: '<div>Empty</div>' })
-      expect(frame.html).toContain('Start')
-      const styled = await call('update_component', { ...panel, css: '.panel { color: blue }' })
-      expect(store.getFrame(frame.id)!.html).toContain('Empty')
-      expect(styled.text).not.toContain('COMPONENT:')
-      const removed = await call('update_component', { ...panel, html: '<section class="panel"></section>' })
-      expect(removed.text).toContain(`COMPONENT: In frame “${frame.name}” (${frame.id}), 1 instance of “Card” is gone`)
-    } finally {
-      unstubAllEnvs()
-    }
+    onTestFinished(unstubAllEnvs)
+    await call('update_component', { canvas_id, component: 'Card', html: '<div>Empty</div>' })
+    expect(frame.html).toContain('Start')
+    const styled = await call('update_component', { ...panel, css: '.panel { color: blue }' })
+    expect(store.getFrame(frame.id)!.html).toContain('Empty')
+    expect(styled.text).not.toContain('COMPONENT:')
+    const removed = await call('update_component', { ...panel, html: '<section class="panel"></section>' })
+    expect(removed.text).toContain(`COMPONENT: In frame “${frame.name}” (${frame.id}), 1 instance of “Card” is gone`)
   })
 
   it('makes a kit in order, so a pattern can nest the primitive listed before it', async () => {
