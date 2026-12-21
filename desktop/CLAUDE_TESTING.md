@@ -5,14 +5,18 @@
 From the repository root:
 
 ```sh
-npx vitest run tests/localAgentPreferences.test.ts tests/localAgentRuns.test.ts tests/localAgentRouting.test.ts
+npx vitest run tests/localAgentPreferences.test.ts tests/localAgentRuns.fast.test.ts tests/localAgentRouting.test.ts
 cargo test --manifest-path desktop/src-tauri/Cargo.toml --offline
 ```
 
 The route tests cover reconnect wakeups, repeated idle polls, model changes that
-preserve active runs, and explicit disabling that cancels them. Native tests cover
-bounded output parsing, oversized output terminating promptly, ordinary streaming,
-cancellation, installer download failure, and run ID validation.
+preserve active runs, and explicit disabling that cancels them. Native tests
+replay two six-image replies with synthetic data duplicated in `message` and
+`toolUseResult` and check that progress and the closing result arrive.
+Only complete Claude `user` events containing a `tool_result` can exceed 2 MB.
+The reader discards those replies before queuing and stops at 16 MiB per line.
+Tests also cover malformed and endless output, cancellation during a partial
+reply, ordinary streaming, installer download failure, and run ID validation.
 
 ## Fresh sign-in and consent smoke test
 
