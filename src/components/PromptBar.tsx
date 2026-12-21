@@ -14,6 +14,7 @@ import { Note } from './ui/note'
 import { Tooltip } from './ui/tooltip'
 import { DoopMark } from './Logo'
 import { ArrowUpIcon, AttachmentIcon, BookOpenIcon, FrameIcon, XIcon } from './ui/icons'
+import { usePromptLimit } from './PromptLimit'
 import { ModelPicker } from './ModelPicker'
 import { navigate } from '../lib/navigate'
 import { useSkillMenu } from './SkillMenu'
@@ -233,7 +234,10 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
   /* this canvas's send only: another canvas's outcome is not ours to show */
   const send = useStore((s) => (s.composerSend?.canvasId === canvasId ? s.composerSend : null))
   const busy = send?.status === 'busy'
-  const sent = send?.status === 'sent'
+  const clean = text.trim()
+  const promptLimit = usePromptLimit(clean)
+  const sendDisabled = busy || !clean || promptLimit.tooLong
+  const sent = send?.status === 'sent' && !promptLimit.tooLong
   const sendError = send?.status === 'error' ? send.message : null
   const { allowance } = useAllowance()
   /* the meter names the connection the next task goes to: the composer's pick */
@@ -332,9 +336,8 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
     setAttachments((cur) => cur.filter((a) => a.preview !== preview))
   }
 
-  async function submit(prompt: string) {
-    const clean = prompt.trim()
-    if (!clean || busy) return
+  async function submit() {
+    if (sendDisabled) return
     if (exceedsCardTargetLimit(chip?.scope)) {
       showError(t('panels.promptTooManyTargets', { count: MAX_CARD_TARGETS }))
       return
@@ -360,7 +363,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
        composition is neither */
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      void submit(text)
+      void submit()
     }
   }
 
@@ -461,7 +464,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
         className="relative rounded-pill"
         onSubmit={(e) => {
           e.preventDefault()
-          void submit(text)
+          void submit()
         }}
       >
         <Input
@@ -494,6 +497,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
               : t('panels.promptPlaceholder')
           }
           {...skillMenu.inputProps}
+          {...promptLimit.inputProps}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
             const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
@@ -503,6 +507,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
             }
           }}
         />
+        {promptLimit.notice}
         <div className="mt-2 flex items-center gap-1">
           <Button
             variant="bare"
@@ -537,7 +542,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
               className="inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-faint"
               /* while the button is disabled the wrapper takes its tab stop,
                  so the meter can be reached and read without a pointer */
-              tabIndex={busy || !text.trim() ? 0 : -1}
+              tabIndex={sendDisabled ? 0 : -1}
               aria-label={meter ?? undefined}
             >
               <Button
@@ -546,7 +551,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
                 className="size-7 rounded-full"
                 type="submit"
                 aria-label={t('panels.promptSend')}
-                disabled={busy || !text.trim()}
+                disabled={sendDisabled}
               >
                 {busy ? <span aria-hidden>…</span> : <ArrowUpIcon className="size-3.5" strokeWidth={1.6} />}
               </Button>

@@ -167,6 +167,9 @@ export const panels: Catalog['panels'] = {
   activityEmpty: 'Nenhuma atividade ainda. Adicione um frame ou conecte um agente.',
 
   promptSendFailed: 'Algo deu errado — tente de novo',
+  promptTooLong: 'Sua solicitação tem {count} caracteres. Reduza para no máximo {limit}.',
+  promptDraftsTooLong:
+    'Com as instruções de rascunho, sua solicitação tem {count} caracteres. Reduza para no máximo {limit}.',
   promptTooManyTargets: 'Selecione até {count} itens por solicitação.',
   promptRemoveSelectionScope: 'Remover restrição à seleção',
   promptSelectionCount: '{count} itens selecionados',

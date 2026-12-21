@@ -107,9 +107,12 @@ describe('addQueuedCard', () => {
     expect((await actions.tasks(canvasId))[0]?.status).toBe(longPrompt)
   })
 
-  it('caps a pasted document at MAX_CARD_CHARS', async () => {
-    const card = await actions.addQueuedCard(canvasId, 'x'.repeat(actions.MAX_CARD_CHARS + 1), 'kevin')
-    expect(card?.status.length).toBe(actions.MAX_CARD_CHARS)
+  it('keeps the final instruction at the limit and rejects overflow before matching a duplicate', async () => {
+    const prompt = 'Export PDF [END]'.padStart(actions.MAX_CARD_CHARS, 'x')
+    const card = await actions.addQueuedCard(canvasId, `  ${prompt}\n`, 'kevin')
+    expect(card?.status).toBe(prompt)
+    expect(await actions.addQueuedCard(canvasId, `${prompt}!`, 'kevin')).toBeUndefined()
+    expect(await actions.tasks(canvasId)).toEqual([card])
   })
 
   it('treats the same long prompt queued twice as one card', async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
+  draftsCardTitle,
   DRAFT_OPTIONS,
   DRAFTS_STORAGE_KEY,
   isDraftCount,
@@ -11,6 +12,7 @@ import { setPromptBoxHidden, usePromptBoxHidden } from '../lib/homePreferences'
 import type { AgentScope } from '../../shared/customAgents'
 import { useSkillMenu } from './SkillMenu'
 import { DoopMark } from './Logo'
+import { usePromptLimit } from './PromptLimit'
 import { ModelPicker } from './ModelPicker'
 import { BrandMark } from './ui/brand-mark'
 import { IconButton } from './ui/icon-button'
@@ -141,6 +143,9 @@ export function HomeHero({
   const [drafts, setDrafts] = useState<DraftCount>(() =>
     readStoredDrafts(typeof localStorage === 'undefined' ? undefined : localStorage),
   )
+  const trimmed = text.trim()
+  const promptLimit = usePromptLimit(draftsCardTitle(trimmed, drafts), drafts > 1)
+  const sendDisabled = busy || !trimmed || promptLimit.tooLong
   const [beamAt, setBeamAt] = useState(3)
   const [hovered, setHovered] = useState<number | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -172,8 +177,7 @@ export function HomeHero({
   }
 
   function submit() {
-    const trimmed = text.trim()
-    if (!trimmed || busy) return
+    if (sendDisabled) return
     void actions.onPrompt(trimmed, drafts)
   }
 
@@ -312,9 +316,11 @@ export function HomeHero({
             placeholder={t('home.composerPlaceholder')}
             aria-label={t('home.composerAria')}
             {...skillMenu.inputProps}
+            {...promptLimit.inputProps}
             onKeyDown={onKeyDown}
             className="min-h-[52px] text-lead placeholder:text-ink-ghost md:text-lead"
           />
+          {promptLimit.notice}
           <div className="mt-1 flex items-center gap-3 text-body text-ink-soft md:gap-5">
             <Pressable
               layout="inline"
@@ -335,7 +341,7 @@ export function HomeHero({
               size="lg"
               shape="round"
               aria-label={t('home.send')}
-              disabled={busy || !text.trim()}
+              disabled={sendDisabled}
               onClick={submit}
             >
               <ArrowUpIcon width={14} height={14} strokeWidth={1.75} />

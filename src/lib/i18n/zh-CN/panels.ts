@@ -163,6 +163,8 @@ export const panels: Catalog['panels'] = {
   activityEmpty: '暂无动态。添加一个画框，或连接一个 Agent。',
 
   promptSendFailed: '出错了，请重试',
+  promptTooLong: '提示词有 {count} 个字符。请缩短至 {limit} 个字符以内。',
+  promptDraftsTooLong: '包含草稿说明后，提示词有 {count} 个字符。请缩短至 {limit} 个字符以内。',
   promptTooManyTargets: '每次提示最多选择 {count} 个目标。',
   promptRemoveSelectionScope: '移除选区范围',
   promptSelectionCount: '已选 {count} 项',

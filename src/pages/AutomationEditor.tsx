@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { MAX_CARD_CHARS } from '../../shared/cardPrompt'
 import type { CanvasMeta } from '../../shared/types'
 import { clientIntegrations } from '../integrations'
 import { clearsStatus, type FrameStatus } from '../../shared/frameStatuses'
@@ -54,6 +55,7 @@ import {
   weekdayShort,
 } from '../components/AutomateShell'
 import { RoleMark } from '../components/RoleMark'
+import { usePromptLimit } from '../components/PromptLimit'
 import { useSkillMenu } from '../components/SkillMenu'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
@@ -273,8 +275,10 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
   }
 
   const dirty = !!automation && !!draft && !sameDraft(draftOf(automation), draft)
+  const promptTooLong = draft?.steps.some((step) => step.type === 'agent' && step.prompt.trim().length > MAX_CARD_CHARS)
 
   async function save(): Promise<Automation | undefined> {
+    if (promptTooLong) return undefined
     if (!draft || !automation || saving) return automation ?? undefined
     setSaving(true)
     try {
@@ -390,7 +394,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
   const stepCanvases = approvalCanvasId === undefined ? canvases : canvases.filter((c) => c.id === approvalCanvasId)
   const incompleteRaw = draft ? incompleteReason(draft.steps, draft.trigger) : undefined
   const incomplete = incompleteRaw && incompleteText(t, incompleteRaw)
-  const canRun = Boolean(automation && automation.enabled && !incomplete && !runningNow && !saving)
+  const canRun = Boolean(automation && automation.enabled && !promptTooLong && !incomplete && !runningNow && !saving)
   const canRunRef = useRef(canRun)
   const runNowRef = useRef(runNow)
   const saveRef = useRef(save)
@@ -448,7 +452,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
             <Button
               variant="ghost"
               className={barGhostBtn}
-              disabled={runningNow || !!incomplete || !automation.enabled}
+              disabled={!canRun}
               onClick={runNow}
               title={`${incomplete ? t('automations.reasonFirst', { reason: incomplete }) : t('automations.runNowTitle')} · ${RUN_SHORTCUT_HINT}`}
             >
@@ -458,7 +462,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
             <Button
               variant="primary"
               className={barPrimaryBtn}
-              disabled={!dirty || saving}
+              disabled={!dirty || saving || promptTooLong}
               onClick={() => void save()}
               title={`${t('common.save')} · ${SAVE_SHORTCUT_HINT}`}
             >
@@ -1308,6 +1312,7 @@ function AgentNode({
   const roles = step.roles
   const roster = useCanvasRoster(step.canvasId || undefined)
   /* the step's request names skills like the composer's: the step's canvas has them */
+  const promptLimit = usePromptLimit(step.prompt.trim())
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const skillMenu = useSkillMenu({
     from: step.canvasId ? { canvasId: step.canvasId } : undefined,
@@ -1342,11 +1347,12 @@ function AgentNode({
           ref={promptRef}
           className="min-h-[74px] w-full rounded-control px-[11px] py-2.5 text-copy md:text-copy"
           value={step.prompt}
-          maxLength={MAX_PROMPT}
+          {...promptLimit.inputProps}
           placeholder={t('automations.agentPromptPlaceholder')}
           {...skillMenu.inputProps}
           onKeyDown={skillMenu.onKeyDown}
         />
+        {promptLimit.notice}
       </div>
       <div className="mt-2.5 flex flex-wrap gap-1">
         {roster.map((role) => {

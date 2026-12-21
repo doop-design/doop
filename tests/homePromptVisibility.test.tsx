@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { draftsCardTitle, DEFAULT_DRAFTS } from '../src/lib/homePrompt'
 import { HomeHero } from '../src/components/HomeHero'
 import { GeneralSettings } from '../src/components/GeneralSettings'
 import { PROMPT_BOX_STORAGE_KEY, setPromptBoxHidden } from '../src/lib/homePreferences'
@@ -45,6 +46,31 @@ async function click(selector: string, scope: ParentNode = document) {
   expect(button).not.toBeNull()
   await act(async () => button!.click())
 }
+
+it('checks the prompt including draft instructions before starting a canvas', async () => {
+  await render()
+  const field = container.querySelector('textarea')!
+  const send = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!
+  const prompt = 'Export PDF [END]'.padStart(4000 - draftsCardTitle('', DEFAULT_DRAFTS).length, 'x')
+  async function edit(value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  await edit(`x${prompt}`)
+  expect(send.disabled).toBe(true)
+  expect(container.textContent).toMatch(/draft instructions.*4001.*4000/)
+  await act(async () => {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+  expect(actions.onPrompt).not.toHaveBeenCalled()
+  expect(field.value).toBe(`x${prompt}`)
+  await edit(prompt)
+  expect(send.disabled).toBe(false)
+  await act(async () => send.click())
+  expect(actions.onPrompt).toHaveBeenCalledExactlyOnceWith(prompt, DEFAULT_DRAFTS)
+})
 
 it('requires confirmation and keeps the prompt visible when cancelled or dismissed', async () => {
   await render()
