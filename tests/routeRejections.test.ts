@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { emptyBodyByDefault, INTERNAL_ERROR, routeErrorAnswer } from '../server/http.ts'
 import { CanvasLoadConflict } from '../server/canvasLifecycle.ts'
 import { canvasRefusal, importRefusal } from '../server/middleware/errors.ts'
+import * as ingest from '../server/ingest.ts'
+import { mountIngestRoutes } from '../server/routes/sync.ts'
 
 /* An async handler's rejection reaches the error handlers (Express 5 passes it to `next`; Express 4
    dropped it and the request was never answered), and the last one, routeErrorAnswer, answers it
@@ -94,6 +96,7 @@ describe('an async handler that rejects', () => {
       },
       importRefusal('import failed'),
     )
+    mountIngestRoutes(app)
     app.use(canvasRefusal)
     app.use(routeErrorAnswer)
     const server = app.listen(0)
@@ -115,6 +118,16 @@ describe('an async handler that rejects', () => {
     expect(res.status).toBe(503)
     expect(res.headers.get('Retry-After')).toBe('1')
     expect(await res.json()).toEqual({ error: new CanvasLoadConflict().message })
+  })
+
+  it('preserves the retry response when a sync upload cannot load the canvas', async ({ onTestFinished }) => {
+    const conflict = new CanvasLoadConflict()
+    const handle = vi.spyOn(ingest, 'handleIngest').mockRejectedValueOnce(conflict)
+    onTestFinished(() => handle.mockRestore())
+    const res = await fetchWithin('/ingest/test', { method: 'POST', body: '{}' })
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('1')
+    expect(await res.json()).toEqual({ error: conflict.message })
   })
 
   it('answers a JSON 500 with a generic body, not the error message', async () => {
