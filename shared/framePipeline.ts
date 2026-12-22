@@ -1,5 +1,6 @@
 import { serializeOuter } from 'parse5'
-import { sameMarkup, sameMarkupList } from './attrAngles.ts'
+import { htmlTokens } from './htmlTokens.ts'
+import { sameMarkup, sameMarkupList, valuesInTag } from './attrAngles.ts'
 import { componentSourceCss, extractComponentCss, frameHeadTags, frameStylesheets } from './componentCss.ts'
 import {
   attrOf,
@@ -328,7 +329,13 @@ export function prepareFrameHtml(
   if (!touchesComponents(incoming)) {
     const lost = frameId && priorHtml.includes(`${DOOP_ATTR.component}="`)
     const moved = lost ? prepareMains(store, frameId, incoming, by, contextFor(store)).moved : []
-    return { html: incoming, issues: removedInstanceIssues(priorHtml, incoming), changed: [], moved, adopted: [] }
+    return {
+      html: incoming,
+      issues: removedInstanceIssues(store, priorHtml, incoming),
+      changed: [],
+      moved,
+      adopted: [],
+    }
   }
   const adoption: LibraryAdoption = { by, added: [] }
   const ctx = contextFor(store, adoption)
@@ -341,7 +348,7 @@ export function prepareFrameHtml(
     const html = syncComponentHead(instances, closureOf(usedComponentIds(instances), store))
     return {
       html,
-      issues: dedupeIssues([...ctx.issues, ...removedInstanceIssues(priorHtml, html)]),
+      issues: dedupeIssues([...ctx.issues, ...removedInstanceIssues(store, priorHtml, html)]),
       changed: mains.changed,
       moved: mains.moved,
       adopted: adoption.added,
@@ -363,19 +370,51 @@ export function prepareFrameHtml(
   }
 }
 
-/* the leading space: an element's attribute, not a selector in a stylesheet */
-const INSTANCE_ID = new RegExp(`\\s${DOOP_ATTR.instance}="[^"]+"`, 'g')
+const VOID_ELEMENT =
+  /^(area|base|basefont|bgsound|br|col|embed|frame|hr|img|input|keygen|link|meta|param|source|track|wbr)$/
 
-function removedInstanceIssues(prior: string, next: string): ComponentIssue[] {
-  if (!prior.includes(DOOP_ATTR.instance)) return []
-  const before = prior.match(INSTANCE_ID)?.length ?? 0
-  const after = next.match(INSTANCE_ID)?.length ?? 0
-  if (after >= before) return []
-  const gone = before - after
+function* placementIds(html: string): Generator<string> {
+  let root = ''
+  let depth = 0
+  for (const token of htmlTokens(html)) {
+    if (token.kind !== 'tag') continue
+    const { name, closing, start, end } = token
+    if (depth) {
+      if (name === root) depth += closing ? -1 : 1
+      continue
+    }
+    if (closing || !html.slice(start, end).includes(DOOP_ATTR.instance)) continue
+    for (const attr of valuesInTag(html, name, start, end)) {
+      if (attr.name !== DOOP_ATTR.instance) continue
+      yield html.slice(attr.start, attr.end)
+      root = name
+      depth = VOID_ELEMENT.test(name) ? 0 : 1
+      break
+    }
+  }
+}
+
+function removedInstanceIssues(store: FrameWriteStore, prior: string, next: string): ComponentIssue[] {
+  if (prior === next || !prior.includes(DOOP_ATTR.instance)) return []
+  const removed = new Map<string, number>()
+  for (const id of placementIds(prior)) removed.set(id, (removed.get(id) ?? 0) + 1)
+  for (const id of placementIds(next)) {
+    const count = removed.get(id)
+    if (count === 1) removed.delete(id)
+    else if (count) removed.set(id, count - 1)
+  }
+  if (!removed.size) return []
+  const gone = store.components().flatMap((def) => {
+    const count = removed.get(def.id)
+    return count && !isDeleted(def) && !isHollow(def) ? [{ name: def.name, count }] : []
+  })
+  if (!gone.length) return []
+  const single = gone.length === 1 && gone[0]?.count === 1
+  const labels = gone.map(({ name, count }) => `${count} instance${count === 1 ? '' : 's'} of “${name}”`)
   return [
     {
       code: 'instance_removed',
-      message: `${gone} component instance${gone === 1 ? ' is' : 's are'} gone from this frame. If you meant to keep ${gone === 1 ? 'it' : 'them'}, write <doop-use> (get_frame shows it) rather than plain markup.`,
+      message: `${labels.join(', ')} ${single ? 'is' : 'are'} gone. If you meant to keep ${single ? 'it' : 'them'}, write <doop-use> as shown by get_frame.`,
     },
   ]
 }

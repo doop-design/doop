@@ -915,7 +915,10 @@ export function libraryFeatureEvent(name: string, input: Record<string, unknown>
  *  for a whole-frame write (`review`: create, replace, a finished stream), what it should have reused:
  *  a screen using none of the canvas's components, blocks repeated by hand, colors the canvas has as tokens. */
 export function componentWriteNotes(frame: Frame, { review = false }: { review?: boolean } = {}): string[] {
-  const notes = actions.takeComponentIssues(frame.id).map((issue) => `COMPONENT: ${issue.message}`)
+  const notes = actions.takeComponentIssues(frame.id).map((issue) => {
+    const location = issue.code === 'instance_removed' ? `In frame “${frame.name}” (${frame.id}), ` : ''
+    return `COMPONENT: ${location}${issue.message}`
+  })
   const canvas = review ? store.getCanvas(frame.canvasId) : undefined
   if (canvas) notes.push(...(optional(() => frameReuseNotes(canvas, frame)) ?? []))
   return notes
