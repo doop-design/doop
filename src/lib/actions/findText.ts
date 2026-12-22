@@ -6,13 +6,15 @@
 import { elementPath } from '../layers'
 import { USE_TAG } from '../../../shared/components'
 import { DOOP_ATTR } from '../../../shared/doopAttrs'
-import { matchesIn, readableTextNodes as textNodes } from '../../../shared/textMatch'
+import { matchesIn, readableTextNodes as textNodes, type TextPlace } from '../../../shared/textMatch'
 
 export interface FindOptions {
   matchCase?: boolean
 }
 
 export interface TextMatch {
+  /** where the match is, for the live frame to find it by */
+  place: TextPlace
   /** the element whose text holds the match, as the Layers panel paths it */
   selector: string
   /** the text around the match, for the results list */
@@ -37,12 +39,13 @@ const CONTEXT = 24
 export function findInHtml(html: string, query: string, { matchCase = false }: FindOptions = {}): TextMatch[] {
   if (!query.trim()) return []
   const out: TextMatch[] = []
-  for (const node of textNodes(parse(html))) {
+  for (const [index, node] of textNodes(parse(html)).entries()) {
     const text = node.data
     const parent = node.parentElement
     if (!parent) continue
     for (const { at, length } of matchesIn(text, query, matchCase)) {
       out.push({
+        place: { node: index, at },
         selector: elementPath(parent),
         before: text.slice(Math.max(0, at - CONTEXT), at).trimStart(),
         text: text.slice(at, at + length),

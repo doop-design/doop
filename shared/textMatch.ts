@@ -1,15 +1,22 @@
 /* What find matches in a frame's text, shared by the editor's find (src/lib/actions/findText.ts)
    and the frame runtime that highlights the matches (src/frame-runtime/findMarks.ts), so both
-   count the same matches in the same order. */
+   find the same matches in the same text nodes. */
 
 /** elements whose text a person never reads */
 const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TITLE', 'TEXTAREA'])
 
-/** The document's readable text nodes, in document order. */
+/** A match's place in a document: its text node's index in `readableTextNodes`, and its offset there. */
+export interface TextPlace {
+  node: number
+  at: number
+}
+
+/** The document's readable text nodes, blank ones left out, in document order. */
 export function readableTextNodes(doc: Document): Text[] {
   const out: Text[] = []
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) => {
+      if (!node.nodeValue?.trim()) return NodeFilter.FILTER_REJECT
       for (let el = node.parentElement; el; el = el.parentElement) {
         if (SKIPPED.has(el.tagName)) return NodeFilter.FILTER_REJECT
       }

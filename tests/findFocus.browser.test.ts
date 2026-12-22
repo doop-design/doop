@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import type { Frame } from '../shared/types'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
@@ -7,22 +8,34 @@ import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixt
 /* a ⌘F result brings its match to the middle of the open canvas at 100%, not its whole frame into view */
 describe.skipIf(!findBrowserPath())('picking a find result', () => {
   const pages = pagePerTest()
-  let page: Page
-  const html = '<body style="margin:0"><p style="margin:0;position:absolute;left:900px;top:3000px">needle</p></body>'
   const box = { y: 0, width: 1440, height: 4000 }
-  beforeEach(async () => {
-    page = await pages.open()
-    await page.setViewport({ width: 1600, height: 1000 })
-    await prepareCanvasPage(page)
-    await showCanvasPage(page, [
-      { ...canvasFrame({ ...box, id: 'plain', name: 'Plain', x: 0 }), html },
-      { ...canvasFrame({ ...box, id: 'turned', name: 'Turned', x: 6000 }), html, rotation: 90 },
-    ])
-    await page.waitForSelector('iframe[title="Turned"]')
+  const at = (left: number, top: number) => `margin:0;position:absolute;left:${left}px;top:${top}px`
+  const needle = `<p style="${at(900, 3000)}">needle</p>`
+  const frame = (id: string, body: string, more: Partial<Frame> = {}): Frame => ({
+    ...canvasFrame({ ...box, id, name: id, x: 0 }),
+    html: `<body style="margin:0">${body}</body>`,
+    ...more,
   })
 
-  /** the frame's box on screen once the glide has ended */
-  async function landed(name: string) {
+  /** the canvas open on `frames` with find on "needle", and its results */
+  async function find(frames: Frame[], results: number): Promise<Page> {
+    const page = await pages.open()
+    await page.setViewport({ width: 1600, height: 1000 })
+    await prepareCanvasPage(page)
+    await showCanvasPage(page, frames)
+    for (const { name } of frames) await page.waitForSelector(`iframe[title="${name}"]`)
+    await page.keyboard.down('Meta')
+    await page.keyboard.press('KeyF')
+    await page.keyboard.up('Meta')
+    await page.waitForSelector('[role="search"] input')
+    await page.type('[role="search"] input', 'needle')
+    await page.waitForFunction((n) => document.querySelectorAll('[role="search"] li button').length === n, {}, results)
+    return page
+  }
+
+  /** the frame's box on screen once the glide to the n-th result has ended */
+  async function pick(page: Page, n: number, name: string) {
+    await (await page.$$('[role="search"] li button'))[n]!.click()
     await new Promise((r) => setTimeout(r, 1500))
     return page.$eval(`iframe[title="${name}"]`, (el) => {
       const { width, left, top } = el.getBoundingClientRect()
@@ -31,26 +44,54 @@ describe.skipIf(!findBrowserPath())('picking a find result', () => {
   }
 
   it('lands on the match at 100%, in a plain frame and a turned one', async () => {
-    await page.keyboard.down('Meta')
-    await page.keyboard.press('KeyF')
-    await page.keyboard.up('Meta')
-    await page.waitForSelector('[role="search"] input')
-    await page.type('[role="search"] input', 'needle')
-    await page.waitForFunction(() => document.querySelectorAll('[role="search"] li button').length === 2)
-    const results = await page.$$('[role="search"] li button')
-
-    await results[0]!.click()
-    const plain = await landed('Plain')
+    const page = await find([frame('plain', needle), frame('turned', needle, { x: 6000, rotation: 90 })], 2)
+    const plain = await pick(page, 0, 'plain')
     expect(plain.width).toBeCloseTo(1440, 0)
     /* the panels take from the sides, so the middle across is only near the window's */
     expect(Math.abs(plain.left + 920 - 800)).toBeLessThan(250)
     expect(Math.abs(plain.top + 3010 - 500)).toBeLessThan(100)
 
-    await results[1]!.click()
-    const turned = await landed('Turned')
+    const turned = await pick(page, 1, 'turned')
     /* a quarter turn clockwise puts the design's (x, y) at (height - y, x) */
     expect(turned.width).toBeCloseTo(4000, 0)
     expect(Math.abs(turned.left + 4000 - 3010 - 800)).toBeLessThan(250)
     expect(Math.abs(turned.top + 920 - 500)).toBeLessThan(100)
+  })
+
+  it('lands on the saved match when a script adds the same text ahead of it', async () => {
+    const script = `<script>document.body.insertAdjacentHTML('afterbegin', '<p style="${at(100, 200)}">needle</p>')</script>`
+    const page = await find([frame('scripted', needle + script)], 1)
+    /* both are lit, so the added one is there */
+    await page.waitForFunction(() => document.querySelectorAll('[data-find-frame="scripted"] rect').length === 2)
+    const scripted = await pick(page, 0, 'scripted')
+    expect(scripted.width).toBeCloseTo(1440, 0)
+    expect(Math.abs(scripted.top + 3010 - 500)).toBeLessThan(100)
+  })
+
+  it('shows the whole frame for a match that is clipped or below its edge', async () => {
+    const clipped = `<div style="${at(0, 0)};width:300px;height:100px;overflow:hidden"><p style="margin:400px 0">needle</p></div>`
+    const below = `<p style="${at(900, 5000)}">needle</p>`
+    const page = await find([frame('clipped', clipped), frame('below', below, { x: 6000 })], 2)
+    for (const [n, name] of ['clipped', 'below'].entries()) {
+      const { width, top } = await pick(page, n, name)
+      expect(width).toBeLessThan(500)
+      expect(top).toBeGreaterThanOrEqual(0)
+    }
+  })
+
+  it('moves the cut-out with the match when its frame is resized', async () => {
+    const page = await find([frame('sized', '<p style="margin:0;text-align:right">needle</p>')], 1)
+    const right = () =>
+      page.$eval(
+        '[data-find-frame="sized"] rect',
+        (el) => Number(el.getAttribute('x')) + Number(el.getAttribute('width')),
+      )
+    await page.waitForSelector('[data-find-frame="sized"] rect')
+    expect(await right()).toBeCloseTo(1442, 0)
+    await page.evaluate(() => window.canvasPageHarness.patchFrame('sized', { width: 800 }))
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-find-frame="sized"] rect')
+      return !!el && Math.abs(Number(el.getAttribute('x')) + Number(el.getAttribute('width')) - 802) < 1
+    })
   })
 })

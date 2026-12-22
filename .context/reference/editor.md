@@ -351,8 +351,10 @@ page: [INDEX.md](INDEX.md).
   While it has a query the canvas dims
   around the matches (`FindOverlay.tsx`) and each frame paints them with the CSS Custom Highlight API
   (`doop:find-marks`, `src/frame-runtime/findMarks.ts`), so the design's DOM is untouched; both sides match
-  through `shared/textMatch.ts`. Picking a match centres it at 100% (`requestFlyTo` with a `rect`), or
-  fits its frame when it is not drawn. View toggles: ⇧' / ⇧C / ⌥⌘\ switch the view options (pixel grid, comment pins, cursors),
+  through `shared/textMatch.ts`. A match is named by its text node and
+  offset (`TextPlace`) among the nodes the runtime noted before the design's scripts ran, so script-added
+  text never shifts it. Picking one centres it at 100% (`requestFlyTo` with a `rect`), or fits its frame
+  when none of it shows (clipped, scrolled out, hidden). View toggles: ⇧' / ⇧C / ⌥⌘\ switch the view options (pixel grid, comment pins, cursors),
   ⌘Y outline mode (an adopted sheet in each frame's
   runtime, never saved or exported), ⌥L collapses the Layers tree. N / ⇧N zoom to the next frame in
   reading order, Home / End bring it into view, PgUp / PgDn change page. Tests:

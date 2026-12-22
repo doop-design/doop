@@ -178,7 +178,7 @@ const SHOWN = { opacityProperty: true, visibilityProperty: true, checkOpacity: t
    delay: interaction. One engine call per element, so a scan on every
    render stays cheap; an engine without checkVisibility walks the
    ancestors' styles instead. */
-function protoShown(el: Element): boolean {
+export function protoShown(el: Element): boolean {
   if (typeof el.checkVisibility === 'function') return el.checkVisibility(SHOWN)
   if (getComputedStyle(el).visibility !== 'visible') return false
   for (let at: Element | null = el; at; at = at.parentElement) {

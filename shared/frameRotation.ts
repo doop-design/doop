@@ -109,17 +109,10 @@ export function frameWorldPoint(design: { x: number; y: number }, frame: TurnedR
   return { x: frame.x + c.x + turned.x, y: frame.y + c.y + turned.y }
 }
 
-/** The world box a design box in the frame covers, its centre kept inside the frame: what lies
- *  past the frame's edge (scrolled out of sight in it) is not drawn there. */
+/** The world box a design box in the frame covers. */
 export function frameWorldRect(rect: { x: number; y: number; width: number; height: number }, frame: TurnedRect) {
   const { width, height } = rect
-  const c = frameWorldPoint(
-    {
-      x: Math.min(frame.width, Math.max(0, rect.x + width / 2)),
-      y: Math.min(frame.height, Math.max(0, rect.y + height / 2)),
-    },
-    frame,
-  )
+  const c = frameWorldPoint({ x: rect.x + width / 2, y: rect.y + height / 2 }, frame)
   return rotatedBounds({ x: c.x - width / 2, y: c.y - height / 2, width, height }, frame.rotation ?? 0)
 }
 

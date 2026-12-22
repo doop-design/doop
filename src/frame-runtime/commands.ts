@@ -468,7 +468,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     answer(
       'doop:find-marks-result',
       d.reqId,
-      findMarks(String(d.query ?? ''), d.matchCase === true, typeof d.current === 'number' ? d.current : null),
+      findMarks(String(d.query ?? ''), d.matchCase === true, d.current ?? null),
     ),
   'doop:zoom-ready': zoomReady,
 }

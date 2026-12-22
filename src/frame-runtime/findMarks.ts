@@ -1,6 +1,8 @@
-import { bleed } from './bleed'
+import { bleed, frameHeight, frameWidth } from './bleed'
+import { postToEditor } from './channel'
+import { protoShown } from './proto'
 import type { Rect } from './types'
-import { matchesIn, readableTextNodes } from '../../shared/textMatch'
+import { matchesIn, readableTextNodes, type TextPlace } from '../../shared/textMatch'
 
 /* ⌘F's matches painted in the frame (the editor's FindBar and FindOverlay): the
    browser's own text highlights (CSS Custom Highlight API), so the design's DOM
@@ -34,29 +36,88 @@ function showSheet(on: boolean): void {
   document.adoptedStyleSheets = on ? rest.concat(own) : rest
 }
 
-/** Highlight every match of `query` (`current`, the n-th, set apart) and answer
- *  their boxes in design px, with the current one's apart; an empty query clears them. */
+/* The saved design's text nodes, as `readableTextNodes` lists them in the editor's
+   copy of it: text a script adds later is not among them, so a match the editor
+   names by its place is found here whatever the design's scripts did since. */
+let designText: Text[] = []
+
+/** To be called once the saved HTML is in the document and before its scripts run. */
+export function noteDesignText(): void {
+  designText = readableTextNodes(document)
+}
+
+/* The part of the range's box that shows, in design px: cut by every ancestor that
+   clips it and by the frame. Null when nothing of it does. */
+function visiblePart(range: Range): Rect | null {
+  const parent = range.startContainer.parentElement
+  if (!parent || !protoShown(parent)) return null
+  let { left, top, right, bottom } = range.getBoundingClientRect()
+  /* an absolute or fixed box is clipped only from its containing block up */
+  let lifted = ''
+  /* body's overflow is the page's own, which the frame's edges stand for */
+  for (let el: Element | null = parent; el && el !== document.body; el = el.parentElement) {
+    const cs = getComputedStyle(el)
+    const contains = cs.transform !== 'none' || cs.filter !== 'none' || cs.perspective !== 'none'
+    if (lifted && !contains && !(lifted === 'absolute' && cs.position !== 'static')) continue
+    lifted = cs.position === 'absolute' || cs.position === 'fixed' ? cs.position : ''
+    if (cs.display === 'inline') continue
+    const box = el.getBoundingClientRect()
+    if (cs.overflowX !== 'visible') {
+      left = Math.max(left, box.left)
+      right = Math.min(right, box.right)
+    }
+    if (cs.overflowY !== 'visible') {
+      top = Math.max(top, box.top)
+      bottom = Math.min(bottom, box.bottom)
+    }
+  }
+  const x = Math.max(0, left - bleed)
+  const y = Math.max(0, top - bleed)
+  const width = Math.min(frameWidth(), right - bleed) - x
+  const height = Math.min(frameHeight(), bottom - bleed) - y
+  /* text for screen readers alone is clipped to a 1px box */
+  return width > 1 && height > 1 ? { x, y, width, height } : null
+}
+
+/* a resized frame wraps its text anew, so while find is on the editor is told to ask again */
+let searching = false
+let watching = false
+
+function watchSize(): void {
+  if (watching) return
+  watching = true
+  window.addEventListener('resize', () => {
+    if (searching) postToEditor({ type: 'doop:frame-updated' })
+  })
+}
+
+/** Highlight every match of `query` (the one at `current` set apart) and answer their boxes
+ *  in design px, with the visible part of the current one's apart; an empty query clears them. */
 export function findMarks(
   query: string,
   matchCase: boolean,
-  current: number | null,
+  current: TextPlace | null,
 ): { rects: Rect[]; current: Rect | null } {
   const ranges: Range[] = []
-  if (query.trim()) {
+  let picked: Range | undefined
+  const currentNode = current ? designText[current.node] : undefined
+  searching = !!query.trim()
+  if (searching) {
+    watchSize()
     for (const node of readableTextNodes(document)) {
       for (const { at, length } of matchesIn(node.data, query, matchCase)) {
         const range = document.createRange()
         range.setStart(node, at)
         range.setEnd(node, at + length)
         ranges.push(range)
+        if (node === currentNode && at === current?.at) picked = range
       }
     }
   }
-  const picked = current === null ? undefined : ranges[current]
   showSheet(ranges.length > 0)
   /* no Highlight API (an older browser): the editor's cut-outs still show the matches */
   if (typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined') {
-    const others = ranges.filter((_, i) => i !== current)
+    const others = ranges.filter((range) => range !== picked)
     if (others.length) CSS.highlights.set(ALL, new Highlight(...others))
     else CSS.highlights.delete(ALL)
     if (picked) CSS.highlights.set(CURRENT, new Highlight(picked))
@@ -65,6 +126,6 @@ export function findMarks(
   const box = (r: DOMRect): Rect => ({ x: r.left - bleed, y: r.top - bleed, width: r.width, height: r.height })
   return {
     rects: ranges.flatMap((range) => [...range.getClientRects()].map(box)),
-    current: picked?.getClientRects().length ? box(picked.getBoundingClientRect()) : null,
+    current: picked ? visiblePart(picked) : null,
   }
 }

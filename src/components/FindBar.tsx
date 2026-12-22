@@ -28,11 +28,15 @@ const canReplace = (hit: Hit) => !hit.frame.locked && !hit.match.locked
 
 let flights = 0
 
-/** Fly to the match itself, asked of the live frame; a match that is not drawn shows its frame. */
+/** Fly to the match itself, asked of the live frame; a match out of sight in it shows its frame. */
 async function flyToMatch(hit: Hit, query: string, matchCase: boolean) {
   const flight = ++flights
   const before = useStore.getState()
-  const reply = await requestFrame(hit.frame.id, 'doop:find-marks', { query, matchCase, current: hit.n })
+  const reply = await requestFrame(hit.frame.id, 'doop:find-marks', {
+    query,
+    matchCase,
+    current: hit.match.place,
+  })
   /* a later step, a closed bar, another page or another fly-to has taken over meanwhile */
   const now = useStore.getState()
   if (flight !== flights || !useFindMarks.getState().marks) return
@@ -87,12 +91,17 @@ export function FindBar({
   /* the canvas dims around the matches and the frames paint them (FindOverlay) */
   const current = hits[active]
   const currentFrameId = current?.frame.id ?? null
-  const currentN = current?.n ?? -1
+  const currentNode = current?.match.place.node ?? -1
+  const currentAt = current?.match.place.at ?? -1
   useEffect(() => {
     useFindMarks.setState({
-      marks: { query, matchCase, current: currentFrameId ? { frameId: currentFrameId, n: currentN } : null },
+      marks: {
+        query,
+        matchCase,
+        current: currentFrameId ? { frameId: currentFrameId, place: { node: currentNode, at: currentAt } } : null,
+      },
     })
-  }, [query, matchCase, currentFrameId, currentN])
+  }, [query, matchCase, currentFrameId, currentNode, currentAt])
   useEffect(() => () => useFindMarks.setState({ marks: null }), [])
 
   function go(index: number) {

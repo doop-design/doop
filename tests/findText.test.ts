@@ -16,6 +16,15 @@ describe('findInHtml', () => {
     ])
   })
 
+  it('places a match by its text node, blank ones not counted, and its offset', () => {
+    const spaced = doc('<h1>Pricing plan</h1>\n  <p>A plan, a plan</p>')
+    expect(findInHtml(spaced, 'plan').map((m) => m.place)).toEqual([
+      { node: 0, at: 8 },
+      { node: 1, at: 2 },
+      { node: 1, at: 10 },
+    ])
+  })
+
   it('matches case when asked', () => {
     expect(findInHtml(html, 'Plan', { matchCase: true })).toHaveLength(1)
   })

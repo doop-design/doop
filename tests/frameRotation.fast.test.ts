@@ -232,12 +232,4 @@ describe('frameWorldRect', () => {
     expect(turned.width).toBeCloseTo(10)
     expect(turned.height).toBeCloseTo(40)
   })
-  it('keeps the centre of a box scrolled out of the frame on its edge', () => {
-    expect(frameWorldRect({ x: 80, y: 900, width: 40, height: 10 }, frame)).toEqual({
-      x: 180,
-      y: 445,
-      width: 40,
-      height: 10,
-    })
-  })
 })
