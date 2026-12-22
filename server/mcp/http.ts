@@ -12,6 +12,7 @@ import { MCP_SCOPES, mcpGrant } from '../mcpOAuth.ts'
 import { getUserName, isBanned } from '../auth.ts'
 import { agentConnectionEvent } from '../extensions.ts'
 import { captureDaily, captureThrottled } from '../analytics.ts'
+import { catalogServer } from './toolCatalog.ts'
 
 /** Stateless streamable-HTTP MCP endpoint. */
 
@@ -169,7 +170,11 @@ export async function serveMcpRequest(
   const clientName =
     (bearer ? clientNamesByCredential.get(credentialKey(bearer)) : undefined) ??
     (oauthClientId ? await oauthClientName(oauthClientId) : undefined)
-  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName)
+  const userId = session?.userId ?? undefined
+  const catalog = userId
+    ? catalogServer(req.body, req.get('mcp-protocol-version'), clientName, buildMcpServer)
+    : undefined
+  const server = catalog ?? buildMcpServer(owner, userId, clientName)
   /* Stateless, and plain JSON rather than an SSE stream per response: no
      tool here sends notifications mid-call, so a stream carries nothing a
      JSON body does not, and JSON is what every client — including ChatGPT's
