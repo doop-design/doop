@@ -348,12 +348,17 @@ page: [INDEX.md](INDEX.md).
   image or SVG is wrapped in the link, other layers' content is); ⌃C is the EyeDropper. ⌘F / ⌥⌘F is
   the find bar (`FindBar.tsx`, `findText.ts`: text nodes only, locked layers found but never
   replaced, identical matches skipped, replace-all is one undo step across frames).
-  View toggles: ⇧' / ⇧C / ⌥⌘\ switch the view options (pixel grid, comment pins, cursors),
+  While it has a query the canvas dims
+  around the matches (`FindOverlay.tsx`) and each frame paints them with the CSS Custom Highlight API
+  (`doop:find-marks`, `src/frame-runtime/findMarks.ts`), so the design's DOM is untouched; both sides match
+  through `shared/textMatch.ts`. Picking a match centres it at 100% (`requestFlyTo` with a `rect`), or
+  fits its frame when it is not drawn. View toggles: ⇧' / ⇧C / ⌥⌘\ switch the view options (pixel grid, comment pins, cursors),
   ⌘Y outline mode (an adopted sheet in each frame's
   runtime, never saved or exported), ⌥L collapses the Layers tree. N / ⇧N zoom to the next frame in
   reading order, Home / End bring it into view, PgUp / PgDn change page. Tests:
   `actionRegistry.test.ts` (no chord bound twice per platform, nor over a tool key),
-  `actionChords.fast.test.ts`, `arrange.fast.test.ts`, `groupLayers.test.ts`, `findText.test.ts`.
+  `actionChords.fast.test.ts`, `arrange.fast.test.ts`, `groupLayers.test.ts`, `findText.test.ts`,
+  `findFocus.browser.test.ts`.
 
 ## Prototypes
 

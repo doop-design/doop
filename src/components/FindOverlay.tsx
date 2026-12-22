@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Rect } from '../frame-runtime/types'
 import { useCamera } from '../lib/camera'
 import { useFindMarks } from '../lib/findMarks'
@@ -8,6 +8,12 @@ import { usePageCanvas } from '../lib/pages'
 /* room around each match's box, in design px */
 const PAD = 2
 
+/* apart, so a camera step renders this alone and nothing while the find bar is closed */
+function WorldGroup({ children }: { children: ReactNode }) {
+  const { x, y, zoom } = useCamera((s) => s.viewport)
+  return <g transform={`translate(${x} ${y}) scale(${zoom})`}>{children}</g>
+}
+
 /**
  * While ⌘F has a query, the canvas dims and every match stays lit: each frame
  * paints its matches (frame-runtime/findMarks.ts) and answers their boxes, and
@@ -15,7 +21,6 @@ const PAD = 2
  */
 export function FindOverlay() {
   const marks = useFindMarks((s) => s.marks)
-  const viewport = useCamera((s) => s.viewport)
   const page = usePageCanvas()
   const frames = (page?.frames ?? []).filter((f) => !f.hidden)
   const frameIds = frames.map((f) => f.id).join(' ')
@@ -56,13 +61,12 @@ export function FindOverlay() {
   }, [searching, marks, frameIds, changes])
 
   if (!searching) return null
-  const { x, y, zoom } = viewport
   return (
     <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden>
       <defs>
         <mask id={maskId}>
           <rect width="100%" height="100%" fill="white" />
-          <g transform={`translate(${x} ${y}) scale(${zoom})`}>
+          <WorldGroup>
             {frames.map((f) => {
               const inFrame = (boxes[f.id] ?? []).filter(
                 (r) => r.x + r.width > 0 && r.y + r.height > 0 && r.x < f.width && r.y < f.height,
@@ -85,7 +89,7 @@ export function FindOverlay() {
                 </g>
               )
             })}
-          </g>
+          </WorldGroup>
         </mask>
       </defs>
       <rect width="100%" height="100%" fill="rgb(0 0 0 / 0.55)" mask={`url(#${maskId})`} />
