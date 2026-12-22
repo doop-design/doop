@@ -179,8 +179,11 @@ export function pruneCssInDocument(rawCss: string, deadlineMs: number): PrunedPa
 /** Parse only sheets that can hit Chromium's empty font longhands. Reserve the
  *  in-page pruning budget even if parsing untrusted CSS takes too long. */
 async function prepareFonts(css: string): Promise<string> {
-  if (!/\bfont\s*:/i.test(css) || !/font-|line-height/i.test(css) || !/var\(|\bfont\s*:\s*[-\w]+\s*[;!}]/i.test(css))
-    return css
+  if (!/font-|line-height/i.test(css)) return css
+  const variableFont = /\bfont\s*:/i.test(css) && /var\(/i.test(css)
+  // A comment can separate the property name from the colon. Let PostCSS read it.
+  const systemOrCommentedFont = /\bfont\s*(?:\/\*|:\s*[-\w]+\s*[;!}])/i
+  if (!variableFont && !systemOrCommentedFont.test(css)) return css
 
   const worker = new Worker(new URL('./separateFontShorthands.ts', import.meta.url), {
     workerData: css,

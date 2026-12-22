@@ -245,19 +245,22 @@ describe.skipIf(!findBrowserPath())('unused CSS pruning', () => {
     expect(result?.css).toBe(css)
   })
 
-  it('keeps a nested font when the original sheet is too large to use as a fallback', async () => {
-    const css = await applyPruned(
-      `.unused { --padding: "${'x'.repeat(MAX_IMPORT_CSS_BYTES)}" }` +
-        '.used { container-type: inline-size; width: 300px; --type: 700 30px/1.5 monospace }' +
-        'li { @layer text { @container (min-width: 200px) { font: var(--type); font-weight: 500 } } }',
-    )
-    expect(Buffer.byteLength(css)).toBeLessThan(MAX_IMPORT_CSS_BYTES)
-    const font = await page.$eval('li', (element) => {
-      const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(element)
-      return [fontFamily, fontSize, fontWeight, lineHeight]
-    })
-    expect(font).toEqual(['monospace', '30px', '500', '45px'])
-  })
+  it.each(['font', 'font /* heading */'])(
+    'preserves nested %s declarations in an oversized stylesheet',
+    async (property) => {
+      const css = await applyPruned(
+        `.unused { --padding: "${'x'.repeat(MAX_IMPORT_CSS_BYTES)}" }` +
+          '.used { container-type: inline-size; width: 300px; --type: 700 30px/1.5 monospace }' +
+          `li { @layer text { @container (min-width: 200px) { ${property}: var(--type); font-weight: 500 } } }`,
+      )
+      expect(Buffer.byteLength(css)).toBeLessThan(MAX_IMPORT_CSS_BYTES)
+      const font = await page.$eval('li', (element) => {
+        const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(element)
+        return [fontFamily, fontSize, fontWeight, lineHeight]
+      })
+      expect(font).toEqual(['monospace', '30px', '500', '45px'])
+    },
+  )
 
   it('can still import a large stylesheet when source parsing fails', async () => {
     const css =
