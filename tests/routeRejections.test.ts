@@ -2,6 +2,8 @@ import express from 'express'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { emptyBodyByDefault, INTERNAL_ERROR, routeErrorAnswer } from '../server/http.ts'
+import { CanvasLoadConflict } from '../server/canvasLifecycle.ts'
+import { canvasRefusal, importRefusal } from '../server/middleware/errors.ts'
 
 /* An async handler's rejection reaches the error handlers (Express 5 passes it to `next`; Express 4
    dropped it and the request was never answered), and the last one, routeErrorAnswer, answers it
@@ -85,6 +87,14 @@ describe('an async handler that rejects', () => {
       await Promise.resolve()
       throw new Error('in middleware')
     })
+    app.get(
+      '/load-conflict',
+      async () => {
+        throw new CanvasLoadConflict()
+      },
+      importRefusal('import failed'),
+    )
+    app.use(canvasRefusal)
     app.use(routeErrorAnswer)
     const server = app.listen(0)
     await new Promise((resolve) => server.once('listening', resolve))
@@ -99,6 +109,13 @@ describe('an async handler that rejects', () => {
 
   const fetchWithin = (path: string, init?: RequestInit) =>
     fetch(base + path, { ...init, signal: AbortSignal.timeout(ANSWER_WITHIN_MS) })
+
+  it('asks for a retry when a canvas load cannot catch up with edits', async () => {
+    const res = await fetchWithin('/load-conflict')
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('1')
+    expect(await res.json()).toEqual({ error: new CanvasLoadConflict().message })
+  })
 
   it('answers a JSON 500 with a generic body, not the error message', async () => {
     const res = await fetchWithin('/rejects')

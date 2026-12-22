@@ -248,8 +248,13 @@ page: [INDEX.md](INDEX.md).
   asks whether it lives in another frame). What a read takes into memory is the frame rendered: stored
   component references are expanded and checked for lossless storage on two shared workers
   (`server/pageFrameWorker.ts`). Each load submits one frame at a time. Plain documents stay on the
-  request thread. A concurrent write wins, and a change to the definitions leaves the frame for the
-  next load pass. Verified views seed the bounded expansion cache. Tests in `tests/lazyFrameHtml.test.ts`.
+  request thread. A concurrent frame write wins. After a component edit, the server rechecks the
+  worker's lookups against both snapshots, including missing references, nested names and revision
+  checks. Changed answers leave the frame for the next pass. Beyond 64 distinct lookups or 128
+  characters per reference, any definition change requires another pass. Each load checks the
+  current scope after its last read. If three passes still leave frames asleep it throws
+  `CanvasLoadConflict` (HTTP 503 with `Retry-After`, or a tool error asking the agent to retry).
+  Verified views seed the bounded expansion cache. Tests in `tests/lazyFrameHtml.test.ts`.
   `evictIdle` drops a page after `CANVAS_IDLE_MS` (10 min) unused,
   never while a load is on its canvas, a `store.hold` keeps it (a hold names a scope: `'all'` for an agent run,
   a job or a whole-canvas route, else the pages and frames a write or a drawing reads, `framesScope` /
