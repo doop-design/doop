@@ -763,7 +763,7 @@ function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
           : 'find text is not in the template — read it with get_component. find + replace works on the template markup only; CSS is replaced whole through css',
       )
     if (count > 1) fail(`find text occurs ${count} times — include more context so it matches once`)
-    return def.template.replace(input.find, input.replace ?? '')
+    return def.template.replace(input.find, () => input.replace ?? '')
   }
   return input.html
 }
