@@ -6,7 +6,7 @@
 import { elementPath } from '../layers'
 import { USE_TAG } from '../../../shared/components'
 import { DOOP_ATTR } from '../../../shared/doopAttrs'
-import { matchesIn, readableTextNodes as textNodes, type TextPlace } from '../../../shared/textMatch'
+import { matchesIn, readableText, type TextPlace } from '../../../shared/textMatch'
 
 export interface FindOptions {
   matchCase?: boolean
@@ -28,6 +28,9 @@ export interface TextMatch {
 function parse(html: string): Document {
   return new DOMParser().parseFromString(html, 'text/html')
 }
+
+/* a parsed document never holds two text nodes side by side */
+const textNodes = (doc: Document) => readableText(doc).map(([node]) => node!)
 
 // Linked text is searchable. Only the guarded editor can change its assignments.
 const protectedText = `[${DOOP_ATTR.locked}], [${DOOP_ATTR.instance}], [${DOOP_ATTR.lostUse}], ${USE_TAG}`

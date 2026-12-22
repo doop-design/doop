@@ -2,7 +2,7 @@ import { bleed, frameHeight, frameWidth } from './bleed'
 import { postToEditor } from './channel'
 import { protoShown } from './proto'
 import type { Rect } from './types'
-import { matchesIn, readableTextNodes, type TextPlace } from '../../shared/textMatch'
+import { matchesIn, readableText, type TextPlace } from '../../shared/textMatch'
 
 /* ⌘F's matches painted in the frame (the editor's FindBar and FindOverlay): the
    browser's own text highlights (CSS Custom Highlight API), so the design's DOM
@@ -36,14 +36,41 @@ function showSheet(on: boolean): void {
   document.adoptedStyleSheets = on ? rest.concat(own) : rest
 }
 
-/* The saved design's text nodes, as `readableTextNodes` lists them in the editor's
-   copy of it: text a script adds later is not among them, so a match the editor
+/* The saved design's text, each by its first node, as `readableText` lists it in the
+   editor's copy: text a script adds later is not among it, so a match the editor
    names by its place is found here whatever the design's scripts did since. */
 let designText: Text[] = []
 
-/** To be called once the saved HTML is in the document and before its scripts run. */
+/** To be called whenever the document is what the editor holds: once the saved HTML
+ *  is in it and before its scripts run, and as an edit made in here is sent. */
 export function noteDesignText(): void {
-  designText = readableTextNodes(document)
+  designText = readableText(document).map(([node]) => node!)
+}
+
+/** An edit made in here has been sent to be saved; it can move the matches too. */
+export function noteEditSent(): void {
+  noteDesignText()
+  if (searching) postToEditor({ type: 'doop:frame-updated' })
+}
+
+/* the range of `length` characters from `at` in text that adjacent nodes share */
+function rangeIn(run: Text[], at: number, length: number): Range {
+  const range = document.createRange()
+  let from = 0
+  let started = false
+  for (const node of run) {
+    const to = from + node.length
+    if (!started && at < to) {
+      range.setStart(node, at - from)
+      started = true
+    }
+    if (started && at + length <= to) {
+      range.setEnd(node, at + length - from)
+      break
+    }
+    from = to
+  }
+  return range
 }
 
 /* The part of the range's box that shows, in design px: cut by every ancestor that
@@ -57,7 +84,9 @@ function visiblePart(range: Range): Rect | null {
   /* body's overflow is the page's own, which the frame's edges stand for */
   for (let el: Element | null = parent; el && el !== document.body; el = el.parentElement) {
     const cs = getComputedStyle(el)
-    const contains = cs.transform !== 'none' || cs.filter !== 'none' || cs.perspective !== 'none'
+    const contains = [cs.transform, cs.translate, cs.scale, cs.rotate, cs.filter, cs.perspective].some(
+      (v) => v !== 'none',
+    )
     if (lifted && !contains && !(lifted === 'absolute' && cs.position !== 'static')) continue
     lifted = cs.position === 'absolute' || cs.position === 'fixed' ? cs.position : ''
     if (cs.display === 'inline') continue
@@ -104,13 +133,11 @@ export function findMarks(
   searching = !!query.trim()
   if (searching) {
     watchSize()
-    for (const node of readableTextNodes(document)) {
-      for (const { at, length } of matchesIn(node.data, query, matchCase)) {
-        const range = document.createRange()
-        range.setStart(node, at)
-        range.setEnd(node, at + length)
+    for (const run of readableText(document)) {
+      for (const { at, length } of matchesIn(run.map((node) => node.data).join(''), query, matchCase)) {
+        const range = rangeIn(run, at, length)
         ranges.push(range)
-        if (node === currentNode && at === current?.at) picked = range
+        if (run[0] === currentNode && at === current?.at) picked = range
       }
     }
   }

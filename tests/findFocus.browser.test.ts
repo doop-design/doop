@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import type { Frame } from '../shared/types'
 import { findBrowserPath } from '../server/screenshot'
-import { pagePerTest } from './browser'
+import { editingFrame, pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 
 /* a ⌘F result brings its match to the middle of the open canvas at 100%, not its whole frame into view */
@@ -17,13 +17,14 @@ describe.skipIf(!findBrowserPath())('picking a find result', () => {
     ...more,
   })
 
-  /** the canvas open on `frames` with find on "needle", and its results */
-  async function find(frames: Frame[], results: number): Promise<Page> {
+  /** the canvas open on `frames` with find on "needle", and its results; `before` acts on the canvas first */
+  async function find(frames: Frame[], results: number, before?: (page: Page) => Promise<void>): Promise<Page> {
     const page = await pages.open()
     await page.setViewport({ width: 1600, height: 1000 })
     await prepareCanvasPage(page)
     await showCanvasPage(page, frames)
     for (const { name } of frames) await page.waitForSelector(`iframe[title="${name}"]`)
+    await before?.(page)
     await page.keyboard.down('Meta')
     await page.keyboard.press('KeyF')
     await page.keyboard.up('Meta')
@@ -66,6 +67,27 @@ describe.skipIf(!findBrowserPath())('picking a find result', () => {
     const scripted = await pick(page, 0, 'scripted')
     expect(scripted.width).toBeCloseTo(1440, 0)
     expect(Math.abs(scripted.top + 3010 - 500)).toBeLessThan(100)
+  })
+
+  it('lands on the match after text ahead of it was edited in the frame', async () => {
+    const heading = '<h1 style="margin:0;font:200px/2 Arial">Big sale</h1>'
+    const page = await find([frame('edited', heading + needle)], 1, async (page) => {
+      const doc = await (await page.$('iframe[title="edited"]'))!.contentFrame()
+      await doc.waitForSelector('h1')
+      const shown = (await (await page.$('iframe[title="edited"]'))!.boundingBox())!
+      const zoom = shown.width / box.width
+      await page.mouse.click(shown.x + 200 * zoom, shown.y + 200 * zoom, { count: 2 })
+      await editingFrame(page, 'edited')
+      /* Enter splits the heading's one text in two */
+      await page.keyboard.type('Big')
+      await page.keyboard.press('Enter')
+      await page.keyboard.type('sale')
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => /Big<.*sale</.test(window.canvasPageHarness.frameHtml('edited')))
+    })
+    const edited = await pick(page, 0, 'edited')
+    expect(edited.width).toBeCloseTo(1440, 0)
+    expect(Math.abs(edited.top + 3010 - 500)).toBeLessThan(100)
   })
 
   it('shows the whole frame for a match that is clipped or below its edge', async () => {

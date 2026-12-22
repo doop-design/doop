@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
+import { readableText } from '../shared/textMatch'
 import { findInHtml, replaceInHtml } from '../src/lib/actions/findText'
 
 const doc = (body: string) =>
@@ -32,6 +33,14 @@ describe('findInHtml', () => {
   it('carries the text around the match', () => {
     const [first] = findInHtml(html, 'plan')
     expect(first).toMatchObject({ before: 'Pricing ', text: 'plan', after: '' })
+  })
+})
+
+describe('readableText', () => {
+  it('takes text split side by side as one, as its saved HTML holds it', () => {
+    const live = new DOMParser().parseFromString(doc('<p>one needle</p><p>two</p>'), 'text/html')
+    ;(live.querySelector('p')!.firstChild as Text).splitText(6)
+    expect(readableText(live).map((run) => run.map((node) => node.data))).toEqual([['one ne', 'edle'], ['two']])
   })
 })
 
