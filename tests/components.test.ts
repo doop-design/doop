@@ -80,6 +80,18 @@ describe('a main element', () => {
     expect(saved.css).toContain(`[${DOOP_ATTR.instance}="${def.id}"]`)
   })
 
+  it('restores missing or stale root defaults on a frame write without revising the component', () => {
+    const { canvas, def, mainFrame } = setup()
+    const saved = current(canvas.id, def.id)
+    const html = framed(mainFrame.id)
+    for (const replacement of ['', ' data-tone="ghost"']) {
+      actions.updateFrame(mainFrame.id, { html: html.replace(' data-tone="primary"', replacement) }, actor)
+      expect(framed(mainFrame.id)).toMatch(/<button [^>]*data-tone="primary"/)
+      expect(current(canvas.id, def.id).rev).toBe(saved.rev)
+      expect(current(canvas.id, def.id).template).toBe(saved.template)
+    }
+  })
+
   it('copied elsewhere is an instance, not a second main', () => {
     const { canvas, def, mainFrame, page } = setup()
     const mainHtml = /<button[\s\S]*<\/button>/.exec(framed(mainFrame.id))![0]

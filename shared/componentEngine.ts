@@ -38,7 +38,7 @@ import {
   type PartOverride,
 } from './components.ts'
 import { isElementId, newElementId, randomId, randomBytes } from './elementId.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { DOOP_ATTR, DOOP_ATTR_PREFIX } from './doopAttrs.ts'
 
 /* Every parse the engine makes goes through these two. The server puts its work budget in
    front of them (server/componentEngine.ts, server/workBudget.ts) and a canvas actor its own
@@ -2114,12 +2114,33 @@ export function stampParts(root: Element): boolean {
   return changed
 }
 
-/** The main's markup as a template: no main marker, no element ids (each instance
- *  gets its own), nested instances compact. */
-export function templateFromMain(main: Element, ctx: EngineContext): string {
+/** Ask the instance renderer which variant attributes it sets, without parsing a template
+ *  or copying instance metadata. A main which is itself an instance keeps its own values. */
+function defaultRootAttrs(main: Element, def: Revision) {
+  if (!def.props.length || main.tagName === USE_TAG || attrOf(main, DOOP_ATTR.instance) !== undefined) return []
+  const root = defaultTreeAdapter.createElement('div', parse5Html.NS.HTML, [])
+  markRoot(root, def, '', {})
+  return root.attrs.filter(({ name }) => !name.startsWith(DOOP_ATTR_PREFIX))
+}
+
+/** Match an instance with no overrides, including when a default has changed. */
+export function applyMainDefaults(main: Element, def: Revision): boolean {
+  let changed = false
+  for (const { name, value } of defaultRootAttrs(main, def)) {
+    if (attrOf(main, name) === value) continue
+    setAttr(main, name, value)
+    changed = true
+  }
+  return changed
+}
+
+/** The main's markup as a template: no main marker, root defaults or element ids
+ *  (each instance gets its own), nested instances compact. */
+export function templateFromMain(main: Element, ctx: EngineContext, def: Revision): string {
   const clone = elementKids(rootFragment(serializeOuter(main)))[0]
   if (!clone) return ''
   setAttr(clone, DOOP_ATTR.component, null)
+  for (const { name } of defaultRootAttrs(main, def)) setAttr(clone, name, null)
   const walk = (node: Element) => {
     setAttr(node, DOOP_ATTR.id, null)
     compactKeepingParts(node, ctx)
