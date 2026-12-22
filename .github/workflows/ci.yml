@@ -16,9 +16,9 @@ jobs:
   # commit-msg hook can't see it, so this is the only place it gets checked.
   commit-message:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       # Via env, never inlined into the script: a PR title is attacker-controlled text.
@@ -31,16 +31,16 @@ jobs:
   # sum. Install is ~5s per job (setup-bun restores ~/.bun/install/cache keyed
   # on bun.lock), so the duplication is cheap.
   typecheck:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - uses: ./.github/actions/setup
       - run: bun run typecheck
 
   lint:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - uses: ./.github/actions/setup
       - run: bun run lint
       - run: bun run format:check
@@ -49,22 +49,22 @@ jobs:
       - run: bun run knip
 
   build:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - uses: ./.github/actions/setup
       # The Docker build stage uses Bun even for commands named `node`.
       - run: bun run --bun build
 
   # Booting a server per integration file is CPU-bound, so spread the work across runners.
   test:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/chrome
       # `bun run test`, not `bun test`: the suite is vitest, and `bun test`
@@ -75,13 +75,13 @@ jobs:
   # The command finds them itself (scripts/actorTests.ts). The browser tests get a runner of their
   # own: beside them the longest file, canvasActors.server.test.ts, took a fifth longer.
   test-actors:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     strategy:
       fail-fast: false
       matrix:
         project: [browser, '!browser']
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/chrome
       - run: bun run actors:check
@@ -93,6 +93,6 @@ jobs:
   tests:
     needs: [test, test-actors]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - run: test "${{ needs.test.result }}" = success && test "${{ needs.test-actors.result }}" = success
