@@ -303,6 +303,7 @@ export type StreamCommand =
   | {
       type: 'append-frame-html'
       frameId: string
+      ifUpdatedAt?: number
       chunk: string
       actor: StreamWriter
       start?: boolean
@@ -346,6 +347,7 @@ export type StreamCommandOutcome =
       started: boolean
     }
   | { ok: false; missing: true }
+  | { ok: false; conflict: FrameFields }
   | { ok: false; inline: InlineData[]; completes: boolean }
 
 /** Run a stream command over a store, in the order the server's local host runs it
@@ -356,8 +358,8 @@ export function runStreamCommand(
   now: () => number = Date.now,
 ): StreamCommandOutcome {
   checkStreamCommand(command)
-  if (command.stream !== undefined) carryStream(store, command.frameId, command.stream)
   if (command.type === 'append-frame-html') return appendChunk(store, command, now)
+  if (command.stream !== undefined) carryStream(store, command.frameId, command.stream)
   const record = store.stream(command.frameId)
   if (!isIdleStream(record, command.lastActivity)) return quiet(store, command.frameId)
   return command.type === 'settle-stream'
@@ -372,6 +374,9 @@ function appendChunk(
 ): StreamCommandOutcome {
   const before = store.frame(command.frameId)
   if (!before) return { ok: false, missing: true }
+  if (command.ifUpdatedAt !== undefined && before.updatedAt !== command.ifUpdatedAt)
+    return { ok: false, conflict: before }
+  if (command.stream !== undefined) carryStream(store, command.frameId, command.stream)
   /* what the chunk is joined to is derived from: the frame rendered whole */
   const prior = store.frameHtml(command.frameId) ?? ''
   /* read once: the guard and the chunk both work from it */
@@ -546,6 +551,8 @@ export function checkStreamCommand(command: unknown): asserts command is StreamC
   checkRecord(command.stream)
   if (command.type === 'append-frame-html') {
     if (typeof command.chunk !== 'string') throw new InvalidCommandError('chunk is not a string')
+    if (command.ifUpdatedAt !== undefined && !Number.isFinite(command.ifUpdatedAt))
+      throw new InvalidCommandError('ifUpdatedAt is not a finite number')
     checkWriter(command.actor, 'append-frame-html')
     for (const flag of ['start', 'done'] as const)
       if (command[flag] !== undefined && typeof command[flag] !== 'boolean')

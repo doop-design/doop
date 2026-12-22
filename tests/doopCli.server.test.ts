@@ -273,10 +273,12 @@ describe('the doop CLI', () => {
 
   it('refuses to overwrite a frame that changed on the canvas', async () => {
     const file = join(work, 'designs/hero.html')
-    const { frames } = await json<{ frames: { id: string }[] }>(['frames'])
-    const id = frames[0]!.id
+    const { frames } = await json<{ frames: { id: string; updatedAt: string }[] }>(['frames'])
+    const { id, updatedAt } = frames[0]!
     writeFileSync(join(work, 'theirs.html'), '<main><h1>Changed on the canvas</h1></main>')
-    expect((await doop(['call', 'set_frame_html', `frame_id=${id}`, 'html@=theirs.html'])).code).toBe(0)
+    const version = `expected_updated_at=${updatedAt}`
+    const changed = await doop(['call', 'set_frame_html', `frame_id=${id}`, version, 'html@=theirs.html'])
+    expect(changed.code).toBe(0)
 
     writeFileSync(file, readFileSync(file, 'utf8').replace('Hello again', 'Mine'))
     const conflict = await doop(['push'])

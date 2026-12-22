@@ -47,7 +47,7 @@ import {
 import { canvasPages, framePageId } from '../../shared/pages.ts'
 import { frameMetaError } from '../pageTools.ts'
 import { listedFrameVersions, sharedToolHandler } from '../sharedToolHandlers.ts'
-import { runCanvasWrite } from '../canvasWrites.ts'
+import { FrameVersionConflict, replacementVersion, runCanvasWrite } from '../canvasWrites.ts'
 import { websiteAccessErrorMessage } from '../websiteAccess.ts'
 import { recordAgentFeedback } from '../agentFeedback.ts'
 import { pageInsights, topPages } from '../posthog/insights.ts'
@@ -183,10 +183,12 @@ export async function runResidentTool(
         if (!f) return fail(FRAME_NOT_READABLE)
         const asked = (input as Record<string, unknown>).selectors
         const selectors = Array.isArray(asked) ? asked.filter((x): x is string => typeof x === 'string') : undefined
+        const updatedAt = new Date(f.updatedAt).toISOString()
         const inspection = await inspectFrame(f, { selectors })
         return ok(
           JSON.stringify({
             ...inspection,
+            updatedAt,
             ...actions.frameStatusView(f),
             approval: f.approval ?? null,
           }),
@@ -201,7 +203,7 @@ export async function runResidentTool(
           const read = inspectFrameInstances(f, raw.inspect_instances)
           return read.error ? fail(read.error) : ok(JSON.stringify(read))
         }
-        const approval = `Status: ${JSON.stringify({ ...actions.frameStatusView(f), approval: f.approval ?? null })}`
+        const approval = `Status: ${JSON.stringify({ ...actions.frameStatusView(f), approval: f.approval ?? null, updatedAt: new Date(f.updatedAt).toISOString() })}`
         /* instances read as <doop-use>: a long way down from their full markup */
         const source = compactFrameHtml(f)
         const query = String(raw.query || '').trim()
@@ -290,6 +292,7 @@ export async function runResidentTool(
           type: 'write-frame',
           frameId: input.frame_id,
           patch: { html },
+          ifUpdatedAt: replacementVersion(f, input.expected_updated_at, 'get_frame_html'),
           actor,
           /* a whole-document write, as MCP set_frame_html: it may replace a design another agent streams */
           replace: true,
@@ -310,7 +313,8 @@ export async function runResidentTool(
       case 'begin_frame_rewrite': {
         const f = store.getFrame(input.frame_id)
         if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
-        runState.rewriteDrafts.set(input.frame_id, '')
+        const version = replacementVersion(f, input.expected_updated_at, 'get_frame_html')
+        runState.rewriteDrafts.set(input.frame_id, { html: '', version })
         return ok(
           `rewrite draft started for ${input.frame_id}; append chunks of at most ${MAX_REWRITE_CHUNK_CHARS} characters`,
         )
@@ -318,13 +322,15 @@ export async function runResidentTool(
       case 'append_frame_rewrite': {
         const f = store.getFrame(input.frame_id)
         if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
-        if (!runState.rewriteDrafts.has(input.frame_id)) return fail('no rewrite draft; call begin_frame_rewrite first')
+        const pending = runState.rewriteDrafts.get(input.frame_id)
+        if (!pending) return fail('no rewrite draft; call begin_frame_rewrite first')
+        if (pending.version !== f.updatedAt) throw new FrameVersionConflict(f)
         const raw = block.input as { chunk?: unknown }
         if (typeof raw.chunk !== 'string' || raw.chunk.length === 0) return fail('chunk must be a non-empty string')
         if (raw.chunk.length > MAX_REWRITE_CHUNK_CHARS) {
           return fail(`chunk is ${raw.chunk.length} characters; maximum is ${MAX_REWRITE_CHUNK_CHARS}`)
         }
-        const draft = (runState.rewriteDrafts.get(input.frame_id) ?? '') + raw.chunk
+        const draft = pending.html + raw.chunk
         /* refused at the chunk, before the draft grows, on the draft as it would stand (a URI
            split across chunks included); the frame being rewritten may carry its own over */
         const inline = inlineDataRefusal(draft, () => storedHtmlOf(f), 'resident')
@@ -332,7 +338,7 @@ export async function runResidentTool(
         if (draft.length > MAX_REWRITE_CHARS) {
           return fail(`rewrite draft exceeds the ${MAX_REWRITE_CHARS}-character safety limit`)
         }
-        runState.rewriteDrafts.set(input.frame_id, draft)
+        pending.html = draft
         return ok(`appended ${raw.chunk.length} characters; draft is now ${draft.length} characters`)
       }
       case 'commit_frame_rewrite': {
@@ -340,7 +346,7 @@ export async function runResidentTool(
         if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
         const draft = runState.rewriteDrafts.get(input.frame_id)
         if (draft === undefined) return fail('no rewrite draft; call begin_frame_rewrite first')
-        const html = completeHtml(draft)
+        const html = completeHtml(draft.html)
         if (!html)
           return fail('rewrite draft is not a complete HTML document ending in </html>; append the missing content')
         /* again at the commit, where the write runs: the frame may have changed since the
@@ -349,12 +355,14 @@ export async function runResidentTool(
           type: 'write-frame',
           frameId: input.frame_id,
           patch: { html },
+          ifUpdatedAt: draft.version,
           actor,
           /* a whole-document write, as MCP set_frame_html: it may replace a design another agent streams */
           replace: true,
           inline: 'resident',
         })
-        if (committed && 'inline' in committed) return fail(committed.inline)
+        if (!committed) return fail('frame not found on this canvas')
+        if ('inline' in committed) return fail(committed.inline)
         runState.rewriteDrafts.delete(input.frame_id)
         noteFrameChange(runState, input.frame_id)
         return ok(
@@ -906,6 +914,15 @@ export async function runResidentTool(
     }
   } catch (e) {
     before.undo()
+    if (
+      e instanceof FrameVersionConflict &&
+      (block.name === 'append_frame_rewrite' || block.name === 'commit_frame_rewrite')
+    ) {
+      runState.rewriteDrafts.delete(input.frame_id)
+      return fail(
+        'Frame changed. Read get_frame_html, preserve the latest edits and restart begin_frame_rewrite with updatedAt as expected_updated_at.',
+      )
+    }
     const blocked = websiteAccessErrorMessage(e, 'resident')
     if (blocked) {
       /* the newest failure goes last */

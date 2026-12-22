@@ -11,7 +11,7 @@ import { until } from './support/until.ts'
    DOOP_WRITE_BOUNDARY=throw, so a store write outside any boundary fails the request. */
 
 interface Seen {
-  frames: { id: string; name: string; html: string }[]
+  frames: { id: string; name: string; html: string; updatedAt: number }[]
   components: { name: string; rev: number }[]
   pages: { name: string }[]
   activity: string[]
@@ -63,7 +63,7 @@ function joined(): Promise<Joined> {
         .then((canvas: { frames: Seen['frames'] }) =>
           resolve({
             seen: {
-              frames: canvas.frames.map(({ id, name, html }) => ({ id, name, html })),
+              frames: canvas.frames.map(({ id, name, html, updatedAt }) => ({ id, name, html, updatedAt })),
               components: (message.canvas?.components ?? []).map(({ name, rev }) => ({ name, rev })),
               pages: (message.canvas?.pages ?? []).map(({ name }) => ({ name })),
               /* lines of one millisecond come back from the database in either order */
@@ -310,6 +310,7 @@ describe('a canvas write that rejects', () => {
     const watching = await joined()
     const refused = await mcpCall('set_frame_html', {
       frame_id: main.id,
+      expected_updated_at: new Date(main.updatedAt).toISOString(),
       html: main.html.replace('</body>', `<p>${'lorem ipsum '.repeat(40_000)}</p></body>`),
       agent_name: 'Tester',
     })
@@ -320,4 +321,38 @@ describe('a canvas write that rejects', () => {
     expect(await seenNow()).toEqual(before)
     expect(await stored()).toEqual(rows)
   }, 60_000)
+})
+
+it('keeps a manual edit when an agent replaces a frame from an older read', async () => {
+  const made = await owner.post(`/api/canvases/${canvasId}/frames`, {
+    name: 'Shared',
+    html: doc('<h1>Original</h1><p>First</p>'),
+  })
+  const { id } = (await made.json()) as { id: string }
+  const args = { frame_id: id, agent_name: 'Tester' }
+  const read = async () => JSON.parse((await mcpCall('get_frame', args)).text) as { html: string; updatedAt: string }
+  const initial = await read()
+  const manual = await owner.patch(`/api/frames/${id}`, { html: initial.html.replace('Original', 'Manual') })
+  expect(manual.status).toBe(200)
+
+  const html = initial.html.replace('First', 'Second')
+  const stale = { ...args, expected_updated_at: initial.updatedAt }
+  for (const result of [
+    await mcpCall('set_frame_html', { ...args, html }),
+    await mcpCall('set_frame_html', { ...stale, html }),
+    await mcpCall('append_frame_html', { ...args, start: true, html_chunk: html }),
+    await mcpCall('append_frame_html', { ...stale, start: true, html_chunk: html }),
+  ]) {
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('expected_updated_at')
+  }
+  const fresh = await read()
+  expect(fresh.html).toContain('Manual')
+  const retry = await mcpCall('set_frame_html', {
+    ...args,
+    expected_updated_at: fresh.updatedAt,
+    html: fresh.html.replace('First', 'Second'),
+  })
+  expect(retry.isError).toBe(false)
+  expect((await read()).html).toMatch(/Manual.*Second/s)
 })

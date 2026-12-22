@@ -53,6 +53,7 @@ import { componentReuseNotes } from './reuseNotes.ts'
 import * as propagation from './propagation.ts'
 import type { FrameEdit } from '../shared/frameCommands.ts'
 import type { Existing, Surface } from '../shared/inlineData.ts'
+import { WriteRefusedError } from './writeRefusal.ts'
 import { chunkInlineData } from '../shared/streamCommands.ts'
 import { describeInlineData, heldForms, inlineDataRefusal, storedHtmlOf } from './inlineData.ts'
 import { withoutNul } from '../shared/nulBytes.ts'
@@ -239,6 +240,7 @@ export type AppendFrameHtmlCommand = {
   type: 'append-frame-html'
   frameId: string
   chunk: string
+  ifUpdatedAt?: number
   actor: Actor
   start?: boolean
   done?: boolean
@@ -474,6 +476,15 @@ export class FrameVersionConflict extends Error {
 
     this.name = 'FrameVersionConflict'
   }
+}
+
+export function replacementVersion(frame: Frame, expected: string | undefined, read: 'get_frame' | 'get_frame_html') {
+  const version = expected === undefined ? frame.createdAt : Date.parse(expected)
+  if (version !== frame.updatedAt)
+    throw new WriteRefusedError(
+      `Frame changed. Read it with ${read}, preserve the latest edits and pass its updatedAt as expected_updated_at. For a small change use edit_frame_html.`,
+    )
+  return version
 }
 
 /** A command named a frame on another canvas than the one it was sent for: nothing was written. */

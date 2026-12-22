@@ -516,13 +516,20 @@ describe('over MCP', () => {
     expect(own.isError).toBe(false)
     expect(store.getFrame(frameId)!.html).toContain('<h1>Top!</h1>')
 
-    /* a set replaces the whole document, waiting tag and all: from any agent, a balanced one goes through */
-    await call('append_frame_html', {
+    const version = () => new Date(store.getFrame(frameId)!.updatedAt).toISOString()
+    const restarted = await call('append_frame_html', {
       frame_id: frameId,
+      expected_updated_at: version(),
       html_chunk: '<html><head></head><body><doop-use component="Card"><p>slot</p>',
       start: true,
     })
-    const set = await call('set_frame_html', { agent_name: 'Codex', frame_id: frameId, html: doc('') })
+    expect(restarted.isError).toBe(false)
+    const set = await call('set_frame_html', {
+      agent_name: 'Codex',
+      frame_id: frameId,
+      html: doc(''),
+      expected_updated_at: version(),
+    })
     expect(set.isError).toBe(false)
     expect(actions.isFrameMidStream(frameId)).toBe(false)
   })
@@ -747,7 +754,6 @@ describe('the resident agent', () => {
       state,
     )
     expect(chunk.is_error).toBe(true)
-    expect(state.rewriteDrafts.get(frameId)).toBe('')
 
     /* split across two chunks: the second completes it */
     const cut = faceCss.indexOf(';base') + 5
