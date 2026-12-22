@@ -35,8 +35,12 @@ function showSheet(on: boolean): void {
 }
 
 /** Highlight every match of `query` (`current`, the n-th, set apart) and answer
- *  their boxes in design px; an empty query clears them. */
-export function findMarks(query: string, matchCase: boolean, current: number | null): Rect[] {
+ *  their boxes in design px, with the current one's apart; an empty query clears them. */
+export function findMarks(
+  query: string,
+  matchCase: boolean,
+  current: number | null,
+): { rects: Rect[]; current: Rect | null } {
   const ranges: Range[] = []
   if (query.trim()) {
     for (const node of readableTextNodes(document)) {
@@ -48,17 +52,19 @@ export function findMarks(query: string, matchCase: boolean, current: number | n
       }
     }
   }
+  const picked = current === null ? undefined : ranges[current]
   showSheet(ranges.length > 0)
   /* no Highlight API (an older browser): the editor's cut-outs still show the matches */
   if (typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined') {
     const others = ranges.filter((_, i) => i !== current)
-    const picked = current === null ? undefined : ranges[current]
     if (others.length) CSS.highlights.set(ALL, new Highlight(...others))
     else CSS.highlights.delete(ALL)
     if (picked) CSS.highlights.set(CURRENT, new Highlight(picked))
     else CSS.highlights.delete(CURRENT)
   }
-  return ranges.flatMap((range) =>
-    [...range.getClientRects()].map((r) => ({ x: r.left - bleed, y: r.top - bleed, width: r.width, height: r.height })),
-  )
+  const box = (r: DOMRect): Rect => ({ x: r.left - bleed, y: r.top - bleed, width: r.width, height: r.height })
+  return {
+    rects: ranges.flatMap((range) => [...range.getClientRects()].map(box)),
+    current: picked?.getClientRects().length ? box(picked.getBoundingClientRect()) : null,
+  }
 }

@@ -8,6 +8,7 @@ import { saveFrameHtml } from '../lib/layerEdits'
 import { findInHtml, replaceInHtml, type TextMatch } from '../lib/actions/findText'
 import { saveFramesHtml } from '../lib/actions/edits'
 import { useFindMarks } from '../lib/findMarks'
+import { requestFrame } from '../lib/frameBridge'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
@@ -25,9 +26,23 @@ interface Hit {
 
 const canReplace = (hit: Hit) => !hit.frame.locked && !hit.match.locked
 
+let flights = 0
+
+/** Fly to the match itself, asked of the live frame; a match that is not drawn shows its frame. */
+async function flyToMatch(hit: Hit, query: string, matchCase: boolean) {
+  const flight = ++flights
+  const before = useStore.getState()
+  const reply = await requestFrame(hit.frame.id, 'doop:find-marks', { query, matchCase, current: hit.n })
+  /* a later step, a closed bar, another page or another fly-to has taken over meanwhile */
+  const now = useStore.getState()
+  if (flight !== flights || !useFindMarks.getState().marks) return
+  if (now.activePageId !== before.activePageId || now.flyTo !== before.flyTo) return
+  now.requestFlyTo(hit.frame.id, reply?.current ?? undefined)
+}
+
 /**
  * ⌘F: find text across the page's frames, step through the matches (↩ /
- * ⇧↩), each one picked and flown to; ⌥⌘F opens it with a replace line,
+ * ⇧↩), each one picked and flown to at 100%; ⌥⌘F opens it with a replace line,
  * replacing one match or all of them as one undo step.
  */
 export function FindBar({
@@ -87,7 +102,7 @@ export function FindBar({
     const s = useStore.getState()
     s.select(hit.frame.id)
     s.pickElement({ frameId: hit.frame.id, selector: hit.match.selector }, true)
-    s.requestFlyTo(hit.frame.id)
+    void flyToMatch(hit, query, matchCase)
   }
 
   function move(dir: 1 | -1) {

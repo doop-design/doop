@@ -30,6 +30,7 @@ import { roleAllows, type CanvasRole } from '../../shared/canvasRole'
 import type { SnapGuide } from './snap'
 import { isDrawingTool, type Tool } from './tools'
 import { setOutlines } from './frameBridge'
+import type { Rect } from '../frame-runtime/types'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import { useCamera, type Viewport } from './camera'
 
@@ -197,9 +198,9 @@ export interface State {
   /** bumped whenever the allowance could have changed (a model account was
    *  connected or dropped) so every meter on screen re-reads it */
   allowanceVersion: number
-  /** a request for the Stage to glide the camera to a frame — the prompt bar
-   *  raises it so a first deliverable streams in on-screen, never off-canvas */
-  flyTo: { frameId: string; at: number } | { point: { x: number; y: number }; at: number } | null
+  /** a request for the Stage to glide the camera to a frame, or to `rect` in it (design px) — the prompt
+   *  bar raises it so a first deliverable streams in on-screen, never off-canvas */
+  flyTo: { frameId: string; rect?: Rect; at: number } | { point: { x: number; y: number }; at: number } | null
   openCommentThreadId: string | null
   /** a request for a frame to enter image crop mode on one of its layers (from the Image popover) */
   cropRequest: { frameId: string; selector: string; at: number } | null
@@ -328,7 +329,7 @@ export interface State {
   pushNotice(text: string, options?: { busy?: boolean; details?: NoticeDetails }): void
   setLimitWall(v: boolean): void
   allowanceChanged(): void
-  requestFlyTo(frameId: string): void
+  requestFlyTo(frameId: string, rect?: Rect): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
   requestFlyToPoint(x: number, y: number): void
   setOpenCommentThread(id: string | null): void
@@ -967,11 +968,11 @@ export const useStore = create<State>((set, get) => ({
   },
   setLimitWall: (limitWall) => set({ limitWall }),
   allowanceChanged: () => set((s) => ({ allowanceVersion: s.allowanceVersion + 1 })),
-  requestFlyTo: (frameId) => {
+  requestFlyTo: (frameId, rect) => {
     const s = get()
     const frame = s.canvas?.frames.find((f) => f.id === frameId)
     if (frame && s.canvas) s.setActivePage(framePageId(s.canvas, frame))
-    set({ flyTo: { frameId, at: Date.now() } })
+    set({ flyTo: { frameId, rect, at: Date.now() } })
   },
   requestFlyToPoint: (x, y) => set({ flyTo: { point: { x, y }, at: Date.now() } }),
   setOpenCommentThread: (id) => set({ openCommentThreadId: id }),

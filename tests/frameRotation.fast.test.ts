@@ -4,6 +4,7 @@ import {
   frameDesignPoint,
   frameTurnMatrix,
   frameWorldPoint,
+  frameWorldRect,
   normalizeRotation,
   pointerAngle,
   rotateVector,
@@ -213,5 +214,30 @@ describe('turnedDropRect', () => {
     const drop = turnedDropRect(shape, shape, shape, target)
     expect(drop.x - target.x + drop.width / 2).toBeCloseTo(180)
     expect(drop.y - target.y + drop.height / 2).toBeCloseTo(80)
+  })
+})
+
+describe('frameWorldRect', () => {
+  const frame = { x: 100, y: 50, width: 200, height: 400 }
+  it('places a design box on the canvas, turned with its frame', () => {
+    expect(frameWorldRect({ x: 10, y: 20, width: 40, height: 10 }, frame)).toEqual({
+      x: 110,
+      y: 70,
+      width: 40,
+      height: 10,
+    })
+    const turned = frameWorldRect({ x: 80, y: 0, width: 40, height: 10 }, { ...frame, rotation: 90 })
+    expect(turned.x + turned.width / 2).toBeCloseTo(395)
+    expect(turned.y + turned.height / 2).toBeCloseTo(250)
+    expect(turned.width).toBeCloseTo(10)
+    expect(turned.height).toBeCloseTo(40)
+  })
+  it('keeps the centre of a box scrolled out of the frame on its edge', () => {
+    expect(frameWorldRect({ x: 80, y: 900, width: 40, height: 10 }, frame)).toEqual({
+      x: 180,
+      y: 445,
+      width: 40,
+      height: 10,
+    })
   })
 })
