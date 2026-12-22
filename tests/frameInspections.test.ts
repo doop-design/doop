@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { inspectFrames, problemsOnly } from '../server/frameInspections.ts'
+import * as screenshot from '../server/screenshot.ts'
 import type { FrameInspection } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 import type { Frame } from '../shared/types.ts'
@@ -74,6 +75,30 @@ it('keeps only the frames with problems, counts every problem, and lists a frame
     failed: [{ id: 'broken', name: 'Broken', error: 'Timed out inspecting the frame' }],
   })
   expect(rendering.most).toBe(2)
+})
+
+it('finishes in-flight renders but skips queued frames after 30 seconds', async () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const render = vi.spyOn(screenshot, 'inspectFrame')
+  try {
+    const checking = inspectFrames([frame('Clean'), frame('Faulty'), frame('Third'), frame('Fourth')])
+    expect(render).toHaveBeenCalledTimes(2)
+    clock.mockReturnValue(30_001)
+    const report = await checking
+    expect(render).toHaveBeenCalledTimes(2)
+    expect(report).toMatchObject({
+      inspected: 2,
+      withProblems: 1,
+      frames: [{ id: 'faulty' }],
+      failed: [
+        { id: 'third', error: expect.stringContaining('ran out of time') },
+        { id: 'fourth', error: expect.stringContaining('ran out of time') },
+      ],
+    })
+  } finally {
+    render.mockRestore()
+    clock.mockRestore()
+  }
 })
 
 it('answers a clean set with no frames and nothing failed', async () => {

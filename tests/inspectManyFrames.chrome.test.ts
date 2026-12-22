@@ -118,6 +118,35 @@ describe.skipIf(!findBrowserPath())('inspect_frame over many frames', () => {
     expect(await refusal({ canvas_id: other.id })).toContain('no canvas with id')
   }, 60_000)
 
+  it('announces feedback once per editable canvas even when the first frame is view-only', async () => {
+    const shared = store.createCanvas('Shared', 'another-owner')
+    shared.linkAccess = 'view'
+    const sample = actions.createFrame(shared.id, { name: 'Sample', width: 400, height: 300, html: CLEAN }, owner)!
+    const other = canvasOf('Other', [{ name: 'Start', html: CLEAN }])
+    const requests = [shared.id, shop.canvas.id, other.canvas.id].map((canvasId) => ({
+      id: `request-${canvasId}`,
+      taskId: 'task',
+      canvasId,
+      agentName: 'Claude',
+      from: 'Owner',
+      text: 'Change the headline',
+      at: 1,
+    }))
+    actions.hydrateLogs({ feedback: new Map(requests.map((item) => [item.canvasId, [item]])) })
+
+    const answer = await inspect({
+      frame_ids: [sample.id, shop.frames[0]!.id, other.frames[0]!.id, shop.frames[2]!.id],
+      agent_name: 'Claude',
+    })
+    expect(answer.isError).toBeFalsy()
+    expect(JSON.parse(answer.content[0]!.text)).toMatchObject({ inspected: 4 })
+    expect(answer.content.slice(1).map((block) => block.text)).toEqual([
+      expect.stringContaining(`Canvas ${shop.canvas.id} — HUMAN FEEDBACK`),
+      expect.stringContaining(`Canvas ${other.canvas.id} — HUMAN FEEDBACK`),
+    ])
+    for (const request of requests) expect(request).not.toHaveProperty('deliveredAt')
+  }, 60_000)
+
   it('checks a whole canvas, or one page of it', async () => {
     const [, cart, , done] = shop.frames
     const whole = await report({ canvas_id: shop.canvas.id })

@@ -41,7 +41,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     page_id?: string
     after?: string
   }): Promise<
-    { refused: ReturnType<typeof err> } | { frames: Frame[]; canvasId: string; summary: Record<string, unknown> }
+    { refused: ReturnType<typeof err> } | { frames: Frame[]; canvasIds: string[]; summary: Record<string, unknown> }
   > => {
     if (named.frame_ids) {
       const frames: Frame[] = []
@@ -51,9 +51,9 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         if (frame) frames.push(frame)
         else missing.push(id)
       }
-      const [first] = frames
-      if (!first) return { refused: noFrame(named.frame_ids[0] ?? '') }
-      return { frames, canvasId: first.canvasId, summary: missing.length ? { missing } : {} }
+      if (!frames.length) return { refused: noFrame(named.frame_ids[0] ?? '') }
+      const canvasIds = [...new Set(frames.map((frame) => frame.canvasId))]
+      return { frames, canvasIds, summary: missing.length ? { missing } : {} }
     }
     if (!named.canvas_id) return { refused: err(NOTHING_TO_INSPECT) }
     const canvas = await canvasFor(named.canvas_id, 'view')
@@ -68,7 +68,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     const remaining = all.length - start - frames.length
     return {
       frames,
-      canvasId: canvas.id,
+      canvasIds: [canvas.id],
       summary: { total: all.length, ...(remaining ? { remaining, next_after: frames.at(-1)?.id } : {}) },
     }
   }
@@ -95,9 +95,17 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         if (selectors?.length) return err('selectors report on one frame: pass them with frame_id')
         const named = await namedFrames(many)
         if ('refused' in named) return named.refused
-        for (const canvasId of new Set(named.frames.map((frame) => frame.canvasId))) arrive(canvasId, agent_name)
+        for (const canvasId of named.canvasIds) arrive(canvasId, agent_name)
         const report = await inspectFrames(named.frames)
-        return await withFeedbackNotice(text(JSON.stringify({ ...report, ...named.summary })), named.canvasId, actor)
+        const result = text(JSON.stringify({ ...report, ...named.summary }))
+        for (const canvasId of named.canvasIds) {
+          const start = result.content.length
+          await withFeedbackNotice(result, canvasId, actor)
+          /* A notice says “this canvas”. Identify it when the batch spans more than one. */
+          if (named.canvasIds.length > 1)
+            for (const block of result.content.slice(start)) block.text = `Canvas ${canvasId} — ${block.text}`
+        }
+        return result
       }
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
