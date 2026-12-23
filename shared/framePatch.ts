@@ -171,6 +171,7 @@ function namedBy(used: readonly ComponentDef[], { html, kept }: MixedDocument, i
 /** The frame outside its kept references, as it was and as it is: where an instance can have gone. */
 function goneFrom(map: FrameMap, finished: MixedDocument): { before: string; after: string } {
   const kept = new Set(finished.kept.map(({ span }) => span))
-  const before = map.spans.filter((span) => !kept.has(span)).map((span) => map.view.slice(span.viewStart, span.viewEnd))
+  const { view, spans } = map
+  const before = spans.filter((span) => !kept.has(span)).map((span) => view.slice(span.viewStart, span.viewEnd))
   return { before: before.join('\n'), after: betweenKept(finished, '', (text) => text).html }
 }

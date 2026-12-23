@@ -1,6 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { hasGuardedEdit } from './agentPropertyEdits.ts'
 import { isCompactCanvasView } from './canvasOverview.ts'
+import type { PageScope } from './canvasLifecycle.ts'
+import { loadOutlines } from './frameOutlines.ts'
 import { settleForRead } from './propagation.ts'
 import { store } from './store.ts'
 import { detached } from './journal.ts'
@@ -25,6 +27,32 @@ function argsCanvases(args: unknown): { canvasIds: Set<string>; unplaced: string
   return { canvasIds, unplaced }
 }
 
+/** Tools that read the frame they name and no other. */
+const READS_ONE_FRAME = new Set([
+  'api frame.read',
+  'get_frame',
+  'get_frame_screenshot',
+  'inspect_frame',
+  'list_frame_versions',
+])
+
+/** Tools that write the frame they name and no other: they read it and the component mains
+ *  (`store.frameScope`). Deleting a frame looks through all of them for another copy of a main,
+ *  so it is not one of these. */
+const WRITES_ONE_FRAME = new Set([
+  'api frame.write',
+  'append_frame_html',
+  'edit_frame_html',
+  'restore_frame_version',
+  'set_frame_approval',
+  'set_frame_html',
+  'update_frame',
+])
+
+/** Tools that list the canvas's frames or components: what they say of a frame is on its row
+ *  (server/frameOutlines.ts). */
+const LISTS = new Set(['get_canvas', 'get_component', 'list_components'])
+
 /** Load the canvases a tool call names and hold them while `run` works, so
  *  tools keep reading the store synchronously and a slow one (an import
  *  waiting on another service) keeps its canvas (store.load, store.hold). */
@@ -38,25 +66,28 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
   const canvasIds = [...named.canvasIds]
   // A preview chooses one bounded slice after access has been checked.
   const preview = tool === 'get_tokens' && !!args && typeof args === 'object' && 'impact_of' in args
-  // Inspections and guarded changes only use the target document.
   // Ordinary instance updates still need the whole canvas.
   const input = args as Record<string, unknown> | undefined
   const indexOnly = tool === 'get_canvas' && isCompactCanvasView(input?.view)
-  const targeted =
-    (tool === 'get_frame' && !!input?.inspect_instances) ||
-    (tool === 'update_instances' && hasGuardedEdit(input?.instances))
-  const scope = indexOnly
-    ? { pages: [], frames: [] }
-    : targeted && typeof input?.frame_id === 'string'
-      ? { pages: [], frames: [input.frame_id] }
-      : undefined
+  const lists = LISTS.has(tool) && !indexOnly
+  const target = typeof input?.frame_id === 'string' ? input.frame_id : undefined
+  const targeted = READS_ONE_FRAME.has(tool) || (tool === 'update_instances' && hasGuardedEdit(input?.instances))
+  const scopeOn = (canvasId: string): PageScope | undefined => {
+    if (indexOnly) return { pages: [], frames: [] }
+    if (target === undefined) return undefined
+    if (targeted) return { pages: [], frames: [target] }
+    return WRITES_ONE_FRAME.has(tool) ? store.frameScope(canvasId, target) : undefined
+  }
   await Promise.all(
-    canvasIds.map((id) => {
-      if (scope) return store.loadPages(id, scope.pages, scope.frames)
-      return preview ? store.open(id) : store.load(id)
+    canvasIds.map(async (id) => {
+      /* opened first: its components say which frames hold a main */
+      if (preview || !(await store.open(id))) return
+      if (lists) return loadOutlines(id)
+      const scope = scopeOn(id)
+      await (scope ? store.loadPages(id, scope.pages, scope.frames) : store.load(id))
     }),
   )
-  const releases = canvasIds.map((id) => store.hold(id, scope))
+  const releases = canvasIds.map((id) => store.hold(id, scopeOn(id)))
   try {
     /* a check right after a component change sees it, not the frame as it was queued */
     await settleForRead(tool, canvasIds)

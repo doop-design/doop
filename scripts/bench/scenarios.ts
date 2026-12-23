@@ -30,7 +30,7 @@ interface Room {
 }
 
 /** Join a canvas's room as the editor does, resolving on its first full state (`init`). */
-function join(server: Server, client: Client, canvasId: string): Promise<Room> {
+function join(server: Server, client: Client, canvasId: string, frameViews = false): Promise<Room> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: client.header() } })
     const timer = setTimeout(() => {
@@ -47,6 +47,7 @@ function join(server: Server, client: Client, canvasId: string): Promise<Room> {
           kind: 'user',
           pagesOnDemand: true,
           composesFrames: true,
+          ...(frameViews ? { frameViews: { mode: 'source', version: 1, ifEnabled: true } } : {}),
         }),
       ),
     )
@@ -306,9 +307,9 @@ export async function scenarios(server: Server, env: Record<string, string>, see
 /** rounds of the component rows: seconds each, so fewer, each on a canvas of its own */
 const COMPONENT_WARM_UP = 1
 const COMPONENT_ROUNDS = 5
-/** copies of the component-heavy canvas the rows use up: one per round of the four rows that open
+/** copies of the component-heavy canvas the rows use up: one per round of the five rows that open
  *  or change one, warm-up included, and one kept open for the reads */
-export const COMPONENT_COPIES = 4 * (COMPONENT_WARM_UP + COMPONENT_ROUNDS) + 1
+export const COMPONENT_COPIES = 5 * (COMPONENT_WARM_UP + COMPONENT_ROUNDS) + 1
 
 /* Each round opens or changes a fresh copy of the component canvas. The benchmark opens the page in
    its setup where it needs the canvas's frames in memory (a person on its page),
@@ -384,6 +385,35 @@ async function componentScenarios(server: Server, env: Record<string, string>, s
     async () => {
       canvasId = nextCopy()
       const { ms, room: visited } = await open(server, owner, canvasId)
+      await leave(visited)
+      return ms
+    },
+    { warmUp: COMPONENT_WARM_UP, cleanup: () => remove(canvasId) },
+  )
+
+  /* as the editor does since it renders frames itself: the room without their HTML, then every
+     frame's source, a few to a request (src/lib/frameWindow.ts) */
+  await row(
+    'components: cold open, sources only',
+    COMPONENT_ROUNDS,
+    async () => {
+      canvasId = nextCopy()
+      const started = performance.now()
+      const visited = await join(server, owner, canvasId, true)
+      let left = visited.frames.map((frame) => frame.id)
+      while (left.length) {
+        const query = left.slice(0, 32).map((id) => `frameId=${id}`)
+        const res = await owner.get(
+          `/api/canvases/${canvasId}/frame-views?${query.join('&')}&mode=source&version=1&renderer=worker`,
+        )
+        if (!res.ok) throw new Error(`frame views of ${canvasId}: ${res.status}`)
+        const { views } = (await res.json()) as { views: { frameId: string; kind: string }[] }
+        const failed = views.find((view) => view.kind !== 'source' && view.kind !== 'expanded')
+        if (failed || !views.length) throw new Error(`a frame came as ${failed?.kind ?? 'nothing'}`)
+        const read = new Set(views.map((view) => view.frameId))
+        left = left.filter((id) => !read.has(id))
+      }
+      const ms = performance.now() - started
       await leave(visited)
       return ms
     },

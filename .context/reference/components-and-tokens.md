@@ -209,7 +209,8 @@ page: [INDEX.md](INDEX.md).
 - Adding to an established canvas (`server/existingStyle.ts`): on a canvas with two or more of the
   user's frames (demo frames and the Components page left out), `get_canvas` carries `existingStyle`
   and an unscoped resident run gets an "Existing style" block: with no tokens, the colors and fonts the
-  frames share (by how many frames name each). The brief (`existingStyleBrief`, replacing
+  frames share (by how many frames name each, in their own CSS, on the instances they place or in those components'
+  templates). The brief (`existingStyleBrief`, replacing
   `NO_TOKENS_BRIEF` there) asks for tokens from those values before the first new frame, and says to leave the existing
   frames alone unless asked, offering the clean-up at the end;
   `DESIGN_BRIEF` and `COMPONENTS` say the same. Tests: `existingStyle.test.ts`.

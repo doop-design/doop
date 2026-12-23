@@ -15,7 +15,7 @@ import {
 } from './actorFrames.ts'
 import { loadActorContent } from './actorContent.ts'
 import { contentLoaded, setContent, setContentMissHandler, unloadContent } from './canvasContent.ts'
-import { isCanvasElementHtml, pickPreviewFrame, preferredPreview } from '../shared/canvasPreview.ts'
+import { pickPreviewFrame, preferredPreview } from '../shared/canvasPreview.ts'
 import type { CanvasRole, LinkAccess } from '../shared/canvasRole.ts'
 import { MAX_GUIDES } from '../shared/guides.ts'
 import { remapFrameTargets } from '../shared/prototype.ts'
@@ -45,6 +45,7 @@ import {
   placeNewFrame,
 } from '../shared/frameFields.ts'
 import {
+  isCanvasElement,
   forgetView,
   loadedHtmlLength,
   htmlLoaded,
@@ -60,6 +61,7 @@ import { noteEditSettings } from './actorEditSettings.ts'
 import { retainCompactRead, type ResidentRefresh } from './compactResident.ts'
 import { unpackMap } from '../shared/frameMap.ts'
 import { keepFrameMap } from './frameMaps.ts'
+import { noteStoredLength } from './storedText.ts'
 import { reportRender } from './componentRenderReports.ts'
 import { noteRefsUnknown, refsHtmlLoaded } from './actorRefs.ts'
 import { env } from './env.ts'
@@ -728,6 +730,12 @@ class Store {
     return { pages, frames: [...frameIds, ...this.mainFrameIds(canvasId)] }
   }
 
+  /** What a write to this one frame reads when nobody has its page open: the frame and the
+   *  component mains, without the rest of the page. */
+  frameScope(canvasId: string, frameId: string): PageScope {
+    return { pages: [], frames: [frameId, ...this.mainFrameIds(canvasId)] }
+  }
+
   /** What drawing on a page reads (`loadForPage`), for `hold`. */
   pageScope(canvasId: string, pageId: string): PageScope {
     return { pages: [pageId], frames: this.mainFrameIds(canvasId) }
@@ -806,6 +814,7 @@ class Store {
       retainCompactRead(frame, stored, prepared.view, snapshot, prepared.verified)
       if (prepared.map) keepFrameMap(frame, unpackMap(stored, prepared.view, prepared.map, snapshot))
     }
+    noteStoredLength(frame, stored)
   }
 
   /** Stored HTML as memory holds it: its component references written out, and instances
@@ -1172,7 +1181,7 @@ class Store {
         this.reviewedPreviews.add(c)
         const current = c.frames.find((f) => f.id === c.previewFrameId)
         if (!current || preferredPreview(current)) return
-        const pick = pickPreviewFrame(c, (f) => (htmlLoaded(f) ? isCanvasElementHtml(f.html) : undefined))
+        const pick = pickPreviewFrame(c, (f) => (htmlLoaded(f) ? isCanvasElement(f) : undefined))
         // The lifecycle refreshes the preview when the requested frames arrive.
         if ('unknown' in pick)
           await this.loadPages(
@@ -1216,7 +1225,7 @@ class Store {
    *  Derived state, so it is set outside the undo record; true if it moved. */
   private refreshPreview(c: Canvas): boolean {
     if (this.unaligned.has(c.id) || (c.frameStore === 'actor' && !this.actorsOpen.has(c.id))) return false
-    const pick = pickPreviewFrame(c, (frame) => (htmlLoaded(frame) ? isCanvasElementHtml(frame.html) : undefined))
+    const pick = pickPreviewFrame(c, (frame) => (htmlLoaded(frame) ? isCanvasElement(frame) : undefined))
     if ('unknown' in pick) {
       /* a stored preview that no longer stands (its frame hidden or gone) is read for too */
       const stored = c.previewFrameId ? c.frames.find((frame) => frame.id === c.previewFrameId) : undefined
@@ -1715,6 +1724,7 @@ class Store {
       this.reachLoaded.delete(id)
       this.revisionsUsed.delete(id)
       this.lifecycle.forgetCanvas(id)
+      persist.dropFrameSaves(c.frames)
       persist.deleteCanvas(id)
     })
     return c

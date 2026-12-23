@@ -20,6 +20,18 @@ const HOUR = 60 * 60_000
 
 beforeEach(() => store.setInUse(() => false))
 
+/** An agent signed in as the canvases' owner. */
+async function mcpClient() {
+  const { buildMcpServer } = await import('../server/mcp.ts')
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
+  const client = new Client({ name: 'cold-test', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await buildMcpServer('Owner', 'owner').connect(b)
+  await client.connect(a)
+  return client
+}
+
 /** A canvas with two frames written to the database, then booted again:
  *  what the store holds after a restart. */
 async function bootedCanvas(name: string) {
@@ -148,6 +160,81 @@ it('answers compact canvas reads without loading any frame HTML, even for previe
     await client.close()
     await server.close()
   }
+})
+
+it.each([
+  ['get_frame', {}],
+  ['get_frame', { expand_components: true }],
+  ['list_frame_versions', {}],
+  ['edit_frame_html', { old_str: 'first', new_str: 'edited' }],
+  ['set_frame_html', { html: '<p>replaced</p><doop-use component="Badge"></doop-use>' }],
+  ['append_frame_html', { html_chunk: '<p>streamed</p>', start: true, done: true }],
+  ['update_frame', { name: 'Renamed', x: 40 }],
+  ['set_frame_approval', { status: 'Approved' }],
+])('answers %s %o on a cold canvas without reading its other frames', async (name, args) => {
+  const { blankComponent } = await import('../shared/framePipeline.ts')
+  const { canvasId, firstId, secondId } = await bootedCanvas('One frame')
+  const badge = blankComponent(() => 'cbadge0001', { name: 'Badge', by: 'owner', now: 1 })
+  store.getCanvas(canvasId)!.components = [{ ...badge, template: '<b>New</b>' }]
+  const agent = await mcpClient()
+  try {
+    const result = await agent.callTool({ name, arguments: { frame_id: firstId, agent_name: 'Tester', ...args } })
+    expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
+    /* what the write leaves for later has run too: a read of another frame would load its page */
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(htmlLoaded(store.getFrame(firstId)!)).toBe(true)
+    expect(htmlLoaded(store.getFrame(secondId)!)).toBe(false)
+  } finally {
+    await agent.close()
+  }
+})
+
+it('answers get_canvas and the component lists again after a restart without reading a frame', async () => {
+  const { blankComponent } = await import('../shared/framePipeline.ts')
+  const { canvasId, firstId, secondId } = await bootedCanvas('Described')
+  const badge = {
+    ...blankComponent(() => 'cbadge0001', { name: 'Badge', by: 'owner', now: 1 }),
+    template: '<b>New</b>',
+  }
+  const calls = [
+    ['get_canvas', {}],
+    ['list_components', {}],
+    ['get_component', { component: 'Badge' }],
+  ] as const
+  const agent = await mcpClient()
+  const answers = async () => {
+    const said: unknown[] = []
+    for (const [name, args] of calls) {
+      const result = await agent.callTool({ name, arguments: { canvas_id: canvasId, ...args } })
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
+      said.push(result.content)
+    }
+    return said
+  }
+  try {
+    store.getCanvas(canvasId)!.components = [badge]
+    const first = await answers()
+    await persist.settleWrites((id) => store.getFrame(id))
+    store.init([(await persist.readCanvas(canvasId))!])
+    store.getCanvas(canvasId)!.components = [badge]
+    expect(await answers()).toEqual(first)
+    expect([firstId, secondId].map((id) => htmlLoaded(store.getFrame(id)!))).toEqual([false, false])
+  } finally {
+    await agent.close()
+  }
+})
+
+it('reads the component mains for a frame write, and the whole canvas to delete a frame', async () => {
+  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { onHome, onSecond, main } = await bootedPages('Tool scopes')
+  const loaded = () => [onHome, onSecond, main].map((frame) => htmlLoaded(store.getFrame(frame.id)!))
+  await withArgsCanvases({ frame_id: onHome.id }, () => expect(loaded()).toEqual([true, false, false]), 'get_frame')
+  await withArgsCanvases(
+    { frame_id: onHome.id },
+    () => expect(loaded()).toEqual([true, false, true]),
+    'edit_frame_html',
+  )
+  await withArgsCanvases({ frame_id: onHome.id }, () => expect(loaded()).toEqual([true, true, true]), 'delete_frame')
 })
 
 it('opens only metadata before a paged MCP token preview chooses its window', async () => {

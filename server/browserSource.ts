@@ -6,6 +6,7 @@ import { usedComponentIds } from '../shared/frameCompose.ts'
 import { definitionSerial } from '../shared/frameRest.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
 import type { FrameMap } from '../shared/frameMap.ts'
+import { viewDigest } from './viewDigest.ts'
 import type { Frame } from '../shared/types.ts'
 import { maxWorkerSourceChars, type FrameView } from '../shared/frameViews.ts'
 import { RenderCache } from '../shared/renderCache.ts'
@@ -125,7 +126,7 @@ export function mappedBrowserSource(frame: Frame, defs: readonly ComponentDef[])
   if (!map?.exact) return
   const { source } = map
   if (source.length > maxWorkerSourceChars || source.includes(DOOP_ATTR.component)) return
-  const digest = digests.get(map) ?? createHash('sha256').update(map.view, 'utf16le').digest('hex')
+  const digest = map.digest ?? digests.get(map) ?? viewDigest(map.view)
   digests.set(map, digest)
   return { source, digest, spans: packSpans(map.spans) }
 }

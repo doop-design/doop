@@ -61,10 +61,25 @@ page: [INDEX.md](INDEX.md).
   always what the whole document gives. Where only that can tell, the map answers undefined and the caller
   reads all of it: a frame holding a component's main, a definition replaced since the map was made, markup
   left open ahead of an instance, or too much changed to parse on the request thread (`MAX_PARSE_HERE`). A map
-  comes from a page read, a save or a re-render and goes when the page leaves memory. It holds the references
-  and not the source, which it puts together when asked, so it adds little to the frame's memory. A function
-  that builds one must not close over the source. Tests: `frameLift.fast.test.ts`, `framePatch.fast.test.ts`
-  (each edit against the whole pass), `canvasWrites.test.ts`.
+  comes from a page read, a save or a re-render and goes when the page leaves memory. Beside a frame's HTML it
+  holds the references and not the source, which it puts together when asked. A function that builds one must
+  not close over the source. Tests: `frameLift.fast.test.ts`, `framePatch.fast.test.ts` (each edit against the
+  whole pass), `canvasWrites.test.ts`.
+- Large component frames in memory (`compacted` in `server/frameMaps.ts`, `setRenderedHtml` in
+  `server/frameHtml.ts`): a mapped frame whose source is at most half its HTML, and gives that HTML back to the
+  character, holds the source alone. Reading `frame.html` writes it out from the definitions the map names, as
+  they were when the frame was rendered, and keeps it in one cache for the whole server (`largeViews`), bounded
+  in bytes. That costs milliseconds for a frame of a million characters, so code that runs for every frame asks
+  what was noted instead: `loadedHtmlLength`, `residentOverview`, `isCanvasElement`, `instancesShown`,
+  `htmlKey`. `standingMap(frame)` is the map while the HTML is written out from it: a save stores its source and
+  a component change sends it to the worker, neither reading the HTML. A write puts plain HTML on the frame until
+  its save lines it up again. A frame stored without element ids gets new ones on each rendering, so it holds
+  its HTML until its first save stores them (`WakeTrace.madeUp`). Both `DOOP_COMPACT_FRAME_STORAGE` and
+  `DOOP_LEAN_FRAME_STORAGE` must be on. Functions made in one call share what any of them uses, so a getter
+  built beside the HTML keeps it alive. What asks how a frame holds its HTML
+  (`htmlLoaded`, `carriesHtml`) must know all three ways: plain, a small frame's getter and a large one's. Tests:
+  `framesInMemory.test.ts` (one measures the heap), `largeFrameRoom.server.test.ts` (what open clients are sent),
+  `frameCompaction.test.ts`, `propagation.test.ts`.
 - For direct edits to compact HTML, `server/db/writes/componentTransaction.ts` provides a
   transaction for the server writer. The writer supplies all
   definitions needed by the frame and its history, including nested ones, and checks the
@@ -251,9 +266,12 @@ page: [INDEX.md](INDEX.md).
   Frame routes use `loadForFrames` except deletion and instance edits, which load the whole canvas.
   Comment routes load the pinned frame and any destination frame.
   Room `join` and `page:load` read one page for clients that support page loading.
-  MCP tools naming `canvas_id`, `frame_id` or `frame_ids` (`server/toolLoads.ts` wraps `registerTool`),
-  resident sweeps, automation pulls, ingest and the local and Gemini agent endpoints load the whole canvas by default. The compact
-  `get_canvas` views need only the index (`store.loadPages(id, [])` for MCP and resident reads of another canvas).
+  MCP tools and the agent API (`server/toolLoads.ts` wraps `registerTool`) load by what the tool reads: one that
+  reads a single frame loads that frame, one that writes a single frame loads it and the component mains
+  (`store.frameScope`), neither its page. A tool is on one of the two lists there only when it reads no other frame's
+  HTML. The compact `get_canvas` views need only the index (`store.loadPages(id, [])` for MCP and resident reads of
+  another canvas); the full view, `list_components` and `get_component` need what each frame uses (below). Every other tool,
+  resident sweeps, automation pulls, ingest and the local and Gemini agent endpoints load the whole canvas.
   `/i/` renders read the one frame's HTML
   (`store.renderableFrame`) instead of loading its page. Reading an unloaded frame's `html` throws
   `FrameHtmlNotLoadedError` and starts loading that frame's page, so a missed entry point fails loudly rather
@@ -261,6 +279,17 @@ page: [INDEX.md](INDEX.md).
   rebuild (it read all frame HTML on every boot), and a ref a failed write left behind is put right by the
   frame's next save. Tests: `lazyFrameHtml.test.ts`,
   `lazyFrameHtml.server.test.ts` (a restart, then REST, the room, MCP and an idle drop), `pageLoading.server.test.ts`.
+- What a frame uses (`component_refs`, and `outline_at`, `html_length`, `colors`, `fonts`, `sync_marker` on `frames`;
+  `server/storedText.ts` works them out, `server/db/writes/frameOutline.ts` writes them): how many instances of each
+  component a frame's stored text places, and what else a list says of a frame. Written in the statement that writes the
+  frame's HTML (`writeOutlined`), in a guarded property edit's transaction and in a conversion's. What a component is
+  built from is its definition's to say, so a component change writes none of it. True while `outline_at` is the row's
+  `updated_at`: a write that leaves them alone (an older release, a copied canvas or page, whose rows are stored written
+  out) makes them unknown until the frame's next save. `loadOutlines` (`server/frameOutlines.ts`) has them in memory for
+  the lists, and reads the HTML of the frames whose row does not say, and of no other. It writes nothing. An actor
+  canvas's rows get them right after the frame's row, from its text as the actor stores it (`fileActorOutline`); a
+  frame out of memory keeps them through a move, and has them worked out with its `asset_refs` after a change of its HTML
+  (`server/actorRefs.ts`). Tests: `componentRefs.test.ts`, `lazyFrameHtml.test.ts`, `canvasActors.server.test.ts`.
 - Canvases in memory (`server/store.ts`, `server/db/persist.ts` `readCanvas`): `store.open(canvasId)` is how an
   entry point reaches a canvas: it answers the canvas with its metadata, frames (without HTML), members, components,
   tokens and guidelines in memory, reading them from the database when they are not there (one read

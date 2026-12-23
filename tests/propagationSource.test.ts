@@ -85,11 +85,20 @@ function rendered(name: Name, by: (main: string) => string) {
   change(name, by)
   const changed = map.defs.filter((def) => !defs.includes(def))
   expect(changed.length).toBeGreaterThan(0)
-  const input: RenderInput = { canvasId: 'canvas', frameId: 'frame', html: view, by: 'Ada', defs, supplies }
-  const held = { source: map.source, exact: true, changed }
+  const input: RenderInput & { html: string } = {
+    canvasId: 'canvas',
+    frameId: 'frame',
+    html: view,
+    by: 'Ada',
+    defs,
+    supplies,
+  }
+  const held = { source: map.source, exact: true, length: map.view.length, defs: map.defs }
   return {
     whole: renderSnapshot(structuredClone(input))!,
     quick: renderSnapshot(structuredClone({ ...input, held }))!,
+    /* as a frame held as its references is sent */
+    unsent: renderSnapshot(structuredClone({ ...input, html: undefined, held }))!,
     direct: inFrameSnapshot(input, (snapshot) => renderSource(snapshot, { ...input, held })),
     reopened: wakingHtml(map.source, defs, 'frame'),
     source: map.source,
@@ -124,7 +133,8 @@ describe('a component change rendered from the source of a frame', () => {
     ],
     ['a token', 'Icon', (html) => html.replace('<svg', '<svg style="color:var(--accent)"')],
   ])('is what the whole pass makes of it: %s', (_what, name, by) => {
-    const { whole, quick, direct, reopened, source } = rendered(name, by)
+    const { whole, quick, unsent, direct, reopened, source } = rendered(name, by)
+    expect(unsent).toEqual(quick)
     expect(direct?.kind).toBe('rerender')
     expect(quick.result).toEqual(whole.result)
     expect(quick.map).toEqual(whole.map)
@@ -142,7 +152,8 @@ describe('a component change rendered from the source of a frame', () => {
     ['a prop renamed', 'Card', (html) => html.replace('data-doop-prop="title"', 'data-doop-prop="heading"')],
     ['a prop of a nested component removed', 'Badge', (html) => html.replace(' data-doop-prop="label"', '')],
   ])('is left to the whole pass where instances may assign what it drops: %s', (_what, name, by) => {
-    const { whole, quick, direct } = rendered(name, by)
+    const { whole, quick, unsent, direct } = rendered(name, by)
+    expect(unsent).toEqual(whole)
     expect(direct).toBeUndefined()
     expect(quick).toEqual(whole)
     expect(quick.result.kind).toBe('write')

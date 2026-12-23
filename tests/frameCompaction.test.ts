@@ -11,6 +11,7 @@ import type { Frame } from '../shared/types.ts'
 import { priorState } from '../server/actions/versions.ts'
 import {
   deleteFrame,
+  dropFrameSaves,
   restFramesThrough,
   saveComponent,
   saveFrame,
@@ -18,9 +19,9 @@ import {
   saveFrameVersion,
   settleWrites,
 } from '../server/db/persist.ts'
-import { unloadHtml } from '../server/frameHtml.ts'
-import { frameMapOf, keepFrameMap } from '../server/frameMaps.ts'
-import { beginOperation, withinOperation } from '../server/workBudget.ts'
+import { forgetView, unloadHtml } from '../server/frameHtml.ts'
+import { frameMapOf, keepFrameMap, standingMap } from '../server/frameMaps.ts'
+import { beginOperation, onOperation, withinOperation } from '../server/workBudget.ts'
 
 const insert = vi.hoisted(() => vi.fn())
 vi.mock('../server/db/index.ts', async () => {
@@ -28,16 +29,22 @@ vi.mock('../server/db/index.ts', async () => {
   /* the queries the save path makes, all finding nothing */
   const found = async () => []
   const rows = { orderBy: () => ({ limit: found, offset: found }) }
-  return {
-    db: {
-      insert: (table: unknown) => ({
-        values: (row: unknown) =>
-          table === frameVersions ? insert(row) : { onConflictDoUpdate: async () => insert(row) },
-      }),
-      select: () => ({ from: () => ({ where: () => rows }) }),
-      delete: () => ({ where: async () => {} }),
-    },
+  const db = {
+    insert: (table: unknown) => ({
+      values: (row: unknown) =>
+        table === frameVersions
+          ? insert(row)
+          : /* a frame's row, written in one statement with what it uses (writeOutlined) */
+            {
+              onConflictDoUpdate: () => ({ returning: () => insert(row) }),
+              onConflictDoNothing: async () => insert(row),
+            },
+    }),
+    select: () => ({ from: () => ({ where: () => rows }) }),
+    delete: () => ({ where: async () => {} }),
+    execute: async () => {},
   }
+  return { db }
 })
 
 restFramesThrough(() => [])
@@ -88,6 +95,14 @@ it('does not insert an old row after deletion, even if its id is reused', async 
   work.finish()
   await settleWrites(() => replacement)
   expect(insert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ html: 'replacement' }))
+})
+
+it('does not write the saves still waiting when their canvas is deleted', async () => {
+  const frame = large('of a deleted canvas')
+  saveFrame(frame)
+  dropFrameSaves([frame])
+  await settleWrites(() => frame)
+  expect(insert).not.toHaveBeenCalled()
 })
 
 it('cannot let an earlier compaction overwrite a newer save', async () => {
@@ -194,7 +209,70 @@ describe('a large frame edited again', () => {
     work.finish()
     await settleWrites(() => frame)
     expect(insert).toHaveBeenCalledTimes(1)
-    expect(frameMapOf(frame)).toBe(map)
+    expect(frameMapOf(frame)?.source).toBe(map!.source)
+    expect(frame.html).toBe(view)
+  })
+
+  it('stores a frame held as its references, and the version an edit replaced, as they are', async () => {
+    const conversions = countConversions()
+    const operations: string[] = []
+    const stop = onOperation({ begin: ({ name }) => operations.push(name), end: () => {} })
+    try {
+      const frame: Frame = { ...large('held'), html: wakingHtml(source, [def], 'held') }
+      keepFrameMap(frame, wakingMap(source, [def], 'held').map)
+      const prior = priorState(frame)
+      expect(prior.standing).toBe(true)
+      saveFrame(frame, true)
+      await settleWrites(() => frame)
+      expect(lastRow()).toBe(source)
+      const version = { ...prior, id: 'v', frameId: frame.id, savedAt: 1, savedBy: 'Ada', htmlBytes: 1 }
+      saveFrameVersion(version, prior.map, prior.standing)
+      await settleWrites(() => undefined)
+      expect(lastRow()).toBe(source)
+      expect(conversions).not.toHaveBeenCalled()
+      expect(operations.filter((name) => name.startsWith('compact'))).toEqual([])
+    } finally {
+      stop()
+    }
+  })
+
+  it.each([
+    { where: 'markup', change: { template: def.template.replace('Buy', '<img src="/a/pic123.png">') } },
+    {
+      where: 'choices',
+      change: {
+        template: def.template.replace('>Buy', '><img data-doop-part="pic" data-doop-prop="pic">'),
+        props: [{ name: 'pic', type: 'enum' as const, options: ['/a/pic123.png'], default: '/a/pic123.png' }],
+      },
+    },
+    { where: 'nothing', change: {} },
+  ])('files the assets of a frame held as its references: named by $where', async ({ where, change }) => {
+    const filled = { ...def, ...change }
+    const using = { ...filled, template: filled.template.replace('<button ', `<button class="${'wide '.repeat(30)}" `) }
+    restFramesThrough(() => [using])
+    saveComponent('canvas', using, true)
+    const written: string[] = []
+    const stop = onOperation({ begin: ({ name }) => written.push(name), end: () => {} })
+    try {
+      const plain = source.replaceAll(/ label="[^"]*"/g, '')
+      const { view, map } = wakingMap(plain, [using], 'assets')
+      const frame: Frame = { ...large('assets'), html: view }
+      keepFrameMap(frame, map)
+      expect(standingMap(frame)).toBeDefined()
+      forgetView(frame)
+      saveFrame(frame, true)
+      await settleWrites(() => frame)
+      const refs = insert.mock.calls.map(([row]) => row).filter(Array.isArray)
+      expect(refs).toEqual(view.includes('/a/pic123.png') ? [[{ assetId: 'pic123', frameId: 'assets' }]] : [])
+      expect(view.includes('/a/pic123.png')).toBe(where !== 'nothing')
+      /* its HTML is written out to look for them only when it can hold one */
+      expect(written.filter((name) => name !== 'describe frame')).toEqual(
+        where === 'nothing' ? [] : ['write out frame assets'],
+      )
+    } finally {
+      stop()
+      restFramesThrough(() => [def])
+    }
   })
 
   it('holds a map no longer than the page it is of', () => {

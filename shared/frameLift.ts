@@ -58,8 +58,8 @@ export function wakingMap(
 /** The map of a view rendered with this trace, for a read that did nothing but write the
  *  references of its source out: none was lost or rendered from a kept revision, and no
  *  instance stored written out was brought up to date. */
-export function tracedMap(source: string, view: string, { spans, used }: WakeTrace): FrameMap | undefined {
-  return keptMap(source, view, spans, [...used], true)
+export function tracedMap(source: string, view: string, { spans, used, madeUp }: WakeTrace): FrameMap | undefined {
+  return keptMap(source, view, spans, [...used], !madeUp)
 }
 
 export interface MoveOptions extends RestOptions {
@@ -113,7 +113,8 @@ export function replaceReferences(
   changes: ReadonlyMap<string, { after: string; shown: string; shows: string }>,
   defs: Iterable<ComponentDef>,
 ): FrameMap | undefined {
-  const before = map.source
+  /* read once: a map may put either together when asked for it */
+  const { source: before, view: shown } = map
   const source: string[] = []
   const view: string[] = []
   const spans: ReferenceSpan[] = []
@@ -123,13 +124,13 @@ export function replaceReferences(
     const reference = before.slice(span.start, span.end)
     const change = changes.get(reference)
     if (change) {
-      if (found.has(reference) || map.view.slice(span.viewStart, span.viewEnd) !== change.shown) return undefined
+      if (found.has(reference) || shown.slice(span.viewStart, span.viewEnd) !== change.shown) return undefined
       found.add(reference)
     }
     const gap = before.slice(cursor, span.start)
     const [now, shows] = change
       ? [change.after, change.shows]
-      : [reference, map.view.slice(viewCursor + gap.length, span.viewEnd)]
+      : [reference, shown.slice(viewCursor + gap.length, span.viewEnd)]
     source.push(gap, now)
     view.push(gap, shows)
     const start = length + gap.length
@@ -142,7 +143,7 @@ export function replaceReferences(
   }
   if (found.size !== changes.size) return undefined
   source.push(before.slice(cursor))
-  view.push(map.view.slice(viewCursor))
+  view.push(shown.slice(viewCursor))
   const used = [...new Set([...map.defs, ...defs])]
   return keptMap(source.join('') as SourceHtml, view.join(''), spans, used, map.exact)
 }

@@ -36,7 +36,7 @@ vi.mock('../server/components.ts', async (original) => {
 import { restingHtml } from '../shared/frameRest.ts'
 import { wakingHtml } from '../shared/frameWake.ts'
 import { refreshResident, retainCompactRead } from '../server/compactResident.ts'
-import { currentFrameMap, frameMapOf, keepFrameMap } from '../server/frameMaps.ts'
+import { currentFrameMap, frameMapOf, keepFrameMap, standingMap } from '../server/frameMaps.ts'
 import { restingMap } from '../shared/frameLift.ts'
 import { withoutSlotKeys } from '../shared/slotKeys.ts'
 import { residentDigest, residentSource, residentOverview } from '../server/frameHtml.ts'
@@ -221,15 +221,17 @@ describe('the propagation queue', () => {
       expect(residentDigest(frame)).toBeUndefined()
       expect(residentOverview(frame)).toBeUndefined()
       const expected = wakingHtml(stored, defs, frame.id)
-      expect(frameSummary(frame).htmlBytes).toBe(expected.length)
-      expect(residentOverview(frame)?.length).toBe(expected.length)
+      expect(frameSummary(frame).htmlBytes).toBe(stored.length)
+      expect(residentOverview(frame)).toBeUndefined()
       expect(frame.html).toBe(expected)
+      expect(residentOverview(frame)?.length).toBe(expected.length)
       expect(frame.html).toContain('btn fresh')
       expect(residentDigest(frame)).toBeTruthy()
     }
     const first = copies[0]!
     const prior = residentDigest(first)
-    const length = first.html.length
+    /* what is stored names the component and says nothing of its markup */
+    const length = entries[0]!.stored.length
     const mark = first.rendered
     const def = current(canvas.id, button.id)
     const change = (template: string) =>
@@ -243,7 +245,7 @@ describe('the propagation queue', () => {
       transaction(() => {
         store.rerenderFrame(first.id, upgrade)
         expect(residentDigest(first)).toBeUndefined()
-        expect(frameSummary(first).htmlBytes).toBeGreaterThan(length)
+        expect(frameSummary(first).htmlBytes).toBe(length)
         expect(first.html).toContain('btn again-longer')
         throw new Error('refused')
       }),
@@ -568,19 +570,29 @@ describe('large frame propagation', () => {
     }
   })
 
-  it('leaves the frame lined up with its row, which a component change does not touch', async () => {
+  /* mostly text of its own, a frame holds its HTML; mostly components, the references alone */
+  it.each([
+    { kind: 'text', content: '', sent: true },
+    { kind: 'components', content: '<doop-use component="Button" label="More"></doop-use>'.repeat(1500), sent: false },
+  ])('leaves a frame of $kind lined up with its row, which a component change does not touch', async (large) => {
     const { canvas, button, buttonMain, target } = await largeFrame()
     const defs = () => store.getComponents(canvas.id)
+    if (large.content) actions.updateFrame(target.id, { html: doc(large.content + '<p>body</p>') }, actor)
+    await propagation.whenIdle()
     keepFrameMap(target, restingMap(target.html, defs()).map)
     const { source } = frameMapOf(target)!
     const { updatedAt } = target
+    const before = current(canvas.id, button.id)
     const run = vi.spyOn(Piscina.prototype, 'run')
     restyle(buttonMain.id, 'fresh')
     await propagation.whenIdle()
-    /* the worker is given what it needs to render the frame from its source */
-    expect(run.mock.calls.map(([task]) => (task as RenderInput).held)).toMatchObject([
-      { source, exact: true, changed: [{ id: button.id }] },
-    ])
+    /* the worker renders it from its source, and writes out itself the HTML nobody holds */
+    expect(run).toHaveBeenCalledTimes(1)
+    const { html, held } = run.mock.calls[0]![0] as RenderInput
+    expect(html !== undefined).toBe(large.sent)
+    expect(standingMap(target) !== undefined).toBe(!large.sent)
+    expect(held).toMatchObject({ source, exact: true })
+    expect(held?.defs).toContain(before)
     expect(target.html).toContain('btn fresh')
     expect(target.updatedAt).toBe(updatedAt)
     expect(frameMapOf(target)).toMatchObject({ source, view: target.html })
