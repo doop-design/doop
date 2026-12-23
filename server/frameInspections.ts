@@ -42,10 +42,9 @@ export interface FramesInspection {
 /** Renders each frame and keeps what is wrong with it. One that fails to render is listed, and the rest go on. */
 export async function inspectFrames(frames: Frame[]): Promise<FramesInspection> {
   /* snapshots, so a frame edited while the others render is reported as it was when the call began */
-  const queue = frames.map((frame) => ({ ...frame }))
-  const pageIds = frames.map((frame) => {
+  const queue = frames.map((frame) => {
     const canvas = store.getCanvas(frame.canvasId)
-    return canvas ? framePageId(canvas, frame) : (frame.pageId ?? '')
+    return { ...frame, pageId: canvas ? framePageId(canvas, frame) : (frame.pageId ?? '') }
   })
   const outcomes: Array<FrameInspection | Error> = []
   const startBy = performance.now() + START_WITHIN_MS
@@ -65,20 +64,14 @@ export async function inspectFrames(frames: Frame[]): Promise<FramesInspection> 
 
   const report: FramesInspection = { inspected: 0, withProblems: 0, problemCount: 0, frames: [] }
   const failed: NonNullable<FramesInspection['failed']> = []
-  queue.forEach((frame, index) => {
+  queue.forEach(({ id, name, pageId }, index) => {
     const outcome = outcomes[index]!
-    if (outcome instanceof Error) return void failed.push({ id: frame.id, name: frame.name, error: outcome.message })
+    if (outcome instanceof Error) return void failed.push({ id, name, error: outcome.message })
     report.inspected++
     report.problemCount += outcome.problemCount
     if (!outcome.problemCount) return
     report.withProblems++
-    report.frames.push({
-      id: frame.id,
-      name: frame.name,
-      pageId: pageIds[index] ?? '',
-      problemCount: outcome.problemCount,
-      problems: outcome.problems,
-    })
+    report.frames.push({ id, name, pageId, problemCount: outcome.problemCount, problems: outcome.problems })
   })
   return failed.length ? { ...report, failed } : report
 }

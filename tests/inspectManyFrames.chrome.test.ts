@@ -154,9 +154,18 @@ describe.skipIf(!findBrowserPath())('inspect_frame over many frames', () => {
     expect((whole.frames as { id: string }[]).map((frame) => frame.id)).toEqual([cart!.id, done!.id])
     expect(whole).not.toHaveProperty('next_after')
 
-    const checkout = await report({ canvas_id: shop.canvas.id, page_id: shop.pages[0] })
+    const scope = { canvas_id: shop.canvas.id, page_id: shop.pages[0] }
+    const checkout = await report(scope)
     expect(checkout).toMatchObject({ inspected: 2, withProblems: 1, total: 2 })
     expect(checkout.frames).toEqual([expect.objectContaining({ id: done!.id, pageId: shop.pages[0] })])
+    expect(await refusal({ ...scope, after: cart!.id })).toContain('start again without after')
+    expect(await report({ ...scope, after: done!.id })).toEqual({
+      inspected: 0,
+      withProblems: 0,
+      problemCount: 0,
+      frames: [],
+      total: 2,
+    })
   }, 60_000)
 
   it('renders a capped number of frames a call, and goes on from where it stopped', async () => {
@@ -215,6 +224,9 @@ describe.skipIf(!findBrowserPath())('inspect_frame over many frames', () => {
 
     const full = await report({ frame_id: cart!.id })
     expect(full).toMatchObject({ design: expect.any(Object), elements: expect.any(Array), problemCount: 1 })
+    expect(short.problems).toEqual(full.problems)
+    const batch = await report({ frame_ids: [cart!.id, cart!.id] })
+    expect(batch).toMatchObject({ inspected: 1, frames: [{ id: cart!.id, problems: full.problems }] })
   }, 60_000)
 
   it('refuses a call that names nothing, or names it twice', async () => {

@@ -51,6 +51,9 @@ it('keeps only the frames with problems, counts every problem, and lists a frame
   const frames = [frame('Clean'), frame('Faulty one'), frame('Broken'), frame('Faulty two', 'second'), frame('Fine')]
   const checking = inspectFrames(frames)
   /* a frame edited while the others render is reported as it was when the call began */
+  frames[1]!.pageId = 'second'
+  frames[3]!.pageId = 'first'
+  frames[3]!.name = 'Renamed'
   frames[3]!.html = '<p>edited since</p>'
   expect(await checking).toEqual({
     inspected: 4,
