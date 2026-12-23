@@ -29,13 +29,6 @@ const stampOf = (frame: Frame) => `${frame.updatedAt}:${frame.rendered ?? 0}`
 
 const scanned = new WeakMap<Canvas, DependencyIndex>()
 
-const tally = { passes: 0, framesScanned: 0 }
-
-/** How often the index walked a canvas, and how many frames it had to read: what tests count. */
-export function usageScans(): { passes: number; framesScanned: number } {
-  return { ...tally }
-}
-
 /** The frame's HTML was read from storage again: what it renders from may have changed while
  *  it was out of memory (a component that gained a nested one), with neither `updatedAt` nor
  *  `rendered` moving, so its kept counts are counted again. */
@@ -49,7 +42,6 @@ function countsOf(kept: DependencyIndex, frame: Frame) {
   // A cold page keeps its last counts until it wakes. The store calls
   // forgetCounts if rendering on wake changed the stored document.
   if (known) return known
-  tally.framesScanned += 1
   // An unloaded, unindexed frame still triggers the existing page load
   // and retry. Never interpret a missing document as zero instances.
   const counts = instancesShown(frame)
@@ -70,7 +62,6 @@ function scan(
   canvas: Canvas,
   visit: (frame: Frame, index: DependencyIndex, counts: ReadonlyMap<string, number>) => void,
 ) {
-  tally.passes += 1
   let kept = scanned.get(canvas)
   if (!kept) scanned.set(canvas, (kept = new DependencyIndex()))
   const present = new Set<string>()

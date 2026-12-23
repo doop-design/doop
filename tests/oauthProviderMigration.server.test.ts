@@ -29,7 +29,7 @@ const NEW_TABLES = [
 /* What the migrations after 0074 made. Taking 0074 back takes them back too (the server
    applies every migration newer than the journal's last row), so each must be undone here:
    a migration added after 0074 that creates a table or an index on an older table lists it. */
-const LATER_TABLES = ['actor_ticket_holders', 'cli_agent_preferences', 'property_edits']
+const LATER_TABLES = ['component_refs', 'actor_ticket_holders', 'cli_agent_preferences', 'property_edits']
 const LATER_INDEXES = ['canvases_owner_idx', 'canvases_workspace_idx', 'canvases_link_access_idx']
 
 const HOUR = 60 * 60 * 1000
@@ -54,7 +54,9 @@ beforeAll(async () => {
   const pg = new PGlite(path.join(first.dataDir, 'data', 'pg'))
   try {
     for (const table of [...NEW_TABLES, ...LATER_TABLES]) await pg.exec(`DROP TABLE "${table}" CASCADE`)
-    await pg.exec('ALTER TABLE "frames" DROP COLUMN "asset_refs_pending"')
+    await pg.exec(
+      'ALTER TABLE "frames" DROP COLUMN "asset_refs_pending", DROP COLUMN "outline_at", DROP COLUMN "html_length", DROP COLUMN "colors", DROP COLUMN "fonts", DROP COLUMN "sync_marker"',
+    )
     await pg.exec('ALTER TABLE "workspaces" DROP COLUMN "frame_statuses"')
     await pg.exec('ALTER TABLE "components" DROP COLUMN "community_origin"')
     await pg.exec('ALTER TABLE "comments" DROP COLUMN "author_kind", DROP COLUMN "edited_at"')

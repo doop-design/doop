@@ -72,8 +72,10 @@ import type { DesignToken, TokenType } from '../../shared/designTokens.ts'
 import { parseRunnerPick } from '../../shared/agentRunner.ts'
 import { byStack } from '../../shared/frameStack.ts'
 import { normalizeFrameFields } from '../../shared/frameFields.ts'
-import { htmlLoaded, unloadHtml } from '../frameHtml.ts'
+import { htmlLoaded, residentSource, unloadHtml } from '../frameHtml.ts'
 import { MAX_PARSE_HERE, frameMapOf, keepFrameMap, standingMap } from '../frameMaps.ts'
+import { describedStill, filedOutline, keepOutline, outlineToFile, type FrameOutline } from '../storedText.ts'
+import { fileOutline, outlineColumns, outlineMovedTo, writeOutlined } from './writes/frameOutline.ts'
 import { definitionSerial } from '../frameRest.ts'
 import { moveFrameMap, rendersFrom, restingMap } from '../../shared/frameLift.ts'
 import { unpackMap, type FrameMap } from '../../shared/frameMap.ts'
@@ -200,7 +202,7 @@ function atRest(canvasId: string, html: string, prior?: FrameMap): Resting | Pro
     const key = restingKey(canvasId, html, defs, stored)
     const kept = keptResting.get(key)
     if (kept !== undefined) return { html: kept }
-    if (isActorCanvas(canvasId) || html.length < WORKER_THRESHOLD || !html.includes(DOOP_ATTR.instance)) {
+    if (html.length < WORKER_THRESHOLD || !html.includes(DOOP_ATTR.instance)) {
       const { source, map } = convert(canvasId, () => restingMap(html, defs, { stored }))
       return keepResting(key, { html: source, map })
     }
@@ -1040,13 +1042,38 @@ async function writeFrameRow(f: Frame, mustLand: boolean): Promise<void> {
   /* a component change that rendered the frame again meanwhile saved nothing, and left the map of
      what the frame shows now: that one stands */
   if (!onActor && htmlLoaded(f) && frameMapOf(f) === prior) keepFrameMap(f, resting.map)
+  /* an actor's row is written as soon as its actor has the frame: with what it says already, or
+     what it uses is filed below */
+  const outline = onActor ? filedOutline(f) : outlineToFile(f, resting.html, componentsOf?.(f.canvasId))
   row.html = resting.html
-  const { id, createdAt, ...set } = row
-  await db.insert(t.frames).values(row).onConflictDoUpdate({ target: t.frames.id, set })
+  await saveRow(row, outline, onActor && html === undefined && describedStill(f))
+  if (outline && f.updatedAt === row.updatedAt) keepOutline(f, outline)
   /* a save made while this one was in flight keeps the frame dirty */
   frameQueue.saved(f.id, generation)
   if (standing) await syncAssetRefs(f, namesAssets(f.canvasId, standing) ? standing.view : '')
   else if (html !== undefined) await syncAssetRefs(f, html)
+  if (onActor && !outline && html !== undefined) await fileActorOutline(f, html, row.updatedAt)
+}
+
+/** A frame's row, and the components it uses with it where its outline is known. `sameText`: the
+ *  row is of the HTML it already describes, whose fields alone changed. */
+async function saveRow(row: ReturnType<typeof frameRow>, outline: FrameOutline | undefined, sameText: boolean) {
+  const values = { ...row, ...(outline ? outlineColumns(outline, row.updatedAt) : {}) }
+  const { id: _id, createdAt: _createdAt, ...columns } = values
+  const set = sameText && !outline ? { ...columns, outlineAt: outlineMovedTo(row.updatedAt) } : columns
+  const write = db.insert(t.frames).values(values).onConflictDoUpdate({ target: t.frames.id, set })
+  if (outline) await writeOutlined(db, write.returning({ id: t.frames.id }), outline)
+  else await write
+}
+
+/** canvas-actors: file what a frame uses, whose row is written. `html` is the frame as it renders;
+ *  its actor stores it as references, and those are what is described. */
+async function fileActorOutline(frame: Frame, html: string, at: number): Promise<void> {
+  const text = standingMap(frame)?.source ?? residentSource(frame) ?? (await atRest(frame.canvasId, html)).html
+  const outline = outlineToFile(frame, text, componentsOf?.(frame.canvasId))
+  if (!outline) return
+  await fileOutline(frame.id, at, outline)
+  if (frame.updatedAt === at) keepOutline(frame, outline)
 }
 
 /** The map of a frame held as its references, when those are what its row stores: every
@@ -1303,14 +1330,13 @@ export function viewAssetsThrough(view: (canvasId: string, html: string) => stri
    set on every durable write (never increment/decrement — nothing to drift). A change to
    a component's stylesheet writes no frame, so an asset it starts to name joins a frame's
    refs with that frame's own next write. */
-/** canvas-actors: a frame's `asset_refs` worked out from this HTML (server/actorRefs.ts, for a
- *  frame filed while its HTML was out of memory). Read there as a property of this module, which
- *  knip cannot follow.
+/** canvas-actors: a frame's `asset_refs` and `component_refs` worked out from this HTML
+ *  (server/actorRefs.ts, for a frame filed while its HTML was out of memory). Read there as a
+ *  property of this module, which knip cannot follow.
  *  @public */
-export function writeAssetRefs(
-  { id, canvasId, updatedAt }: Pick<Frame, 'id' | 'canvasId' | 'updatedAt'>,
-  html: string,
-): Promise<void> {
+export async function writeAssetRefs(frame: Frame, html: string): Promise<void> {
+  const { id, canvasId, updatedAt } = frame
+  await awaited(fileActorOutline(frame, html, updatedAt))
   return awaited(
     db.transaction(async (tx) => {
       const [row] = await tx

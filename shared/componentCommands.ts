@@ -22,6 +22,7 @@ import {
   parseHtml,
   parseHtmlFragment,
   parseTemplateRoot,
+  partsOfShared,
   readInstance,
   renderInstance,
   rootFragment,
@@ -238,6 +239,8 @@ const USE_OVERRIDES = /(?<![\w-])overrides=(?:"([^"]*)"|'([^']*)')/g
 /* a nested instance swapped to another component (PartOverride `swap`), in overrides JSON as an
    attribute holds it or as it stands */
 const SWAP_REFERENCE = /(?:"|&quot;)swap(?:"|&quot;):(?:"|&quot;)([^"&]+)(?:"|&quot;)/g
+/* most overrides name no component, and are not read */
+const NAMES_COMPONENT = /swap|doop-use/i
 
 /** The components a frame's text refers to (`<doop-use component=…>`, and a nested instance a
  *  reference swaps to another one), counted, by the id of the definition each resolves to
@@ -255,21 +258,164 @@ export function referenceCounts(text: string, defs: readonly ComponentDef[]): Ma
 /** Raw reference names, including unresolved names and swaps. */
 export function referenceNames(text: string): Map<string, number> {
   const counts = new Map<string, number>()
-  const swaps = [...text.matchAll(USE_OVERRIDES)].flatMap((m) => [...(m[1] ?? m[2] ?? '').matchAll(SWAP_REFERENCE)])
-  for (const match of [...text.matchAll(USE_REFERENCE), ...swaps]) {
-    const ref = match[1] ?? ''
-    counts.set(ref, (counts.get(ref) ?? 0) + 1)
+  collectNames(text, (ref) => counts.set(ref, (counts.get(ref) ?? 0) + 1))
+  return counts
+}
+
+function collectNames(text: string, add: (ref: string) => void) {
+  for (const match of text.matchAll(USE_REFERENCE)) add(match[1] ?? '')
+  eachOverrides(text, NAMES_COMPONENT, (parts, written) => {
+    if (!parts) for (const swap of written.matchAll(SWAP_REFERENCE)) add(swap[1] ?? '')
+    /* a nested instance swapped to another component, and the instances in the content of a
+       nested slot or of a part rewritten whole */
+    eachPart(parts, (part) => {
+      if (typeof part.swap === 'string') add(part.swap)
+      for (const content of [part.html, part.slot]) if (typeof content === 'string') collectNames(content, add)
+    })
+  })
+}
+
+/** The overrides of each reference in a text that `mentions` finds something in, by part, and as
+ *  written: `parts` is null for ones that are not JSON. */
+function eachOverrides(
+  text: string,
+  mentions: RegExp,
+  visit: (parts: InstanceOverrides['parts'] | null, written: string) => void,
+) {
+  for (const match of text.matchAll(USE_OVERRIDES)) {
+    const written = match[1] ?? match[2] ?? ''
+    if (!mentions.test(written)) continue
+    let parts: InstanceOverrides['parts'] | null = null
+    try {
+      parts = JSON.parse(
+        written
+          .replace(/&lt;/g, '<')
+          .replace(/&quot;/g, '"')
+          .replace(/&amp;/g, '&'),
+      )
+    } catch {
+      /* `visit` has what is written */
+    }
+    visit(parts, written)
+  }
+}
+
+/** Every part an instance's overrides change, those of its nested instances too. */
+function eachPart(parts: InstanceOverrides['parts'] | null, visit: (part: PartOverride) => void) {
+  for (const part of Object.values(parts ?? {})) {
+    if (!part) continue
+    visit(part)
+    eachPart(part.use?.parts, visit)
+  }
+}
+
+const USE_OPENING = /<doop-use\b[^>]*/gi
+const COLOR_ATTRIBUTE = /\s[a-z][\w-]*="(#[0-9a-f]{3,8})"/gi
+const COLOR = /^#[0-9a-f]{3,8}$/i
+/* most overrides change words, and are not read */
+const NAMES_STYLE = /#[0-9a-f]{3}|font-family/i
+
+/** The style a text's references give their instances, which stands in no `style` attribute of
+ *  the text: the declarations they set, a color a prop is given, and the markup they put in a part.
+ *  What a prop is for is the component's to say, so any with a color for its value counts. */
+export function referenceStyles(text: string): { declarations: string[]; markup: string[] } {
+  const declarations: string[] = []
+  const markup: string[] = []
+  for (const [opening] of text.matchAll(USE_OPENING))
+    for (const [, color] of opening.matchAll(COLOR_ATTRIBUTE)) declarations.push(`color:${color}`)
+  eachOverrides(text, NAMES_STYLE, (parts) =>
+    eachPart(parts, (part) => {
+      for (const [name, value] of Object.entries(part.style ?? {})) if (value) declarations.push(`${name}:${value}`)
+      for (const value of Object.values(part.use?.props ?? {}))
+        if (COLOR.test(value)) declarations.push(`color:${value}`)
+      for (const content of [part.html, part.slot]) if (typeof content === 'string') markup.push(content)
+    }),
+  )
+  return { declarations, markup }
+}
+
+/** The instances a frame's text places itself, by component: its references with what their
+ *  overrides put in them, and any instance written out (one of a deleted component, or in a frame
+ *  not stored as references yet). What a component's own template nests is not among them: that is
+ *  the definition's to say (`nestingOf`), and changes with it. */
+export function placedCounts(text: string, defs: readonly ComponentDef[]): Map<string, number> {
+  const counts = referenceCounts(text, defs)
+  const written = instanceTags(text)
+  if (!written.length) return counts
+  const shown = new Map(defs.map((def) => [def.id, def]))
+  const nested = new Set([...new Set(written.map(({ id }) => id))].flatMap((id) => nestedKeys(shown.get(id), defs)))
+  for (const { id, part } of written) {
+    /* the template it stands in names this component for this part: the template put it there */
+    if (shown.has(id) && !nested.has(`${part} ${id}`)) counts.set(id, (counts.get(id) ?? 0) + 1)
   }
   return counts
+}
+
+const TAG_ATTRIBUTE = /\s+([^\s=>/]+)(?:="([^"]*)")?/y
+/* a "<" in the values of one tag's attributes, as text stored by an older parser has them */
+const MAX_ANGLES = 50
+
+/** The instances written out in a document, each with the part of a template it stands for: read
+ *  from their tags as the pipeline writes them, never a parse. */
+function instanceTags(text: string): { id: string; part: string | undefined }[] {
+  const found: { id: string; part: string | undefined }[] = []
+  for (let at = text.indexOf(INSTANCE_MARKER); at !== -1; at = text.indexOf(INSTANCE_MARKER, at + 1)) {
+    const attributes = tagAround(text, at)
+    const id = attributes?.get(DOOP_ATTR.instance)
+    if (id !== undefined) found.push({ id, part: attributes?.get(DOOP_ATTR.part) })
+  }
+  return found
+}
+
+/** The attributes of the tag that has one at `at`. None where that is in the text of a paragraph. */
+function tagAround(text: string, at: number): Map<string, string> | undefined {
+  let open = at
+  for (let tries = 0; tries < MAX_ANGLES && open > 0; tries++) {
+    open = text.lastIndexOf('<', open - 1)
+    const name = /<[a-z][^\s>/]*/iy
+    name.lastIndex = Math.max(open, 0)
+    if (!name.test(text)) continue
+    const attributes = new Map<string, string>()
+    let reaches = false
+    TAG_ATTRIBUTE.lastIndex = name.lastIndex
+    for (let match = TAG_ATTRIBUTE.exec(text); match; match = TAG_ATTRIBUTE.exec(text)) {
+      reaches ||= match.index === at
+      attributes.set(match[1] ?? '', match[2] ?? '')
+    }
+    if (reaches) return attributes
+  }
+}
+
+/** The nested instances of a template, each as its part key and the component it names. Not those
+ *  it puts in a nested instance's slot: an instance keeps that content as its own. */
+function nestedKeys(def: ComponentDef | undefined, defs: readonly ComponentDef[]): string[] {
+  return [...(def ? partsOfShared(def.template) : [])].flatMap(([key, { isUse, el }]) => {
+    const nested = isUse && findComponent(defs, attrOf(el, 'component') ?? '')
+    return nested ? [`${key} ${nested.id}`] : []
+  })
 }
 
 /** The components whose templates put `id` inside them, however deep: where a frame holds one
  *  of these, its instances of `id` are only in its rendered form. */
 export function componentsNesting(defs: readonly ComponentDef[], id: string): Set<string> {
+  return nestingOf(defs).above(id)
+}
+
+/** Which of these components are built from which. */
+export function nestingOf(defs: readonly ComponentDef[]) {
   // Build from this command's definitions. A rollback or replacement
   // never leaves an actor with a cached edge to a speculative component.
   const graph = new DependencyIndex()
   for (const def of defs) graph.replace(def.id, String(def.rev), referenceCounts(def.template, defs))
+  return {
+    /** the components whose own template puts `id` in them */
+    directlyAbove: (id: string): readonly string[] => [...(graph.consumers(id)?.keys() ?? [])],
+    /** those, and the ones built from them, however deep */
+    above: (id: string) => above(graph, id),
+  }
+}
+
+function above(graph: DependencyIndex, id: string): Set<string> {
   const nesting = new Set<string>()
   const pending = [id]
   while (pending.length) {

@@ -61,6 +61,7 @@ import { noteEditSettings } from './actorEditSettings.ts'
 import { retainCompactRead, type ResidentRefresh } from './compactResident.ts'
 import { unpackMap } from '../shared/frameMap.ts'
 import { keepFrameMap } from './frameMaps.ts'
+import { noteStoredLength } from './storedText.ts'
 import { reportRender } from './componentRenderReports.ts'
 import { noteRefsUnknown, refsHtmlLoaded } from './actorRefs.ts'
 import { env } from './env.ts'
@@ -729,6 +730,12 @@ class Store {
     return { pages, frames: [...frameIds, ...this.mainFrameIds(canvasId)] }
   }
 
+  /** What a write to this one frame reads when nobody has its page open: the frame and the
+   *  component mains, without the rest of the page. */
+  frameScope(canvasId: string, frameId: string): PageScope {
+    return { pages: [], frames: [frameId, ...this.mainFrameIds(canvasId)] }
+  }
+
   /** What drawing on a page reads (`loadForPage`), for `hold`. */
   pageScope(canvasId: string, pageId: string): PageScope {
     return { pages: [pageId], frames: this.mainFrameIds(canvasId) }
@@ -807,6 +814,7 @@ class Store {
       retainCompactRead(frame, stored, prepared.view, snapshot, prepared.verified)
       if (prepared.map) keepFrameMap(frame, unpackMap(stored, prepared.view, prepared.map, snapshot))
     }
+    noteStoredLength(frame, stored)
   }
 
   /** Stored HTML as memory holds it: its component references written out, and instances

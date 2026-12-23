@@ -225,6 +225,28 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     expect(await source()).toBe(agentEditedSource(before))
     const versions = await json<FrameVersionInfo[]>(ada.get(`/api/frames/${created.id}/versions`))
     expect(versions).toHaveLength(agentEditCount)
+
+    /* its rows say what the frames use as the actor stores them, edits of frames out of memory
+       among them, and still do once one is renamed from there */
+    const stored = await actor.frames([created.id, detachable.id, resettable.id])
+    const uses = () => {
+      const rows = frameUses(own.id)
+      for (const { id, html } of stored) expect(rows[id]).toMatchObject({ known: true, length: html.length })
+      return rows
+    }
+    let filed = {}
+    await reboot(() => void (filed = uses()))
+    /* this one has no overrides left: what it places is what its text names */
+    const named = [...resetSource.matchAll(/<doop-use component="([^"]+)"/g)].map((match) => match[1]!)
+    expect(named).toHaveLength(1)
+    expect(filed).toMatchObject({ [resettable.id]: { placed: { [named[0]!]: 1 } } })
+    const socket = await actorSocket(ada, own.id, resettable.id)
+    await socket.edit(resettable.id, { name: 'Reset copy, renamed' })
+    socket.close()
+    await until(async () =>
+      (await json<Canvas>(ada.get(`/api/canvases/${own.id}`))).frames.some((f) => f.name === 'Reset copy, renamed'),
+    )
+    await reboot(() => expect(uses()).toEqual(filed))
   }, 120_000)
 
   it('edits an actor instance stored expanded before enabling compact storage and reopens the compact result', async () => {
@@ -1654,6 +1676,22 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
       ].join('\n'),
     )
     return JSON.parse(runScript(script).trim().split('\n').at(-1)!) as string[]
+  }
+
+  /** What the rows of a canvas's frames say of them, read from the stopped server's PGlite: is it
+   *  true of the frame's version, its length, and the components it places. */
+  function frameUses(canvasId: string) {
+    return JSON.parse(
+      dbScript(`
+        const uses = {}
+        for (const row of await db.select().from(t.frames).where(eq(t.frames.canvasId, ${JSON.stringify(canvasId)}))) {
+          const refs = await db.select().from(t.componentRefs).where(eq(t.componentRefs.frameId, row.id))
+          const placed = Object.fromEntries(refs.map((ref) => [ref.componentId, ref.placed]))
+          uses[row.id] = { known: row.outlineAt === row.updatedAt, length: row.htmlLength, placed }
+        }
+        console.log(JSON.stringify(uses))
+      `),
+    ) as Record<string, { known: boolean; length: number | null; placed: Record<string, number> }>
   }
 
   /** The canvas's components, as the server holds them in memory. */
