@@ -5,6 +5,7 @@ import { DOOP_ATTR } from './doopAttrs.ts'
 import { componentsUsedBy } from './frameCompose.ts'
 import { restingHtml } from './frameRest.ts'
 import { wakingHtml } from './frameWake.ts'
+import { sameStored } from './slotKeys.ts'
 
 interface OuterTarget {
   instanceId: string
@@ -41,7 +42,10 @@ export function readOuter(snapshot: PropertySnapshot, target: OuterTarget) {
   }
   if (!root || attrOf(root.el, DOOP_ATTR.instance) !== componentId) return conflict
   const expanded = before.slice(root.start, root.end)
-  if (wakingHtml(reference, components, frameId) !== expanded || restingHtml(expanded, components) !== reference)
+  if (
+    wakingHtml(reference, components, frameId) !== expanded ||
+    !sameStored(restingHtml(expanded, components), reference)
+  )
     return unsupported
   const required = componentsUsedBy(before, components)
   if (!required.includes(def) || required.some((item) => isHollow(item) || isDeleted(item))) return unsupported

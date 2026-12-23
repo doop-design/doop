@@ -9,7 +9,8 @@ import {
 } from '../shared/frameViews.ts'
 import type { Frame } from '../shared/types.ts'
 import { composeFrameHtml } from '../shared/frameCompose.ts'
-import type { FrameResources } from '../shared/frameCompose.ts'
+import { mappedBrowserSource } from './browserSource.ts'
+import type { CanvasResources } from './frameCompose.ts'
 import { htmlLoaded, residentSource, residentDigest } from './frameHtml.ts'
 import { env } from './env.ts'
 
@@ -35,7 +36,7 @@ const maxPageBytes = 2 * 1024 * 1024
 
 export function frameView(
   frame: Frame,
-  resources: FrameResources,
+  resources: CanvasResources,
   mode: ReturnType<typeof deliveryMode>,
   streaming: boolean,
   renderer?: 'worker' | 'server',
@@ -50,6 +51,8 @@ export function frameView(
     const digest = residentDigest(frame)
     if (digest) return { ...stamp, kind: 'source', source, digest }
   }
+  const mapped = editable && renderer === 'worker' ? mappedBrowserSource(frame, resources.components) : undefined
+  if (mapped) return { ...stamp, kind: 'source', ...mapped }
   const expanded = frame.html
   if (expanded.length > maxSingleBytes) return { frameId, kind: 'too-large' }
   // Explicit browser readers can also edit ordinary or mixed documents.

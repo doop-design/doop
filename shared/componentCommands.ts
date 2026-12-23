@@ -57,6 +57,7 @@ import { InvalidCommandError, isRecord, type FrameFields, type NewFrameFields } 
 import { blankComponent, bumpRevision, contextFor, withinRevision, type FrameWriteStore } from './framePipeline.ts'
 import type { Frame } from './types.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
+import { slotsAsEdited } from './slotKeys.ts'
 
 /**
  * The component commands of the canvas write entry (server/canvasWrites.ts: `create-component`,
@@ -766,9 +767,9 @@ function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
     if (count > 1) fail(`find text occurs ${count} times — include more context so it matches once`)
     const html = def.template.replace(input.find, input.replace ?? '')
     if (newInlineData(html, def.template).length) fail('A replacement cannot add base64 data. Use an asset URL.')
-    return html
+    return slotsAsEdited(html, def.template)
   }
-  return input.html
+  return input.html === undefined ? undefined : slotsAsEdited(input.html, def.template)
 }
 
 /** A component changed: its template by find and replace or whole, its styles, name,

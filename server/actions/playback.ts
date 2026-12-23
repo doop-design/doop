@@ -1,3 +1,4 @@
+import { sharedEnd, sharedStart } from '../../shared/commonEnds.ts'
 import { healPartialHtml } from '../../shared/partialHtml.ts'
 import { afterCommit, inTransaction } from '../journal.ts'
 import { store } from '../store.ts'
@@ -90,22 +91,13 @@ export function frameForViewers(frame: Frame): Frame {
   return streams.has(frame.id) ? { ...frame, html: healPartialHtml(frame.html) } : frame
 }
 
-function commonPrefixLen(a: string, b: string): number {
-  const n = Math.min(a.length, b.length)
-  let i = 0
-  while (i < n && a[i] === b[i]) i++
-  return i
-}
-
 /** Where two documents diverge, and how much they share at the start plus
  *  the end. An edit in one spot (a find/replace, typing in one element)
  *  leaves nearly everything shared however early in the document it sits;
  *  only a rewrite scores low. */
 export function sharedSpan(a: string, b: string): { prefix: number; shared: number } {
-  const prefix = commonPrefixLen(a, b)
-  const room = Math.min(a.length, b.length) - prefix
-  let suffix = 0
-  while (suffix < room && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++
+  const prefix = sharedStart(a, b)
+  const suffix = sharedEnd(a, b, Math.min(a.length, b.length) - prefix)
   return { prefix, shared: prefix + suffix }
 }
 

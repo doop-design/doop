@@ -25,6 +25,7 @@ import {
   type UpdateInput,
   type UpdateResult,
 } from '../shared/componentCommands.ts'
+import { describeInstance, type AgentInstance } from '../shared/agentFrame.ts'
 import { editInForms, frameForms, type FrameEdit, type FrameForms } from '../shared/frameCommands.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
 import { decodeQuotes, familyKey, fontFaceRule, usesFamily, type CustomFont } from '../shared/fonts.ts'
@@ -40,7 +41,6 @@ import {
   isElement,
   kidsOf,
   measureTree,
-  readInstance,
   tagBalance,
   BALANCED_TAGS,
   type BalancedTag,
@@ -69,6 +69,7 @@ import { afterCommit, atomic } from './journal.ts'
 import { usageByComponent, usageOf } from './componentUsage.ts'
 import { store } from './store.ts'
 import { sourceHtml } from './frameCompose.ts'
+import { readAgentFrame } from './framePatch.ts'
 import { mayPublishLibrary } from './workspaces.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
@@ -299,7 +300,8 @@ export function componentDetail(canvas: Canvas, def: ComponentDef) {
  *  Nothing the canvas supplies is in it, the token block included (a frame stored before
  *  lean storage still carries one): agents write `var(--name)` and never the block. */
 export function compactFrameHtml(frame: Frame): string {
-  return sourceHtml(frame.canvasId, compactDocument(frame.html, contextFor(frame.canvasId)))
+  const read = readAgentFrame(frame)
+  return read ? read.html : sourceHtml(frame.canvasId, compactDocument(frame.html, contextFor(frame.canvasId)))
 }
 
 /**
@@ -375,25 +377,11 @@ function netWords(net: number): string {
 }
 
 /** Every instance in a frame: what each is, its props, what it overrides. */
-export function instancesIn(frame: Frame) {
+export function instancesIn(frame: Frame): readonly AgentInstance[] {
+  const read = readAgentFrame(frame)
+  if (read) return read.instances
   const ctx = contextFor(frame.canvasId)
-  return findMarked(frame.html, DOOP_ATTR.instance).flatMap((found) => {
-    const id = attrOf(found.el, DOOP_ATTR.instance)!
-    const def = ctx.find(id)
-    const state = readInstance(found.el, def, ctx)
-    if (!state) return []
-    return [
-      {
-        instance_id: state.instanceId,
-        component: def?.name ?? id,
-        /* its component was deleted: it keeps its look, follows nothing and takes no props */
-        ...(isDeleted(def) ? { component_deleted: true } : {}),
-        component_id: id,
-        props: state.overrides.props ?? {},
-        overridden_parts: Object.keys(state.overrides.parts ?? {}),
-      },
-    ]
-  })
+  return findMarked(frame.html, DOOP_ATTR.instance).flatMap(({ el }) => describeInstance(el, ctx) ?? [])
 }
 
 /* ------------------------------------------------------------------ */

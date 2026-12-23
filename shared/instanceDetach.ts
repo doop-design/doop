@@ -8,6 +8,7 @@ import type { SourceHtml } from './frameHtml.ts'
 import { restingHtml } from './frameRest.ts'
 import { wakingHtml } from './frameWake.ts'
 import { headSlots } from './htmlSlots.ts'
+import { sameStored } from './slotKeys.ts'
 
 // Only a scoped writer receipt carries source to restore. A redo also
 // checks the original reference so it cannot detach a newly edited copy.
@@ -51,7 +52,7 @@ function forward(snapshot: PropertySnapshot, target: Target, saved?: Detach) {
   const checked = readOuter(snapshot, target)
   if (checked.kind !== 'outer') return checked
   const { def, ref, reference, root, required, before } = checked
-  if (saved && saved.reference !== reference) return conflict
+  if (saved && !sameStored(saved.reference, reference)) return conflict
   const report = { lost: 0, revived: [] }
   // A slot and a keyed child's position belonged to the old owner.
   // Nested instances keep their own IDs, assignments and inner parts.
@@ -125,7 +126,7 @@ export function prepareDetach(snapshot: PropertySnapshot, command: OuterCommand,
   let candidate = replace(source, root.start, root.end, saved.reference)
   if (length) candidate = replace(candidate, offset, offset + length, '')
   const replay = forward({ ...snapshot, source: candidate }, saved, saved)
-  if (replay.kind !== 'ready' || replay.source !== source) return conflict
+  if (replay.kind !== 'ready' || !sameStored(replay.source, source)) return conflict
   return {
     ...base,
     kind: 'ready',

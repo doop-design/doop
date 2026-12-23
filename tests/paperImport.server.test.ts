@@ -391,7 +391,9 @@ describe.skipIf(!findBrowserPath())('importing from Paper', () => {
             : send(200, { access_token: 'for-the-login-client', refresh_token: 'refresh-1', expires_in: 300 })
         if (request.url === '/mcp') {
           if (request.headers.authorization !== 'Bearer for-the-server') return send(401, { error: 'aud' })
-          const message = JSON.parse(sent) as { id?: number }
+          const message = JSON.parse(sent) as { id?: number; method: string }
+          if (message.method !== 'initialize' && request.headers['mcp-protocol-version'] !== '2025-06-18')
+            return send(400, { error: 'missing negotiated version' })
           return message.id === undefined
             ? response.writeHead(202).end()
             : send(200, { jsonrpc: '2.0', id: message.id, result: answer(message) })

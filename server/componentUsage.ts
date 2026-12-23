@@ -1,8 +1,9 @@
 import { recordUndo } from './journal.ts'
 import { DependencyIndex } from '../shared/dependencyIndex.ts'
-import { instanceCounts, type ComponentUsage } from '../shared/componentCommands.ts'
+import type { ComponentUsage } from '../shared/componentCommands.ts'
 import { isApproved } from '../shared/frameStatuses.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
+import { instancesShown } from './frameHtml.ts'
 
 /**
  * Where every component of a canvas is used, from ONE pass over its frames.
@@ -51,7 +52,7 @@ function countsOf(kept: DependencyIndex, frame: Frame) {
   tally.framesScanned += 1
   // An unloaded, unindexed frame still triggers the existing page load
   // and retry. Never interpret a missing document as zero instances.
-  const counts = instanceCounts(frame.html)
+  const counts = instancesShown(frame)
   // A command can ask for usage before its transaction settles. Discard
   // speculative counts on rollback even if the next edit reuses the stamp.
   recordUndo(() => kept.delete(frame.id))

@@ -136,7 +136,7 @@ export function verifiedExpandedSource(frameId: string, html: string, defs: read
   }
 }
 
-/** A busy save can leave rendered instances in an otherwise editable frame.
+/** A frame stored before compact storage, or whose conversion failed, holds rendered instances.
  * Live edits can only change the representation. Repairs belong to offline
  * maintenance, and the writer still guards the exact original row. */
 export function propertyEditSource(frameId: string, source: SourceHtml, defs: readonly ComponentDef[]) {

@@ -14,6 +14,9 @@ import { isActorCanvas } from '../actorFrames.ts'
 import { ActorUnavailableError, RETRY_AFTER_S, editThroughActor, recoverPropertyVersion } from '../actorBrowserEdits.ts'
 import { FRAME_CHANGED, runCanvasWrite } from '../canvasWrites.ts'
 import { composedHtml } from '../frameCompose.ts'
+import { carriesHtml, frameMeta } from '../frameHtml.ts'
+import { receivedDocument } from '../framePatch.ts'
+import { SEND_WHOLE, htmlEdit } from '../../shared/compactSave.ts'
 import { userActor, requireCanvas, requireFrame, versionCheck } from '../middleware/canvasAccess.ts'
 import { loadNewFramePage, loadStackFrames } from '../middleware/canvasLoading.ts'
 
@@ -101,7 +104,10 @@ export function mountFrameEditRoutes(app: express.Express): void {
     if (!current) return
     const body = validated(res, framePatchSchema, req.body)
     if (!body) return
-    const { actor: _ignored, expectedUpdatedAt: _version, requestId: _request, ...patch } = body
+    const { actor: _ignored, expectedUpdatedAt: _version, requestId: _request, compact, ...patch } = body
+    const document = compact && receivedDocument(current, { html: patch.html ?? '', compact })
+    if (document !== undefined) patch.html = document
+    else if (compact) return res.status(422).json({ error: SEND_WHOLE })
     const actor = userActor(req)
     if (
       patch.pageId !== undefined &&
@@ -129,6 +135,8 @@ export function mountFrameEditRoutes(app: express.Express): void {
       ...versionCheck(body.expectedUpdatedAt),
     })
     if (!frame) return res.status(404).json({ error: 'frame not found' })
+    if (document !== undefined && carriesHtml(frame))
+      return res.json({ ...frameMeta(frame), htmlEdit: htmlEdit(document, frame.html) })
     res.json(frame)
   })
 }

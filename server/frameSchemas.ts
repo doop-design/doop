@@ -50,4 +50,8 @@ export const framePatchSchema = z
   .object({ ...fields, rotation: finite.nullable() })
   .partial()
   .extend(coerced)
+  /* `html` has references in it for what the frame already shows (shared/compactSave.ts) */
+  .extend({
+    compact: z.object({ length: z.number().int().nonnegative(), checksum: z.number().int().nonnegative() }).optional(),
+  })
   .loose()

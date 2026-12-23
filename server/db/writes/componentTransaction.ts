@@ -113,7 +113,7 @@ async function commit<T>(
   }
 }
 
-// A save can fall back to full HTML when the compaction queue is busy.
+// A frame stored before compact storage, or whose conversion failed, is full HTML.
 // Give interactive recovery its own worker. Bound queued documents and
 // let the caller retry, never hold a row lock across a worker round trip.
 const verify = frameThread<Parameters<typeof normalize>[0], ReturnType<typeof normalize>>(

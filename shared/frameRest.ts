@@ -67,9 +67,15 @@ export interface RestOptions {
    out. Kept by a hash of the markup, where it stands and the state of every definition it
    renders from, so a frame saved again pays only for the instances that changed. */
 const MAX_KEPT_REFERENCES = 50_000
-const references = new Map<string, string | null>()
+const references = new Map<string, Reference | null>()
 
-function remember(key: string, reference: string | null) {
+interface Reference {
+  text: string
+  /** it renders the very text it stands for, not that text as a parser puts it right */
+  exact: boolean
+}
+
+function remember(key: string, reference: Reference | null) {
   references.set(key, reference)
   if (references.size <= MAX_KEPT_REFERENCES) return
   for (const oldest of references.keys()) {
@@ -123,16 +129,15 @@ function serialOf(def: ComponentDef): number {
 /* every instance marker in a piece of markup: the instance itself, and the ones nested in it */
 const INSTANCE_IDS = new RegExp(`\\s${DOOP_ATTR.instance}="([^"]+)"`, 'g')
 
-/** The state of everything this instance's markup renders from: its own component, the ones
- *  its template nests, and the ones placed in its slots and overrides, which its reference
- *  names too. Undefined when a definition it needs is not in the database yet: a reference
- *  is only as good as the rows it renders from after a restart. */
-function signatureOf(text: string, defs: readonly ComponentDef[], options: RestOptions): string | undefined {
+/** Everything this instance's markup renders from: its own component, the ones its template
+ *  nests, and the ones placed in its slots and overrides, which its reference names too.
+ *  Undefined when a definition it needs is not in the database yet: a reference is only as
+ *  good as the rows it renders from after a restart. */
+function renderedFrom(text: string, defs: readonly ComponentDef[], options: RestOptions): ComponentDef[] | undefined {
   const ids = new Set<string>()
   for (const match of text.matchAll(INSTANCE_IDS)) if (match[1]) ids.add(match[1])
   const closure = componentClosure([...ids], defs)
-  if (options.stored && !closure.every(options.stored)) return undefined
-  return closure.map(serialOf).join(',')
+  return options.stored && !closure.every(options.stored) ? undefined : closure
 }
 
 /**
@@ -144,34 +149,63 @@ function signatureOf(text: string, defs: readonly ComponentDef[], options: RestO
  * what it draws is no part of what it answers.
  */
 export function restingHtml(html: string, defs: readonly ComponentDef[], options: RestOptions = {}): SourceHtml {
-  return withoutIdStream(() => restingNow(html, defs, options)) as SourceHtml
+  return restingReferences(html, defs, options).source
 }
 
-function restingNow(html: string, defs: readonly ComponentDef[], options: RestOptions): string {
-  if (!html.includes(DOOP_ATTR.instance)) return reviveLostUses(html)
+/** A document at rest, with what was put into it: for whoever keeps where the references
+ *  stand (shared/frameMap.ts). */
+export interface RestingReferences {
+  source: SourceHtml
+  /** the instances that became references: their ranges in the rendered document, in order */
+  edits: { start: number; end: number; text: string }[]
+  /** every definition those references render from */
+  used: ComponentDef[]
+  /** each reference renders the very text it was put in for */
+  exact: boolean
+}
+
+/** `restingHtml`, with where each reference went. */
+export function restingReferences(
+  html: string,
+  defs: readonly ComponentDef[],
+  options: RestOptions = {},
+): RestingReferences {
+  return withoutIdStream(() => restingNow(html, defs, options))
+}
+
+function restingNow(html: string, defs: readonly ComponentDef[], options: RestOptions): RestingReferences {
+  const asIs = (text: string): RestingReferences => ({ source: text as SourceHtml, edits: [], used: [], exact: true })
+  if (!html.includes(DOOP_ATTR.instance)) return asIs(reviveLostUses(html))
   const ctx = contextOfDefs(() => defs)
   const strict = strictContext(defs)
-  const edits: { start: number; end: number; text: string }[] = []
+  const edits: RestingReferences['edits'] = []
+  const used = new Set<ComponentDef>()
+  let exact = true
   const doc = options.accept && parseHtml(html, { sourceCodeLocationInfo: true })
-  if (doc && !options.accept!(doc)) return html
+  if (doc && !options.accept!(doc)) return asIs(html)
   for (const found of findMarked(doc ?? html, DOOP_ATTR.instance)) {
     const id = attrOf(found.el, DOOP_ATTR.instance) ?? ''
     const def = defs.find((candidate) => candidate.id === id)
     if (!def || isDeleted(def) || isHollow(def)) continue
     const text = html.slice(found.start, found.end)
-    const signature = signatureOf(text, defs, options)
-    if (signature === undefined) continue
+    const closure = renderedFrom(text, defs, options)
+    if (!closure) continue
+    const signature = closure.map(serialOf).join(',')
     /* where it stands: the parser reads the same markup differently inside a table */
     const parent = found.el.parentNode && 'tagName' in found.el.parentNode ? found.el.parentNode.tagName : ''
     const key = createHash('sha256').update(`${signature}\u0000${parent}\u0000${text}`).digest('base64')
     let reference = references.get(key)
     if (reference === undefined) {
-      reference = referenceFor(found.el, def, ctx, strict) ?? null
+      reference = referenceFor(found.el, text, def, ctx, strict) ?? null
       remember(key, reference)
     }
-    if (reference !== null) edits.push({ start: found.start, end: found.end, text: reference })
+    if (reference === null) continue
+    edits.push({ start: found.start, end: found.end, text: reference.text })
+    exact &&= reference.exact
+    for (const each of closure) used.add(each)
   }
-  return reviveLostUses(edits.length ? splice(html, edits) : html)
+  const source = reviveLostUses(edits.length ? splice(html, edits) : html) as SourceHtml
+  return { source, edits, used: [...used], exact }
 }
 
 type InstanceElement = Parameters<typeof reconcileInstance>[0]
@@ -180,10 +214,11 @@ type InstanceElement = Parameters<typeof reconcileInstance>[0]
  *  pipeline would hold for that instance. */
 function referenceFor(
   el: InstanceElement,
+  markup: string,
   def: ComponentDef,
   ctx: EngineContext,
   strict: EngineContext,
-): string | undefined {
+): Reference | undefined {
   /* its id is what comments and links name: one without would get a new id on every read */
   if (!isElementId(attrOf(el, DOOP_ATTR.id)) || holdsHollow(el, ctx)) return undefined
   try {
@@ -203,7 +238,8 @@ function referenceFor(
        markup it has, which only the written-out form holds: read back as a reference it
        would render from whatever its own nested components had become */
     if (namesDeleted(reference, ctx)) return undefined
-    return expandUses(reference, strict, [], 0, { final: true }) === expected ? reference : undefined
+    if (expandUses(reference, strict, [], 0, { final: true }) !== expected) return undefined
+    return { text: reference, exact: expected === markup }
   } catch (error) {
     if (error instanceof UnrenderableUse) return undefined
     throw error
