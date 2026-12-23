@@ -1106,6 +1106,7 @@ describe('rewriting a main', () => {
       props,
     })
     const page = await framed(canvas.id, '<doop-use component="Button"></doop-use>')
+    const pinned = await framed(canvas.id, '<doop-use component="Button" tone="solid"></doop-use>')
     const root = (frameId: string) => resolveElement(parse(renderedHtml(frameId)), 'body > button')!
     const template = () => findComponent(canvas.id, 'Button')!.template
     function check(tone: string) {
@@ -1113,6 +1114,7 @@ describe('rewriting a main', () => {
       const instance = root(page)
       expect(attrOf(main, 'data-tone')).toBe(tone)
       expect(attrOf(instance, 'data-tone')).toBe(tone)
+      expect(attrOf(root(pinned), 'data-tone')).toBe('solid')
       expect(attrOf(main, 'data-caret')).toBe(attrOf(instance, 'data-caret'))
       expect(template()).not.toMatch(/<button [^>]*data-(tone|caret)=/)
     }

@@ -2,7 +2,6 @@ import { serializeOuter } from 'parse5'
 import { sameMarkup, sameMarkupList } from './attrAngles.ts'
 import { componentSourceCss, extractComponentCss, frameHeadTags, frameStylesheets } from './componentCss.ts'
 import {
-  applyMainDefaults,
   attrOf,
   contextOfDefs,
   derivePropsAndSlots,
@@ -15,6 +14,7 @@ import {
   splice,
   stampParts,
   syncComponentHead,
+  syncMainDefaults,
   templateFromMain,
   usedComponentIds,
   type EngineContext,
@@ -253,7 +253,7 @@ function prepareMains(
       sameMarkupList(def.head, head) &&
       JSON.stringify(def.props) === JSON.stringify(props) &&
       JSON.stringify(def.slots) === JSON.stringify(slots)
-    if (applyMainDefaults(found.el, { ...def, props }) || stamped)
+    if (syncMainDefaults(found.el, { ...def, props }, 'apply') || stamped)
       edits.push({ start: found.start, end: found.end, text: serializeOuter(found.el) })
     if (same && def.mainFrameId === frameId) continue
     /* a main coming back with the same content is not a new revision */

@@ -20,6 +20,7 @@ import { changeInstances, instancesIn, findComponentCandidates } from '../server
 import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { contextOfDefs, parseTemplateRoot, syncMainDefaults, templateFromMain } from '../shared/componentEngine.ts'
 
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
 
@@ -90,6 +91,39 @@ describe('a main element', () => {
       expect(current(canvas.id, def.id).rev).toBe(saved.rev)
       expect(current(canvas.id, def.id).template).toBe(saved.template)
     }
+  })
+
+  it('leaves part keys and authored attributes without a default alone on a round trip', () => {
+    const def = blankComponent({
+      name: 'Button',
+      by: 'Tester',
+      props: [
+        { name: 'tone', type: 'enum', default: 'primary' },
+        { name: 'size', type: 'enum' },
+        { name: 'doop-part', type: 'enum', default: 'other' },
+      ],
+    })
+    const html = '<button data-doop-part="root" data-size="large"></button>'
+    const main = parseTemplateRoot(html)!
+    expect(syncMainDefaults(main, def, 'apply')).toBe(true)
+    expect(syncMainDefaults(main, def, 'apply')).toBe(false)
+    expect(
+      templateFromMain(
+        main,
+        contextOfDefs(() => [def]),
+        def,
+      ),
+    ).toBe(html)
+  })
+
+  it.each([
+    '<doop-use component="Child" data-tone="ghost"></doop-use>',
+    '<button data-doop-instance="child" data-tone="ghost"></button>',
+  ])('preserves variants when the main is itself an instance %s', (html) => {
+    const { canvas, def } = setup()
+    const main = parseTemplateRoot(html)!
+    expect(syncMainDefaults(main, def, 'apply')).toBe(false)
+    expect(templateFromMain(main, contextFor(canvas.id), def)).toBe(html)
   })
 
   it('copied elsewhere is an instance, not a second main', () => {
