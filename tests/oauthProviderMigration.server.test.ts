@@ -54,7 +54,7 @@ beforeAll(async () => {
   const pg = new PGlite(path.join(first.dataDir, 'data', 'pg'))
   try {
     for (const table of [...NEW_TABLES, ...LATER_TABLES]) await pg.exec(`DROP TABLE "${table}" CASCADE`)
-    await pg.exec('ALTER TABLE "frames" DROP COLUMN "asset_refs_pending"')
+    await pg.exec('ALTER TABLE "frames" DROP COLUMN "asset_refs_pending", DROP COLUMN "html_summary"')
     await pg.exec('ALTER TABLE "workspaces" DROP COLUMN "frame_statuses"')
     await pg.exec('ALTER TABLE "components" DROP COLUMN "community_origin"')
     await pg.exec('ALTER TABLE "comments" DROP COLUMN "author_kind", DROP COLUMN "edited_at"')

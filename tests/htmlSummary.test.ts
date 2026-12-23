@@ -124,6 +124,15 @@ it('answers get_canvas from the kept summaries as from the HTML, without reading
   expect(full.preview.frames.filter((frame) => frame.empty)).toHaveLength(1)
 })
 
+it('keeps the colors and fonts for get_canvas when only the components were listed', async () => {
+  const { canvasId } = await coldCanvas()
+  await loadHtmlSummaries(canvasId)
+  await saveHtmlSummaries(canvasId)
+  await restart(canvasId)
+  await loadHtmlSummaries(canvasId)
+  expect(loaded(canvasId)).toEqual([])
+})
+
 it('reads the one frame written since', async () => {
   const { canvasId, ids } = await described()
   await store.loadFrame(ids.Icon)

@@ -214,6 +214,8 @@ export async function saveHtmlSummaries(canvasId: string): Promise<void> {
     if (store.canvasIfLoaded(canvasId) !== canvas || pendingFrames(canvasId)) break
     if (!htmlLoaded(frame) || deferredFrames().includes(frame.id)) continue
     const summary = summaryOf(frame)
+    /* the tool that ran may not have asked for it, and the next one reads the frame for want of it */
+    if (!canvas.tokens?.length) frameStyle(frame)
     if (summary.settled || !showsCurrent(canvas, frame)) continue
     summary.uses = instancesIn(canvas, frame)
     summary.components = stamper(canvas)(summary.uses.keys())
