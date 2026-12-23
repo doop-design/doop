@@ -18,6 +18,8 @@ import { mountEditorPublicRoutes, mountEditorSessionRoutes } from './editorConne
 import { mountCliPublicRoutes, mountCliSessionRoutes } from './cliConnect.ts'
 import { customAgentsRouter } from './customAgentRoutes.ts'
 import { skillsRouter } from './skillRoutes.ts'
+import { createSafetyRouter, requireAndroidTerms } from './contentSafety.ts'
+import { room } from './realtime/rooms.ts'
 import { requireSession } from './middleware/session.ts'
 import { composeFrames } from './middleware/frameComposition.ts'
 import { mountCanvasLoading } from './middleware/canvasLoading.ts'
@@ -89,7 +91,14 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountCliSessionRoutes(app)
 
   app.use('/api', composeFrames)
+  app.use(['/api/canvases', '/api/frames', '/api/comments'], requireAndroidTerms)
   mountCanvasLoading(app)
+  app.use(
+    '/api/safety',
+    createSafetyRouter((canvasId, userId) =>
+      [...room(canvasId)].some((conn) => !conn.silent && conn.userId === userId),
+    ),
+  )
 
   mountMeRoutes(app)
   mountMcpConsentRoutes(app)

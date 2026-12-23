@@ -21,7 +21,7 @@ import { isActorCanvas } from '../actorFrames.ts'
 import { pendingSeed } from '../actorCanvases.ts'
 import { rememberTokens, type SentFrames } from '../legacyFrames.ts'
 import { room, connectionFor, joinConnection } from './rooms.ts'
-import { send } from './delivery.ts'
+import { limitMessages, send } from './delivery.ts'
 import { joinMark } from './access.ts'
 import { guestPresence, broadcast, canvasForInit, composeAhead } from './broadcast.ts'
 import { joinPage } from './pages.ts'
@@ -115,26 +115,10 @@ async function joinAsGuest(
   }
   const presence: Presence = { clientId, name: '', color: colorFor(clientId), kind: 'user', activeFrameId: null }
   const sent: SentFrames = new Map()
-  if (!composes) rememberTokens(canvas)
   const opened = canvasForInit(canvas, onDemand ? pageId : 'all', { composes, sent, canvasId: canvas.id }, ahead)
-  joinConnection({
-    ws,
-    canvasId,
-    role,
-    approver: false,
-    presence,
-    silent: true,
-    pages: new Set(opened.loadedPageIds),
-    joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
-    shown: new Set([pageId]),
-    onDemand,
-    composes,
-    /* a guest gets no ticket for the actor: the room sends it frames' HTML */
-    actorReads: false,
-    sent,
-  })
   const { guidelines: _guidelines, memberIds: _memberIds, memberRoles: _memberRoles, ...shown } = opened.canvas
-  send(ws, {
+  /* it joins right after, with no wait between: a refused `init` leaves no connection in the room */
+  const initSent = send(ws, {
     type: 'init',
     canvas: {
       ...shown,
@@ -157,6 +141,24 @@ async function joinAsGuest(
     selfColor: presence.color,
     serverBuild: BUILD_ID,
   })
+  if (!initSent) return
+  if (!composes) rememberTokens(canvas)
+  joinConnection({
+    ws,
+    canvasId,
+    role,
+    approver: false,
+    presence,
+    silent: true,
+    pages: new Set(opened.loadedPageIds),
+    joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
+    shown: new Set([pageId]),
+    onDemand,
+    composes,
+    /* a guest gets no ticket for the actor: the room sends it frames' HTML */
+    actorReads: false,
+    sent,
+  })
 }
 
 export function roomSession(upgradeReq: http.IncomingMessage) {
@@ -175,6 +177,7 @@ export async function joinRoom(
     return
   }
   joining.add(ws)
+  if (msg.maxEventBytes !== undefined) limitMessages(ws, msg.maxEventBytes)
   /* the canvas stays in memory while the join reads; once joined, its room keeps it (store.setRoomOpen) */
   let release: (() => void) | undefined
   try {
@@ -277,7 +280,6 @@ export async function joinRoom(
     }
     const silent = !!(session.session as { impersonatedBy?: string | null }).impersonatedBy
     const sent: SentFrames = new Map()
-    if (!composes && !frameViews) rememberTokens(canvas)
     /* a browser that reads frames from the actor, on a canvas its actor writes (step 7a): the
        actor is current by definition there, so the room sends it frames' metadata alone. A
        new canvas whose seed is still on its way keeps the room's HTML for this visit */
@@ -294,26 +296,10 @@ export async function joinRoom(
       { composes, sent, canvasId: canvas.id, frameViews },
       ahead,
     )
-    joinConnection({
-      ws,
-      canvasId: msg.canvasId,
-      userId: session.user.id,
-      role,
-      approver: approver && !silent,
-      presence,
-      silent,
-      pages: new Set(opened.loadedPageIds),
-      joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
-      shown: new Set([pageId]),
-      onDemand,
-      composes,
-      actorReads,
-      frameViews,
-      sent,
-    })
     const others = [...room(msg.canvasId)].filter((c) => c.ws !== ws && !c.silent).map((c) => c.presence)
     const agents = agentsInRoom(msg.canvasId)
-    send(ws, {
+    /* it joins right after, with no wait between: a refused `init` leaves no connection in the room */
+    const initSent = send(ws, {
       type: 'init',
       canvas: {
         ...opened.canvas,
@@ -337,6 +323,25 @@ export async function joinRoom(
       proposals: actions.getProposals(msg.canvasId),
       selfColor: presence.color,
       serverBuild: BUILD_ID,
+    })
+    if (!initSent) return
+    if (!composes && !frameViews) rememberTokens(canvas)
+    joinConnection({
+      ws,
+      canvasId: msg.canvasId,
+      userId: session.user.id,
+      role,
+      approver: approver && !silent,
+      presence,
+      silent,
+      pages: new Set(opened.loadedPageIds),
+      joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
+      shown: new Set([pageId]),
+      onDemand,
+      composes,
+      actorReads,
+      frameViews,
+      sent,
     })
     /* An admin looking at a canvas must not act on it. Announcing presence
        would impersonate the owner in the room; maybePlay would have the

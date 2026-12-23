@@ -13,7 +13,7 @@ import { commentThread } from './actions.ts'
  *  lets in). Share-link
  *  visitors are not listed: a link is not a membership, and their names would
  *  reach everyone else holding it. */
-async function mentionableIds(canvas: Canvas): Promise<string[]> {
+export async function mentionableIds(canvas: Canvas): Promise<string[]> {
   const ids = new Set<string>()
   if (canvas.ownerId) ids.add(canvas.ownerId)
   for (const id of canvas.memberIds ?? []) ids.add(id)

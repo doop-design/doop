@@ -26,7 +26,8 @@ it.each([true, false])('sends legacy room HTML with perMessageDeflate=%s', async
   })
   try {
     const [[response]] = await Promise.all([once(ws, 'upgrade'), once(ws, 'open')])
-    const { socket } = response as IncomingMessage
+    const { socket, headers } = response as IncomingMessage
+    expect(headers['doop-room-limits']).toBe('1')
     const before = socket.bytesRead
     const message = once(ws, 'message')
     ws.send(
@@ -48,6 +49,111 @@ it.each([true, false])('sends legacy room HTML with perMessageDeflate=%s', async
     const decoded = Buffer.byteLength(data)
     if (perMessageDeflate) expect(received).toBeLessThan(decoded)
     else expect(received).toBeGreaterThanOrEqual(decoded)
+  } finally {
+    ws.close()
+  }
+})
+
+/** The type of the next event, or the code the server closed with. */
+function nextRoomEvent(ws: WebSocket): Promise<string | number> {
+  return Promise.race([
+    once(ws, 'message').then(([data]) => JSON.parse(String(data)).type as string),
+    once(ws, 'close').then(([code]) => code as number),
+  ])
+}
+
+const joinRoom = (ws: WebSocket, room: string, clientId: string, maxEventBytes?: unknown) =>
+  ws.send(JSON.stringify({ type: 'join', canvasId: room, clientId, name: clientId, kind: 'user', maxEventBytes }))
+
+it.each([true, false])(
+  'refuses an oversize init before transmission with perMessageDeflate=%s',
+  async (perMessageDeflate) => {
+    const ws = new WebSocket(`ws://localhost:${server.port}/ws`, {
+      perMessageDeflate,
+      headers: { Cookie: owner.header() },
+    })
+    try {
+      await once(ws, 'open')
+      const result = nextRoomEvent(ws)
+      joinRoom(ws, canvasId, 'phone', 16_384)
+      expect(await result).toBe(1009)
+    } finally {
+      ws.close()
+    }
+  },
+)
+
+it('checks guest snapshots against the advertised limit too', async () => {
+  expect((await owner.patch(`/api/canvases/${canvasId}`, { linkAccess: 'view' })).status).toBe(200)
+  const ws = new WebSocket(`ws://localhost:${server.port}/ws`)
+  try {
+    await once(ws, 'open')
+    const result = nextRoomEvent(ws)
+    joinRoom(ws, canvasId, 'guest', 16_384)
+    expect(await result).toBe(1009)
+  } finally {
+    ws.close()
+  }
+})
+
+it('rejects a malformed limit instead of silently sending an unlimited snapshot', async () => {
+  const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
+  try {
+    await once(ws, 'open')
+    const result = nextRoomEvent(ws)
+    joinRoom(ws, canvasId, 'phone', '1024')
+    expect(await result).toBe(1008)
+  } finally {
+    ws.close()
+  }
+})
+
+it('limits later updates by UTF-8 bytes only for the client that requested it', async () => {
+  const board = await (await owner.post('/api/canvases', { name: 'Later edits' })).json()
+  const target = await (await owner.post(`/api/canvases/${board.id}/frames`, { name: 'Start small' })).json()
+  const url = `ws://localhost:${server.port}/ws`
+  const headers = { Cookie: owner.header() }
+  const desktop = new WebSocket(url, { headers })
+  const phone = new WebSocket(url, { headers })
+  try {
+    await Promise.all([once(desktop, 'open'), once(phone, 'open')])
+    const inits = [nextRoomEvent(desktop), nextRoomEvent(phone)]
+    joinRoom(desktop, board.id, 'desktop')
+    joinRoom(phone, board.id, 'phone', 65_536)
+    expect(await Promise.all(inits)).toEqual(['init', 'init'])
+    const closed = once(phone, 'close')
+    const received: string[] = []
+    phone.on('message', (raw) => received.push(JSON.parse(String(raw)).type))
+    const updated = new Promise<string>((resolve) => {
+      desktop.on('message', (raw) => {
+        const event = JSON.parse(String(raw))
+        if (event.type === 'frame:updated') resolve(event.frame.html)
+      })
+    })
+    /* 25,000 characters, 75,000 bytes */
+    const html = '<p>' + '紙'.repeat(25_000) + '</p>'
+    expect((await owner.patch(`/api/frames/${target.id}`, { html })).ok).toBe(true)
+    expect(await updated).toBe(html)
+    expect((await closed)[0]).toBe(1009)
+    expect(received).not.toContain('frame:updated')
+    expect(desktop.readyState).toBe(WebSocket.OPEN)
+  } finally {
+    phone.close()
+    desktop.close()
+  }
+})
+
+it('confirms the limit protocol in-band before a join and enforces it on this socket', async () => {
+  const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
+  try {
+    await once(ws, 'open')
+    const reply = once(ws, 'message')
+    ws.send(JSON.stringify({ type: 'room:limits' }))
+    const [data] = await reply
+    expect(JSON.parse(String(data))).toEqual({ type: 'room:limits', version: 1 })
+    const result = nextRoomEvent(ws)
+    joinRoom(ws, canvasId, 'phone', 16_384)
+    expect(await result).toBe(1009)
   } finally {
     ws.close()
   }

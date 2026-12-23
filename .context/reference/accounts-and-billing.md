@@ -236,6 +236,21 @@ page: [INDEX.md](INDEX.md).
   of theirs in one delete (`persist.deleteMemberships`); the server's copies follow (a canvas not in memory has none), and a deleted canvas's
   viewers are told (`actions.dropCanvas`). Tests: `accountDeletion.test.ts`, `accessFromDatabase.server.test.ts` (rows the
   server never loaded), `deleteAccount.test.tsx`.
+- Community safety (`shared/contentSafety.ts`, `server/contentSafety.ts`, `server/userBlocks.ts`): `/api/safety`,
+  which the Android app calls. `GET /` answers the rules' version, whether the account accepted it and whom it
+  blocked; `POST /terms` accepts a version (an older one is 409). A request with `X-Doop-Client: android` that writes
+  (`POST`, `PUT`, `PATCH`) under `/api/canvases`, `/api/frames` or `/api/comments` is refused (403) until the
+  account has accepted (`requireAndroidTerms`); other clients are not asked. `POST /blocks` blocks someone met on a
+  canvas the person can open (in its room, a member, or a comment's author) and `DELETE /blocks/:id` undoes it. A
+  block holds on every canvas: the blocked person cannot mention, reply to or invite the one who blocked them (to a
+  canvas or a workspace), and no comment email of theirs reaches them; the canvas itself looks the same to both.
+  `POST /reports` reports a person, comment, frame or agent task on a canvas the person can open, 30 an hour. The
+  server names the reported account itself: a comment's human author, never the account an agent ran for, and
+  nobody for a frame, a task or a reply older than `authorKind`. Deleting an account removes reports it filed and clears
+  its subject and reviewer IDs from other reports. Admins read the oldest 50 pending at `/admin?pane=safety` (`SafetyReportQueue`,
+  `/api/admin/safety-reports`), open the canvas by viewing as its owner, ban the reported account, and resolve;
+  resolving changes nothing but the queue. Tests: `contentSafety.server.test.ts`, `adminSafetyReports.test.tsx`,
+  the blocked mail in `commentNotifications.test.ts`.
 - Profile photos (`shared/avatar.ts`, `server/avatars.ts`): Settings → Your account → Photo uploads a
   PNG/JPG/WebP/GIF under 2 MB as raw bytes to `POST /api/me/avatar`, which stores it as an ordinary
   immutable `/a/` asset and points better-auth's `user.image` at it; `DELETE /api/me/avatar` puts the

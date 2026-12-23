@@ -8,9 +8,30 @@ import { readCommentPeople, resolveCommentMentions, threadAuthorIds } from '../c
 import { refundUnlessDone } from '../chargedWork.ts'
 import * as allowance from '../allowance.ts'
 import { mentionedRole } from '../../shared/agents.ts'
+import type { ElementComment } from '../../shared/types.ts'
 import { runCanvasWrite } from '../canvasWrites.ts'
+import { reportError } from '../errorReports.ts'
+import { blockedInteraction } from '../userBlocks.ts'
 import { requireCanvas, refuseAgentMention, requireFrame } from '../middleware/canvasAccess.ts'
 import { loadCanvasContent } from '../middleware/canvasLoading.ts'
+
+/** Refuse a comment that would reach someone who blocked its author (server/userBlocks.ts).
+ *  True when it answered. One that cannot be checked is refused too, and can be sent again. */
+async function refuseBlocked(
+  req: express.Request,
+  res: express.Response,
+  mentions: readonly string[],
+  thread?: readonly (ElementComment | undefined)[],
+): Promise<boolean> {
+  try {
+    if (!(await blockedInteraction(req.user!.id, mentions, thread))) return false
+    res.status(403).json({ error: 'This interaction is unavailable.' })
+  } catch (err) {
+    reportError(err, { where: 'comments.blocks', req })
+    res.status(503).json({ error: 'Could not check who this comment reaches. Try again.' })
+  }
+  return true
+}
 
 export function mountCommentRoutes(app: express.Express): void {
   /* An element comment stamps the element’s id. If the stamp fails, the request rolls back. */
@@ -23,6 +44,7 @@ export function mountCommentRoutes(app: express.Express): void {
     const mentions = canvas
       ? await resolveCommentMentions(canvas, text, { picked: req.body?.mentions })
       : { ids: [], roleText: text }
+    if (await refuseBlocked(req, res, mentions.ids)) return
     if (await refuseAgentMention(req, res, frame.canvasId, mentions.roleText)) return
     /* a comment that @mentions a resident agent is a new command to the team,
        so it's metered like a card; plain comments and replies stay free */
@@ -88,6 +110,7 @@ export function mountCommentRoutes(app: express.Express): void {
     const body = String(text ?? '').trim()
     if (!body) return res.status(400).json({ error: 'empty text' })
     const mentions = await resolveCommentMentions(canvas, body, { picked: req.body?.mentions })
+    if (await refuseBlocked(req, res, mentions.ids)) return
     if (await refuseAgentMention(req, res, canvas.id, mentions.roleText)) return
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
     if (mentionedRole(mentions.roleText, actions.canvasRoster(canvas.id))) {
@@ -128,6 +151,8 @@ export function mountCommentRoutes(app: express.Express): void {
       authorIds: threadAuthorIds(found),
       picked: req.body?.mentions,
     })
+    const root = found.parentId ? await actions.comment(found.parentId) : undefined
+    if (await refuseBlocked(req, res, mentions.ids, [found, root])) return
     if (await refuseAgentMention(req, res, found.canvasId, mentions.roleText)) return
     /* same rule as a fresh comment: only an @mention costs a resident task */
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined

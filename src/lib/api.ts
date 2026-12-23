@@ -30,6 +30,7 @@ import type { CustomProviderConfig, CustomProviderKind } from '../../shared/cust
 import type { NotificationPrefs, NotificationSettings } from '../../shared/notifications'
 import type { WebhookDeliveryResult, WebhookEventType, WebhookInfo } from '../../shared/webhooks'
 import type { AgentFeedbackKind, AgentFeedbackReport } from '../../shared/agentFeedback'
+import type { SafetyReport } from '../../shared/contentSafety'
 import type { OnboardingAnswers, OnboardingProfile } from '../../shared/onboarding'
 import type { ProductFeedbackInput } from '../../shared/productFeedback'
 import type {
@@ -1448,6 +1449,10 @@ export const adminApi = {
     req<AdminInstanceSettings>('/api/admin/instance-settings', { method: 'PATCH', body: JSON.stringify(patch) }),
   stats: () => req<AdminStats>('/api/admin/stats'),
   users: () => req<AdminUser[]>('/api/admin/users'),
+  /** the oldest pending content reports first */
+  safetyReports: () => req<SafetyReport[]>('/api/admin/safety-reports'),
+  resolveSafetyReport: (id: string) =>
+    req<{ ok: true }>(`/api/admin/safety-reports/${encodeURIComponent(id)}/resolve`, { method: 'POST' }),
   workspaces: () => req<AdminWorkspace[]>('/api/admin/workspaces'),
   /** runs the workspace's own addMember: access, canvas list and seats follow at once */
   addWorkspaceMember: (workspaceId: string, userId: string, role: 'admin' | 'member') =>

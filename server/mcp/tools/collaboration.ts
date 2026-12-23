@@ -6,6 +6,7 @@ import * as actions from '../../actions.ts'
 import { mentionedRole } from '../../../shared/agents.ts'
 import { resolveCommentMentions, threadAuthorIds } from '../../canvasPeople.ts'
 import * as allowance from '../../allowance.ts'
+import { blockedInteraction } from '../../userBlocks.ts'
 import { text, err } from '../responses.ts'
 import { describeFeedback } from '../feedback.ts'
 import { agentName, type ToolContext } from '../context.ts'
@@ -87,6 +88,8 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
         return err('thread resolved or empty text')
       /* people it tags are emailed; a person's name is never an agent's */
       const mentions = await resolveCommentMentions(canvas, body.trim(), { authorIds: threadAuthorIds(found) })
+      const root = found.parentId ? await actions.comment(found.parentId) : undefined
+      if (await blockedInteraction(ownerId, mentions.ids, [found, root])) return err('this interaction is unavailable')
       /* an @mention commands the resident agent to change frames — the REST
          reply route holds comment-only visitors to the same rule */
       const mentioned = mentionedRole(mentions.roleText, actions.canvasRoster(canvas_id))

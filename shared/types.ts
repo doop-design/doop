@@ -734,7 +734,12 @@ export type ClientMessage =
       actorReads?: boolean
       pageId?: string
       frameId?: string
+      /** the largest server message this client can take, in UTF-8 bytes of the JSON before
+       *  compression. A larger one is not sent: the socket closes with 1009 instead */
+      maxEventBytes?: number
     }
+  /** asked before joining: does this server enforce `maxEventBytes`? */
+  | { type: 'room:limits' }
   /** the browser opens a page whose frames' HTML it does not hold (or holds stale) */
   | { type: 'page:load'; pageId: string }
   /** the pages the browser shows (the editor's page, a prototype's screens):
@@ -747,6 +752,7 @@ export type ClientMessage =
   | { type: 'frame:drag'; frameId: string; x: number; y: number; width: number; height: number; rotation?: number }
 
 export type ServerMessage =
+  | { type: 'room:limits'; version: 1 }
   | {
       type: 'init'
       canvas: WireCanvas
