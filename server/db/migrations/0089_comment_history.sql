@@ -1,0 +1,3 @@
+CREATE INDEX "comments_thread_idx" ON "comments" USING btree ("canvas_id",coalesce("parent_id", "id"));--> statement-breakpoint
+CREATE INDEX "comments_roots_idx" ON "comments" USING btree ("canvas_id","at","id") WHERE "comments"."parent_id" is null;--> statement-breakpoint
+CREATE INDEX "comments_open_roots_idx" ON "comments" USING btree ("canvas_id","at","id") WHERE "comments"."parent_id" is null and "comments"."resolved_at" is null;

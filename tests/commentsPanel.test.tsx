@@ -347,3 +347,89 @@ it('keeps a failed reply for retry and preserves edits made during the retry', a
   act(() => useStore.getState().upsertComment({ ...note, resolvedAt: 2, resolvedBy: 'Ada' }))
   expect(useStore.getState().commentReplyDrafts[note.id]).toBeUndefined()
 })
+
+it('keeps a pin and its draft after 100 live replies', () => {
+  const pin = { id: 'open', canvasId: 'review', from: 'Ada', text: 'Original', at: 1, snippet: '' }
+  useStore.setState({
+    canvas: { id: pin.canvasId, name: 'Review', createdAt: 0, updatedAt: 0, frames: [] },
+    comments: [pin],
+    openCommentThreadId: pin.id,
+    commentReplyDrafts: { open: { text: 'Draft', mentions: [] } },
+  })
+  for (let i = 0; i < 100; i++) {
+    useStore.getState().upsertComment({ ...pin, id: 'reply' + i, parentId: pin.id, at: i + 2 })
+  }
+  expect(useStore.getState().openCommentThreadId).toBe(pin.id)
+  expect(useStore.getState().commentReplyDrafts.open?.text).toBe('Draft')
+})
+
+it('drops whole resolved threads on live updates and advances the archive boundary without losing drafts', () => {
+  const pin = { id: 'pin', canvasId: 'busy', from: 'Ada', text: 'Review', at: 1, snippet: '' }
+  const first = { ...pin, id: 'first', at: 2, resolvedAt: 3 }
+  const late = { ...first, id: 'late', parentId: first.id, at: 110 }
+  const recent = Array.from({ length: 99 }, (_, i) => ({ ...pin, id: 'recent' + i, at: 101 - i }))
+  const s = useStore.getState()
+  s.setComments([late, ...recent, first, pin], 'previous')
+  useStore.setState({ openCommentThreadId: pin.id, commentReplyDrafts: { pin: { text: 'Draft', mentions: [] } } })
+  for (const root of recent) s.upsertComment({ ...root, resolvedAt: 111 })
+  s.upsertComment({ ...late, resolvedAt: 112 })
+  const state = useStore.getState()
+  expect(state.comments.map((c) => c.id)).toEqual([...recent.map((c) => c.id), pin.id])
+  expect(state.olderComments).toBe('recent98')
+  expect(state.commentReplyDrafts.pin?.text).toBe('Draft')
+})
+
+it('keeps loaded reviews when another thread closes after an oversized resolved thread', async () => {
+  const { api } = await import('../src/lib/api')
+  const canvas = {
+    id: 'many',
+    name: 'Many',
+    frames: [],
+    createdAt: 0,
+    updatedAt: 0,
+    pages: [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B' },
+    ],
+  }
+  const note = {
+    canvasId: canvas.id,
+    pageId: 'a',
+    x: 0,
+    y: 0,
+    snippet: '',
+    id: 'boundary',
+    at: 11,
+    resolvedAt: 212,
+    from: 'Ada',
+    text: 'Other page',
+  }
+  const replies = Array.from({ length: 200 }, (_, i) => ({ ...note, id: 'reply' + i, parentId: note.id, at: 211 - i }))
+  const open = { ...note, id: 'open', at: 213, resolvedAt: undefined }
+  useStore.setState({ canvas, activePageId: 'b' })
+  useStore.getState().setComments([open, ...replies, note], note.id)
+  const reviews = Array.from({ length: 10 }, (_, i) => ({
+    ...note,
+    id: 'old' + i,
+    pageId: 'b',
+    at: 10 - i,
+    text: 'Older review ' + i,
+  }))
+  const load = vi.spyOn(api, 'olderComments').mockResolvedValueOnce({ comments: reviews })
+  try {
+    act(() => root.render(<CommentsPanel />))
+    expect(container.textContent).toContain('No comments on this page')
+    expect(container.textContent).not.toContain('0+')
+    const older = [...container.querySelectorAll('button')].find((el) => el.textContent?.includes('all pages'))
+    await act(async () => older!.click())
+    expect(load).toHaveBeenCalledWith(canvas.id, note.id)
+    expect(container.textContent).toContain('Older review 9')
+    act(() => useStore.getState().upsertComment({ ...open, resolvedAt: 214 }))
+    expect(useStore.getState().comments).toHaveLength(212)
+    expect(container.textContent).toContain('Older review 9')
+    expect(container.textContent).not.toContain('Other page')
+    expect(container.textContent).not.toContain('Load older')
+  } finally {
+    load.mockRestore()
+  }
+})

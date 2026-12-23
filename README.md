@@ -1103,15 +1103,22 @@ caretaker, point an agent at `get_feedback` — a non-blocking fetch-and-claim d
 
 ### Element comments through MCP
 
-Call `get_comments({ canvas_id })` to read the canvas's retained element comments and replies
-(up to 100 entries, newest first). Each entry includes its ID, frame ID, author, text, timestamp,
+Call `get_comments({ canvas_id })` to read all open threads and recent resolved threads,
+newest messages first. The initial window fits complete resolved threads into 100 messages,
+keeping the most recently started resolved thread even if it alone exceeds that budget.
+Each entry includes its ID, frame ID, author, text, timestamp,
 CSS selector, HTML snippet, and any claim, failure, or resolution metadata. Replies carry a
 `parentId` pointing to their root comment.
 
 Pass `frame_id` to read only comments on a frame belonging to that canvas, or
 `include_resolved: false` to exclude resolved entries. Resolved entries are included by default
 so conversation context remains available. An empty result is `[]`. The tool enforces the same
-canvas access permissions as other MCP reads; optional `agent_name` announces presence.
+canvas access permissions as other MCP reads. Optional `agent_name` announces presence.
+
+For a paged response, pass `limit` (1–100 threads). Read `comments` and repeat with the same filters
+and `cursor` set to `next_cursor` until that field is absent. Pages follow the root's creation time,
+newest first, and keep its replies together. In the app, open **Comments → Resolved** or an empty
+page and choose **Load older threads (all pages)**. Each page shows only its own threads.
 It does not claim task feedback or comments, or mark anything resolved.
 
 `reply_to_comment({ canvas_id, comment_id, text, agent_name })` adds a reply to a thread,

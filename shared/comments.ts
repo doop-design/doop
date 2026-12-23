@@ -1,5 +1,10 @@
 import type { ElementComment } from './types.ts'
 
+export interface CommentPage {
+  comments: ElementComment[]
+  nextCursor?: string
+}
+
 /** Only people start threads. Older replies could have been sent by an
  *  external agent using the same account, so require a known human author. */
 export function canEditComment(c: ElementComment, userId: string | undefined): boolean {

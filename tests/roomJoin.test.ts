@@ -64,3 +64,22 @@ it('never registers a socket that closes while its tasks are loading', async () 
   expect(connectionFor(ws)).toBeUndefined()
   expect(messages).toEqual([])
 })
+
+it('joins with open pins, the newest resolved thread intact even over budget, and a cursor for the rest', async () => {
+  const { canvasId, ws, join, messages } = visitor()
+  const pin = { id: 'open', canvasId, at: 1, from: 'Ada', snippet: '', text: 'Review' }
+  const resolved = { ...pin, id: 'resolved', at: 3, resolvedAt: 200 }
+  actions.setComments(canvasId, [
+    { ...pin, id: 'reply', parentId: pin.id, at: 110 },
+    ...Array.from({ length: 100 }, (_, i) => ({ ...resolved, id: 'r' + i, parentId: resolved.id, at: 103 - i })),
+    resolved,
+    { ...resolved, id: 'older', at: 2 },
+    pin,
+  ])
+  await join()
+  const init = messages.find((m) => m.type === 'init')
+  expect(init?.comments).toHaveLength(103)
+  expect(init?.comments.map((c) => c.id)).toEqual(expect.arrayContaining(['open', 'reply', 'resolved']))
+  expect(init?.olderComments).toBe('resolved')
+  ws.close()
+})

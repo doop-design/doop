@@ -46,6 +46,7 @@ import {
 } from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 import { db, type Db } from './index.ts'
+import { COMMENT_PAGE_SIZE, commentPage } from '../../shared/commentHistory.ts'
 import { pendingActorRevoke } from '../accessReads.ts'
 import {
   actorCanvasOf,
@@ -1861,9 +1862,6 @@ async function writeComment(c: ElementComment): Promise<void> {
 /* A canvas's comments are read into memory when the canvas is in use (actions.comments) and
    dropped when it is left; boot reads none. What spans canvases asks the table. */
 
-/** How many comments of a canvas memory keeps, newest first. */
-const COMMENTS_KEPT = 100
-
 function commentOf(row: typeof t.comments.$inferSelect): ElementComment {
   return {
     id: row.id,
@@ -1893,22 +1891,97 @@ function commentOf(row: typeof t.comments.$inferSelect): ElementComment {
   }
 }
 
-/** A canvas's newest `COMMENTS_KEPT` comments, newest first, with the writes still on their way. */
-export async function readComments(canvasId: string): Promise<ElementComment[]> {
-  await pendingRowWrites(canvasId, t.comments)
+export interface CommentQuery {
+  cursor?: string
+  frameId?: string
+  limit?: number
+  resolved?: boolean
+}
+
+async function commentRows(canvasId: string, query: CommentQuery, keepOpen = false): Promise<ElementComment[]> {
+  const c = t.comments
+  const canvas = eq(c.canvasId, canvasId)
+  const root = and(canvas, isNull(c.parentId))
+  const boundary = query.cursor
+    ? db
+        .select({ at: c.at, id: c.id })
+        .from(c)
+        .where(and(root, eq(c.id, query.cursor)))
+    : undefined
+  const roots = db
+    .select({ id: c.id })
+    .from(c)
+    .where(
+      and(
+        root,
+        query.frameId !== undefined ? eq(c.frameId, query.frameId) : undefined,
+        query.resolved === true ? isNotNull(c.resolvedAt) : undefined,
+        query.resolved === false ? isNull(c.resolvedAt) : undefined,
+        boundary ? sql`(${c.at}, ${c.id}) < ${boundary}` : undefined,
+      ),
+    )
+    .orderBy(desc(c.at), desc(c.id))
+    .limit((query.limit ?? COMMENT_PAGE_SIZE) + 1)
+  const thread = sql<string>`coalesce(${c.parentId}, ${c.id})`
+  const openRoots = db
+    .select({ id: c.id })
+    .from(c)
+    .where(and(root, isNull(c.resolvedAt)))
   const rows = await db
     .select()
-    .from(t.comments)
-    .where(eq(t.comments.canvasId, canvasId))
-    .orderBy(desc(t.comments.at))
-    .limit(COMMENTS_KEPT)
+    .from(c)
+    .where(
+      and(
+        canvas,
+        query.resolved === false ? isNull(c.resolvedAt) : undefined,
+        inArray(thread, keepOpen ? roots.unionAll(openRoots) : roots),
+      ),
+    )
+    .orderBy(desc(c.at), desc(c.id))
   return rows.map(commentOf)
+}
+
+export async function readComments(canvasId: string) {
+  await pendingRowWrites(canvasId, t.comments)
+  return commentRows(canvasId, { resolved: true }, true)
+}
+
+export async function readCommentThread(canvasId: string, id: string) {
+  const c = t.comments
+  const canvas = eq(c.canvasId, canvasId)
+  const thread = sql<string>`coalesce(${c.parentId}, ${c.id})`
+  const target = db
+    .select({ root: thread })
+    .from(c)
+    .where(and(canvas, eq(c.id, id)))
+  const rows = await db
+    .select()
+    .from(c)
+    .where(and(canvas, inArray(thread, target)))
+    .orderBy(desc(c.at), desc(c.id))
+  return rows.map(commentOf)
+}
+
+export async function readCommentPage(canvasId: string, query: CommentQuery, current: () => ElementComment[]) {
+  await pendingRowWrites(canvasId, t.comments)
+  // The row queue can drain with failed writes, leaving Postgres behind the live log.
+  const lost = new Set(lostRowIds(canvasId, t.comments))
+  if (lost.size) {
+    const rows = current().filter((c) => lost.has(c.id))
+    if (rows.length !== lost.size) throw new Error('Comment history unavailable')
+    await Promise.all(rows.map(saveCommentNow))
+  }
+  return commentPage(await commentRows(canvasId, query), query.limit ?? COMMENT_PAGE_SIZE)
 }
 
 /** Is a comment write of this canvas queued, in flight, or given up with no later one landed?
  *  Then memory holds what the table does not, and its comments stay in memory. */
 export function commentWritePending(canvasId: string): boolean {
   return hasRowWrites(canvasId, t.comments)
+}
+
+export function unsavedComment(id: string) {
+  return pendingRow(t.comments, id) ?? (rowCanvas(t.comments, id) ? 'lost' : undefined)
 }
 
 /** The canvas a comment is on, by its id alone (a link, a route), or undefined for none. */

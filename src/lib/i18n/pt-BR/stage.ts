@@ -140,6 +140,7 @@ export const stage: Catalog['stage'] = {
   filterOpen: 'Abertos',
   filterResolved: 'Resolvidos',
   noOpenThreads: 'Nenhuma conversa aberta nesta página.',
+  olderComments: 'Carregar anteriores (todas as páginas)',
   noResolvedThreads: 'Nenhuma conversa resolvida nesta página.',
   goToFrame: 'Ir para “{name}”',
   goToPin: 'Ir para o marcador no canvas',

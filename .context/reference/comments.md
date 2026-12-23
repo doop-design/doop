@@ -18,8 +18,18 @@ page: [INDEX.md](INDEX.md).
   entry. Pending digests use corrected wording. Sent mail and the original activity excerpt remain as posted.
   Tests: `canvasCommentsRoute.server.test.ts`, `commentNotifications.test.ts`, `commentReplies.test.ts`,
   `commentsPanel.test.tsx`, `commentThreadStack.browser.test.ts`.
-- Comments in memory (`server/actions/commentLog.ts`, `persist.readComments`): a canvas's newest 100 comments are in memory while
-  the canvas is in use, never from boot. Callers of `server/actions.ts` use actions that read them
+- Comments in memory (`server/actions/commentLog.ts`, `persist.readComments`): a canvas loads all open threads, including
+  their replies. A room join sends open threads, up to 100 messages in whole resolved threads
+  (always including the newest resolved thread in full) and an optional olderComments cursor.
+  As threads close, the server and browser keep that same window. The server keeps one extra
+  thread for the cursor and retains threads with unsaved rows. Addressing an archived comment
+  by ID loads its thread. The Resolved tab and the empty page fetch earlier threads across
+  pages with `GET /api/canvases/:id/comments?cursor=…`. After each load, the browser counts all
+  messages in the resolved threads it holds, including oversized threads, and reserves room for
+  100 more messages as other threads close.
+  Paged reads retry abandoned comment writes from memory before returning a database page.
+  New comments never evict open roots. Threads are paged by root creation time, breaking ties by id.
+  Callers of `server/actions.ts` use actions that read them
   when they are not in memory: `actions.comments(canvasId)`, `actions.comment(id)` (which finds the canvas from the
   comment's id in the table and opens it) and the changes (`addCanvasComment`, `addElementComment`, `replyToComment`,
   `openThread`, `resolveComment`, `moveComment`, `retryComment`), all async. The synchronous readers stay inside

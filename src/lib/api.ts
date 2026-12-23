@@ -66,7 +66,7 @@ import type {
 import type { Automation, AutomationRun, AutomationTrigger, Schedule, Step } from '../../shared/automations'
 import type { BillingInterval, Plan } from '../../shared/billing'
 import type { CanvasRole, LinkAccess } from '../../shared/canvasRole'
-import type { CommentAnchorInput } from '../../shared/comments'
+import type { CommentAnchorInput, CommentPage } from '../../shared/comments'
 import type { ComponentCode, ComponentProp, ComponentSnapshot, WireComponentDef } from '../../shared/components'
 
 export type ComponentPreview = { html: string; width: number; height: number; variants: number } | { image: string }
@@ -1251,6 +1251,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ selector, ...(snippet ? { snippet } : {}) }),
     }),
+  olderComments: (canvasId: string, cursor: string) =>
+    req<CommentPage>(`/api/canvases/${canvasId}/comments?cursor=${encodeURIComponent(cursor)}`),
+
   /** a comment pinned to a point on the canvas (world coordinates on a page) rather than to an element */
   addCanvasComment: (
     canvasId: string,

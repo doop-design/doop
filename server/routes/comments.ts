@@ -13,6 +13,14 @@ import { requireCanvas, refuseAgentMention, requireFrame } from '../middleware/c
 import { loadCanvasContent } from '../middleware/canvasLoading.ts'
 
 export function mountCommentRoutes(app: express.Express): void {
+  app.get('/api/canvases/:id/comments', async (req, res) => {
+    const canvas = await requireCanvas(req, res, req.params.id, 'view')
+    if (!canvas) return
+    const cursor = req.query.cursor
+    if (typeof cursor !== 'string' || !cursor) return res.status(400).json({ error: 'comment cursor required' })
+    res.json(await actions.readCommentPage(canvas.id, { cursor, resolved: true }))
+  })
+
   /* An element comment stamps the element’s id. If the stamp fails, the request rolls back. */
   app.post('/api/frames/:id/comments', async (req, res) => {
     const frame = await requireFrame(req, res, req.params.id, 'comment')

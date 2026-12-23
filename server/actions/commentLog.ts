@@ -1,6 +1,8 @@
+import { postCommit, recordUndo } from '../journal.ts'
 import { store } from '../store.ts'
 import * as persist from '../db/persist.ts'
 import type { ElementComment } from '../../shared/types.ts'
+import { COMMENT_PAGE_SIZE, resolvedWindow } from '../../shared/commentHistory.ts'
 import { prepend, dropKey } from './effects.ts'
 
 /* ------------------------------------------------------------------ */
@@ -35,6 +37,7 @@ export function loadComments(canvasId: string): Promise<void> {
         /* a canvas deleted while it was read keeps nothing */
         if (commentLog.has(canvasId) || !store.getCanvas(canvasId)) return
         commentLog.set(canvasId, list)
+        trimResolved(canvasId, list)
         commentsUsed.set(canvasId, Date.now())
       })
       .finally(() => commentsReading.delete(canvasId))
@@ -49,6 +52,10 @@ async function canvasComments(canvasId: string): Promise<ElementComment[]> {
   return loadedComments(canvasId)
 }
 
+export function readCommentPage(canvasId: string, query: persist.CommentQuery) {
+  return persist.readCommentPage(canvasId, query, () => loadedComments(canvasId))
+}
+
 /** A comment by its id alone, its canvas opened and its comments read first when they are not in
  *  memory. */
 export async function locateComment(commentId: string): Promise<ElementComment | undefined> {
@@ -60,7 +67,60 @@ export async function locateComment(commentId: string): Promise<ElementComment |
   const canvasId = await persist.readCommentCanvas(commentId)
   if (!canvasId || !(await store.open(canvasId))) return undefined
   await loadComments(canvasId)
-  return loadedComment(commentId)
+  const current = loadedComment(commentId)
+  if (current) return current
+  const archived = await persist.readCommentThread(canvasId, commentId)
+  const list = commentLog.get(canvasId)
+  if (!list) return undefined
+  const seen = new Set(list.map((c) => c.id))
+  for (const row of archived) if (!seen.has(row.id)) list.push(row)
+  list.sort((a, b) => b.at - a.at)
+  const found = loadedComment(commentId)
+  trimResolved(canvasId, list, found?.parentId ?? found?.id)
+  return found
+}
+
+const resolving = new Set<string>()
+const waitingToTrim = new WeakSet<ElementComment[]>()
+
+export function noteThreadResolution(root: ElementComment, list: ElementComment[]) {
+  resolving.add(root.id)
+  recordUndo(() => resolving.delete(root.id))
+  postCommit(() => {
+    resolving.delete(root.id)
+    trimResolved(root.canvasId, list)
+  })
+}
+
+function trimResolved(canvasId: string, list: ElementComment[], keep?: string) {
+  if (list.length <= COMMENT_PAGE_SIZE) return
+  const { roots, count } = resolvedWindow(resolving.size ? list.filter((row) => !resolving.has(row.id)) : list)
+  // A room join needs one more whole thread to tell whether to send a cursor.
+  const older = new Set(roots.slice(count + 1).map((root) => root.id))
+  if (keep) older.delete(keep)
+  if (!older.size) return
+  const pending: Promise<unknown>[] = []
+  for (const row of list) {
+    const root = row.parentId ?? row.id
+    if (!older.has(root)) continue
+    const write = persist.unsavedComment(row.id)
+    if (!write) continue
+    older.delete(root)
+    if (write !== 'lost') pending.push(write)
+  }
+  if (pending.length && !waitingToTrim.has(list)) {
+    waitingToTrim.add(list)
+    void Promise.all(pending).then(() => {
+      waitingToTrim.delete(list)
+      if (commentLog.get(canvasId) === list) trimResolved(canvasId, list)
+    })
+  }
+  if (!older.size) return
+  let kept = 0
+  for (const row of list) {
+    if (!older.has(row.parentId ?? row.id)) list[kept++] = row
+  }
+  list.length = kept
 }
 
 /** The canvas's comments in memory when one of them asks an agent for work nobody has taken:
@@ -117,7 +177,7 @@ export function dropComments(canvasId: string) {
 }
 
 export function prependComment(canvasId: string, comment: ElementComment) {
-  prepend(commentLog, canvasId, comment)
+  prepend(commentLog, canvasId, comment, Infinity)
 }
 
 export function commentLists() {

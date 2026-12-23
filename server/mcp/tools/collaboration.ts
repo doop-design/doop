@@ -36,7 +36,7 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
     {
       title: 'Read comments',
       description:
-        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
+        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. By default returns an array of open threads and recent resolved threads (up to 100 resolved messages in whole threads, always including the most recently started resolved thread in full). For full history, pass limit (1-100 threads) to get { comments, next_cursor }. Repeat with cursor set to next_cursor and the same filters until next_cursor is absent. Pages follow root creation time, newest first, keeping replies with their root. Reading does not claim feedback or comments, or mark them resolved.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -46,19 +46,31 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
           .describe(
             'Only element comments on this frame (canvas comments are left out); it must belong to the canvas.',
           ),
+        limit: z.number().int().min(1).max(100).optional(),
+        cursor: z.string().min(1).optional(),
         include_resolved: z.boolean().default(true).describe('Include resolved comments and replies. Default true.'),
         agent_name: agentName.optional(),
       },
     },
-    async ({ canvas_id, frame_id, include_resolved, agent_name }) => {
+    async ({ canvas_id, frame_id, include_resolved, agent_name, limit, cursor }) => {
       if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       if (frame_id !== undefined) {
         const frame = await frameFor(frame_id, 'view')
         if (!frame || frame.canvasId !== canvas_id) return noFrame(frame_id)
       }
       arrive(canvas_id, agent_name)
-      const comments = (await actions.comments(canvas_id))
-        .filter((comment) => frame_id === undefined || comment.frameId === frame_id)
+      if (limit !== undefined || cursor !== undefined) {
+        const page = await actions.readCommentPage(canvas_id, {
+          cursor,
+          limit,
+          frameId: frame_id,
+          resolved: include_resolved ? undefined : false,
+        })
+        return text({ comments: page.comments, next_cursor: page.nextCursor })
+      }
+      const comments = actions
+        .liveCommentPage(await actions.comments(canvas_id))
+        .comments.filter((comment) => frame_id === undefined || comment.frameId === frame_id)
         .filter((comment) => include_resolved || comment.resolvedAt === undefined)
       // Deliberately omit withFeedback: inspecting comments must not claim work.
       return text(comments)

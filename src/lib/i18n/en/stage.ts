@@ -140,6 +140,7 @@ export const stage = {
   filterOpen: 'Open',
   filterResolved: 'Resolved',
   noOpenThreads: 'No open threads on this page.',
+  olderComments: 'Load older threads (all pages)',
   noResolvedThreads: 'No resolved threads on this page.',
   goToFrame: 'Go to “{name}”',
   goToPin: 'Go to the pin on the canvas',

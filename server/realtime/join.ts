@@ -313,6 +313,7 @@ export async function joinRoom(
     })
     const others = [...room(msg.canvasId)].filter((c) => c.ws !== ws && !c.silent).map((c) => c.presence)
     const agents = agentsInRoom(msg.canvasId)
+    const history = actions.liveCommentPage(comments)
     send(ws, {
       type: 'init',
       canvas: {
@@ -332,7 +333,8 @@ export async function joinRoom(
       activity: [],
       tasks,
       feedback,
-      comments,
+      comments: history.comments,
+      olderComments: history.nextCursor,
       decisions: actions.getDecisions(msg.canvasId),
       proposals: actions.getProposals(msg.canvasId),
       selfColor: presence.color,

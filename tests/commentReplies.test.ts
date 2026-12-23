@@ -147,3 +147,13 @@ describe('replying to a comment', () => {
     expect((await actions.comment(parent.id))?.resolvedAt).toBeUndefined()
   })
 })
+
+it('keeps an open root actionable when newer comments and replies pass 100', async () => {
+  const first = await root()
+  for (let i = 0; i < 100; i++) await actions.replyToComment(first.id, String(i), 'bob')
+  const last = await actions.replyToComment(first.id, 'Still here', 'alice')
+  expect(last?.parentId).toBe(first.id)
+  expect(actions.commentThread(first)).toHaveLength(102)
+  expect((await actions.resolveComment(first.id, 'alice'))?.resolvedAt).toBeDefined()
+  expect(actions.commentThread(first).every((c) => c.resolvedAt !== undefined)).toBe(true)
+})

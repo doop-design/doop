@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { timeAgo } from '../lib/time'
 import { isComposingEnter } from '../lib/keys'
+import { expandedCommentLimit } from '../../shared/commentHistory'
 import { isCanvasComment } from '../../shared/comments'
 import { pageThreads, threadState, type CommentThreadGroup, type ThreadState } from '../lib/comments'
 import { cn } from '@/lib/utils'
@@ -28,6 +29,7 @@ const emptyNote = 'px-4 py-6 text-center text-label text-ink-faint'
  *  never has to hunt pins across the canvas. */
 export function CommentsPanel() {
   const comments = useStore((s) => s.comments)
+  const cursor = useStore((s) => s.olderComments)
   const canvas = useStore((s) => s.canvas)
   const activePageId = useStore((s) => s.activePageId)
   const [filter, setFilter] = useState<ThreadState>('open')
@@ -38,10 +40,20 @@ export function CommentsPanel() {
   for (const thread of threads) counts[threadState(thread)] += 1
   const shown = threads.filter((thread) => threadState(thread) === filter)
 
+  const older = cursor && canvas && (
+    <OlderComments
+      key={canvas.id + ':' + cursor}
+      canvasId={canvas.id}
+      cursor={cursor}
+      onLoad={threads.length ? undefined : () => setFilter('resolved')}
+    />
+  )
+
   if (threads.length === 0) {
     return (
       <PanelBody className="py-2">
         <div className={emptyNote}>{t('stage.noComments')}</div>
+        {older}
       </PanelBody>
     )
   }
@@ -62,7 +74,40 @@ export function CommentsPanel() {
       ) : (
         shown.map((thread) => <ThreadRow key={thread.root.id} thread={thread} />)
       )}
+      {filter === 'resolved' && older}
     </PanelBody>
+  )
+}
+
+function OlderComments({ canvasId, cursor, onLoad }: { canvasId: string; cursor: string; onLoad?: () => void }) {
+  const t = useT()
+  const [status, setStatus] = useState<'idle' | 'loading' | 'failed'>('idle')
+  async function load() {
+    setStatus('loading')
+    try {
+      const page = await api.olderComments(canvasId, cursor)
+      const s = useStore.getState()
+      if (s.canvas?.id !== canvasId || s.olderComments !== cursor) return
+      const seen = new Set(s.comments.map((c) => c.id))
+      const older = page.comments.filter((c) => !seen.has(c.id))
+      const comments = [...s.comments, ...older].sort((a, b) => b.at - a.at)
+      onLoad?.()
+      s.setComments(comments, page.nextCursor, expandedCommentLimit(comments))
+    } catch {
+      setStatus('failed')
+    }
+  }
+
+  return (
+    <div className="flex justify-center py-2">
+      <Button variant="link" size="inline" disabled={status === 'loading'} onClick={() => void load()}>
+        {status === 'loading'
+          ? t('common.loading')
+          : status === 'failed'
+            ? t('common.retry')
+            : t('stage.olderComments')}
+      </Button>
+    </div>
   )
 }
 
