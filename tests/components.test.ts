@@ -423,6 +423,30 @@ describe('losing things', () => {
   })
 })
 
+describe('component candidates', () => {
+  it('matches a nested component by name, id or expanded marker and counts only the enclosing markup', () => {
+    const { canvas, def, page } = setup()
+    const panels = [
+      '<doop-use component="button" label="Buy"></doop-use>',
+      `<doop-use component="${def.id}"><span slot="label">Save</span></doop-use>`,
+      `<button ${DOOP_ATTR.instance}="${def.id}" ${DOOP_ATTR.id}="abc123"><b>Send</b></button>`,
+    ].map((use) => `<section class="panel"><h2>Title</h2>${use}</section>`)
+    const candidates = findComponentCandidates({ ...canvas, frames: [{ ...page, html: doc(panels.join('')) }] })
+    expect(candidates).toMatchObject([{ suggested_name: 'Panel', occurrences: 3, elements_each: 2 }])
+  })
+
+  it('counts each nested instance once toward the 200-element scan limit', () => {
+    const { canvas, def, page } = setup()
+    const instance = `<button ${DOOP_ATTR.instance}="${def.id}"><span>Buy</span></button>`
+    const scan = (count: number) => {
+      const panel = `<article><h2>Title</h2>${instance.repeat(count)}</article>`
+      return findComponentCandidates({ ...canvas, frames: [{ ...page, html: doc(panel.repeat(2)) }] })
+    }
+    expect(scan(198)).toMatchObject([{ suggested_name: 'Article', occurrences: 2, elements_each: 2 }])
+    expect(scan(199)).toEqual([])
+  })
+})
+
 describe('hostile markup', () => {
   const deep = (depth: number, inner: string) => `${'<div>'.repeat(depth)}${inner}${'</div>'.repeat(depth)}`
 
