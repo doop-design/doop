@@ -246,11 +246,12 @@ describe('importing a Storybook from captures', () => {
     expect(findComponent(canvas.id, 'Button')!.rev).toBeGreaterThan(rev)
   })
 
-  it.runIf(process.env.DURABLE_ACTORS_CONTROL_PLANE_URL)(
-    'retries an update when the actor committed but its answer failed',
-    async () => {
+  it.runIf(process.env.DURABLE_ACTORS_CONTROL_PLANE_URL).each(['definition', 'budget'])(
+    'retries an update when the actor committed but the reply failed a %s check',
+    async (failure) => {
       const { seedFromMemory } = await import('./support/actorSeed.ts')
       const host = await import('../server/actorHostCommands.ts')
+      const { WorkBudgetError } = await import('../server/workBudget.ts')
       const canvas = store.createCanvas('Kit', OWNER)
       const run = (story: ComponentCapture) =>
         call('import_storybook', { canvas_id: canvas.id, url: 'http://localhost:6006/', captures: [story] })
@@ -259,9 +260,10 @@ describe('importing a Storybook from captures', () => {
       await seedFromMemory(canvas.id)
       const changed = capture()
       changed.base.rules = changed.base.rules.map((rule) => rule.replace('8px 14px', '10px 16px'))
-      // Only the read that builds the reply misses the committed definition.
+      // Both failures happen while building the reply, after the actor committed.
       const answer = host.answerFor
       const reply = vi.spyOn(host, 'answerFor').mockImplementationOnce((...args) => {
+        if (failure === 'budget') throw new WorkBudgetError('storybook component', canvas.id, 'bytes')
         const read = vi.spyOn(store, 'getComponents').mockReturnValueOnce([])
         try {
           return answer(...args)
@@ -272,7 +274,8 @@ describe('importing a Storybook from captures', () => {
       try {
         const failed = await run(changed)
         expect(failed.isError, failed.text).toBe(false)
-        expect(failed.data.result.components[0].notes.join(' ')).toContain('not in memory after its commit')
+        const reason = failure === 'budget' ? 'MB of HTML to parse' : 'not in memory after its commit'
+        expect(failed.data.result.components[0].notes.join(' ')).toContain(reason)
       } finally {
         reply.mockRestore()
       }

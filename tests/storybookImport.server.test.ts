@@ -24,10 +24,10 @@ beforeAll(async () => {
 
 afterAll(() => server?.stop())
 
-async function reopen() {
+async function reopen(env: Record<string, string> = {}) {
   await server.settleWrites()
   await server.stop({ keepData: true })
-  server = await startServer({}, server.dataDir)
+  server = await startServer(env, server.dataDir)
 }
 
 const capture = {
@@ -334,8 +334,13 @@ it.each(['reserved', 'created'])(
   },
 )
 
-it.each(['prop', 'table'])('keeps local edits after a %s refusal', { timeout: 60_000 }, async (problem) => {
-  const { id } = await (await owner.post('/api/canvases', { name: 'Local edit' })).json()
+it.each([
+  ['prop', 'prop name “id”'],
+  ['table', 'cannot hold a <tr>'],
+  ['budget', 'more than 1 MB of HTML to parse'],
+])('keeps local edits after a %s refusal', { timeout: 60_000 }, async (problem, reason) => {
+  const { id, frameStore } = await (await owner.post('/api/canvases', { name: 'Local edit' })).json()
+  expect(frameStore ?? 'server').toBe(actor ? 'actor' : 'server')
   const path = `/api/canvases/${id}`
   const { secret } = await (await owner.post('/api/agent-keys', { name: 'Edit' })).json()
   const original = story('Button')
@@ -355,11 +360,14 @@ it.each(['prop', 'table'])('keeps local edits after a %s refusal', { timeout: 60
   const { component } = await edited.json()
   expect(component.template).toContain('Local')
   const invalid = story('Button')
-  if (problem === 'table') invalid.base.html = '<tr><td>Button</td></tr>'
+  if (problem === 'budget') {
+    await reopen({ DOOP_WORK_BUDGET_PARSE_MB: '1' })
+    invalid.base.html = `<span>${'text '.repeat(220_000)}</span>`
+  } else if (problem === 'table') invalid.base.html = '<tr><td>Button</td></tr>'
   else invalid.props = [{ name: 'id', arg: 'id', kind: 'enum', options: ['a', 'b'], values: ['a', 'b'], default: 'a' }]
   const refused = await run(invalid)
   expect(refused.outcome).toBe('failed')
-  expect(refused.notes.join(' ')).toContain(problem === 'table' ? 'cannot hold a <tr>' : 'prop name “id”')
+  expect(refused.notes.join(' ')).toContain(reason)
   await reopen()
   const { sources } = await (await owner.get(path + '/storybook/sources')).json()
   expect.soft(sources[0].components[0]).toMatchObject({ componentId, hash: buildKit([original]).components[0]!.hash })

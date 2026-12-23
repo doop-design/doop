@@ -877,6 +877,7 @@ export async function runComponentTool(
         name === 'update_component' &&
         (context.canvas.frameStore !== 'actor' ||
           error instanceof WriteRefusedError ||
+          error instanceof (await import('./actorHost.ts')).ActorBudgetRefusal ||
           error instanceof (await import('./actorHostCommands.ts')).ActorComponentRefusal)
       return { ok: false, error: error.message, updateRefused }
     }
