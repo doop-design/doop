@@ -8,6 +8,7 @@ import type { SourceHtml } from './frameHtml.ts'
 import { newInlineData } from './inlineData.ts'
 import { editedReference, type overrideChanges } from './overrideChanges.ts'
 import { readOuter, type OuterCommand } from './outerInstance.ts'
+import { sameStored } from './slotKeys.ts'
 
 // Filled slots may contain arbitrary HTML. The removed reference and
 // revision guards belong to the receipt and are never supplied as intent.
@@ -50,7 +51,7 @@ export function prepareSlotReset(
     return { kind: 'unsupported', reason: 'The requested part changes cannot be represented losslessly.' } as const
   const defaults =
     applied ?? useMarkup(componentId, { componentId, instanceId, rev: revision, overrides: {} }, current.def, undefined)
-  if (saved && current.reference !== (saved.restore ? defaults : saved.reference)) return conflict
+  if (saved && !sameStored(current.reference, saved.restore ? defaults : saved.reference)) return conflict
   const replacement = saved?.restore ? saved.reference : defaults
   const { ref } = current
   const source = (snapshot.source.slice(0, ref.start) + replacement + snapshot.source.slice(ref.end)) as SourceHtml

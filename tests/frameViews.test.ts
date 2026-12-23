@@ -1,5 +1,10 @@
-import { expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import { wakingMap } from '../shared/frameLift.ts'
+import { blankComponent } from '../shared/framePipeline.ts'
 import type { Frame } from '../shared/types.ts'
+import { packSpans } from '../shared/compactSave.ts'
+import { frameMapOf, keepFrameMap } from '../server/frameMaps.ts'
 import { frameView, viewQuery, viewPage } from '../server/frameViews.ts'
 import { viewMode, type FrameView } from '../shared/frameViews.ts'
 
@@ -41,6 +46,62 @@ it('limits the serialized UTF-8 response and always advances beyond oversized fr
     for (const view of page.views) seen.push(view.kind)
   }
   expect(seen).toEqual(['composed', 'composed', 'composed', 'composed', 'too-large', 'composed'])
+})
+
+describe('a frame whose map says what it is stored as', () => {
+  const def = {
+    ...blankComponent(() => 'cbadge0000', { name: 'Badge', by: 'Ada', now: 1 }),
+    template: `<div data-doop-part="root">${'badge '.repeat(400)}</div>`,
+    rev: 1,
+  }
+  const uses = (count: number) =>
+    Array.from({ length: count }, (_, at) => `<doop-use component="cbadge0000" id="b${10000 + at}"></doop-use>`).join(
+      '',
+    )
+  const resources = { tokens: [], themes: [], components: [def] }
+
+  function mapped(source: string) {
+    const { view, map } = wakingMap(source, [def], 'f')
+    const frame = { id: 'f', canvasId: 'c', html: view, updatedAt: 2, rendered: 3 } as Frame
+    keepFrameMap(frame, map)
+    return frame
+  }
+  const digest = (html: string) => createHash('sha256').update(html, 'utf16le').digest('hex')
+
+  it('goes to a browser as that, and written out to one that could not render it', () => {
+    const source = `<main>${uses(20)}</main>`
+    const frame = mapped(source)
+    const stamp = { frameId: 'f', updatedAt: 2, rendered: 3 }
+    expect(frameView(frame, resources, 'source', false, 'worker')).toEqual({
+      ...stamp,
+      kind: 'source',
+      source,
+      digest: digest(frame.html),
+      spans: packSpans(frameMapOf(frame)!.spans),
+    })
+    expect(frameView(frame, resources, 'source', false, 'server')).toEqual({
+      ...stamp,
+      kind: 'expanded',
+      html: frame.html,
+    })
+    expect(frameView(frame, resources, 'source', true, 'worker').kind).toBe('fallback')
+  })
+
+  it('goes as what it has become since it was last stored', () => {
+    const frame = mapped(`<main><p>before</p>${uses(20)}</main>`)
+    frame.html = frame.html.replace('before', 'after')
+    expect(frameView(frame, resources, 'source', false, 'worker')).toMatchObject({
+      kind: 'source',
+      source: `<main><p>after</p>${uses(20)}</main>`,
+      digest: digest(frame.html),
+    })
+  })
+
+  it('goes written out once a component it uses is another', () => {
+    const frame = mapped(`<main>${uses(20)}</main>`)
+    const changed = { ...resources, components: [{ ...def }] }
+    expect(frameView(frame, changed, 'source', false, 'worker').kind).toBe('expanded')
+  })
 })
 
 it.each(['<main>plain</main>', '<main><b data-doop-instance="old">Old</b><i>beside</i></main>'])(

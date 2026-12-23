@@ -4,6 +4,9 @@ import { releasedMain, type ComponentDef, type ComponentIssue } from '../../shar
 import { store } from '../store.ts'
 import type { PrepareOptions } from '../../shared/framePipeline.ts'
 import { withCanvasFaces } from '../canvasFaces.ts'
+import { frameMapOf } from '../frameMaps.ts'
+import { patchFrame } from '../framePatch.ts'
+import { warmHostedIcons } from '../iconProxy.ts'
 import { libraryTokenInputs, libraryTokensMissing as missingLibraryTokens } from '../../shared/libraryCommands.ts'
 import type { DesignToken } from '../../shared/designTokens.ts'
 import type { Actor } from '../../shared/types.ts'
@@ -61,6 +64,11 @@ export function prepareWrite(
 ) {
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return { html, issues: [], changed: [], moved: [], adopted: [] } satisfies PreparedHtml
+  const frame = store.getFrame(frameId)
+  const patched =
+    frame && frameMapOf(frame) && frame.html === priorHtml ? patchFrame(canvas, frame, html, by, options) : undefined
+  if (patched?.icons) warmHostedIcons(patched.icons)
+  if (patched) return recordPrepared(canvasId, frameId, by, patched.prepared, carried)
   /* faces after the components: an expanded <doop-use> may name a library family. The
      font scan reads the composed document (a component's rules, a font token's value);
      what is kept is its source (shared/framePipeline.ts) */

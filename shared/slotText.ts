@@ -1,23 +1,30 @@
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { attrOf, escapeAttr, findAllMarked, isElement, kidsOf, partsOf } from './componentEngine.ts'
+import { attrOf, findAllMarked, isElement, kidsOf, partsOf, slotFill } from './componentEngine.ts'
 import type { SlotTextEdit } from './componentRuntime.ts'
 import type { ComponentDef } from './components.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { restingHtml } from './frameRest.ts'
 import { wakingHtml } from './frameWake.ts'
 import { plainSlotText, textOnly } from './propertySlots.ts'
+import { sameStored } from './slotKeys.ts'
 
-function fillOf(owner: Tree.Element, name: string) {
-  return kidsOf(owner).find((el) => el.tagName === 'template' && attrOf(el, 'slot') === name) as
-    | Tree.Template
-    | undefined
+type Slot = Pick<SlotTextEdit, 'part' | 'slotName'>
+
+/* by its key where it has one: it may have been stored under an earlier name */
+function fills(el: Tree.Element, { part, slotName }: Slot) {
+  const key = attrOf(el, DOOP_ATTR.slotKey)
+  return key === undefined ? attrOf(el, 'slot') === slotName : key === part
+}
+
+function fillOf(owner: Tree.Element, slot: Slot) {
+  return kidsOf(owner).find((el) => el.tagName === 'template' && fills(el, slot)) as Tree.Template | undefined
 }
 
 // Compare each sibling by its canonical markup, independent of the order
 // in which the compactor visits slots. This includes explicit blank fills.
-function siblings(owner: Tree.Element, name: string) {
+function siblings(owner: Tree.Element, slot: Slot) {
   return kidsOf(owner)
-    .filter((el) => attrOf(el, 'slot') !== name)
+    .filter((el) => !fills(el, slot))
     .map((el) => serializeOuter(el))
     .sort()
 }
@@ -44,10 +51,11 @@ function keepsText(
   const compact = restingHtml(view, required)
   const root = findAllMarked(compact, 'component').find(({ start, end }) => start === 0 && end === compact.length)?.el
   if (!root || attrOf(root, 'id') !== edit.instanceId) return false
-  const actual = siblings(root, edit.slotName)
-  if (actual.length !== expectedSiblings.length || actual.some((html, i) => html !== expectedSiblings[i])) return false
+  const actual = siblings(root, edit)
+  if (actual.length !== expectedSiblings.length || actual.some((html, i) => !sameStored(html, expectedSiblings[i]!)))
+    return false
   if (wakingHtml(compact, required, 'slot text') !== view) return false
-  const fill = fillOf(root, edit.slotName)
+  const fill = fillOf(root, edit)
   return inherited ? !fill : !!fill && textOnly(fill.content) === value
 }
 
@@ -71,7 +79,7 @@ export function changeSlotText(
   )
     return conflict
   const fallback = plainSlotText(template.el)
-  const fill = fillOf(owner, slotName)
+  const fill = fillOf(owner, edit)
   const previous = fill ? textOnly(fill.content) : fallback
   const outer = owner.sourceCodeLocation
   if (
@@ -91,10 +99,10 @@ export function changeSlotText(
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('\u00a0', '&nbsp;')
-  const text = next === fallback ? '' : '<template slot="' + escapeAttr(slotName) + '">' + escaped + '</template>'
+  const text = next === fallback ? '' : slotFill(slotName, part, escaped)
   const before = source.slice(outer.startOffset, outer.endOffset)
   const after = source.slice(outer.startOffset, start) + text + source.slice(end, outer.endOffset)
-  const other = siblings(owner, slotName)
+  const other = siblings(owner, edit)
   if (
     !keepsText(before, required, edit, previous, !fill, other) ||
     !keepsText(after, required, edit, next, next === fallback, other)

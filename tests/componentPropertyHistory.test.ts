@@ -11,7 +11,7 @@ import { commitActorPropertyEdit } from '../actors/actorPropertyEdit.ts'
 import { componentRow } from '../server/db/contentRows.ts'
 import * as schema from '../server/db/schema.ts'
 import { commitServerPropertyEdit } from '../server/db/writes/componentTransaction.ts'
-import { escapeAttr, nestedInstanceId } from '../shared/componentEngine.ts'
+import { escapeAttr, nestedInstanceId, slotFill } from '../shared/componentEngine.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
 import { wakingHtml } from '../shared/frameWake.ts'
@@ -621,7 +621,7 @@ for (const owner of ['server', 'actor'] as const) {
       const store = owner === 'actor' ? actorFixture() : await serverFixture()
       const prefix = owner + ':' + Date.now() + ':'
       const before = use.replace(button.id, card.id)
-      const after = before.replace('></doop-use>', '><template slot="body">New &amp; linked</template></doop-use>')
+      const after = before.replace('></doop-use>', '>' + slotFill('body', 'body', 'New &amp; linked') + '</doop-use>')
       const set = {
         ...ids,
         type: 'set-component-slot-text',
@@ -670,7 +670,7 @@ for (const owner of ['server', 'actor'] as const) {
       const store = owner === 'actor' ? actorFixture() : await serverFixture()
       const prefix = owner + ':' + Date.now() + ':'
       const panel = use.replace(button.id, card.id).replace('abc123', 'def456')
-      const filled = panel.replace('></doop-use>', '><template slot="body">Hello</template></doop-use>')
+      const filled = panel.replace('></doop-use>', '>' + slotFill('body', 'body', 'Hello') + '</doop-use>')
       const label = {
         type: 'set-component-property',
         componentId: button.id,

@@ -1,6 +1,6 @@
 import { beginOperation, endOperation, withinOperation, WorkBudgetError, type BudgetReason } from './workBudget.ts'
 
-type WorkerReply<T> = { parsedBytes: number; parseMs: number } & (
+export type WorkerReply<T> = { parsedBytes: number; parseMs: number } & (
   | { ok: true; output: T }
   | { ok: false; reason?: BudgetReason; message: string }
 )

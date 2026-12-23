@@ -1,14 +1,18 @@
 import { createHash } from 'node:crypto'
 import { isDeleted, isHollow, wireComponent, type ComponentDef } from '../shared/components.ts'
+import { packSpans } from '../shared/compactSave.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { usedComponentIds } from '../shared/frameCompose.ts'
 import { definitionSerial } from '../shared/frameRest.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
+import type { FrameMap } from '../shared/frameMap.ts'
+import { viewDigest } from './viewDigest.ts'
 import type { Frame } from '../shared/types.ts'
 import { maxWorkerSourceChars, type FrameView } from '../shared/frameViews.ts'
 import { RenderCache } from '../shared/renderCache.ts'
 import type verify from './browserSourceWorker.ts'
 import { reportRender } from './componentRenderReports.ts'
+import { currentFrameMap } from './frameMaps.ts'
 import { frameThread, WORKER_THRESHOLD } from './frameThread.ts'
 import { chargeWorkerWork } from './workBudget.ts'
 
@@ -110,4 +114,19 @@ export async function compactBrowserPage(canvasId: string, views: FrameView[], d
       reportRender(canvasId, frameId, 'source-verification')
     }
   }
+}
+
+const digests = new WeakMap<FrameMap, string>()
+
+/** The source of a loaded frame that renders it to the character, with the digest a browser
+ *  checks its own rendering against and where its references stand in it. Nothing is converted or verified for it: the frame's map
+ *  (server/frameMaps.ts) already says so. */
+export function mappedBrowserSource(frame: Frame, defs: readonly ComponentDef[]) {
+  const map = currentFrameMap(frame, defs)
+  if (!map?.exact) return
+  const { source } = map
+  if (source.length > maxWorkerSourceChars || source.includes(DOOP_ATTR.component)) return
+  const digest = map.digest ?? digests.get(map) ?? viewDigest(map.view)
+  digests.set(map, digest)
+  return { source, digest, spans: packSpans(map.spans) }
 }

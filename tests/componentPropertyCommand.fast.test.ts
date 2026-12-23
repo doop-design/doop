@@ -1,10 +1,11 @@
 import { definitionVersions } from '../shared/components.ts'
-import { nestedInstanceId, escapeAttr } from '../shared/componentEngine.ts'
+import { nestedInstanceId, escapeAttr, slotFill } from '../shared/componentEngine.ts'
 import { expect, it } from 'vitest'
 import { preparePropertyEdit, propertyRequest } from '../shared/componentPropertyCommand.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
 import { restingHtml } from '../shared/frameRest.ts'
 import { htmlComponentRuntime } from '../shared/htmlComponentRuntime.ts'
+import { sameStored, withoutSlotKeys } from '../shared/slotKeys.ts'
 
 const button = {
   ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
@@ -972,8 +973,10 @@ const panel = {
 const position = { componentId: panel.id, revision: panel.rev, instanceId: 'def456', part: 'left', slotName: 'icon' }
 const placed = { ...command, parent: position }
 const linkUse = use.replace('abc123', 'ghi789').replace(button.id, link.id)
-const panelUse = (inner: string, name = 'icon') =>
-  `<doop-use component="${panel.id}" id="def456"><template slot="${name}"><span>Before</span><b>${inner}</b>${linkUse}</template></doop-use>`
+const iconSlot = (content: string) => slotFill('icon', 'left', content)
+const extraSlot = (content: string) => slotFill('extra', 'right', content)
+const panelUse = (inner: string, fill = iconSlot) =>
+  `<doop-use component="${panel.id}" id="def456">${fill(`<span>Before</span><b>${inner}</b>${linkUse}`)}</doop-use>`
 const filled = {
   ...snapshot,
   components: [panel, button, link],
@@ -991,14 +994,13 @@ it('keeps standalone and directly placed siblings editable across nested slot fi
   const components = [...filled.components, row]
   const nested = (fill: string) => `<doop-use component="${row.id}" id="row123">${fill}</doop-use>`
   const accessory = linkUse.replace('ghi789', 'acc123')
-  const body = `<template slot="icon">${accessory}</template>`
+  const body = iconSlot(accessory)
   const page = (branch: string, inside: boolean) => {
-    const neighbor = `<template slot="extra">${branch}</template>`
-    const owner = panelUse(inside ? use : '').replace('<template slot="icon">', neighbor + '<template slot="icon">')
+    const owner = panelUse(inside ? use : '').replace('<template', extraSlot(branch) + '<template')
     return { ...snapshot, components, source: restingHtml(prefix + owner + (inside ? '' : use), components) }
   }
   for (const inside of [true, false]) {
-    for (const fill of ['<template slot="icon"></template>', body]) {
+    for (const fill of [iconSlot(''), body]) {
       const start = page(nested(fill), inside)
       const { property: _property, ...base } = inside ? placed : command
       const style = {
@@ -1033,7 +1035,7 @@ it('keeps standalone and directly placed siblings editable across nested slot fi
     expect(result.source).toContain(nested(''))
     const duplicate = page(nested(body.replace('acc123', command.instanceId)), inside)
     expect(preparePropertyEdit(duplicate, inside ? placed : command).kind).toBe('conflict')
-    const invalid = page(nested(body.replace('slot="icon"', 'slot="unknown"')), inside)
+    const invalid = page(nested(slotFill('unknown', undefined, accessory)), inside)
     expect(preparePropertyEdit(invalid, inside ? placed : command).kind).toBe(inside ? 'unsupported' : 'ready')
   }
   // An inner slot can share the outer slot's name. It cannot be addressed as a direct placement.
@@ -1085,7 +1087,7 @@ it('stores a keyed child pin on the innermost placement and publishes the outer 
     kind: 'ready',
     source,
   })
-  const moved = restingHtml(panelUse(inner, 'extra'), components)
+  const moved = restingHtml(panelUse(inner, extraSlot), components)
   expect(preparePropertyEdit({ ...page, source: moved }, edit).kind).toBe('conflict')
 })
 
@@ -1115,10 +1117,7 @@ it('edits a row and its sibling without replacing a default or explicitly filled
     expectedValue: null,
     next: { kind: 'literal', value: '0.8' },
   }
-  for (const fill of [
-    '',
-    `<template slot="icon">${use.replace('></doop-use>', ' label="Stamp"></doop-use>')}</template>`,
-  ]) {
+  for (const fill of ['', iconSlot(use.replace('></doop-use>', ' label="Stamp"></doop-use>'))]) {
     const source = restingHtml(prefix + owner + fill + '</doop-use>' + linkUse, components)
     const page = { ...snapshot, source, components }
     const siblingEdit = {
@@ -1175,7 +1174,7 @@ it('refuses moved, duplicated, stale and ambiguous slot bindings and missing slo
   const changed = (html: string) =>
     preparePropertyEdit({ ...filled, source: restingHtml(html, filled.components) }, placed)
   for (const html of [
-    panelUse(use, 'extra'),
+    panelUse(use, extraSlot),
     panelUse(use + use),
     panelUse(use) + use,
     panelUse(use.replace(button.id, link.id)),
@@ -1615,7 +1614,7 @@ it('refuses a style edit if rebuilding the declarations could change another fie
 })
 
 const slotDef = { ...panel, template: panel.template.replace('slot="icon"></i>', 'slot="icon">Default text</i>') }
-const extra = '<template slot="extra"><b>Keep this</b>' + linkUse + '</template>'
+const extra = extraSlot('<b>Keep this</b>' + linkUse)
 const slotPage = (content?: string, def = slotDef) => {
   const source =
     prefix +
@@ -1623,7 +1622,7 @@ const slotPage = (content?: string, def = slotDef) => {
     panel.id +
     '" id="def456">' +
     extra +
-    (content === undefined ? '' : '<template slot="icon">' + content + '</template>') +
+    (content === undefined ? '' : iconSlot(content)) +
     '</doop-use>'
   return { ...snapshot, components: [def, link], source: restingHtml(source, [def, link]) }
 }
@@ -1694,10 +1693,7 @@ it('refuses a slot edit if a sibling would lose its explicit fill or exact conte
   const def = { ...slotDef, template: slotDef.template.replace('slot="extra"></i>', 'slot="extra">Other text</i>') }
   const page = slotPage(undefined, def)
   for (const content of ['Other  text', 'Other text']) {
-    const source = restingHtml(
-      page.source.replace(extra, '<template slot="extra">' + content + '</template>'),
-      page.components,
-    )
+    const source = restingHtml(page.source.replace(extra, extraSlot(content)), page.components)
     expect(preparePropertyEdit({ ...page, source }, slotCommand).kind).toBe('unsupported')
   }
 })
@@ -2024,10 +2020,8 @@ it('guards rich slot replacements through retry, undo and redo', () => {
   const patch = forward.prepare(filled)
   if (patch.kind !== 'ready') throw new Error(JSON.stringify(patch))
   expect(patch.source.startsWith(prefix)).toBe(true)
-  expect(patch.source).toContain(
-    '<template slot="icon"><span>Before</span><b>' + use + '</b>' + linkUse + '</template>',
-  )
-  expect(patch.source).toContain('<template slot="extra"><em>Rich &amp; new</em></template>')
+  expect(patch.source).toContain(iconSlot('<span>Before</span><b>' + use + '</b>' + linkUse))
+  expect(patch.source).toContain(extraSlot('<em>Rich &amp; new</em>'))
   const after = { ...filled, source: patch.source, version: 21 }
   expect(forward.prepare(after).kind).toBe('conflict')
   const reverse = detachRequest({
@@ -2059,6 +2053,61 @@ it('guards rich slot replacements through retry, undo and redo', () => {
   expect(reverse.prepare({ ...after, source: second.source }, saved).kind).toBe('conflict')
   expect(amend({ right: null })).toMatchObject({ kind: 'ready', source: filled.source })
 })
+it.each([
+  ['a component placed in a slot', placed],
+  ['the slots of an instance', overrideCommand({ right: { slot: '<em>New</em>' } })],
+  ['every slot of an instance', clearOwner],
+  ['an instance with slots, by detaching it', { ...detachCommand, componentId: panel.id, revision: panel.rev }],
+])('edits %s, and undoes it exactly, where slot content was stored without keys', (_what, change) => {
+  const source = withoutSlotKeys(filled.source)
+  expect(source).not.toBe(filled.source)
+  const forward = detachRequest({ ...change, requestId: clearOwner.requestId })
+  const patch = forward.prepare({ ...filled, source: source as typeof filled.source })
+  const keyed = forward.prepare(filled)
+  if (patch.kind !== 'ready' || keyed.kind !== 'ready') throw new Error(JSON.stringify([patch, keyed]))
+  expect(sameStored(patch.source, keyed.source)).toBe(true)
+  const undo = detachRequest({
+    type: 'reverse-component-property',
+    requestId: clearOwner.requestId + 'undo',
+    targetRequestId: clearOwner.requestId,
+    canvasId: filled.canvasId,
+    frameId: filled.frameId,
+  })
+  const after = { ...filled, source: patch.source, version: 21 }
+  expect(undo.prepare(after, forward.receipt(patch, 21))).toMatchObject({ kind: 'ready', source })
+})
+
+it('edits text in a slot stored without its key, or renamed since it was stored', () => {
+  const page = slotPage('Mine')
+  const edit = { ...slotCommand, expectedText: 'Mine' }
+  const old = { ...page, source: withoutSlotKeys(page.source) as typeof page.source }
+  const patch = preparePropertyEdit(old, edit)
+  if (patch.kind !== 'ready') throw new Error(JSON.stringify(patch))
+  expect(patch.source).toBe(old.source.replace('<template slot="icon">Mine</template>', iconSlot('Changed')))
+
+  const [def, link] = page.components
+  const renamed = {
+    ...def!,
+    template: def!.template.replace('data-doop-slot="icon"', 'data-doop-slot="mark"'),
+    slots: [{ name: 'mark', suggested: [] }, def!.slots[1]!],
+  }
+  const now = preparePropertyEdit({ ...page, components: [renamed, link!] }, { ...edit, slotName: 'mark' })
+  if (now.kind !== 'ready') throw new Error(JSON.stringify(now))
+  expect(now.source).toBe(page.source.replace(iconSlot('Mine'), slotFill('mark', 'left', 'Changed')))
+})
+
+it('edits a component in a slot that was renamed since it was stored', () => {
+  const renamed = {
+    ...panel,
+    template: panel.template.replace('data-doop-slot="icon"', 'data-doop-slot="mark"'),
+    slots: [{ name: 'mark', suggested: [] }, panel.slots[1]!],
+  }
+  const page = { ...filled, components: [renamed, button, link] }
+  const patch = preparePropertyEdit(page, { ...placed, parent: { ...position, slotName: 'mark' } })
+  if (patch.kind !== 'ready') throw new Error(JSON.stringify(patch))
+  expect(patch.source).toBe(filled.source.replace('id="abc123"', 'id="abc123" label="Buy"'))
+})
+
 it('rejects stale definitions, raw reference writes, ID collisions, escaped slots and inline data', () => {
   const edit = (parts: object) => detachRequest(overrideCommand(parts))
   const drift = { ...filled, components: [panel, button, { ...link, rev: link.rev + 1 }] }

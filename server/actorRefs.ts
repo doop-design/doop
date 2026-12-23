@@ -1,11 +1,12 @@
 import type { Frame } from '../shared/types.ts'
 import { htmlLoaded } from './frameHtml.ts'
 import * as persist from './db/persist.ts'
+import { noteUndescribed } from './storedText.ts'
 
 /**
  * canvas-actors: an actor canvas's frame whose HTML changed while it was out of memory is filed
  * with its fields alone (the feeder had no document of it: actions.adoptUnloadedFrame), so its
- * row is written without its `asset_refs`. They are worked out from its HTML read back
+ * row is written without its `asset_refs` and `component_refs`. They are worked out from its HTML read back
  * (`readHtmlForRefsThrough`, wired to the store's render read), retried with backoff, or from
  * its HTML when its page is next read (`refsHtmlLoaded`), whichever comes first; a read that
  * keeps failing is logged. Never left stale without a word: asset cleanup reads them. Kept by
@@ -26,6 +27,7 @@ export function readHtmlForRefsThrough(read: (frame: Frame) => Promise<string | 
 export function noteRefsUnknown(frame: Frame) {
   const generation = ++sequence
   unknown.set(frame.id, generation)
+  noteUndescribed(frame)
   void resolveRefs(frame, generation, 0)
 }
 

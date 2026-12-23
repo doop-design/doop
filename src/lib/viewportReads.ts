@@ -104,6 +104,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
       for (const frame of drop) {
         pendingFrames[frame.id] = true
         snapshots.delete(frame.id)
+        session.references.delete(frame.id)
       }
       const frames = canvas.frames.map((frame) => (keep.has(frame.id) || !frame.html ? frame : { ...frame, html: '' }))
       useStore.setState({ canvas: { ...canvas, frames }, pendingFrames })
@@ -148,6 +149,8 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
           snapshots.add(id)
         } else delete pendingFrames[id]
         accepted = true
+        if (view.references) session.references.set(id, view.references)
+        else session.references.delete(id)
         return { ...frame, html: sourceOf(view.html, canvas.components ?? empty) }
       })
       if (accepted) {
@@ -197,6 +200,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     },
     forget(id: string) {
       snapshots.delete(id)
+      session.references.delete(id)
     },
     roomFrame(frame: WireFrame, own: boolean) {
       // The receipt carries the full frame. Keep the pre-command version

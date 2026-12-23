@@ -195,6 +195,8 @@ A slot is a spot each instance fills with its own markup. Mark it with `data-doo
 - `<template slot="actions">…</template>` fills a named slot.
 - A plain child of `<doop-use>` goes to the first slot; `<doop-use slot="actions" …>` names one directly.
 - Slot content is part of the instance, not the definition: changing the main never touches it.
+- It is stored under the slot's part key as well as its name, so it stays in its slot when slots are renamed or
+  swapped, and is not shown while its slot is gone.
 
 ## Nesting
 
@@ -312,7 +314,9 @@ retains a refused draft in the session. Agents call `get_frame` with `frame_id` 
 and pass the returned binding in `child_swap`.
 Up to 20 independent edits on one frame share a receipt.
 
-The browser pages source by viewport. For large linked frames, the server sizes the page using expanded
+The browser pages source by viewport. A large frame the server has a map of (`shared/frameMap.ts`) goes out as its
+source with no conversion, and the editor saves it back without the instances an edit left alone
+(`shared/compactSave.ts`). For other large linked frames, the server sizes the page using expanded
 HTML, then verifies a smaller reference document in a worker. It tries the stored source first when available.
 Only an exact match can replace the expanded response. The browser worker uses the room's definitions and
 checks the expansion digest before accepting editable HTML. A mismatch or timeout requests the server copy.
