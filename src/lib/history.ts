@@ -6,7 +6,7 @@ import { samePages } from '../../shared/pages'
 import { relinkHistory } from './history/frameCommands'
 import type { CanvasGuide, CanvasPageInfo, Frame } from '../../shared/types'
 import type { Command, Entry, Patch, Snapshot, Direction } from './history/entries'
-import { apply, PrerequisiteFailed } from './history/replay'
+import { apply, PrerequisiteFailed, recreateFailed, recreates } from './history/replay'
 import { t } from './i18n'
 import { api } from './api'
 import { relinkCopies } from './copiedFrames'
@@ -433,8 +433,7 @@ function selectionIds(e: Entry, direction: Direction): string[] {
   if (e.type === 'group' || e.type === 'transfer') return e.entries.flatMap((child) => selectionIds(child, direction))
   if (e.type === 'pages' || e.type === 'guide' || e.type === 'page-background' || e.type === 'stack') return []
   if (e.type === 'update' && 'pageId' in (direction === 'redo' ? e.after : e.before)) return [e.frameId]
-  const recreated = e.type === (direction === 'redo' ? 'create' : 'delete')
-  return recreated ? [e.frameId] : []
+  return recreates(e, direction) ? [e.frameId] : []
 }
 
 /* The canvas a page change belongs to: a pages entry's own, or the one its
@@ -448,7 +447,7 @@ function pagesCanvasId(e: Entry): string | undefined {
 function recreations(e: Entry, direction: Direction): { entry: Command<'create' | 'delete'>; sourceId: string }[] {
   if (e.type === 'transfer' && e.replacement) return []
   if (e.type === 'group' || e.type === 'transfer') return e.entries.flatMap((child) => recreations(child, direction))
-  return e.type === (direction === 'redo' ? 'create' : 'delete') ? [{ entry: e, sourceId: e.frameId }] : []
+  return recreates(e, direction) ? [{ entry: e, sourceId: e.frameId }] : []
 }
 
 async function relinkRecreations(pending: ReturnType<typeof recreations>) {
@@ -474,6 +473,7 @@ async function step(direction: Direction) {
   if (history.busy) return
   history.busy = true
   let entry: Entry | undefined
+  let pending: ReturnType<typeof recreations> = []
   try {
     await settleFrames()
     await settleSaves(session)
@@ -481,7 +481,7 @@ async function step(direction: Direction) {
     const from = direction === 'undo' ? history.undo : history.redo
     entry = from.pop()
     if (!entry) return
-    const pending = recreations(entry, direction)
+    pending = recreations(entry, direction)
     const applied = await apply(entry, direction)
     if (applied && !session.disposed && pending.length) await relinkRecreations(pending)
     if (applied && !session.disposed) {
@@ -493,14 +493,18 @@ async function step(direction: Direction) {
     }
   } catch (err) {
     if (session.disposed) return
-    /* a page change that did not land stays on its stack for another try */
+    /* a page change that did not land, or a frame that was not made again, stays on its stack for another try */
     const retry =
       err instanceof PrerequisiteFailed
         ? err
         : entry?.type === 'pages'
           ? new PrerequisiteFailed(entry, null, err)
-          : null
+          : entry && recreates(entry, direction)
+            ? recreateFailed(entry, null, err, entry.snapshot.canvasId)
+            : null
     if (retry && (retry.canvasId ?? pagesCanvasId(retry.remaining)) === useStore.getState().canvas?.id) {
+      if (retry.applied && entry?.type === 'group') await relinkRecreations(pending)
+      if (session.disposed) return
       const from = direction === 'undo' ? history.undo : history.redo
       from.push(retry.remaining)
       if (retry.applied) (direction === 'undo' ? history.redo : history.undo).push(retry.applied)

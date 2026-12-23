@@ -195,7 +195,10 @@ page: [INDEX.md](INDEX.md).
   can carry over once per existing occurrence so legacy frames stay editable.
   Browser saves, imports and Design Sync move supported base64 images and fonts to hosted
   [assets](fonts-and-assets.md) before writing the document. Design Sync compares the rewritten
-  URLs on replay. Unsupported data URIs using base64 and new long blocks fail the write.
+  URLs on replay. What no asset can be made of (another type, a broken or oversized file, a new long
+  block) fails an import or a sync, and stays in the frame when a person's own create or save sends it
+  (`keep` in `frameAssets`, `keepInline` to an actor): undo sends back what a frame held before an edit
+  or a delete, which the server can't tell from new data.
   Browser streams check each chunk together with the previous tail. Component and instance
   edits refuse new inline data, including replacements that complete a URI.
   `LEAN_FRAMES` (MCP guide and resident prompt)
