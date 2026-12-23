@@ -2,7 +2,15 @@ import { newInlineData } from './inlineData.ts'
 import { DependencyIndex } from './dependencyIndex.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { refuseUnclosedTemplate, refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
-import { sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
+import { newInlineData } from './inlineData.ts'
+import {
+  extractComponentCss,
+  frameStylesheets,
+  sortUnmatched,
+  unmatchedSelectors,
+  unreadCss,
+  withComponentRuleSpacing,
+} from './componentCss.ts'
 import {
   alignParts,
   attrOf,
@@ -859,6 +867,8 @@ export interface UpdateInput {
   head?: string[]
   find?: string
   replace?: string
+  cssFind?: string
+  cssReplace?: string
   expectedRev?: number
   /** a name or description change does not move the revision: these refuse a write over one */
   expectedName?: string
@@ -901,14 +911,60 @@ function alignedRoot(html: string, def: ComponentDef): Element {
   return root
 }
 
+function editableCss(def: ComponentDef, html: string | undefined, find: string) {
+  if (!html) return def.rawCss
+  const doc = parseHtml(html, { sourceCodeLocationInfo: true })
+  const blocks = findMarked(doc, DOOP_ATTR.componentSource).filter(
+    ({ el }) => el.tagName === 'style' && attrOf(el, DOOP_ATTR.componentSource) === def.id,
+  )
+  if (blocks.length > 1) fail('css_find needs a single component stylesheet. Edit the style blocks in the main frame.')
+  const text = blocks[0]?.el.childNodes[0]
+  const source = text && 'value' in text ? text.value.trim() : ''
+  const page = frameStylesheets(html)
+  if (page) {
+    const main = findMarked(doc, DOOP_ATTR.component).find(({ el }) => attrOf(el, DOOP_ATTR.component) === def.id)
+    if (!main) return def.rawCss
+    const variants = def.props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
+    if (extractComponentCss(page, main.el, def.id, variants).rawCss.includes(find))
+      fail(
+        'css_find includes styles from the page. Edit the rule in the main frame or pass a component override as css.',
+      )
+  }
+  const sheet = source.includes(find) ? source : withComponentRuleSpacing(source)
+  if (!sheet.includes(find) || sheet.indexOf(find) !== sheet.lastIndexOf(find))
+    fail('css_find must match once in the component’s own source. Try a shorter snippet or edit the main frame.')
+  return sheet
+}
+
+function nextCss(
+  store: ComponentCommandStore,
+  def: ComponentDef,
+  { css, cssFind, cssReplace }: UpdateInput,
+): string | undefined {
+  if (cssFind === undefined && cssReplace === undefined) return css
+  if (css !== undefined) fail('pass either css or css_find + css_replace')
+  if (!cssFind || cssReplace === undefined) fail('pass non-empty css_find and a css_replace string')
+  const start = def.rawCss.indexOf(cssFind)
+  if (start < 0) fail('css_find text is not in the stylesheet — read css with get_component')
+  if (start !== def.rawCss.lastIndexOf(cssFind)) fail('css_find matches more than once — include more context')
+
+  const html = def.mainFrameId && store.frame(def.mainFrameId) ? store.readHtml(def.mainFrameId) : undefined
+  const source = editableCss(def, html, cssFind)
+  const result = source.replace(cssFind, () => cssReplace)
+  const held = () => [def.template, def.css, def.rawCss, ...def.head, html].join('\n')
+  if (store.agent && newInlineData(result, held).length)
+    fail('A CSS edit cannot add base64 data. Use an asset or font URL instead.')
+  return result
+}
+
 function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
   if (input.find !== undefined) {
     const count = def.template.split(input.find).length - 1
     if (count === 0)
       fail(
         def.rawCss.includes(input.find)
-          ? 'find text is in the CSS, and find + replace works on the template only — pass the whole changed stylesheet as css (get_component returns the current one)'
-          : 'find text is not in the template — read it with get_component. find + replace works on the template markup only; CSS is replaced whole through css',
+          ? 'find text is in the CSS — use css_find + css_replace or pass the whole stylesheet as css'
+          : 'find text is not in the template — read it with get_component',
       )
     if (count > 1) fail(`find text occurs ${count} times — include more context so it matches once`)
     const html = def.template.replace(input.find, input.replace ?? '')
@@ -937,6 +993,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   if (input.expectedDescription !== undefined && input.expectedDescription !== (def.description ?? ''))
     fail(`component “${def.name}” has a new description — someone changed it; read it again`)
   const html = nextHtml(def, input)
+  const css = nextCss(store, def, input)
   /* the template as it would stand (a find + replace applied) */
   if (html !== undefined && store.agent) refuseUnclosedTemplate(html)
   const nextRoot = html !== undefined ? alignedRoot(html, def) : undefined
@@ -955,7 +1012,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
       ? carryBindings(nextRoot, previousRoot, (prop) => !nextProps || nextProps.some((p) => p.name === prop))
       : []
   const propsChanged = nextProps !== undefined && JSON.stringify(nextProps) !== JSON.stringify(def.props)
-  const writesMain = nextRoot !== undefined || input.css !== undefined || input.props !== undefined
+  const writesMain = nextRoot !== undefined || css !== undefined || input.props !== undefined
   const root = writesMain ? (nextRoot ?? alignedRoot(def.template, def)) : undefined
   const meta: ComponentDef = {
     ...(propsChanged ? bumpRevision(def, store.by, store.now()) : def),
@@ -971,7 +1028,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   store.saveComponent(meta)
 
   if (root) {
-    const write = () => writeMain(store, meta, root, input.css, input.head ? def.head : undefined)
+    const write = () => writeMain(store, meta, root, css, input.head ? def.head : undefined)
     /* the props above opened a revision: the main's write is the rest of it, not another */
     if (propsChanged) withinRevision(store.canvasId, def.id, write)
     else write()
@@ -983,7 +1040,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   }
   /* the update has landed: a note that cannot be worked out within budget is left out,
      never turned into a refusal of what is already done */
-  if (input.css) store.optional(() => reportUnmatchedCss(store, requireComponent(store, def.id), input.css!))
+  if (css) store.optional(() => reportUnmatchedCss(store, requireComponent(store, def.id), css))
   store.optional(() =>
     reportBindings(store, requireComponent(store, def.id), {
       carried,
@@ -1562,6 +1619,8 @@ export function checkComponentCommand(command: unknown): asserts command is Comp
     case 'update-component':
       text(command.component, 'component')
       if (!isRecord(command.input)) throw new InvalidCommandError('update-component has no input')
+      text(command.input.cssFind, 'input.cssFind', false)
+      text(command.input.cssReplace, 'input.cssReplace', false)
       return
     case 'delete-component':
     case 'restore-component':

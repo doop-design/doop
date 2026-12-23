@@ -172,7 +172,7 @@ describe('workspace library tools', () => {
       replace: 'border-radius: 16px',
     })
     expect(inCss.isError).toBe(true)
-    expect(inCss.text).toContain('pass the whole changed stylesheet as css')
+    expect(inCss.text).toContain('css_find')
 
     /* an update on the library counts its own canvas, and names who else follows it */
     const changed = await call('update_component', {
@@ -180,6 +180,8 @@ describe('workspace library tools', () => {
       component: 'Card',
       find: 'Title',
       replace: 'Heading',
+      css_find: 'border-radius: 12px',
+      css_replace: 'border-radius: 16px',
     })
     expect(changed.data.impact.instances).toBe(0)
     expect(changed.data.library_used_by).toEqual([
@@ -220,9 +222,9 @@ describe('workspace library tools', () => {
       replace: 'Headline',
     })
     expect(edited.text).toContain('This canvas is a workspace library')
-    expect((await call('get_component', { canvas_id: consumer.id, component: 'Card' })).data.template).toContain(
-      'Heading',
-    )
+    const publishedCard = await call('get_component', { canvas_id: consumer.id, component: 'Card' })
+    expect(publishedCard.data.template).toContain('Heading')
+    expect(publishedCard.data.css).toContain('border-radius: 16px')
   })
 
   it('brings along what a published component is built from, even from another library', async () => {

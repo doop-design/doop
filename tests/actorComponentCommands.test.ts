@@ -608,7 +608,12 @@ describe.skipIf(!!sqliteUnavailable)('a component command run by the server and 
   })
 
   it('changes a component by find and replace, and answers the impact and how it reaches the instances', async () => {
-    const input = { find: 'class="badge-dot"', replace: 'class="badge-dot round"' }
+    const input = {
+      find: 'class="badge-dot"',
+      replace: 'class="badge-dot round"',
+      cssFind: 'var(--space)',
+      cssReplace: '6px',
+    }
     const run = await bothHosts(
       { type: 'update-component', component: 'Badge', input, by: human.name, libraryChecked: true },
       { type: 'update-component', component: 'Badge', input, actor: human },
@@ -619,6 +624,7 @@ describe.skipIf(!!sqliteUnavailable)('a component command run by the server and 
       type: 'update-component',
       result: { component: plain(server.component), impact: server.impact, propagation: server.propagation },
     })
+    expect(server.component.rawCss).toContain('padding: 6px')
     expect(server.component.rev).toBe(badge.rev + 1)
   })
 

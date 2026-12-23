@@ -245,6 +245,20 @@ function parseCss(source: string): CssNode[] {
   return readCss(source).nodes
 }
 
+export function withComponentRuleSpacing(source: string): string {
+  const root = safeParse(source, { map: { prev: false } }) as Root
+  if (root.toString() !== source) return source
+  root.walk((node, index) => {
+    const rule = node.type === 'rule' ? node : groupOf(node)
+    if (!rule) return
+    if (rule.type === 'rule' && !rule.raws.selector) rule.selector = selectorsOf(rule.selector).join(', ')
+    if (!rule.raws.between?.trim()) rule.raws.between = ' '
+    if ((index > 0 || rule.parent?.type === 'atrule') && !rule.raws.before?.trim()) rule.raws.before = '\n'
+    if (rule.type === 'atrule' && !rule.raws.after?.trim()) rule.raws.after = '\n'
+  })
+  return root.toString()
+}
+
 const UNREAD_EXCERPT = 120
 
 /** Where a stylesheet stops reading as its author meant, as an excerpt, or null when it reads

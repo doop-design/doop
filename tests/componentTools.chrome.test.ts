@@ -369,6 +369,61 @@ describe('an agent working with components', () => {
     expect(result.text).toContain('no prop “nope”')
   })
 
+  it('replaces a literal CSS snippet without resending the stylesheet, and restores it in one revision', async () => {
+    const { id: canvas_id } = newCanvas()
+    const target = { canvas_id, component: 'Button' }
+    await call('create_component', {
+      canvas_id,
+      name: 'Button',
+      html: BUTTON,
+      css: '.btn{padding:8px}.btn:hover{color:red}',
+    })
+    const read = async () => (await call('get_component', target)).data
+    const { css, template, rev } = await read()
+    const css_find = '.btn {padding:8px}'
+    const css_replace = '.btn {padding:9px; --price: "$&"}'
+    const updated = await call('update_component', { ...target, css_find, css_replace, expected_rev: rev })
+    expect(updated.isError).toBe(false)
+    expect(await read()).toMatchObject({
+      css: css.split(css_find).join(css_replace),
+      template,
+      rev: rev + 1,
+    })
+    await call('restore_component_version', { ...target, rev })
+    expect((await read()).css).toBe(css)
+  })
+
+  it('refuses missing, ambiguous or conflicting CSS edits before changing the template', async () => {
+    const { id: canvas_id } = newCanvas()
+    await button(canvas_id)
+    const target = { canvas_id, component: 'Button' }
+    const { css, template, rev } = (await call('get_component', target)).data
+    for (const edit of [
+      { css_find: 'absent', css_replace: 'new' },
+      { css_find: '#111', css_replace: '#222' },
+      { css_find: '', css_replace: 'new' },
+      { css_find: '8px' },
+      { css_replace: '9px' },
+      { css_find: '8px', css_replace: '9px', css: '' },
+    ]) {
+      const result = await call('update_component', { ...target, find: 'Start', replace: 'Next', ...edit })
+      expect(result.isError, JSON.stringify(edit)).toBe(true)
+      expect(result.text).toContain('css_find')
+    }
+    expect((await call('get_component', target)).data).toMatchObject({ css, template, rev })
+  })
+
+  it('checks the resulting stylesheet for new inline media', async () => {
+    const { id: canvas_id } = newCanvas()
+    const target = { canvas_id, component: 'Icon' }
+    const css = '.icon { background: url("data:image/png;placeholder") }'
+    await call('create_component', { canvas_id, name: 'Icon', html: '<i class="icon"></i>', css })
+    const edit = await call('update_component', { ...target, css_find: 'placeholder', css_replace: 'base64,AQID' })
+    expect(edit.isError).toBe(true)
+    expect(edit.text).toContain('base64')
+    expect((await call('get_component', target)).data.css).toBe(css)
+  })
+
   it('changes every instance with one call, and sees the impact first', async () => {
     const canvas = newCanvas()
     const created = await button(canvas.id)
@@ -830,7 +885,7 @@ describe('an agent working with components', () => {
 
     const page = await framed(
       canvas.id,
-      '<style>.hero { padding: 80px } .stat { color: red } .stat.is-up .arrow { color: green }</style>' +
+      '<style>.hero { padding: 80px } .stat { color: red; background: var(--tone) } .stat.is-up .arrow { color: green }</style>' +
         '<section class="hero"><div class="stat" data-doop-id="stat-one"><b class="value">12</b></div></section>',
     )
     const fromPage = await call('create_component', {
@@ -841,9 +896,22 @@ describe('an agent working with components', () => {
     })
     expect(fromPage.isError).toBe(false)
     const stat = findComponent(canvas.id, 'Stat')!
-    expect(stat.rawCss).toContain('.stat { color: red }')
+    expect(stat.rawCss).toContain('.stat { color: red; background: var(--tone) }')
     /* the page's own rule for another element is not the component's */
     expect(stat.rawCss).not.toContain('.hero')
+
+    const target = { canvas_id: canvas.id, component: 'Stat' }
+    const remove = await call('update_component', { ...target, css_find: 'color: red', css_replace: '' })
+    expect(remove.isError).toBe(true)
+    expect(remove.text).toContain('page')
+    expect((await call('get_component', target)).data.rev).toBe(stat.rev)
+
+    await call('update_component', { ...target, css: ':root { --tone: green } .stat { padding: 13px }' })
+    const edit = await call('update_component', { ...target, css_find: '13px', css_replace: '14px' })
+    expect(edit.isError).toBe(false)
+    const { css: editedCss } = (await call('get_component', target)).data
+    expect(editedCss).toContain('--tone: green')
+    expect(editedCss).toContain('padding: 14px')
   })
 
   /* each component keeps the css written for it, and only that: two mains on one page whose
