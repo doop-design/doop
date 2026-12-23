@@ -6,6 +6,24 @@ import org.junit.Test
 import java.net.URI
 
 class ModelTest {
+    @Test fun canvasTransportBudgetScalesWithTheHeapWithinThePreviousMessageLimit() {
+        val mib = 1024 * 1024
+        assertEquals(3 * mib, canvasEventBudget(48L * mib))
+        assertEquals(64 * mib, canvasEventBudget(2048L * mib))
+    }
+
+    @Test fun deleteActionRequiresAnOwnerOrAnAdministratorOfTheMatchingWorkspace() {
+        val canvas = obj("ownerId" to "owner", "workspaceId" to "studio")
+        val admin = obj("id" to "studio", "role" to "admin")
+        assertTrue(canDeleteCanvas(canvas, "owner", emptyList()))
+        assertTrue(canDeleteCanvas(canvas, "viewer", listOf(admin)))
+        assertTrue(canDeleteCanvas(canvas, "viewer", listOf(obj("id" to "studio", "role" to "owner"))))
+        assertFalse(canDeleteCanvas(canvas, null, listOf(admin)))
+        assertFalse(canDeleteCanvas(canvas, "viewer", listOf(obj("id" to "other", "role" to "admin"))))
+        assertFalse(canDeleteCanvas(canvas, "viewer", listOf(obj("id" to "studio", "role" to "member"))))
+        assertFalse(canDeleteCanvas(obj("workspaceId" to "studio"), "viewer", listOf(admin)))
+    }
+
     @Test fun fittingTallBoardsKeepsAllFramesInsideTheViewport() {
         val scale=canvasFitScale(1400f,40000f,900f,1400f,2.625f)
         assertEquals(.035f,scale,.00001f)
@@ -30,10 +48,9 @@ class ModelTest {
         val generated=AuthAttempt.create("https://doop.design")
         assertTrue(generated.challenge.matches(Regex("[0-9a-f]{32}")))
     }
-    @Test fun legacyPagesAndFrameDimensionsAreValidated() {
+    @Test fun legacyFramesUseTheFirstPage() {
         val board=Board.parse(JSONObject("""{"id":"c","name":"Canvas","frames":[{"id":"f","width":100,"height":200,"html":""}]}"""))
         assertEquals("c:page1",board.pageOf(board.frames.first()))
-        assertTrue(runCatching {Frame.parse(JSONObject("""{"id":"f","width":100000,"height":200}"""))}.isFailure)
     }
     @Test fun modelPickerUsesEnabledDefaultAccountAndItsOwnMenu() {
         val view=JSONObject("""{"default":"openai-key","accounts":[
@@ -65,7 +82,7 @@ class ModelTest {
         val other=f.copy(id="g",x=300f,y=400f)
         assertEquals(200f,snapFrame(f,205f,0f,listOf(other),1f).x)
         assertEquals(205f,snapFrame(f,205f,0f,listOf(other),2f).x)
-        assertEquals(300f,snapFrame(f,302f,0f,listOf(other),1f).guideX)
+        assertEquals(300f,snapFrame(f,253f,0f,listOf(other.copy(width=150f)),1f).guideX)
         assertEquals(302f,snapFrame(f,302f,0f,listOf(other.copy(hidden=true)),1f).x)
     }
 }

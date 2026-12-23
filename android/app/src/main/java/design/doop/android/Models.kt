@@ -11,6 +11,17 @@ fun JSONObject.string(key: String): String? = if (isNull(key)) null else optStri
 fun JSONObject.objects(key: String): List<JSONObject> = optJSONArray(key)?.objects() ?: emptyList()
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
 
+internal fun canDeleteCanvas(canvas: JSONObject, viewerId: String?, workspaces: List<JSONObject>): Boolean {
+    if (viewerId.isNullOrBlank()) return false
+    val owner = canvas.string("ownerId") ?: return false
+    if (viewerId == owner) return true
+    val workspaceId = canvas.string("workspaceId") ?: return false
+    return when (workspaces.find { it.string("id") == workspaceId }?.string("role")) {
+        "owner", "admin" -> true
+        else -> false
+    }
+}
+
 data class ServerAddress(val url: HttpUrl) {
     val origin = url.toString().trimEnd('/')
     companion object {
@@ -38,6 +49,13 @@ data class Frame(val id: String, val canvasId: String, val name: String, val x: 
     val hasPreview get() = editableDocument || content == FrameContent.Snapshot
     fun withoutView() = if (content == FrameContent.Pending) this else copy(html = "", content = FrameContent.Pending)
     fun requireDocument() = check(editableDocument) { "Wait for the editable frame to load." }
+    internal val validGeometry get() =
+        width.isFinite() && height.isFinite() && width >= 1f && height >= 1f && x.isFinite() && y.isFinite()
+    internal val canPreview get() = width in 1f..MAX_PREVIEW_SIZE && height in 1f..MAX_PREVIEW_SIZE
+
+    internal val layoutWidth get() = width.coerceAtMost(MAX_PLACEHOLDER_SIZE)
+    internal val layoutHeight get() = height.coerceAtMost(MAX_PLACEHOLDER_SIZE)
+
     fun body() = obj("name" to name, "x" to x, "y" to y, "width" to width, "height" to height,
         "hidden" to hidden, "locked" to locked).apply {
         if (editableDocument) put("html",html)
@@ -45,13 +63,16 @@ data class Frame(val id: String, val canvasId: String, val name: String, val x: 
     }
     fun json() = body().put("id", id).put("canvasId", canvasId).put("updatedAt", updatedAt).put("rendered",rendered)
     companion object {
+        // blitz_jni.c rejects larger documents, but the web inspector allows larger frames.
+        internal const val MAX_PREVIEW_SIZE = 10_000f
+        private const val MAX_PLACEHOLDER_SIZE = 100_000f
         fun parse(o: JSONObject) = Frame(o.getString("id"), o.optString("canvasId"), o.optString("name", "Untitled frame"),
             o.optDouble("x", 0.0).toFloat(), o.optDouble("y", 0.0).toFloat(),
             o.getDouble("width").toFloat(), o.getDouble("height").toFloat(), o.optString("html"),
             o.string("pageId"), o.optBoolean("hidden"), o.optBoolean("locked"), o.optLong("updatedAt"),
             if(o.isNull("z")) null else o.getDouble("z"), if(o.isNull("rotation")) null else o.getDouble("rotation"),
             o.optLong("rendered"), if (o.isNull("html")) FrameContent.Pending else FrameContent.Ready).also {
-            require(it.width.isFinite() && it.height.isFinite() && it.width in 1f..10000f && it.height in 1f..10000f && it.x.isFinite() && it.y.isFinite()) { "Invalid frame dimensions" }
+            require(it.validGeometry) { "Invalid frame dimensions" }
         }
     }
 }
@@ -101,7 +122,7 @@ fun snapFrame(frame: Frame, x: Float, y: Float, others: List<Frame>, zoom: Float
     fun axis(base: Float, size: Float, horizontal: Boolean): Pair<Float, Float?> {
         var delta = Float.POSITIVE_INFINITY; var guide: Float? = null
         for (f in others.filter { it.id != frame.id && !it.hidden }) {
-            val b = if (horizontal) f.x else f.y; val s = if (horizontal) f.width else f.height
+            val b = if (horizontal) f.x else f.y; val s = if (horizontal) f.layoutWidth else f.layoutHeight
             for (at in listOf(b,b+s/2,b+s)) for (off in listOf(0f,size/2,size)) {
                 val d = at-base-off
                 if (kotlin.math.abs(d) <= 8/zoom && kotlin.math.abs(d) < kotlin.math.abs(delta)) { delta=d;guide=at }
@@ -109,7 +130,7 @@ fun snapFrame(frame: Frame, x: Float, y: Float, others: List<Frame>, zoom: Float
         }
         return (base + if (guide == null) 0f else delta) to guide
     }
-    val sx=axis(x,frame.width,true);val sy=axis(y,frame.height,false)
+    val sx=axis(x,frame.layoutWidth,true);val sy=axis(y,frame.layoutHeight,false)
     return SnapResult(sx.first,sy.first,sx.second,sy.second)
 }
 
