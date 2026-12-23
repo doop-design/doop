@@ -112,7 +112,9 @@ The built-in [Doop Agent](#the-doop-agent) runs once a user connects a model acc
 (or on the server's `ANTHROPIC_API_KEY` if you raise `RESIDENT_TASK_LIMIT`) — agents you connect
 yourself over MCP need no key.
 
-Or self-host the production build with Docker:
+You can also self-host the production build with Docker. For a private bucket, follow the
+[S3 setup and migration guide](docs/compose-s3.md) **before** recreating the app container.
+The default command stores uploads on disk.
 
 ```bash
 BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d   # app + Postgres on :4400
