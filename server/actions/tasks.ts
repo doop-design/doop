@@ -192,6 +192,11 @@ function hasAnnouncedTaskNow(canvasId: string, actor: Actor): boolean {
   return tasksNow(canvasId).some((t) => isAgentsTask(t, actor) && !t.endedAt && !t.auto)
 }
 
+/** True if the agent already has any open task on this canvas (announced or inferred from an earlier write). */
+function hasOpenTaskNow(canvasId: string, actor: Actor): boolean {
+  return tasksNow(canvasId).some((t) => isAgentsTask(t, actor) && !t.endedAt)
+}
+
 /** How many frames a task remembers — the Agents panel only ever jumps to the
  *  latest one; the rest are history for a sweeping multi-frame task. */
 const TASK_FRAMES_CAP = 20
@@ -291,4 +296,5 @@ export const finishProgressTask = onTasks(finishProgressTaskNow)
 
 export const recordWorkReply = onTasks(recordWorkReplyNow)
 export const hasAnnouncedTask = onTasks(hasAnnouncedTaskNow)
+export const hasOpenTask = onTasks(hasOpenTaskNow)
 export const endAgentTasks = onTasks(endAgentTasksNow)

@@ -76,7 +76,10 @@ system, streaming a frame in sections, checking a screenshot) is convention the 
 layers of text carry it:
 
 - **Server instructions**, a dozen short rules sent when the agent connects. The first one says to call
-  `get_guide` before anything else. They are kept short because clients cut what they are sent.
+  `get_guide` before anything else, except for one new screen on a blank canvas (no frames, tokens, components or
+  guidelines, and not a redesign, named site/URL, existing library or multi-screen request), which goes straight
+  from `get_canvas` to one `create_frame` and one `get_frame_screenshot`. They are kept short because clients cut
+  what they are sent.
 - **The guide**, served by `get_guide`: a main guide (`doop-instructions`) plus topics loaded only when a task
   needs one: components, images, redesigns, comments and agents, prototypes, imported frames, and export.
 
@@ -95,8 +98,14 @@ MCP is pull-only: the server cannot interrupt an agent, so results carry notes t
 - **Human feedback first.** Open feedback from people on the canvas is handed to the agent on its next write
   (and announced, without claiming it, on reads). This is how people steer an agent mid-task.
 - **Reuse and token hints** after a frame write: a block written out several times that should be a component,
-  colours the canvas already has as tokens, a product screen built without the component system.
-- **Nudges**: check a screenshot after a frame write, read the canvas's style guides, set a status.
+  colours the canvas already has as tokens, a product screen built without the component system. On a blank canvas's
+  single-screen direct path (one full-HTML `create_frame` with no `:root` color palette and no existing frames,
+  tokens, components, guidelines or workspace libraries), `get_canvas` omits the empty-tokens brief and `create_frame`
+  / `edit_frame_html` omit the setup and `set_status` nudges while keeping screenshot review, component errors and
+  human feedback.
+- **Nudges**: check a screenshot after a frame write (`REVIEW_NUDGE` on whole-frame writes, a shorter verification
+  reminder on `edit_frame_html`), read the canvas's style guides, set a status (nudged at most once per active task
+  on `edit_frame_html`).
 
 Screenshots come back only when asked for (`get_frame_screenshot`, `get_component_preview`). Errors are readable
 text, never protocol errors, so the model can correct itself.

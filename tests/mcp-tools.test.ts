@@ -13,9 +13,17 @@ import packageJson from '../package.json' with { type: 'json' }
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  deleteLibraryComponent: () => {},
   readTasks: async () => ({ tasks: [], feedback: [] }),
+  refreshAssetRefs: () => {},
   saveCanvas: () => {},
+  saveComponent: () => {},
+  saveFeedback: () => {},
   saveFrame: () => {},
+  saveFrameVersion: () => {},
+  saveLibraryComponent: () => {},
+  saveTask: () => {},
+  saveToken: () => {},
   saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
 }))
 
@@ -649,4 +657,327 @@ it('update_frame normalizes and clears rotation while retaining page validation'
   } finally {
     await close()
   }
+})
+
+describe('single-screen direct path nudges', () => {
+  const repeatedRow = (label: string) =>
+    `<a class="row" href="#" style="color:#111111;background:#fafafa"><span>${label}</span><button style="background:#e5533c;color:#ffffff;border:1px solid #dddddd">Go</button></a>`
+  const richScreen = `<!doctype html><html><head><style>body{margin:0;color:#111111;background:#ffffff}</style></head><body><nav><a href="#">Home</a><a href="#">Pricing</a></nav><main><h1>Sign up</h1><form><input placeholder="Email">${repeatedRow('One')}${repeatedRow('Two')}${repeatedRow('Three')}</form></main></body></html>`
+  const rootPaletteScreen = richScreen.replace(
+    '<style>',
+    '<style>:root{--ground:#ffffff;--ink:#111111;--accent:#e5533c}',
+  )
+
+  const blocksOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
+    (result.content as { type: string; text?: string }[]).filter((b) => b.type === 'text').map((b) => b.text ?? '')
+
+  it('omits NO_TOKENS_BRIEF on a blank MCP get_canvas while keeping it for resident and non-blank canvases', async () => {
+    const { canvasOverview } = await import('../server/canvasOverview.ts')
+    const { store } = await import('../server/store.ts')
+    const { client, close, body } = await pagesClient({
+      id: 'mcp-direct-blank-overview',
+      ownerId: 'test-owner-id',
+      name: 'Blank',
+      frames: [],
+    })
+    try {
+      const mcpBlank = body(
+        await client.callTool({
+          name: 'get_canvas',
+          arguments: { canvas_id: 'mcp-direct-blank-overview', agent_name: 'Claude' },
+        }),
+      )
+      expect(String(mcpBlank.note ?? '')).not.toContain('no design tokens yet')
+
+      const residentBlank = await canvasOverview(store.getCanvas('mcp-direct-blank-overview')!, {}, 'resident')
+      expect(residentBlank.ok && String(residentBlank.data.note ?? '')).toContain('no design tokens yet')
+
+      /* Adding a guideline disqualifies blank direct path even with zero frames. */
+      store.getCanvas('mcp-direct-blank-overview')!.guidelines = [
+        { name: 'brand', markdown: '# Brand', updatedAt: 0, updatedBy: 'Owner' },
+      ]
+      const withGuide = body(
+        await client.callTool({
+          name: 'get_canvas',
+          arguments: { canvas_id: 'mcp-direct-blank-overview', agent_name: 'Claude' },
+        }),
+      )
+      expect(String(withGuide.note ?? '')).toContain('no design tokens yet')
+    } finally {
+      await close()
+    }
+  })
+
+  it('suppresses setup nudges on a standalone blank create_frame and edit_frame_html while keeping review, feedback and component errors', async () => {
+    const actions = await import('../server/actions.ts')
+    const { EDIT_REVIEW_NUDGE, REVIEW_NUDGE } = await import('../server/mcp/responses.ts')
+    const { client, close, body } = await pagesClient({
+      id: 'mcp-direct-create',
+      ownerId: 'test-owner-id',
+      name: 'Direct',
+      frames: [],
+    })
+    try {
+      const created = await client.callTool({
+        name: 'create_frame',
+        arguments: {
+          canvas_id: 'mcp-direct-create',
+          name: 'Landing',
+          html: richScreen.replace('</h1>', '</h1><doop-use component="Missing"></doop-use>'),
+          width: 1280,
+          height: 800,
+          agent_name: 'Claude',
+        },
+      })
+      const createBlocks = blocksOf(created)
+      const createText = createBlocks.join('\n')
+      expect(createText).toContain(REVIEW_NUDGE)
+      expect(createText).toContain('COMPONENT:')
+      expect(createText).not.toContain('COMPONENT SYSTEM:')
+      expect(createText).not.toContain('REUSE:')
+      expect(createText).not.toContain('TOKENS:')
+      expect(createText).not.toContain('set_status')
+
+      const frameId = (body(created).frame as { id: string }).id
+      actions.hydrateLogs({
+        tasks: new Map(),
+        feedback: new Map([
+          [
+            'mcp-direct-create',
+            [
+              {
+                id: 'fb-direct',
+                taskId: 't1',
+                canvasId: 'mcp-direct-create',
+                agentName: 'Claude',
+                from: 'Owner',
+                text: 'tighten the hero spacing',
+                at: 1,
+              },
+            ],
+          ],
+        ]),
+        decisions: new Map(),
+        proposals: new Map(),
+      })
+
+      const edited = await client.callTool({
+        name: 'edit_frame_html',
+        arguments: {
+          frame_id: frameId,
+          old_str: 'Sign up',
+          new_str: 'Get started',
+          agent_name: 'Claude',
+        },
+      })
+      const editText = blocksOf(edited).join('\n')
+      expect(editText).toContain(EDIT_REVIEW_NUDGE)
+      expect(editText).toContain('HUMAN FEEDBACK')
+      expect(editText).toContain('tighten the hero spacing')
+      expect(editText).not.toContain('You have not seen this design yet')
+      expect(editText).not.toContain('You have not announced what you are working on')
+
+      /* A different agent editing the same single-frame canvas did not create it via the direct path,
+         so it still gets the set_status reminder (just like editing a human-created screen). */
+      const otherAgentEdit = await client.callTool({
+        name: 'edit_frame_html',
+        arguments: {
+          frame_id: frameId,
+          old_str: 'Get started',
+          new_str: 'Launch',
+          agent_name: 'OtherAgent',
+        },
+      })
+      expect(blocksOf(otherAgentEdit).join('\n')).toContain('You have not announced what you are working on')
+    } finally {
+      await close()
+    }
+  })
+
+  it('keeps set_status nudge when editing an existing human-created single-frame canvas', async () => {
+    const { store } = await import('../server/store.ts')
+    const { EDIT_REVIEW_NUDGE } = await import('../server/mcp/responses.ts')
+    const { client, close } = await pagesClient({
+      id: 'mcp-human-single-frame',
+      ownerId: 'test-owner-id',
+      name: 'HumanScreen',
+      frames: [],
+    })
+    try {
+      const humanFrame = store.createFrame(
+        'mcp-human-single-frame',
+        { name: 'Hero', html: '<main><h1>Welcome</h1></main>', width: 1200, height: 800 },
+        'Owner',
+      )!
+      const edited = await client.callTool({
+        name: 'edit_frame_html',
+        arguments: {
+          frame_id: humanFrame.id,
+          old_str: 'Welcome',
+          new_str: 'Hello',
+          agent_name: 'Claude',
+        },
+      })
+      const editText = blocksOf(edited).join('\n')
+      expect(editText).toContain(EDIT_REVIEW_NUDGE)
+      expect(editText).toContain('You have not announced what you are working on')
+    } finally {
+      await close()
+    }
+  })
+
+  it('keeps full-path nudges for empty streaming create_frame, :root palettes, second frames, set_frame_html, libraries and guidelines', async () => {
+    const { store } = await import('../server/store.ts')
+    const { client, close, body } = await pagesClient({
+      id: 'mcp-direct-guardrails',
+      ownerId: 'test-owner-id',
+      name: 'Guardrails',
+      frames: [],
+    })
+    try {
+      /* 1. Blank canvas with a :root color palette still fires all full-path nudges. */
+      const badRoot = await client.callTool({
+        name: 'create_frame',
+        arguments: {
+          canvas_id: 'mcp-direct-guardrails',
+          name: 'RootPalette',
+          html: rootPaletteScreen,
+          agent_name: 'Claude',
+        },
+      })
+      const badRootText = blocksOf(badRoot).join('\n')
+      expect(badRootText).toContain('COMPONENT SYSTEM:')
+      expect(badRootText).toContain('REUSE:')
+      expect(badRootText).toContain('TOKENS: this frame declares its own color palette on :root')
+      expect(badRootText).toContain('set_status')
+
+      /* 2. Replacing an existing frame with set_frame_html stays on the full path even with 1 frame. */
+      const firstId = (body(badRoot).frame as { id: string }).id
+      const replaced = await client.callTool({
+        name: 'set_frame_html',
+        arguments: { frame_id: firstId, html: richScreen, agent_name: 'Claude' },
+      })
+      const replacedText = blocksOf(replaced).join('\n')
+      expect(replacedText).toContain('COMPONENT SYSTEM:')
+      expect(replacedText).toContain('REUSE:')
+      expect(replacedText).toContain('TOKENS: this canvas has no design tokens')
+      expect(replacedText).toContain('set_status')
+
+      /* 3. A second frame on the canvas always fires all full-path nudges. */
+      const second = await client.callTool({
+        name: 'create_frame',
+        arguments: { canvas_id: 'mcp-direct-guardrails', name: 'Second', html: richScreen, agent_name: 'Claude' },
+      })
+      const secondText = blocksOf(second).join('\n')
+      expect(secondText).toContain('COMPONENT SYSTEM:')
+      expect(secondText).toContain('REUSE:')
+      expect(secondText).toContain('TOKENS: this canvas has no design tokens')
+      expect(secondText).toContain('set_status')
+
+      /* 4. On a multi-frame canvas, edit_frame_html nudges set_status once per active task, not on every edit. */
+      const settled = store.createFrame(
+        'mcp-direct-guardrails',
+        { name: 'Settled', html: '<p>Sign up</p>', width: 320, height: 240 },
+        'Owner',
+      )!
+      const claudeEdit = await client.callTool({
+        name: 'edit_frame_html',
+        arguments: { frame_id: settled.id, old_str: 'Sign up', new_str: 'Join', agent_name: 'Claude' },
+      })
+      expect(blocksOf(claudeEdit).join('\n')).not.toContain('You have not announced what you are working on')
+      const firstEdit = await client.callTool({
+        name: 'edit_frame_html',
+        arguments: { frame_id: settled.id, old_str: 'Join', new_str: 'Start', agent_name: 'FreshAgent' },
+      })
+      expect(blocksOf(firstEdit).join('\n')).toContain('You have not announced what you are working on')
+      const secondEdit = await client.callTool({
+        name: 'edit_frame_html',
+        arguments: { frame_id: settled.id, old_str: 'Start', new_str: 'Launch', agent_name: 'FreshAgent' },
+      })
+      expect(blocksOf(secondEdit).join('\n')).not.toContain('You have not announced what you are working on')
+
+      /* 5. Empty create_frame on a blank canvas (streaming flow) still gets componentSystemPlan + set_status. */
+      store.getCanvas('mcp-direct-guardrails')!.frames = []
+      const emptyStream = await client.callTool({
+        name: 'create_frame',
+        arguments: { canvas_id: 'mcp-direct-guardrails', name: 'Streamed', html: '', agent_name: 'StreamAgent' },
+      })
+      const emptyText = blocksOf(emptyStream).join('\n')
+      expect(emptyText).toContain('COMPONENT SYSTEM: this canvas has no components yet')
+      expect(emptyText).toContain('set_status')
+
+      /* 6. A workspace library disqualifies the direct path on a 0-frame canvas. */
+      const { forgetLibrary, publishLibrary } = await import('../server/componentLibrary.ts')
+      const workspaces = await import('../server/workspaces.ts')
+      const { blankComponent } = await import('../shared/framePipeline.ts')
+      const canvas = store.getCanvas('mcp-direct-guardrails')!
+      canvas.frames = []
+      canvas.workspaceId = 'ws-lib-test'
+      canvas.memberIds = ['test-owner-id']
+      const wsSpy = vi.spyOn(workspaces, 'getWorkspace').mockReturnValue({ id: 'ws-lib-test', name: 'Team' } as never)
+      const activeSpy = vi.spyOn(workspaces, 'isActive').mockReturnValue(true)
+      const libCanvas = store.createCanvas('UI Kit', 'test-owner-id')
+      libCanvas.workspaceId = 'ws-lib-test'
+      store.saveComponent(libCanvas.id, {
+        ...blankComponent(() => 'c-lib-btn', { name: 'Button', by: 'Owner', now: 1 }),
+        template: '<button>Go</button>',
+        css: '.btn{padding:8px}',
+        rev: 1,
+      })
+      publishLibrary(libCanvas, undefined, 'Owner')
+      try {
+        const withLib = await client.callTool({
+          name: 'create_frame',
+          arguments: { canvas_id: 'mcp-direct-guardrails', name: 'WithLib', html: richScreen, agent_name: 'LibAgent' },
+        })
+        const withLibText = blocksOf(withLib).join('\n')
+        expect(withLibText).toContain('COMPONENT SYSTEM:')
+        expect(withLibText).toContain('set_status')
+      } finally {
+        wsSpy.mockRestore()
+        activeSpy.mockRestore()
+        forgetLibrary(libCanvas.id)
+        store.canvases.delete(libCanvas.id)
+      }
+
+      /* 7. Guidelines or existing tokens disqualify the direct path on a 0-frame canvas. */
+      canvas.frames = []
+      canvas.workspaceId = undefined
+      canvas.guidelines = [{ name: 'brand', markdown: '# Brand', updatedAt: 0, updatedBy: 'Owner' }]
+      const withGuide = await client.callTool({
+        name: 'create_frame',
+        arguments: {
+          canvas_id: 'mcp-direct-guardrails',
+          name: 'WithGuide',
+          html: richScreen,
+          agent_name: 'GuideAgent',
+        },
+      })
+      const withGuideText = blocksOf(withGuide).join('\n')
+      expect(withGuideText).toContain('COMPONENT SYSTEM:')
+      expect(withGuideText).toContain('style guides you have not read')
+      expect(withGuideText).toContain('set_status')
+
+      canvas.frames = []
+      canvas.guidelines = []
+      canvas.tokens = [
+        { name: '--color-ink', type: 'color', value: '#111111', order: 0, updatedAt: 0, updatedBy: 'Owner' },
+      ]
+      const withTokens = await client.callTool({
+        name: 'create_frame',
+        arguments: {
+          canvas_id: 'mcp-direct-guardrails',
+          name: 'WithTokens',
+          html: richScreen,
+          agent_name: 'TokenAgent',
+        },
+      })
+      const withTokensText = blocksOf(withTokens).join('\n')
+      expect(withTokensText).toContain('COMPONENT SYSTEM:')
+      expect(withTokensText).toContain('#111111 → var(--color-ink)')
+      expect(withTokensText).toContain('set_status')
+    } finally {
+      await close()
+    }
+  })
 })

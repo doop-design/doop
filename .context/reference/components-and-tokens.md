@@ -200,9 +200,12 @@ page: [INDEX.md](INDEX.md).
   hardcoding four or more colors. Doop's own blocks (tokens, fonts, component CSS) are not counted;
   `edit_frame_html` stays quiet. `create_component` / `update_component` name rows a main repeats by
   hand (make one a component, `<doop-use>` it in the main) and what `auto_props=false` costs.
-  `get_canvas` and the resident kickoff say a canvas has no tokens yet (`NO_TOKENS_BRIEF`).
+  `get_canvas` and the resident kickoff say a canvas has no tokens yet (`NO_TOKENS_BRIEF`); on an
+  eligible blank MCP canvas (`isBlankDirectCanvas` with no `:root` color palette), `get_canvas`
+  omits `NO_TOKENS_BRIEF` and a full-HTML `create_frame` skips `frameReuseNotes` while keeping
+  `COMPONENT:` errors.
   `upload_asset` states its per-minute limit and its refusal says when to retry. Tests:
-  `reuseNotes.test.ts`.
+  `reuseNotes.test.ts`, `mcp-tools.test.ts`.
 - Adding to an established canvas (`server/existingStyle.ts`): on a canvas with two or more of the
   user's frames (demo frames and the Components page left out), `get_canvas` carries `existingStyle`
   and an unscoped resident run gets an "Existing style" block: with no tokens, the colors and fonts the

@@ -7,10 +7,10 @@ description: Create, inspect, and refine HTML designs on a shared Doop canvas. U
 
 Use the connected `doop` MCP server for Doop work. The server provides the current tool schemas and design guidance; do not substitute local HTML files for edits the user requested on a shared canvas.
 
-1. Call `get_guide({ topic: "doop-instructions" })` before other Doop tools and follow the returned workflow. Reload it if the conversation has lost that context.
+1. Follow the server instructions' direct path for one new screen on a blank canvas (`get_canvas` lists no frames, tokens, components, or guidelines; never for redesigns, a named site/URL, existing libraries, or more than one screen): call `get_canvas`, send the full HTML in one `create_frame` call, check once with `get_frame_screenshot`, and skip the guide, brief, tokens, components, and status. For every other task, call `get_guide({ topic: "doop-instructions" })` before other Doop tools and follow the returned workflow. Reload it if the conversation has lost that context.
 2. Use the canvas ID from the user's `/c/<id>` URL or explicit canvas ID. If they have not identified a canvas, use the available discovery tools and ask them to choose when the target is ambiguous. Do not guess or create a replacement canvas for an existing design.
-3. Pick one `agent_name` and keep it consistent. Read the canvas with `get_canvas`, then fetch its relevant guidelines before designing. Announce progress with `set_status` as described by the server.
-4. Make the requested changes through the available Doop tools. Inspect the rendered result with `get_frame_screenshot`, correct visual issues, and respond to feedback from people on the canvas. Clear your status when finished.
+3. Pick one `agent_name` and keep it consistent. Read the canvas with `get_canvas`; on the full workflow, fetch any guidelines before designing and announce progress with `set_status` as described by the server.
+4. Make the requested changes through the available Doop tools. Inspect the rendered result with `get_frame_screenshot`, correct visual issues, and respond to feedback from people on the canvas. Clear your status when finished if you set one.
 5. When the user asks to implement a Doop design in their codebase, inspect the source frame and its screenshot first, then follow the repository's conventions. Modify the shared canvas only when the user requests design changes.
 6. Finish with a link to the canvas and a brief description of the work completed.
 

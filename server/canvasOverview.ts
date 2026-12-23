@@ -7,6 +7,7 @@ import { usageByComponent } from './componentUsage.ts'
 import { customAgentsForCanvas } from './customAgents.ts'
 import { env } from './env.ts'
 import { existingStyle, existingStyleBrief } from './existingStyle.ts'
+import { isBlankDirectCanvas } from './reuseNotes.ts'
 import { residentOverview } from './frameHtml.ts'
 import { fontsForCanvas } from './fonts.ts'
 import { describeSyncFlow, getSyncFlow } from './ingest.ts'
@@ -208,7 +209,11 @@ export async function canvasOverview(
           : []),
         ...(library.length ? [libraryBrief(library)] : []),
         webFontsBrief(),
-        ...(tokens.length ? [tokensBrief(tokens, tokenThemes)] : established ? [] : [NO_TOKENS_BRIEF]),
+        ...(tokens.length
+          ? [tokensBrief(tokens, tokenThemes)]
+          : established || (surface === 'mcp' && !flow.length && isBlankDirectCanvas(c))
+            ? []
+            : [NO_TOKENS_BRIEF]),
         ...(established ? [existingStyleBrief(established, { tokens: tokens.length > 0 })] : []),
         ...(activeComponents(c.components).length
           ? [

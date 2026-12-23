@@ -57,6 +57,7 @@ export {
   finishProgressTask,
   recordWorkReply,
   hasAnnouncedTask,
+  hasOpenTask,
   endAgentTasks,
 } from './actions/tasks.ts'
 export {

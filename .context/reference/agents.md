@@ -154,6 +154,19 @@ page: [INDEX.md](INDEX.md).
   review or pause, a non-reviewer can call `finish_without_changes` with its reply after reads, status updates or
   reports to Doop. An attempted edit rules this out, even if it failed. Typing “stop” queues a
   prompt like any other. The Stop button stops the actual card. Tests: `residentChecks.test.ts`, `stopCard.test.ts`.
+- The MCP handshake (`server/mcp/instructions.ts`): every agent is sent `INSTRUCTIONS` on connect, held to 2,048
+  characters because older Claude Code cuts there and ChatGPT reads the first 512 most. Those first 512 carry both
+  paths: load `get_guide({ topic: "doop-instructions" })` first, or — only for one new screen on a blank canvas
+  (`get_canvas` lists no frames, tokens, components or guidelines; never redesigns, named sites/URLs, existing
+  libraries or >1 screen) — go `get_canvas` -> one `create_frame` -> one `get_frame_screenshot`. `get_guide`'s
+  description and `cursor-plugin/skills/doop-design/SKILL.md` point to the same split. On that eligible blank MCP
+  canvas (`isBlankDirectCanvas` in `server/reuseNotes.ts`), `get_canvas` omits `NO_TOKENS_BRIEF`, a full-HTML
+  `create_frame` (without a `:root` color palette) skips `frameReuseNotes` and `set_status` while keeping
+  `REVIEW_NUDGE`, `HUMAN FEEDBACK` and `COMPONENT:` errors, and `edit_frame_html` uses `EDIT_REVIEW_NUDGE` and skips
+  `set_status` (on non-standalone canvases, `edit_frame_html` nudges `set_status` at most once per open task via
+  `hasOpenTask`). Full-path canvases (2+ frames, tokens, components, guidelines, workspace libraries, empty streaming
+  `create_frame`, `set_frame_html`, or a `:root` color palette) keep every nudge. Tests: `mcpInstructions.test.ts`
+  (2,048/512 budgets and exclusions), `mcp-tools.test.ts` (direct-path and guardrail nudges).
 - Shared tool shapes (`server/agentToolShapes.ts`): every tool both MCP agents and the resident call takes its
   parameters from one zod shape, there or beside its handler (`COMPONENT_TOOLS`). `server/mcp/tools/` registers it with
   its call context (`canvas_id`, `agent_name`); the resident keeps each one in `SHARED_PARAMETERS` (`server/resident/toolSchemas.ts`, typed so a

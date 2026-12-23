@@ -28,7 +28,7 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
     'get_guide',
     {
       title: 'Read the Doop agent guide',
-      description: `Read the Doop agent guide. Call with topic "doop-instructions" ONCE before using other Doop tools (the main guide: review checkpoints, the brief, streaming, frames, tokens, components, design quality, etiquette), and again if a long conversation may have compressed it. Other topics, to load when a task needs one: ${GUIDE_TOPICS.filter(
+      description: `Read the Doop agent guide. Call with topic "doop-instructions" ONCE before using other Doop tools — the main guide: review checkpoints, the brief, streaming, frames, tokens, components, design quality, etiquette — and again if a long conversation may have compressed it. One new screen on a blank canvas needs none of it: the server instructions carry that path. Other topics, to load when a task needs one: ${GUIDE_TOPICS.filter(
         (topic) => topic !== 'doop-instructions',
       )
         .map((topic) => `"${topic}" (${GUIDE_TOPIC_SUMMARIES[topic]})`)

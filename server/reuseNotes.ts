@@ -3,7 +3,7 @@ import { activeComponents, type ComponentDef } from '../shared/components.ts'
 import { canvasPages, COMPONENTS_PAGE, framePageId } from '../shared/pages.ts'
 import { resolveToken, type DesignToken } from '../shared/designTokens.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
-import { findComponentCandidates } from './componentActions.ts'
+import { findComponentCandidates, libraryCatalog } from './componentActions.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
@@ -102,6 +102,23 @@ function rootProperties(sheets: string[]): { name: string; color: boolean }[] {
     }
   }
   return found
+}
+
+/** True when a canvas is eligible for the MCP direct single-screen path: no other non-demo frames,
+ *  tokens, active components, style guides, or workspace libraries. Pass `onlyFrameId` after
+ *  writing that frame so the one standalone screen itself is allowed. */
+export function isBlankDirectCanvas(canvas: Canvas, onlyFrameId?: string): boolean {
+  if (canvas.frames.some((frame) => !frame.demo && frame.id !== onlyFrameId)) return false
+  if ((canvas.tokens ?? []).length > 0) return false
+  if (activeComponents(canvas.components).length > 0) return false
+  if ((canvas.guidelines ?? []).length > 0) return false
+  if (libraryCatalog(canvas).length > 0) return false
+  return true
+}
+
+/** True when a frame declares its own color palette on :root, disqualifying the direct path too. */
+export function hasRootColorPalette(html: string): boolean {
+  return rootProperties(authoredCss(html).sheets).filter((property) => property.color).length >= ROOT_PALETTE
 }
 
 function tokenNotes(canvas: Canvas, frame: Frame): string[] {

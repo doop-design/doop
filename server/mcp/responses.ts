@@ -24,6 +24,8 @@ export function textWithNudge(data: unknown, nudge: string) {
 export const REVIEW_NUDGE =
   'You have not seen this design yet. Call get_frame_screenshot on it now, judge it against the review checkpoints (fit, spacing, hierarchy, contrast, alignment, realism), and fix any issues before moving on.'
 
+export const EDIT_REVIEW_NUDGE = 'Call get_frame_screenshot after finishing your edits to verify the change.'
+
 export type ToolContent = { content: { type: 'text' | 'image'; [k: string]: unknown }[] }
 
 /** Reaches agents whose session predates set_status (or who skipped the guide). */

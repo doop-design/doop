@@ -1,6 +1,8 @@
+import { agentKeyOf } from '../../../shared/agentIdentity.ts'
 import { inspectFrameInstances, inspectInstances } from '../../agentPropertyEdits.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import * as actions from '../../actions.ts'
 import { store } from '../../store.ts'
 import { composedHtml } from '../../frameCompose.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
@@ -11,12 +13,13 @@ import { COMPOSE_CHECK } from '../../guide.ts'
 import { compactFrameHtml, frameEditProblem, unbalancedProblem, instancesIn } from '../../componentActions.ts'
 import { frameSummary } from '../../canvasOverview.ts'
 import { streamChunkNotes } from '../../componentTools.ts'
-import { componentSystemPlan } from '../../reuseNotes.ts'
+import { componentSystemPlan, hasRootColorPalette, isBlankDirectCanvas } from '../../reuseNotes.ts'
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
 import {
   text,
   textWithNudge,
   REVIEW_NUDGE,
+  EDIT_REVIEW_NUDGE,
   withEscapeNote,
   withComponentNotes,
   withFitNote,
@@ -25,6 +28,24 @@ import {
   withGuidelinesNudge,
 } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
+
+/* Per-process memory of frames created via the blank single-screen direct path —
+   worst case after a restart is one extra set_status nudge, matching guidelinesSeen. */
+const directFrames = new Set<string>()
+const MAX_DIRECT_FRAMES = 500
+
+function markDirectFrame(frameId: string, actor: Parameters<typeof agentKeyOf>[0]) {
+  const key = `${frameId}:${agentKeyOf(actor)}`
+  if (directFrames.size >= MAX_DIRECT_FRAMES && !directFrames.has(key)) {
+    const oldest = directFrames.values().next().value
+    if (oldest !== undefined) directFrames.delete(oldest)
+  }
+  directFrames.add(key)
+}
+
+function isDirectFrame(frameId: string, actor: Parameters<typeof agentKeyOf>[0]): boolean {
+  return directFrames.has(`${frameId}:${agentKeyOf(actor)}`)
+}
 
 export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
   const {
@@ -73,6 +94,13 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
       const fit = fit_to_content ? await fitWrittenFrame(created, fit_to_content, actorFrom(agent_name)) : undefined
       const frame = fit?.frame ?? created
       const canvas = store.getCanvas(canvas_id)
+      const actor = actorFrom(agent_name)
+      const standalone =
+        frame.html.trim().length > 0 &&
+        !!canvas &&
+        isBlankDirectCanvas(canvas, frame.id) &&
+        !hasRootColorPalette(frame.html)
+      if (standalone) markDirectFrame(frame.id, actor)
       const result = withFitNote(
         withComponentNotes(
           withEscapeNote(
@@ -84,18 +112,15 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
             html,
           ),
           frame,
-          { review: frame.html.length > 0 },
+          { review: frame.html.length > 0 && !standalone },
         ),
         fit,
       )
+      const withHumanFeedback = await withFeedback(result, canvas_id, actor)
       return withGuidelinesNudge(
-        await withStatusNudge(
-          await withFeedback(result, canvas_id, actorFrom(agent_name)),
-          canvas_id,
-          actorFrom(agent_name),
-        ),
+        standalone ? withHumanFeedback : await withStatusNudge(withHumanFeedback, canvas_id, actor),
         canvas_id,
-        actorFrom(agent_name),
+        actor,
       )
     },
   )
@@ -278,6 +303,8 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
     async ({ frame_id, old_str, new_str, agent_name }) => {
       const f = await frameFor(frame_id, 'edit')
       if (!f) return noFrame(frame_id)
+      const actor = actorFrom(agent_name)
+      const hadOpenTask = await actions.hasOpenTask(f.canvasId, actor)
       /* matched in whichever form the text was copied from, and checked for inline data the
          frame did not hold, where the frame's writes are run (server/canvasWrites.ts) */
       const edited = await runCanvasWrite(f.canvasId, {
@@ -285,7 +312,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         frameId: frame_id,
         find: old_str,
         replace: new_str,
-        actor: actorFrom(agent_name),
+        actor,
         inline: 'mcp',
       })
       if (!edited.ok) {
@@ -294,16 +321,19 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         return err('inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame'))
       }
       const frame = edited.frame
+      const canvas = store.getCanvas(frame.canvasId)
+      const standalone =
+        isDirectFrame(frame.id, actor) &&
+        !!canvas &&
+        isBlankDirectCanvas(canvas, frame.id) &&
+        !hasRootColorPalette(frame.html)
+      const withHumanFeedback = await withFeedback(
+        withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, EDIT_REVIEW_NUDGE), frame),
+        frame.canvasId,
+        actor,
+      )
       return withPreview(
-        await withStatusNudge(
-          await withFeedback(
-            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame),
-            frame.canvasId,
-            actorFrom(agent_name),
-          ),
-          frame.canvasId,
-          actorFrom(agent_name),
-        ),
+        standalone || hadOpenTask ? withHumanFeedback : await withStatusNudge(withHumanFeedback, frame.canvasId, actor),
         frame.canvasId,
         [frame],
       )
