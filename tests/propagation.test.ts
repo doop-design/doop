@@ -45,6 +45,7 @@ import { store } from '../server/store.ts'
 import { onOperation } from '../server/workBudget.ts'
 import * as actions from '../server/actions.ts'
 import * as propagation from '../server/propagation.ts'
+import type { RenderInput } from '../server/propagationRender.ts'
 import { blankComponent, prepareFrameHtml } from '../server/components.ts'
 import { updateComponent } from '../server/componentActions.ts'
 import { withCanvasFaces } from '../server/canvasFaces.ts'
@@ -568,13 +569,18 @@ describe('large frame propagation', () => {
   })
 
   it('leaves the frame lined up with its row, which a component change does not touch', async () => {
-    const { canvas, buttonMain, target } = await largeFrame()
+    const { canvas, button, buttonMain, target } = await largeFrame()
     const defs = () => store.getComponents(canvas.id)
     keepFrameMap(target, restingMap(target.html, defs()).map)
     const { source } = frameMapOf(target)!
     const { updatedAt } = target
+    const run = vi.spyOn(Piscina.prototype, 'run')
     restyle(buttonMain.id, 'fresh')
     await propagation.whenIdle()
+    /* the worker is given what it needs to render the frame from its source */
+    expect(run.mock.calls.map(([task]) => (task as RenderInput).held)).toMatchObject([
+      { source, exact: true, changed: [{ id: button.id }] },
+    ])
     expect(target.html).toContain('btn fresh')
     expect(target.updatedAt).toBe(updatedAt)
     expect(frameMapOf(target)).toMatchObject({ source, view: target.html })

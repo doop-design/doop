@@ -1,7 +1,7 @@
 import { rememberBrowserSource } from './browserSource.ts'
 import { renderNotices } from './componentRenderReports.ts'
 import { createHash } from 'node:crypto'
-import { attrOf, partsOfShared } from '../shared/componentEngine.ts'
+import { slotsOf } from '../shared/componentEngine.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import { isDeleted, isHollow, renderRevOf } from '../shared/components.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
@@ -101,10 +101,7 @@ function shape(def: ComponentDef) {
   // a descendant to a definition outside the previous closure. Compare
   // the full opening tags, including quoted values containing ">".
   const children = JSON.stringify(def.template.match(/<doop-use\b(?:[^<>"']|"[^"]*"|'[^']*')*>/gi) ?? [])
-  const slots = [...partsOfShared(def.template)].flatMap(([key, { el, isSlot }]) =>
-    isSlot ? [[key, attrOf(el, DOOP_ATTR.slot)]] : [],
-  )
-  const value = { assets, children, slots: JSON.stringify(slots) }
+  const value = { assets, children, slots: JSON.stringify(slotsOf(def.template)) }
   shapes.set(def, value)
   return value
 }

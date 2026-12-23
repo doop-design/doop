@@ -121,7 +121,16 @@ export async function propagateIntoFrame(
       canvasId,
       frameId,
       html: priorHtml,
-      source: held?.view === priorHtml ? held.source : undefined,
+      held:
+        held?.view === priorHtml
+          ? {
+              source: held.source,
+              exact: held.exact,
+              changed: held.defs
+                .filter((def) => !defs.includes(def))
+                .map(({ id, template, props }) => ({ id, template, props })),
+            }
+          : undefined,
       by: actor.name,
       defs,
       /* Token edits mutate live objects. Keep the same values the worker will see for the commit check. */

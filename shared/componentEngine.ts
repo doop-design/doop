@@ -864,6 +864,13 @@ export function partsOfShared(template: string): Map<string, PartInfo> {
   return (kept.parts ??= partsBelow(kept.root))
 }
 
+/** A template's slots in order, each by its part key and its name. */
+export function slotsOf(template: string): [key: string, name: string][] {
+  return [...partsOfShared(template)].flatMap(([key, { el, isSlot }]) =>
+    isSlot ? [[key, attrOf(el, DOOP_ATTR.slot) ?? '']] : [],
+  )
+}
+
 function partsBelow(root: Element | undefined): Map<string, PartInfo> {
   const parts = new Map<string, PartInfo>()
   if (!root) return parts
@@ -1525,10 +1532,10 @@ function overridesFromUseAttrs(use: Element, def: Revision, ctx: EngineContext):
  * goes to the first.
  */
 function assignSlots(use: Element, def: Revision, parts: Record<string, PartOverride>) {
-  const slotParts = [...partsOfShared(def.template)].filter(([, info]) => info.isSlot)
-  if (!slotParts.length) return
-  const byName = new Map(slotParts.map(([key, info]) => [attrOf(info.el, DOOP_ATTR.slot) ?? '', key]))
-  const fallback = slotParts[0]![0]
+  const slots = slotsOf(def.template)
+  if (!slots.length) return
+  const byName = new Map(slots.map(([key, name]) => [name, key]))
+  const fallback = slots[0]![0]
   const keys = new Set(byName.values())
   const slotOf = (name: string, stored: string | undefined) => {
     if (stored !== undefined && keys.has(stored)) return stored

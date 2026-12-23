@@ -1,9 +1,11 @@
+import { slotsOf } from '../shared/componentEngine.ts'
 import { type ComponentDef, markRenderRev } from '../shared/components.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { withCanvasSupplies, type CanvasSupplies } from '../shared/frameCommands.ts'
 import { sameSource, storedForm } from '../shared/frameCompose.ts'
-import { restingMap } from '../shared/frameLift.ts'
+import { restingMap, wakingMap } from '../shared/frameLift.ts'
 import { packMap, type FrameMap } from '../shared/frameMap.ts'
+import { prepareFramePatch } from '../shared/framePatch.ts'
 import { prepareFrameHtml, type FrameWriteStore } from '../shared/framePipeline.ts'
 import { WorkBudgetError } from './workBudget.ts'
 import { restingHtml } from './frameRest.ts'
@@ -17,7 +19,15 @@ export interface RenderInput {
   defs: ComponentDef[]
   supplies: CanvasSupplies
   /** what `html` is stored as, where the caller has it (server/frameMaps.ts) */
-  source?: string
+  held?: HeldSource
+}
+
+interface HeldSource {
+  source: string
+  /** written out with the definitions `html` was rendered from, the source is `html` */
+  exact: boolean
+  /** those of them that have changed since */
+  changed: Pick<ComponentDef, 'id' | 'template' | 'props'>[]
 }
 
 /** What a component change made of a frame: a `rerender` leaves what is stored for it as it is. */
@@ -107,9 +117,50 @@ export function inFrameSnapshot<T>(
 export function renderSnapshot(input: RenderInput) {
   const { frameId, html, by, defs, supplies } = input
   return inFrameSnapshot(input, (snapshot, saved) => {
-    const prepared = prepareFrameHtml(snapshot, frameId, html, by, html)
-    const { map, ...result } = finishRender(prepared.html, html, defs, supplies, input.source)
+    const fromSource = renderSource(snapshot, input)
+    const prepared = fromSource ? undefined : prepareFrameHtml(snapshot, frameId, html, by, html)
+    const { map, ...result } = fromSource ?? finishRender(prepared!.html, html, defs, supplies, input.held?.source)
     const packed = map && packMap(map, defs)
-    return { saved, changed: prepared.changed, result, map: packed && { source: map.source, packed } }
+    return { saved, changed: prepared?.changed ?? [], result, map: packed && { source: map.source, packed } }
+  })
+}
+
+/**
+ * The frame rendered from what is stored for it, as its page would be read now. The references
+ * are small and each is rendered once, where the whole way expands, reconciles, renders and
+ * compacts every instance of the document. Undefined for a change only the whole way can carry:
+ * one that drops something the references may assign, and any frame a map cannot describe.
+ */
+export function renderSource(snapshot: FrameWriteStore, input: RenderInput): FinishedRender | undefined {
+  const { frameId, html: prior, by, defs, supplies, held } = input
+  if (!held?.exact || !held.changed.every((was) => keepsAssignments(was, defs))) return undefined
+  let icons: string | undefined
+  const finish = (composed: string) => {
+    const finished = withCanvasSupplies(composed, supplies)
+    if (finished.includes('/icons/iconify/')) icons = finished
+    return finished
+  }
+  try {
+    const { view, map } = wakingMap(held.source, defs, frameId, undefined, () => {})
+    const prepared = map && prepareFramePatch(snapshot, frameId, view, by, map, finish)
+    if (!prepared?.map) return undefined
+    const { html, map: next } = prepared
+    if (sameSource(html, prior, defs, env.DOOP_LEAN_FRAME_STORAGE)) return { kind: 'unchanged', icons }
+    return { kind: next.source === held.source ? 'rerender' : 'write', html, icons, map: next }
+  } catch (error) {
+    /* markup nested past the call stack */
+    if (error instanceof RangeError) return undefined
+    throw error
+  }
+}
+
+/** Does everything a reference could say of the component mean the same now: every slot under
+ *  its key and name, every prop with the values it took? */
+function keepsAssignments(was: HeldSource['changed'][number], defs: readonly ComponentDef[]): boolean {
+  const now = defs.find((def) => def.id === was.id)
+  if (!now || JSON.stringify(slotsOf(now.template)) !== JSON.stringify(slotsOf(was.template))) return false
+  return was.props.every(({ name, type, options = [] }) => {
+    const prop = now.props.find((each) => each.name === name)
+    return prop?.type === type && options.every((option) => prop.options?.includes(option))
   })
 }
