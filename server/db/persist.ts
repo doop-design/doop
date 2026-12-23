@@ -1020,18 +1020,21 @@ async function writeFrameRow(f: Frame, mustLand: boolean): Promise<void> {
   const html = onActor && !htmlLoaded(f) ? undefined : f.html
   // Capture the fields and the document together, before any worker wait.
   const row = frameRow(f, '')
-  let resting = onActor ? { html: '' } : atRest(f.canvasId, html ?? '', frameMapOf(f))
+  const prior = frameMapOf(f)
+  let resting = onActor ? { html: '' } : atRest(f.canvasId, html ?? '', prior)
   if (resting instanceof Promise) {
     resting = await resting
     if (!componentsOf?.(f.canvasId) || isActorCanvas(f.canvasId)) return
     if (frameQueue.generation(f.id) !== generation) {
       /* what was converted is the frame a moment ago: the next conversion starts from it */
-      if (resting.map && htmlLoaded(f)) keepFrameMap(f, resting.map)
+      if (resting.map && htmlLoaded(f) && frameMapOf(f) === prior) keepFrameMap(f, resting.map)
       // A later save owns its own debounce. A deleted or already flushed row must stay gone.
       return mustLand && frameWritePending(f.id) ? writeFrameRow(f, mustLand) : undefined
     }
   }
-  if (!onActor && htmlLoaded(f)) keepFrameMap(f, resting.map)
+  /* a component change that rendered the frame again meanwhile saved nothing, and left the map of
+     what the frame shows now: that one stands */
+  if (!onActor && htmlLoaded(f) && frameMapOf(f) === prior) keepFrameMap(f, resting.map)
   row.html = resting.html
   const { id, createdAt, ...set } = row
   await db.insert(t.frames).values(row).onConflictDoUpdate({ target: t.frames.id, set })

@@ -182,6 +182,21 @@ describe('a large frame edited again', () => {
     expect(conversions).toHaveBeenCalledTimes(1)
   })
 
+  it('leaves the map of a rendering made while it was converted, which saved nothing', async () => {
+    const frame: Frame = { ...large('rendered'), html: wakingHtml(source, [def], 'rendered') }
+    const work = pauseCompaction()
+    saveFrame(frame, true)
+    await work.started
+    /* as a component change leaves it (actions/propagation.ts): other HTML, no save */
+    const { view, map } = wakingMap(source.replace('Before', 'After'), [def], 'rendered')
+    frame.html = view
+    keepFrameMap(frame, map)
+    work.finish()
+    await settleWrites(() => frame)
+    expect(insert).toHaveBeenCalledTimes(1)
+    expect(frameMapOf(frame)).toBe(map)
+  })
+
   it('holds a map no longer than the page it is of', () => {
     const frame = { ...large('left'), html: wakingHtml(source, [def], 'left') }
     keepFrameMap(frame, wakingMap(source, [def], 'left').map)
