@@ -4,11 +4,12 @@
 //! anywhere else. Claude Code, its installer and the login shell asked where it lives are
 //! host programs, started without an AppImage's environment (src/host_env.rs).
 use crate::host_env;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -775,35 +776,135 @@ fn enabled_users(app: &AppHandle) -> Result<HashSet<String>, String> {
 }
 
 const MAX_CLI_LINE_BYTES: usize = 2_000_000;
+const MAX_TOOL_REPLY_BYTES: usize = 16 * 1024 * 1024;
+const LINE_TOO_LONG: &str = "Claude output exceeded the 2 MB line limit. The run was stopped.";
 
-// Bound allocations even if the CLI never emits a newline.
-fn read_cli_line(reader: &mut impl BufRead) -> Result<Option<String>, String> {
-    let mut line = Vec::new();
+#[derive(Clone, Copy)]
+enum OutputFormat {
+    Plain,
+    StreamJson,
+}
+
+struct JsonObject<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for ObjectVisitor<T> {
+            type Value = JsonObject<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(JsonObject)
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor(std::marker::PhantomData))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum UserEvent {
+    User,
+}
+
+#[derive(Deserialize)]
+struct ToolReply {
+    #[serde(rename = "type")]
+    _kind: UserEvent,
+    message: JsonObject<ToolMessage>,
+}
+
+#[derive(Deserialize)]
+struct ToolMessage {
+    content: Vec<JsonObject<ContentBlock>>,
+}
+
+#[derive(Deserialize)]
+struct ContentBlock {
+    #[serde(rename = "type")]
+    kind: BlockKind,
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum BlockKind {
+    ToolResult,
+    #[serde(other)]
+    Other,
+}
+
+fn read_up_to(reader: &mut impl BufRead, line: &mut Vec<u8>, limit: usize) -> Result<(), String> {
+    let remaining = limit + 1 - line.len();
+    reader
+        .take(remaining as u64)
+        .read_until(b'\n', line)
+        .map_err(|e| format!("Could not read Claude output: {e}"))?;
+    Ok(())
+}
+
+fn read_cli_line(reader: &mut impl BufRead, output: OutputFormat) -> Result<Option<String>, String> {
     loop {
-        let buffer = reader.fill_buf().map_err(|e| format!("Could not read Claude output: {e}"))?;
-        if buffer.is_empty() {
-            if line.is_empty() { return Ok(None); }
-            break;
+        let mut line = Vec::new();
+        read_up_to(reader, &mut line, MAX_CLI_LINE_BYTES)?;
+        if line.is_empty() {
+            return Ok(None);
         }
-        let newline = buffer.iter().position(|b| *b == b'\n');
-        let count = newline.unwrap_or(buffer.len());
-        if line.len() + count > MAX_CLI_LINE_BYTES {
-            return Err("Claude output exceeded the 2 MB line limit. The run was stopped; retry with a smaller tool result.".into());
+        if line.last() == Some(&b'\n') {
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
         }
-        line.extend_from_slice(&buffer[..count]);
-        reader.consume(count + usize::from(newline.is_some()));
-        if newline.is_some() {
-            if line.last() == Some(&b'\r') { line.pop(); }
-            break;
+        if line.len() <= MAX_CLI_LINE_BYTES {
+            return String::from_utf8(line)
+                .map(Some)
+                .map_err(|_| "Claude output was not valid UTF-8.".into());
+        }
+        // serde_json reports a split decimal like `1.` as invalid syntax at the last byte.
+        if matches!(output, OutputFormat::Plain)
+            || !line.trim_ascii_start().starts_with(b"{")
+            || serde_json::from_slice::<ToolReply>(&line)
+                .is_err_and(|e| e.is_data() || (e.is_syntax() && e.column() < line.len()))
+        {
+            return Err(LINE_TOO_LONG.into());
+        }
+        read_up_to(reader, &mut line, MAX_TOOL_REPLY_BYTES)?;
+        if line.last() != Some(&b'\n') {
+            return Err("Claude tool output was incomplete or exceeded the 16 MiB limit.".into());
+        }
+        let text = std::str::from_utf8(&line).map_err(|_| "Claude output was not valid UTF-8.")?;
+        let reply = serde_json::from_str::<ToolReply>(text).map_err(|_| LINE_TOO_LONG)?;
+        let JsonObject(message) = reply.message;
+        if !message
+            .content
+            .iter()
+            .any(|JsonObject(block)| matches!(block.kind, BlockKind::ToolResult))
+        {
+            return Err(LINE_TOO_LONG.into());
         }
     }
-    String::from_utf8(line).map(Some).map_err(|_| "Claude output was not valid UTF-8.".into())
 }
 
 fn collect(
+    child: Child,
+    timeout: Duration,
+    cancel: Arc<AtomicBool>,
+    on_line: impl FnMut(&str),
+) -> Result<bool, String> {
+    collect_output(child, timeout, cancel, OutputFormat::Plain, on_line)
+}
+
+fn collect_output(
     mut child: Child,
     timeout: Duration,
     cancel: Arc<AtomicBool>,
+    output: OutputFormat,
     mut on_line: impl FnMut(&str),
 ) -> Result<bool, String> {
     let stdout = child.stdout.take().ok_or("Missing CLI output")?;
@@ -811,7 +912,7 @@ fn collect(
     let reader = std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         loop {
-            match read_cli_line(&mut reader) {
+            match read_cli_line(&mut reader, output) {
                 Ok(Some(line)) => { if sender.send(Ok(line)).is_err() { break; } }
                 Ok(None) => break,
                 Err(error) => { let _ = sender.send(Err(error)); break; }
@@ -1212,38 +1313,45 @@ fn run_cli(app: &AppHandle, job: &Value, cancel: Arc<AtomicBool>) -> Result<Valu
                 return Err(error.to_string());
             }
         }
-        let mut final_result = None;
-        let ok = collect(child, Duration::from_secs(30 * 60), cancel, |line| {
+        collect_run(child, cancel, |text| {
+            let _ = app.emit_to("main", "claude-progress", json!({"id":id,"text":text}));
+        })
+    })();
+    remove_job(&dir);
+    result
+}
+
+fn collect_run(child: Child, cancel: Arc<AtomicBool>, mut progress: impl FnMut(String)) -> Result<Value, String> {
+    let mut final_result = None;
+    let ok = collect_output(
+        child,
+        Duration::from_secs(30 * 60),
+        cancel,
+        OutputFormat::StreamJson,
+        |line| {
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 return;
             };
             if event["type"] == "result" {
                 final_result = Some(run_result(&event));
+            } else if event["type"] == "stream_event" {
+                if let Some(text) = event.pointer("/event/delta/text").and_then(Value::as_str) {
+                    progress(text.chars().take(2000).collect());
+                }
             }
-            // Send only human-readable progress; MCP headers and tool payloads stay out of UI events.
-            let text = event.pointer("/event/delta/text").and_then(Value::as_str);
-            if let Some(text) = text {
-                let _ = app.emit_to(
-                    "main",
-                    "claude-progress",
-                    json!({"id":id,"text":text.chars().take(2000).collect::<String>()}),
-                );
-            }
-        })?;
-        let mut result = final_result.ok_or(
-            "Claude exited without a result. Check your CLI login and version, then retry.",
-        )?;
-        if !ok {
-            // A result that said success is then only the closing summary, not why it failed.
-            if result["success"] == true {
-                result["text"] = json!("Claude Code exited with an error after its last step. Check what changed on the canvas, then retry.");
-            }
-            result["success"] = json!(false);
+        },
+    )?;
+    let mut result =
+        final_result.ok_or("Claude exited without a result. Check your CLI login and version, then retry.")?;
+    if !ok {
+        if result["success"] == true {
+            result["text"] = json!(
+                "Claude Code exited with an error after its last step. Check what changed on the canvas, then retry."
+            );
         }
-        Ok(result)
-    })();
-    remove_job(&dir);
-    result
+        result["success"] = json!(false);
+    }
+    Ok(result)
 }
 
 /// What a run writes into its job folder: its MCP config, which holds the
@@ -1355,6 +1463,54 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn large_tool_replies_leave_progress_and_the_final_result_intact() {
+        let image = json!({"type":"image","source":{
+            "type":"base64","media_type":"image/jpeg","data":"A".repeat(192_420)
+        }});
+        let images = vec![image; 6];
+        let reply = json!({
+            "type":"user",
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"search_inspiration","content":images}]},
+            "toolUseResult":{"content":images}
+        }).to_string();
+        assert!(reply.len() > MAX_CLI_LINE_BYTES);
+        let before = r#"{"type":"stream_event","event":{"delta":{"text":"Before"}}}"#;
+        let after = r#"{"type":"stream_event","event":{"delta":{"text":"After"}}}"#;
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"result":"Done."}"#;
+        let mut input = tempfile::tempfile().unwrap();
+        write!(input, "{before}\n{reply}\r\n{reply}\n{after}\n{done}").unwrap();
+        std::io::Seek::rewind(&mut input).unwrap();
+        let child = Command::new("/bin/cat")
+            .stdin(input)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut progress = Vec::new();
+        let result = collect_run(child, Arc::new(AtomicBool::new(false)), |text| progress.push(text)).unwrap();
+        assert_eq!(progress, ["Before", "After"]);
+        assert_eq!(result, json!({"success":true,"text":"Done.","limitReached":false}));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ordinary_run_keeps_tool_text_private_and_reports_the_cli_error() {
+        let child = Command::new("/bin/sh")
+            .args(["-c", r#"
+                echo '{"type":"user","event":{"delta":{"text":"private"}},"message":{"content":[{"type":"tool_result"}]}}'
+                echo '{"type":"stream_event","event":{"delta":{"text":"Working"}}}'
+                echo '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Failed"]}'
+                exit 1
+            "#])
+            .stdout(Stdio::piped())
+            .spawn().unwrap();
+        let mut progress = Vec::new();
+        let result = collect_run(child, Arc::new(AtomicBool::new(false)), |text| progress.push(text)).unwrap();
+        assert_eq!(progress, ["Working"]);
+        assert_eq!(result, json!({"success":false,"text":"Failed","limitReached":false}));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn cancelled_cli_is_killed_without_waiting_for_its_normal_exit() {
         let child = Command::new("/bin/sleep")
             .arg("10")
@@ -1375,31 +1531,116 @@ mod tests {
     #[test]
     fn bounded_reader_handles_line_endings_and_eof() {
         let mut reader = std::io::Cursor::new(b"first\r\n\nlast");
-        assert_eq!(read_cli_line(&mut reader).unwrap(), Some("first".into()));
-        assert_eq!(read_cli_line(&mut reader).unwrap(), Some("".into()));
-        assert_eq!(read_cli_line(&mut reader).unwrap(), Some("last".into()));
-        assert_eq!(read_cli_line(&mut reader).unwrap(), None);
+        assert_eq!(
+            read_cli_line(&mut reader, OutputFormat::Plain).unwrap(),
+            Some("first".into())
+        );
+        assert_eq!(
+            read_cli_line(&mut reader, OutputFormat::Plain).unwrap(),
+            Some("".into())
+        );
+        assert_eq!(
+            read_cli_line(&mut reader, OutputFormat::Plain).unwrap(),
+            Some("last".into())
+        );
+        assert_eq!(read_cli_line(&mut reader, OutputFormat::Plain).unwrap(), None);
         let mut reader = std::io::Cursor::new(vec![b'x'; MAX_CLI_LINE_BYTES]);
-        assert_eq!(read_cli_line(&mut reader).unwrap().unwrap().len(), MAX_CLI_LINE_BYTES);
+        assert_eq!(
+            read_cli_line(&mut reader, OutputFormat::Plain).unwrap().unwrap().len(),
+            MAX_CLI_LINE_BYTES
+        );
     }
 
     #[test]
     fn bounded_reader_rejects_oversized_and_invalid_lines() {
         let mut reader = std::io::Cursor::new(vec![b'x'; MAX_CLI_LINE_BYTES + 1]);
-        assert!(read_cli_line(&mut reader).unwrap_err().contains("2 MB"));
+        assert!(read_cli_line(&mut reader, OutputFormat::Plain)
+            .unwrap_err()
+            .contains("2 MB"));
         let mut reader = std::io::Cursor::new(vec![0xff, b'\n']);
-        assert!(read_cli_line(&mut reader).unwrap_err().contains("UTF-8"));
+        assert!(read_cli_line(&mut reader, OutputFormat::Plain)
+            .unwrap_err()
+            .contains("UTF-8"));
+    }
+
+    #[test]
+    fn only_complete_tool_replies_can_exceed_the_normal_limit() {
+        let data = "a".repeat(MAX_CLI_LINE_BYTES);
+        let reply = json!({"type":"user","message":{"content":[{"type":"tool_result","content":data}]}}).to_string();
+        assert!(read_cli_line(&mut reply.as_bytes(), OutputFormat::Plain).is_err());
+        for invalid in [
+            reply.clone(),
+            format!("{reply} trailing junk\n"),
+            format!("{}\n", reply.replace("tool_result", "text")),
+            format!("{}\n", reply.replace("user", "result")),
+            format!(
+                "{}\n",
+                json!({"type":"user","message":{"content":[["tool_result"]]},"data":data})
+            ),
+        ] {
+            let error = read_cli_line(&mut invalid.as_bytes(), OutputFormat::StreamJson).unwrap_err();
+            assert!(!error.contains(&data[..50]));
+        }
+        let mut invalid = reply.into_bytes();
+        invalid[MAX_CLI_LINE_BYTES + 2] = 0xff;
+        invalid.push(b'\n');
+        assert!(read_cli_line(&mut invalid.as_slice(), OutputFormat::StreamJson)
+            .unwrap_err()
+            .contains("UTF-8"));
+    }
+
+    #[test]
+    fn accepts_a_split_decimal_at_the_tool_limit_and_stops_endless_output() {
+        let prefix = r#"{"type":"user","message":{"content":[{"type":"tool_result"}]},"score":"#;
+        let mut input = prefix.to_owned();
+        input.push_str(&" ".repeat(MAX_CLI_LINE_BYTES + 1 - prefix.len() - 2));
+        input.push_str("1.5}");
+        input.push_str(&" ".repeat(MAX_TOOL_REPLY_BYTES - input.len()));
+        input.push_str("\nnext\n");
+        let next = read_cli_line(&mut input.as_bytes(), OutputFormat::StreamJson)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next, "next");
+
+        let mut endless =
+            BufReader::new(prefix.as_bytes().chain(std::io::repeat(b' '))).take(MAX_TOOL_REPLY_BYTES as u64 + 2);
+        assert!(read_cli_line(&mut endless, OutputFormat::StreamJson).is_err());
+        assert_eq!(endless.limit(), 1);
     }
 
     #[cfg(unix)]
     #[test]
-    fn oversized_output_stops_the_child_promptly() {
+    fn cancellation_interrupts_a_partial_tool_reply() {
         let child = Command::new("/bin/sh")
-            .args(["-c", "printf '%02000001d' 0; exec sleep 10"])
+            .args(["-c", r#"printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"%02000001d' 0; exec sleep 10"#])
             .stdout(Stdio::piped())
             .spawn().unwrap();
         let started = Instant::now();
-        let error = collect(child, Duration::from_secs(15), Arc::new(AtomicBool::new(false)), |_| {}).unwrap_err();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let request = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            stop.store(true, Ordering::SeqCst);
+        });
+        let error = collect_run(child, cancel, |_| {}).unwrap_err();
+        request.join().unwrap();
+        assert!(error.contains("stopped or timed out"));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn oversized_final_result_stops_the_child_promptly() {
+        let child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"printf '{"type":"result","result":"%02000001d' 0; exec sleep 10"#,
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let error = collect_run(child, Arc::new(AtomicBool::new(false)), |_| {}).unwrap_err();
         assert!(error.contains("2 MB"));
         assert!(started.elapsed() < Duration::from_secs(3));
     }
