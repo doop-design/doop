@@ -20,7 +20,7 @@ function post(
   params: Record<string, unknown> = {},
   revision = version,
   header = revision,
-  client?: string,
+  client?: unknown,
 ) {
   return fetch(server.base + '/mcp', {
     method: 'POST',
@@ -41,7 +41,7 @@ function post(
         _meta: {
           'io.modelcontextprotocol/protocolVersion': revision,
           'io.modelcontextprotocol/clientCapabilities': {},
-          ...(client && { 'io.modelcontextprotocol/clientInfo': { name: client, version: '1' } }),
+          ...(client !== undefined && { 'io.modelcontextprotocol/clientInfo': { name: client, version: '1' } }),
         },
       },
     }),
@@ -88,13 +88,19 @@ it.each([
 })
 
 it('scopes preview metadata to the client on the current request', async () => {
-  for (const client of ['ChatGPT', undefined]) {
+  for (const client of ['ChatGPT', undefined, '  ChatGPT  ', '   ']) {
     const response = await post('tools/list', {}, version, version, client)
     const { result } = await response.json()
     const tool = result.tools.find(({ name }: { name: string }) => name === 'get_frame_screenshot')
     expect(tool).toBeDefined()
-    expect(Boolean(tool._meta?.['openai/outputTemplate'])).toBe(Boolean(client))
+    expect(Boolean(tool._meta?.['openai/outputTemplate'])).toBe(Boolean(client?.trim()))
   }
+})
+
+it('rejects a non-string client name as malformed metadata', async () => {
+  const response = await post('tools/list', {}, version, version, 42)
+  expect(response.status).toBe(400)
+  expect(await response.json()).toMatchObject({ id: 'fresh', error: { code: -32602 } })
 })
 
 it('refuses subscriptions without opening a stream', async () => {

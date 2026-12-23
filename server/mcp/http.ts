@@ -42,11 +42,17 @@ const oauthClientNames = new Map<string, string | undefined>()
 
 const credentialKey = (bearer: string) => createHash('sha256').update(bearer).digest('hex')
 
-function rememberClientName(bearer: string, name: unknown) {
-  if (typeof name !== 'string' || !name.trim()) return
+function normalizeClientName(value: unknown) {
+  if (typeof value !== 'string') return undefined
+  return value.trim().slice(0, 80) || undefined
+}
+
+function rememberClientName(bearer: string, value: unknown) {
+  const name = normalizeClientName(value)
+  if (!name) return
   const key = credentialKey(bearer)
   clientNamesByCredential.delete(key)
-  clientNamesByCredential.set(key, name.trim().slice(0, 80))
+  clientNamesByCredential.set(key, name)
   if (clientNamesByCredential.size > MAX_REMEMBERED_CLIENTS) {
     const oldest = clientNamesByCredential.keys().next().value
     if (oldest) clientNamesByCredential.delete(oldest)
@@ -166,11 +172,8 @@ export async function serveMcpRequest(
     })
     return
   }
-  /* A custom (bring-your-own) agent talking to us is the behavior we want to
-     grow — instrument it. `initialize` marks a fresh client session (and is
-     the only message carrying the client's name), counted once a day per
-     person and client. Tool calls mark actual use,
-     throttled because one design task is dozens of calls. */
+  /* Count legacy initialization once a day per person and client. Throttle
+     tool usage for both protocols because one design task is dozens of calls. */
   if (session?.userId) {
     const msgs = Array.isArray(req.body) ? req.body : [req.body]
     for (const msg of msgs) {
@@ -202,15 +205,11 @@ export async function serveMcpRequest(
     return
   }
   if (protocol !== 'legacy') {
-    const name = body?.params?._meta?.[protocol.CLIENT_INFO_META_KEY]?.name
-    const client =
-      typeof name === 'string' && name.trim()
-        ? name.trim().slice(0, 80)
-        : oauthClientId
-          ? await oauthClientName(oauthClientId)
-          : undefined
+    const clientName =
+      normalizeClientName(body?.params?._meta?.[protocol.CLIENT_INFO_META_KEY]?.name) ??
+      (oauthClientId ? await oauthClientName(oauthClientId) : undefined)
     const { toNodeHandler } = await import('@modelcontextprotocol/node')
-    const handler = await modernHandler(owner, session?.userId ?? undefined, client)
+    const handler = await modernHandler(owner, session?.userId ?? undefined, clientName)
     try {
       await toNodeHandler(handler)(req, res, body)
     } finally {
