@@ -43,6 +43,7 @@ import {
   type NestedProperties,
   type Assignment,
 } from './nestedProperties.ts'
+import { sameOverrides } from './slotKeys.ts'
 
 type HtmlResources = Omit<FrameResources, 'components'> & { components: readonly ComponentDef[] }
 
@@ -166,7 +167,7 @@ function keepsSwap(
     const compact = restingHtml(view, required)
     const roots = findAllMarked(compact, 'component')
     const root = roots.find(({ start, end }) => start === 0 && end === compact.length)?.el
-    return !!root && root.tagName === USE_TAG && attrOf(root, 'overrides') === overrides
+    return !!root && root.tagName === USE_TAG && sameOverrides(attrOf(root, 'overrides'), overrides)
   }
   return false
 }

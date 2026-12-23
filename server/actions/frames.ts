@@ -1,4 +1,5 @@
 import { frameStatusesOf } from '../workspaces.ts'
+import type { FrameMap } from '../../shared/frameMap.ts'
 import type { PreparedHtml } from '../../shared/framePipeline.ts'
 import { warmHostedIcons } from '../iconProxy.ts'
 import { afterCommit, atomic } from '../journal.ts'
@@ -21,6 +22,7 @@ import {
 import { repairEscapedHtml } from '../../shared/escapedHtml.ts'
 import { WriteRefusedError } from '../writeRefusal.ts'
 import { frameMeta, unloadHtml } from '../frameHtml.ts'
+import { keepFrameMap } from '../frameMaps.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
 import { broadcast, emitEvent, logActivity, resolveActor, touch } from './effects.ts'
 import { priorState, planHtmlChange, noteHtmlChange, startFrameHistory, forgetFrameHistory } from './versions.ts'
@@ -149,6 +151,7 @@ export const updateFrame = atomic(function updateFrame(
   if (!before) return undefined
   const prevHtml = before.html
   let changedComponents: ComponentDef[] = []
+  let map: FrameMap | undefined
   if (opts.preparedEdit) {
     const { prepared, saved, icons } = opts.preparedEdit
     for (const def of saved) store.saveComponent(before.canvasId, def)
@@ -156,12 +159,14 @@ export const updateFrame = atomic(function updateFrame(
     recordPrepared(before.canvasId, frameId, actor.name, prepared)
     patch = { ...patch, html: prepared.html }
     changedComponents = prepared.changed
+    map = prepared.map
   } else if (patch.html !== undefined && !opts.adopted) {
     const prepared = prepareWrite(before.canvasId, frameId, repairEscapedHtml(patch.html), prevHtml, actor.name, [], {
       refuseUnclosed: refusesUnclosed(frameId, actor, opts.replace === true),
     })
     patch = { ...patch, html: prepared.html }
     changedComponents = prepared.changed
+    map = prepared.map
   }
   const prevName = before.name
   const prevHidden = !!before.hidden
@@ -169,6 +174,7 @@ export const updateFrame = atomic(function updateFrame(
   const prior = { ...priorState(before), html: prevHtml }
   const frame = store.updateFrame(frameId, patch, actor.name, opts.adopted ? { adopted: opts.adopted } : {})
   if (!frame) return undefined
+  if (map) keepFrameMap(frame, map)
 
   const htmlChanged = patch.html !== undefined && patch.html !== prevHtml
   const { prefix, shared } = htmlChanged ? sharedSpan(prevHtml, frame.html) : { prefix: 0, shared: 0 }

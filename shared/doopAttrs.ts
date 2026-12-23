@@ -51,6 +51,9 @@ export const DOOP_ATTR = {
   part: 'data-doop-part',
   /** a template element whose children each instance supplies */
   slot: 'data-doop-slot',
+  /** on a `<template slot>` of a stored reference: the part key of the slot it fills, which stays
+   *  the slot's when it is renamed */
+  slotKey: 'data-doop-slot-key',
   /** on a slot: the components suggested for it, comma-separated */
   slotSuggest: 'data-doop-slot-suggest',
   /** `label` binds the text; `href:link,--accent:accent,style.color:ink` bind attributes and styles */

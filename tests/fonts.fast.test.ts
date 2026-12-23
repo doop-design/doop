@@ -1,3 +1,4 @@
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { readFontFile } from '../server/fontFile.ts'
@@ -97,6 +98,15 @@ describe('readFontFile', () => {
 })
 
 describe('usesFamily', () => {
+  it('takes no key or id made up at random for a family', () => {
+    for (const attr of [DOOP_ATTR.part, DOOP_ATTR.id, DOOP_ATTR.slotKey])
+      expect(usesFamily(`<b ${attr}="lato">text</b>`, 'Lato')).toBe(false)
+    expect(usesFamily(`<b ${DOOP_ATTR.overrides}='{"lato":{"text":"Hi"}}'></b>`, 'Lato')).toBe(false)
+    expect(usesFamily(`<b ${DOOP_ATTR.part}="lato" style="font-family:'Lato'">text</b>`, 'Lato')).toBe(true)
+    expect(usesFamily(`<b ${DOOP_ATTR.part}="lato" style="font-family:Lato">text</b>`, 'Lato')).toBe(true)
+    expect(usesFamily(`<b ${DOOP_ATTR.overrides}='{"lato":{"style":"font-family:Lato"}}'></b>`, 'Lato')).toBe(true)
+  })
+
   it('finds a family quoted, in a stack, in a custom property, or entity-encoded in a style attribute', () => {
     expect(usesFamily('h1{font-family:"Brand Sans",serif}', 'Brand Sans')).toBe(true)
     expect(usesFamily("h1{font-family: Arial, 'brand sans'}", 'Brand Sans')).toBe(true)

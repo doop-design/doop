@@ -53,8 +53,8 @@ export const stored = {
     afterCommit(() => persist.saveDecision(canvasId, decision)),
   saveProposal: (canvasId: string, proposal: MemoryProposal) =>
     afterCommit(() => persist.saveProposal(canvasId, proposal)),
-  saveFrameVersion: (version: Parameters<typeof persist.saveFrameVersion>[0]) =>
-    afterCommit(() => persist.saveFrameVersion(version)),
+  saveFrameVersion: (...args: Parameters<typeof persist.saveFrameVersion>) =>
+    afterCommit(() => persist.saveFrameVersion(...args)),
   saveGuidelineVersion: (...args: Parameters<typeof persist.saveGuidelineVersion>) =>
     afterCommit(() => persist.saveGuidelineVersion(...args)),
 }

@@ -1,5 +1,5 @@
-import { residentOverview } from './frameHtml.ts'
-import { SYNC_PAGE_META, syncMarkerIn } from './syncMarker.ts'
+import { frameSyncMarker } from './storedText.ts'
+import { SYNC_PAGE_META } from './syncMarker.ts'
 import { env } from './env.ts'
 import type express from 'express'
 import { nanoid } from 'nanoid'
@@ -95,8 +95,7 @@ const SNAPSHOT_CSP = [
 ].join('; ')
 
 function syncFrameMarker(frame: Frame) {
-  const overview = residentOverview(frame)
-  return overview ? overview.syncMarker : syncMarkerIn(frame.html)
+  return frameSyncMarker(frame)
 }
 
 const BANNED_TAGS = 'script|noscript|iframe|frame|frameset|object|embed|applet|portal|fencedframe'

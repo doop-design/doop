@@ -265,6 +265,50 @@ describe.each([
     60_000,
   )
 
+  it('keeps what instances hold in a slot there when the slot is renamed, across a restart', async () => {
+    const own = await json<Canvas>(owner.post('/api/canvases', { name: 'Slots' }))
+    const made = await owner.post(`/api/canvases/${own.id}/components`, {
+      name: 'Panel',
+      html: '<section><header data-doop-slot="top"><p>Top</p></header><div data-doop-slot="body"><p>Body</p></div></section>',
+    })
+    const panel = (await json<{ component: { id: string } }>(Promise.resolve(made))).component.id
+    const use =
+      '<doop-use component="Panel"><template slot="top"><i>My top</i></template><template slot="body"><i>My body</i></template></doop-use>'
+    /* one converted on the request thread, and one large enough for a worker */
+    const ids: string[] = []
+    for (const count of [1, 200]) {
+      const html = `<!doctype html><html><head></head><body>${use.repeat(count)}</body></html>`
+      ids.push((await json<Frame>(owner.post(`/api/canvases/${own.id}/frames`, { name: 'Panels', html }))).id)
+    }
+    const shown = async () => {
+      const frames = await framesOf(own.id)
+      return ids.map((id) => {
+        const { html } = frames.get(id)!
+        return [/<header[^>]*>(.*?)<\/header>/, /<div[^>]*>(.*?)<\/div>/].map((slot) =>
+          slot.exec(html)?.[1]?.replace(/<[^>]*>/g, ''),
+        )
+      })
+    }
+    const put = [
+      ['My top', 'My body'],
+      ['My top', 'My body'],
+    ]
+    expect(await shown()).toEqual(put)
+    const renamed = await owner.patch(`/api/canvases/${own.id}/components/${panel}`, {
+      find: 'data-doop-slot="top"',
+      replace: 'data-doop-slot="head"',
+    })
+    expect(renamed.status).toBe(200)
+    await expect
+      .poll(async () => (await framesOf(own.id)).get(ids[1]!)!.html.includes('data-doop-slot="top"'), {
+        timeout: 15_000,
+      })
+      .toBe(false)
+    expect(await shown()).toEqual(put)
+    await restart()
+    expect(await shown()).toEqual(put)
+  }, 60_000)
+
   it('keeps an edit made inside an instance as an override, across a restart', async () => {
     const before = (await framesOf()).get(open.id)!
     const edited = await patchFrame(open.id, { html: before.html.replace('>Open</b>', '>Edited</b>') })
@@ -560,11 +604,19 @@ describe.each([
       } finally {
         room.close()
       }
-      const saved = await restart()
+      const saved = await restart([
+        ['select outline_at, html_length from frames where id = $1', [frame.id]],
+        ['select component_id, placed from component_refs where frame_id = $1', [frame.id]],
+      ])
       expect(saved.frames.get(frame.id)).toEqual({
         html: source.replace('label="Old"', 'label="New"'),
         updatedAt: version,
       })
+      /* what the frame uses is filed in the edit's own transaction */
+      expect(saved.edited).toEqual([
+        [{ outline_at: version, html_length: source.length }],
+        [{ component_id: badgeId, placed: 2 }],
+      ])
       expect(saved.versions.filter((v) => v.frameId === frame.id)).toEqual([{ frameId: frame.id, html: source }])
       // Before a canvas read can warm the rest of the page, only this
       // frame should be resident. Old and New have the same length.

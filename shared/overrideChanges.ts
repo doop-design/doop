@@ -11,6 +11,7 @@ import type { ComponentDef } from './components.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { newInlineData } from './inlineData.ts'
 import type { readOuter } from './outerInstance.ts'
+import { sameStored, slotsAsEdited } from './slotKeys.ts'
 
 const key = z
   .string()
@@ -41,7 +42,7 @@ export function editedReference(
   const ctx = contextOfDefs(() => defs)
   const state = stateFromUseAttrs(ref.el, def, ctx)
   const render = () => useMarkup(def.id, state, def, attrOf(ref.el, DOOP_ATTR.part), true)
-  if (ctx.issues.length || render() !== reference) return
+  if (ctx.issues.length || !sameStored(render(), reference)) return
   if (newInlineData(JSON.stringify(changes.parts), current.expanded).length) return
   const template = partsOf(def.template)
   const parts = { ...state.overrides.parts }
@@ -50,7 +51,7 @@ export function editedReference(
     if (!part?.isSlot || part.isUse) return
     const fill = { ...parts[name] }
     if (patch === null) delete fill.slot
-    else fill.slot = patch.slot
+    else fill.slot = slotsAsEdited(patch.slot, fill.slot ?? '')
     if (Object.keys(fill).length) parts[name] = fill
     else delete parts[name]
   }

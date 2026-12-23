@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from '../store.ts'
 import { isCompactCanvasView } from '../canvasOverview.ts'
+import { loadOutlines } from '../frameOutlines.ts'
 import { settleForRead } from '../propagation.ts'
 import { canvasRole } from '../access.ts'
 import { roleAllows } from '../../shared/canvasRole.ts'
@@ -66,6 +67,7 @@ export async function withCanvasHeld(
   try {
     if (tool === 'get_tokens' && typeof input.impact_of === 'string') await store.open(otherId)
     else if (tool === 'get_canvas' && isCompactCanvasView(input.view)) await store.loadPages(otherId, [])
+    else if (tool === 'get_canvas') await loadOutlines(otherId)
     else await store.load(otherId)
   } catch {
     /* an actor canvas whose actor does not answer: the read fails, never an empty canvas */

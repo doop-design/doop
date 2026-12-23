@@ -13,6 +13,7 @@ import {
   tokenDependency,
   type RenderStamp,
 } from './styleVersion.ts'
+import type { ComponentDef } from '../shared/components.ts'
 import type { Canvas, Frame, WireFrame } from '../shared/types.ts'
 import { env } from './env.ts'
 import { carriesHtml, withHtml } from './frameHtml.ts'
@@ -27,7 +28,11 @@ import { store } from './store.ts'
  * storing the composed document; reads compose either way.
  */
 
-export function resourcesOf(canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'components'>): FrameResources {
+export interface CanvasResources extends FrameResources {
+  components: readonly ComponentDef[]
+}
+
+export function resourcesOf(canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'components'>): CanvasResources {
   return { tokens: canvas.tokens ?? [], themes: canvas.tokenThemes ?? [], components: canvas.components ?? [] }
 }
 

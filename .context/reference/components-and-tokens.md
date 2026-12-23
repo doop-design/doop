@@ -25,7 +25,10 @@ page: [INDEX.md](INDEX.md).
   main rewrites no frame: the queue (`server/propagation.ts`, `actions.queuePropagation`) refreshes compatible compact views lazily and
   renders other loaded frames again, one per tick, and loads or holds no canvas for it (a canvas that leaves memory
   meanwhile takes its frames with it, and its job ends). Large local frames are prepared on a worker
-  and checked for intervening edits before commit ([canvas writes](canvas-writes.md)). The components pass runs
+  and checked for intervening edits before commit ([canvas writes](canvas-writes.md)): rendered from the references
+  they are stored as, as a page is read (`renderSource` in `server/propagationRender.ts`), or by the whole pass over
+  every instance where the change drops something a reference may assign (a slot or its name, a prop, an option) or
+  the frame has no map (`server/frameMaps.ts`). Tests: `propagationSource.test.ts`. The components pass runs
   first on every write, then `withCanvasFaces` (`server/canvasFaces.ts`), so an expanded
   `<doop-use>` naming a library family gets its face. A component's stylesheet and head tags are
   composed into a frame where it is rendered, not stored in it (Lean frame storage, in [frame-storage.md](frame-storage.md)), so a change to its rules alone writes no frame using it. A definition's `renderRev`
@@ -206,7 +209,8 @@ page: [INDEX.md](INDEX.md).
 - Adding to an established canvas (`server/existingStyle.ts`): on a canvas with two or more of the
   user's frames (demo frames and the Components page left out), `get_canvas` carries `existingStyle`
   and an unscoped resident run gets an "Existing style" block: with no tokens, the colors and fonts the
-  frames share (by how many frames name each). The brief (`existingStyleBrief`, replacing
+  frames share (by how many frames name each, in their own CSS, on the instances they place or in those components'
+  templates). The brief (`existingStyleBrief`, replacing
   `NO_TOKENS_BRIEF` there) asks for tokens from those values before the first new frame, and says to leave the existing
   frames alone unless asked, offering the clean-up at the end;
   `DESIGN_BRIEF` and `COMPONENTS` say the same. Tests: `existingStyle.test.ts`.

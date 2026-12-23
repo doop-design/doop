@@ -46,7 +46,9 @@ import { readableSources, runCanvasWrite, runPropertyWrite } from '../canvasWrit
 import { updateLibraryConsumers } from '../libraryUpdates.ts'
 import type { Canvas } from '../../shared/types.ts'
 import { userActor, requireCanvas, requireFrame } from '../middleware/canvasAccess.ts'
+import { placementsOf } from '../componentPlacements.ts'
 import { usageByComponent } from '../componentUsage.ts'
+import { loadOutlines } from '../frameOutlines.ts'
 import { holdForResponse, loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 
 /* Components. Reads are for anyone who can see the canvas; everything else edits it. */
@@ -145,13 +147,15 @@ function componentRefusal(res: express.Response, error: unknown): boolean {
 }
 
 export function mountComponentRoutes(app: express.Express): void {
-  app.get('/api/canvases/:id/components', loadCanvas, async (req, res) => {
+  app.get('/api/canvases/:id/components', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
     /* each one's earlier revisions are listed with it */
     await store.loadRevisions(canvas.id)
+    await loadOutlines(canvas.id)
+    const placements = placementsOf(canvas)
     /* the components in use; the soft-deleted ride along in the canvas itself (canvas.components) */
-    res.json(activeComponents(canvas.components).map((def) => componentDetail(canvas, def)))
+    res.json(activeComponents(canvas.components).map((def) => componentDetail(canvas, def, placements)))
   })
 
   /* what this canvas can take components from: its workspace's published libraries
