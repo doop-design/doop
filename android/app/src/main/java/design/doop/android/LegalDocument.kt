@@ -79,7 +79,9 @@ internal fun LegalDocument(client: DoopClient, title: String, path: String, dism
             body == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(16.dp))
             body.isEmpty() -> {
                 Text(
-                    "Couldn’t load this document. Try again or copy the address to open it in your browser.",
+                    if (client.server.origin == "https://doop.design")
+                        "Couldn’t load this document. Try again or copy the address to open it in your browser."
+                    else "This server didn’t return a readable document. Ask the server operator for a copy or try again.",
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodyMedium,
                 )

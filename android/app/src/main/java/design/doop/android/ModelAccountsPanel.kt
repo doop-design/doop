@@ -54,12 +54,17 @@ internal fun ModelAccountsPanel(app: AppModel, onDismiss: () -> Unit) {
                     Column(Modifier.selectableGroup()) {
                         for (account in accounts) {
                             val provider = account.string("provider") ?: continue
+                            val signedOut = account.optBoolean("signedOut")
                             val online = account.optBoolean("online", true)
                             Choice(
                                 account.string("name") ?: provider,
                                 provider == current,
-                                if (online) account.string("model") else "Offline · Reconnect the desktop app to run tasks.",
-                                enabled = online && !saving,
+                                when {
+                                    signedOut -> "Signed out · Reconnect in Doop on the web or desktop."
+                                    !online -> "Offline · Reconnect the desktop app to run tasks."
+                                    else -> account.string("model")
+                                },
+                                enabled = !signedOut && online && !saving,
                             ) {
                                 if (app.switchingModelAccount) return@Choice
                                 if (provider == current) {

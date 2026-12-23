@@ -85,9 +85,11 @@ class AndroidFlowTest {
     @Volatile private var defaultRunner = "openai-key"
     private var chosenModel="fast"
     private fun accountView()=obj("accounts" to JSONArray(listOf(
+        obj("kind" to "chatgpt","enabled" to true,"signedOut" to true,"model" to "gpt"),
         obj("kind" to "anthropic-key","enabled" to true,"model" to "other"),
         obj("kind" to "openai-key","enabled" to true,"model" to chosenModel))),
         "default" to defaultRunner,"menus" to obj(
+            "chatgpt" to JSONArray(listOf(obj("id" to "gpt","name" to "GPT model"))),
             "anthropic-key" to JSONArray(listOf(obj("id" to "other", "name" to "Other model"))),
             "openai-key" to JSONArray(listOf(
             obj("id" to "fast","name" to "Fast model"),obj("id" to "careful","name" to "Careful model")))))
@@ -180,6 +182,7 @@ class AndroidFlowTest {
                     val runners = JSONArray().put(obj("provider" to "openai-key", "name" to "OpenAI", "model" to chosenModel))
                         .put(obj("provider" to "anthropic-key", "name" to "Anthropic", "model" to "other"))
                     runners.put(obj("provider" to "claude-local", "name" to "Claude Plan", "online" to false))
+                    runners.put(obj("provider" to "chatgpt", "name" to "ChatGPT", "signedOut" to true))
                     return response(obj("default" to defaultRunner, "runners" to runners))
                 }
                 if (path == "/api/agent-runners/default" && method == "PUT") {
@@ -739,6 +742,7 @@ class AndroidFlowTest {
         termsAccepted=false
         registerByEmail()
         awaitText("Community guidelines")
+        compose.onNodeWithText("By continuing, you agree to these community guidelines.").assertExists()
         compose.onNodeWithText("New canvas").assertDoesNotExist()
         compose.onNodeWithText("Agree and continue").performScrollTo().performClick()
         awaitText("New canvas")
@@ -1017,11 +1021,33 @@ class AndroidFlowTest {
         compose.onNodeWithText("Model accounts").performScrollTo().performClick()
         awaitText("Anthropic")
         compose.onNodeWithText("OpenAI").assertIsSelected()
+        compose.onNodeWithText("ChatGPT").assertIsNotEnabled()
+        compose.onNodeWithText("Signed out · Reconnect in Doop on the web or desktop.").assertExists()
         compose.onNodeWithText("Anthropic").performClick()
         compose.waitUntil(5_000) { defaultRunner == "anthropic-key" }
         compose.onNodeWithText("Model accounts").performScrollTo().performClick()
         awaitText("Anthropic")
         compose.onNodeWithText("Anthropic").assertIsSelected()
+    }
+
+    @Test fun signedOutDefaultHidesItsModelsAndCanSwitchAccounts() {
+        defaultRunner = "chatgpt"
+        created = true
+        launchSignedIn()
+        compose.onNodeWithText("Android test canvas").performClick()
+        awaitText("Signed out")
+        lateinit var app: AppModel
+        checkNotNull(scenario).onActivity { app = androidx.lifecycle.ViewModelProvider(it)[AppModel::class.java] }
+        val refused = runBlocking(Dispatchers.Main) { runCatching { app.chooseModel("chatgpt", "gpt") } }
+        assertTrue(refused.exceptionOrNull() is IllegalStateException)
+        compose.onNodeWithText("Signed out").performClick()
+        awaitText("Model accounts")
+        compose.onNodeWithText("GPT model").assertDoesNotExist()
+        compose.onNodeWithText("Model accounts").performClick()
+        awaitText("Anthropic")
+        compose.onNodeWithText("Anthropic").performClick()
+        awaitText("Other model")
+        assertEquals("anthropic-key", defaultRunner)
     }
 
     @Test fun closingDuringModelSaveAllowsReopeningAndOfflineDesktopIsDisabled() {

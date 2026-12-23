@@ -61,6 +61,15 @@ class ModelTest {
         assertNull(AccountModelSelection.parse(view))
         assertNull(AccountModelSelection.parse(JSONObject("""{"accounts":[],"menus":{}}""")))
     }
+    @Test fun signedOutDefaultAccountOffersNoModels() {
+        val view = JSONObject("""{"default":"chatgpt","accounts":[
+            {"kind":"chatgpt","enabled":true,"signedOut":true,"model":"fast"}],
+            "menus":{"chatgpt":[{"id":"fast","name":"Fast"},{"id":"careful","name":"Careful"}]}}""")
+        val selection = AccountModelSelection.parse(view)!!
+        assertEquals("Signed out", selection.label)
+        assertTrue(selection.options.isEmpty())
+    }
+
     @Test fun frameRoundTripRetainsVersionAndLayoutWithoutReusingVersionOnCreate() {
         val frame=Frame.parse(JSONObject("""{"id":"f","canvasId":"c","name":"Rotated","width":100,"height":200,
             "updatedAt":1780000000123,"z":42.5,"rotation":-33.5,"pageId":"p","hidden":true,"locked":true}"""))

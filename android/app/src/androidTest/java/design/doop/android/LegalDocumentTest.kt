@@ -58,7 +58,7 @@ class LegalDocumentTest {
                 return when (path) {
                     "/privacy" -> when (requests.size) {
                         1 -> MockResponse().setResponseCode(503)
-                        2 -> MockResponse().setBody("""<div id="root"></div>""")
+                        2 -> MockResponse().setBody("""<html><body><div id="root"></div><script src="/app.js"></script></body></html>""")
                         3 -> MockResponse().setBody(" ".repeat(256 * 1024) + policy)
                         else -> MockResponse().setBody(policy)
                     }
@@ -81,6 +81,7 @@ class LegalDocumentTest {
                     compose.waitUntil(10_000) {
                         requests.size == it + 1 && compose.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
                     }
+                    if (it == 1) compose.onNodeWithText("Ask the server operator", substring = true).assertExists()
                     compose.onNodeWithText(server.url("/privacy").toString()).assertExists()
                     compose.onNodeWithText("Retry").performClick()
                 }

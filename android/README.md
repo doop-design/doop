@@ -19,6 +19,19 @@ Use a server with both of these capabilities:
 Release the app only against a server that has both. Never inject the header at a
 proxy on behalf of a server without room limits.
 
+### Terms and privacy on self-hosted servers
+
+The stock server serves the web app at unrecognized paths. To publish your
+own documents, serve static HTML at `/terms` and `/privacy` on the same origin
+before that fallback, for example through your reverse proxy. Use HTTP 200
+without redirects, at most 256 KiB per page. Start a `main` or `article` with
+an `h1` reading “Terms of service” or “Privacy policy” (case insensitive),
+followed by the document text. The native reader does not run JavaScript.
+
+Android asks self-hosted users to accept the displayed community guidelines.
+If a document is unavailable, the reader directs them to the server operator.
+Doop Cloud publishes both pages separately at doop.design.
+
 ## Build and run
 
 Install Android Studio, its bundled JDK, SDK Platform 37.2, Build Tools 36.0.0,
@@ -65,10 +78,7 @@ or production signing credentials are part of this project.
   deletion. Email verification instructions survive session checks and rotation.
 - Settings and the canvas picker can select the default among enabled model
   accounts. Initial provider setup and plan purchases are outside the Android
-  app. Terms and privacy open as native text from the selected server. Serve
-  static HTML (up to 256 KiB, no redirects) at `/terms` and `/privacy`
-  with the document in `main` or `article`
-  and the heading “Terms of service” or “Privacy policy” (case insensitive).
+  app.
 - Community guidelines before contributing, reporting for people, comments,
   frames and agent tasks, and a blocked people list in Settings. The app hides
   comments from blocked people.

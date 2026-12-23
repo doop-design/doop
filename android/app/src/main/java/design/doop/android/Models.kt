@@ -139,13 +139,23 @@ fun canvasFitScale(contentWidth:Float,contentHeight:Float,availableWidth:Float,a
         .coerceIn(.0001f*density,4f*density)
 
 /** The API resolves the default already; never edit a different account's model. */
-data class AccountModelSelection(val kind:String, val model:String?, val options:List<JSONObject>) {
-    val label get()=options.find { it.optString("id")==model }?.string("name") ?: model ?: "Auto"
+data class AccountModelSelection(
+    val kind: String,
+    val model: String?,
+    val options: List<JSONObject>,
+    val signedOut: Boolean,
+) {
+    val label get() = if (signedOut) "Signed out" else
+        options.find { it.optString("id") == model }?.string("name") ?: model ?: "Auto"
+
     companion object {
-        fun parse(view:JSONObject):AccountModelSelection? {
-            val kind=view.string("default") ?: return null
-            val account=view.objects("accounts").find { it.optString("kind")==kind && it.optBoolean("enabled") } ?: return null
-            return AccountModelSelection(kind,account.string("model"),view.optJSONObject("menus")?.objects(kind) ?: emptyList())
+        fun parse(view: JSONObject): AccountModelSelection? {
+            val kind = view.string("default") ?: return null
+            val account = view.objects("accounts").find { it.optString("kind") == kind && it.optBoolean("enabled") }
+                ?: return null
+            val signedOut = account.optBoolean("signedOut")
+            val options = if (signedOut) emptyList() else view.optJSONObject("menus")?.objects(kind).orEmpty()
+            return AccountModelSelection(kind, account.string("model"), options, signedOut)
         }
     }
 }

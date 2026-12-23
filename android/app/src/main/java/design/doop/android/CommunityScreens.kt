@@ -86,7 +86,9 @@ internal fun CommunityGuidelines(app: AppModel) {
             )
             ActionGroup { LegalLinks(app) }
             Text(
-                "By continuing, you agree to these guidelines and the terms of service for $host.",
+                if (app.client.server.origin == "https://doop.design")
+                    "By continuing, you agree to these guidelines and the terms of service for $host."
+                else "By continuing, you agree to these community guidelines.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
