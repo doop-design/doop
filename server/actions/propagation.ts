@@ -12,7 +12,7 @@ import { finishRender, type FinishedRender } from '../propagationRender.ts'
 import { WORKER_THRESHOLD } from '../frameThread.ts'
 import { renderOffThread } from '../propagationThread.ts'
 import { refreshResident } from '../compactResident.ts'
-import { htmlLoaded } from '../frameHtml.ts'
+import { htmlKey, htmlLoaded, loadedHtmlLength } from '../frameHtml.ts'
 import { frameMapOf, keepFrameMap, standingMap } from '../frameMaps.ts'
 import { unpackMap } from '../../shared/frameMap.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
@@ -76,6 +76,12 @@ function propagationScope(): 'all' | 'loaded' {
   return 'loaded'
 }
 
+/** The map of a frame that holds its HTML, when it is of that HTML and not of an earlier one. */
+function describingMap(frame: Frame) {
+  const map = frameMapOf(frame)
+  return map?.view === frame.html ? map : undefined
+}
+
 /** Does the frame show this component, or hold its main? */
 function holdsComponent(frame: Frame, id: string): boolean {
   const map = standingMap(frame)
@@ -116,28 +122,20 @@ export async function propagateIntoFrame(
   }
   if (!followed.some((id) => holdsComponent(frame, id))) return {}
   const stamp = frame.updatedAt
-  const priorHtml = frame.html
   let result: FinishedRender | undefined
   if (
-    priorHtml.length >= WORKER_THRESHOLD ||
+    loadedHtmlLength(frame) >= WORKER_THRESHOLD ||
     canvas.components?.some((def) => def.template.length >= WORKER_THRESHOLD && followed.includes(def.id))
   ) {
     const defs = [...(canvas.components ?? [])]
-    const held = frameMapOf(frame)
+    const version = htmlKey(frame)
+    const standing = standingMap(frame)
+    const held = standing ?? describingMap(frame)
     const input = {
       canvasId,
       frameId,
-      html: priorHtml,
-      held:
-        held?.view === priorHtml
-          ? {
-              source: held.source,
-              exact: held.exact,
-              changed: held.defs
-                .filter((def) => !defs.includes(def))
-                .map(({ id, template, props }) => ({ id, template, props })),
-            }
-          : undefined,
+      html: standing ? undefined : frame.html,
+      held: held && { source: held.source, exact: held.exact, length: loadedHtmlLength(frame), defs: held.defs },
       by: actor.name,
       defs,
       /* Token edits mutate live objects. Keep the same values the worker will see for the commit check. */
@@ -153,7 +151,7 @@ export async function propagateIntoFrame(
     const current = canvas.components ?? []
     if (
       frame.updatedAt !== stamp ||
-      frame.html !== priorHtml ||
+      htmlKey(frame) !== version ||
       current.length !== defs.length ||
       defs.some((def, i) => def !== current[i]) ||
       !isDeepStrictEqual(input.supplies, canvasSupplies(canvas))
@@ -171,6 +169,7 @@ export async function propagateIntoFrame(
     }
   }
   if (!result) {
+    const priorHtml = frame.html
     const prepared = prepareFrameHtml(canvas, frameId, priorHtml, actor.name, priorHtml)
     if (prepared.changed.length) queuePropagation(canvasId, prepared.changed, actor)
     result = finishRender(prepared.html, priorHtml, canvas.components ?? [], canvasSupplies(canvas))

@@ -37,7 +37,7 @@ export function patchFrame(
   const map = currentFrameMap(frame, defs)
   if (!map) return undefined
   const supplies = canvasSupplies(canvas)
-  const input = { canvasId: canvas.id, frameId: frame.id, html: map.view, by, defs, supplies }
+  const input = { canvasId: canvas.id, defs, supplies }
   let icons: string | undefined
   const finish = (composed: string) => {
     const finished = withCanvasSupplies(composed, supplies)

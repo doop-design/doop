@@ -61,10 +61,25 @@ page: [INDEX.md](INDEX.md).
   always what the whole document gives. Where only that can tell, the map answers undefined and the caller
   reads all of it: a frame holding a component's main, a definition replaced since the map was made, markup
   left open ahead of an instance, or too much changed to parse on the request thread (`MAX_PARSE_HERE`). A map
-  comes from a page read, a save or a re-render and goes when the page leaves memory. It holds the references
-  and not the source, which it puts together when asked, so it adds little to the frame's memory. A function
-  that builds one must not close over the source. Tests: `frameLift.fast.test.ts`, `framePatch.fast.test.ts`
-  (each edit against the whole pass), `canvasWrites.test.ts`.
+  comes from a page read, a save or a re-render and goes when the page leaves memory. Beside a frame's HTML it
+  holds the references and not the source, which it puts together when asked. A function that builds one must
+  not close over the source. Tests: `frameLift.fast.test.ts`, `framePatch.fast.test.ts` (each edit against the
+  whole pass), `canvasWrites.test.ts`.
+- Large component frames in memory (`compacted` in `server/frameMaps.ts`, `setRenderedHtml` in
+  `server/frameHtml.ts`): a mapped frame whose source is at most half its HTML, and gives that HTML back to the
+  character, holds the source alone. Reading `frame.html` writes it out from the definitions the map names, as
+  they were when the frame was rendered, and keeps it in one cache for the whole server (`largeViews`), bounded
+  in bytes. That costs milliseconds for a frame of a million characters, so code that runs for every frame asks
+  what was noted instead: `loadedHtmlLength`, `residentOverview`, `isCanvasElement`, `instancesShown`,
+  `htmlKey`. `standingMap(frame)` is the map while the HTML is written out from it: a save stores its source and
+  a component change sends it to the worker, neither reading the HTML. A write puts plain HTML on the frame until
+  its save lines it up again. A frame stored without element ids gets new ones on each rendering, so it holds
+  its HTML until its first save stores them (`WakeTrace.madeUp`). Both `DOOP_COMPACT_FRAME_STORAGE` and
+  `DOOP_LEAN_FRAME_STORAGE` must be on. Functions made in one call share what any of them uses, so a getter
+  built beside the HTML keeps it alive. What asks how a frame holds its HTML
+  (`htmlLoaded`, `carriesHtml`) must know all three ways: plain, a small frame's getter and a large one's. Tests:
+  `framesInMemory.test.ts` (one measures the heap), `largeFrameRoom.server.test.ts` (what open clients are sent),
+  `frameCompaction.test.ts`, `propagation.test.ts`.
 - For direct edits to compact HTML, `server/db/writes/componentTransaction.ts` provides a
   transaction for the server writer. The writer supplies all
   definitions needed by the frame and its history, including nested ones, and checks the

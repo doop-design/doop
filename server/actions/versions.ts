@@ -3,7 +3,7 @@ import { store } from '../store.ts'
 import { agentKeyOf } from '../../shared/agentIdentity.ts'
 import type { FrameMap } from '../../shared/frameMap.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
-import { frameMapOf } from '../frameMaps.ts'
+import { frameMapOf, standingMap } from '../frameMaps.ts'
 import { stored, setKey, dropKey } from './effects.ts'
 
 /** canvas-actors: the version of a frame a browser's edit changed whose HTML was not in memory
@@ -65,13 +65,16 @@ type HtmlChange = 'replace' | 'tweak' | 'continue'
 type PriorState = Pick<Frame, 'id' | 'canvasId' | 'html' | 'width' | 'height' | 'updatedAt' | 'updatedBy'> & {
   /** how the frame lined up with what was stored for it, so the version is stored as cheaply */
   map?: FrameMap
+  /** the map is of this very HTML: the version is its source */
+  standing?: boolean
 }
 
 /** The store mutates frames in place, so what a write replaces has to be
  *  captured before the write. */
 export function priorState(f: Frame): PriorState {
   const { id, canvasId, html, width, height, updatedAt, updatedBy } = f
-  return { id, canvasId, html, width, height, updatedAt, updatedBy, map: frameMapOf(f) }
+  const standing = !!standingMap(f)
+  return { id, canvasId, html, width, height, updatedAt, updatedBy, map: frameMapOf(f), standing }
 }
 
 /** Record that `actor` has just replaced the frame's HTML (`change` says how, `HtmlChange`).
@@ -80,7 +83,7 @@ export function priorState(f: Frame): PriorState {
 export function noteHtmlChange(prior: PriorState, actor: Actor, change: HtmlChange) {
   const changeSet = planHtmlChange(prior, actor, change)
   changeSet.publish()
-  if (changeSet.version) stored.saveFrameVersion(changeSet.version, prior.map)
+  if (changeSet.version) stored.saveFrameVersion(changeSet.version, prior.map, prior.standing)
 }
 
 /** A durable writer files the version on its own transaction. Only advance

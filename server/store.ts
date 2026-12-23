@@ -1716,6 +1716,7 @@ class Store {
       this.reachLoaded.delete(id)
       this.revisionsUsed.delete(id)
       this.lifecycle.forgetCanvas(id)
+      persist.dropFrameSaves(c.frames)
       persist.deleteCanvas(id)
     })
     return c

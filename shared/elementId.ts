@@ -21,9 +21,18 @@ export function isElementId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9]{6}$/.test(value)
 }
 
+let draws = 0
+
+/** How many ids and part keys were made up so far. Work that adds to them gives another result
+ *  when it is done again. */
+export function idsMadeUp(): number {
+  return draws
+}
+
 /** Fill `bytes` with random ones: the command's id stream while one is open (`withIdStream`),
  *  the platform's cryptographic source otherwise. */
 export function randomBytes(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  draws++
   if (stream) stream(bytes)
   else crypto.getRandomValues(bytes)
   return bytes

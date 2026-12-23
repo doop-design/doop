@@ -58,8 +58,8 @@ export function wakingMap(
 /** The map of a view rendered with this trace, for a read that did nothing but write the
  *  references of its source out: none was lost or rendered from a kept revision, and no
  *  instance stored written out was brought up to date. */
-export function tracedMap(source: string, view: string, { spans, used }: WakeTrace): FrameMap | undefined {
-  return keptMap(source, view, spans, [...used], true)
+export function tracedMap(source: string, view: string, { spans, used, madeUp }: WakeTrace): FrameMap | undefined {
+  return keptMap(source, view, spans, [...used], !madeUp)
 }
 
 export interface MoveOptions extends RestOptions {

@@ -23,7 +23,8 @@ through tools, and read them back in a short form.
 
 ## Model
 
-Instances are **materialized in memory and on the wire**: the frame's HTML holds the full markup. Everything
+Instances are **materialized for whoever reads a frame**: its HTML holds the full markup, written out when it is
+read where the server holds a large frame as its references (`server/frameMaps.ts`). Everything
 that reads frame markup (comments, Layers, the engine, the room, every client) works unchanged, and a
 deleted component loses nothing visually: deleting changes no frame's markup (see Deleting and restoring).
 

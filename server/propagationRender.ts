@@ -7,6 +7,7 @@ import { restingMap, wakingMap } from '../shared/frameLift.ts'
 import { packMap, type FrameMap } from '../shared/frameMap.ts'
 import { prepareFramePatch } from '../shared/framePatch.ts'
 import { prepareFrameHtml, type FrameWriteStore } from '../shared/framePipeline.ts'
+import { wakingHtml } from '../shared/frameWake.ts'
 import { WorkBudgetError } from './workBudget.ts'
 import { restingHtml } from './frameRest.ts'
 import { env } from './env.ts'
@@ -14,20 +15,24 @@ import { env } from './env.ts'
 export interface RenderInput {
   canvasId: string
   frameId: string
-  html: string
+  /** left out where `held` is exact: written out from it here, off the main thread */
+  html?: string
   by: string
   defs: ComponentDef[]
   supplies: CanvasSupplies
-  /** what `html` is stored as, where the caller has it (server/frameMaps.ts) */
+  /** what the frame is stored as, where the caller has it (server/frameMaps.ts) */
   held?: HeldSource
 }
 
 interface HeldSource {
   source: string
-  /** written out with the definitions `html` was rendered from, the source is `html` */
+  /** written out with `defs`, the source is the frame's HTML */
   exact: boolean
-  /** those of them that have changed since */
-  changed: Pick<ComponentDef, 'id' | 'template' | 'props'>[]
+  /** how long that HTML is */
+  length: number
+  /** the definitions the frame was rendered from: the canvas's own objects, but for those that
+   *  have changed since */
+  defs: readonly ComponentDef[]
 }
 
 /** What a component change made of a frame: a `rerender` leaves what is stored for it as it is. */
@@ -81,7 +86,7 @@ export function finishRender(
 /** Each worker sees its own writes to a private copy of the definitions. External
  * reads need the live store. Discard the entire speculative pass in that case. */
 export function inFrameSnapshot<T>(
-  { canvasId, defs, supplies }: RenderInput,
+  { canvasId, defs, supplies }: Pick<RenderInput, 'canvasId' | 'defs' | 'supplies'>,
   run: (snapshot: FrameWriteStore, saved: ComponentDef[]) => T,
 ): T | undefined {
   const saved: ComponentDef[] = []
@@ -114,12 +119,13 @@ export function inFrameSnapshot<T>(
   }
 }
 
-export function renderSnapshot(input: RenderInput) {
-  const { frameId, html, by, defs, supplies } = input
-  return inFrameSnapshot(input, (snapshot, saved) => {
-    const fromSource = renderSource(snapshot, input)
+export function renderSnapshot(given: RenderInput) {
+  const { frameId, by, defs, supplies, held } = given
+  return inFrameSnapshot(given, (snapshot, saved) => {
+    const fromSource = renderSource(snapshot, given)
+    const html = fromSource ? '' : priorHtml(given)
     const prepared = fromSource ? undefined : prepareFrameHtml(snapshot, frameId, html, by, html)
-    const { map, ...result } = fromSource ?? finishRender(prepared!.html, html, defs, supplies, input.held?.source)
+    const { map, ...result } = fromSource ?? finishRender(prepared!.html, html, defs, supplies, held?.source)
     const packed = map && packMap(map, defs)
     return { saved, changed: prepared?.changed ?? [], result, map: packed && { source: map.source, packed } }
   })
@@ -132,8 +138,8 @@ export function renderSnapshot(input: RenderInput) {
  * one that drops something the references may assign, and any frame a map cannot describe.
  */
 export function renderSource(snapshot: FrameWriteStore, input: RenderInput): FinishedRender | undefined {
-  const { frameId, html: prior, by, defs, supplies, held } = input
-  if (!held?.exact || !held.changed.every((was) => keepsAssignments(was, defs))) return undefined
+  const { frameId, by, defs, supplies, held } = input
+  if (!held?.exact || !changedSince(held, defs).every((was) => keepsAssignments(was, defs))) return undefined
   let icons: string | undefined
   const finish = (composed: string) => {
     const finished = withCanvasSupplies(composed, supplies)
@@ -145,8 +151,13 @@ export function renderSource(snapshot: FrameWriteStore, input: RenderInput): Fin
     const prepared = map && prepareFramePatch(snapshot, frameId, view, by, map, finish)
     if (!prepared?.map) return undefined
     const { html, map: next } = prepared
-    if (sameSource(html, prior, defs, env.DOOP_LEAN_FRAME_STORAGE)) return { kind: 'unchanged', icons }
-    return { kind: next.source === held.source ? 'rerender' : 'write', html, icons, map: next }
+    const kind = next.source === held.source ? 'rerender' : 'write'
+    /* what is stored stays and the HTML is not as long: it shows something else, and the HTML
+       before it need not be written out to tell */
+    const differs = kind === 'rerender' && html.length !== held.length
+    if (!differs && sameSource(html, priorHtml(input), defs, env.DOOP_LEAN_FRAME_STORAGE))
+      return { kind: 'unchanged', icons }
+    return { kind, html, icons, map: next }
   } catch (error) {
     /* markup nested past the call stack */
     if (error instanceof RangeError) return undefined
@@ -154,9 +165,21 @@ export function renderSource(snapshot: FrameWriteStore, input: RenderInput): Fin
   }
 }
 
+/** The frame's HTML before the change. */
+function priorHtml({ html, frameId, held }: RenderInput): string {
+  if (html !== undefined) return html
+  if (!held?.exact) throw new Error('A frame sent without its HTML needs an exact source')
+  return wakingHtml(held.source, held.defs, frameId)
+}
+
+function changedSince(held: HeldSource, defs: readonly ComponentDef[]): ComponentDef[] {
+  const current = new Set(defs)
+  return held.defs.filter((def) => !current.has(def))
+}
+
 /** Does everything a reference could say of the component mean the same now: every slot under
  *  its key and name, every prop with the values it took? */
-function keepsAssignments(was: HeldSource['changed'][number], defs: readonly ComponentDef[]): boolean {
+function keepsAssignments(was: ComponentDef, defs: readonly ComponentDef[]): boolean {
   const now = defs.find((def) => def.id === was.id)
   if (!now || JSON.stringify(slotsOf(now.template)) !== JSON.stringify(slotsOf(was.template))) return false
   return was.props.every(({ name, type, options = [] }) => {

@@ -9,7 +9,7 @@ import {
   prepareInstances,
   type EngineContext,
 } from './componentEngine.ts'
-import { withoutIdStream } from './elementId.ts'
+import { idsMadeUp, withoutIdStream } from './elementId.ts'
 import type { ReferenceSpan } from './frameMap.ts'
 import { ParseBudgetError, type ParseBudget, type ParseLimits } from './parseBudget.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
@@ -170,6 +170,8 @@ export type ReadIds = { ownIds?: boolean }
 export interface WakeTrace {
   spans: ReferenceSpan[]
   used: Set<ComponentDef>
+  /** an id was made up for an instance stored without one: rendered again, it gets another */
+  madeUp?: boolean
 }
 
 /** `work`, drawing from the open id stream only when asked to (`ReadIds`). */
@@ -215,8 +217,10 @@ function wake(
   const onUse: Parameters<typeof expandUses>[4] = trace && {
     onUse: ({ start, end }, view) => trace.spans.push({ start, end, viewStart: view.start, viewEnd: view.end }),
   }
+  const before = idsMadeUp()
   /* not `final`: a reference a stream left half written stays as text, as it was in memory */
   const expanded = references ? expandUses(stored, ctx, [], 0, { maxChars, ...onUse }) : stored
+  if (trace) trace.madeUp = idsMadeUp() !== before
   if (!holdsInstancesBehind(expanded, defs)) return expanded
   try {
     const current = prepareInstances(expanded, ctx, { keepUnknown: true })

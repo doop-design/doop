@@ -73,9 +73,9 @@ import { parseRunnerPick } from '../../shared/agentRunner.ts'
 import { byStack } from '../../shared/frameStack.ts'
 import { normalizeFrameFields } from '../../shared/frameFields.ts'
 import { htmlLoaded, unloadHtml } from '../frameHtml.ts'
-import { MAX_PARSE_HERE, frameMapOf, keepFrameMap } from '../frameMaps.ts'
+import { MAX_PARSE_HERE, frameMapOf, keepFrameMap, standingMap } from '../frameMaps.ts'
 import { definitionSerial } from '../frameRest.ts'
-import { moveFrameMap, restingMap } from '../../shared/frameLift.ts'
+import { moveFrameMap, rendersFrom, restingMap } from '../../shared/frameLift.ts'
 import { unpackMap, type FrameMap } from '../../shared/frameMap.ts'
 import { workerOperation, type WorkerReply } from '../workerOperation.ts'
 import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
@@ -1017,11 +1017,16 @@ async function writeFrameRow(f: Frame, mustLand: boolean): Promise<void> {
   const generation = frameQueue.generation(f.id)
   /* canvas-actors: the row carries everything but the HTML, which lives on the actor; a frame
      whose page is out of memory (an actor canvas's feeder files its fields alone) is never read */
-  const html = onActor && !htmlLoaded(f) ? undefined : f.html
+  const standing = onActor ? undefined : restingAlready(f)
+  const html = standing || (onActor && !htmlLoaded(f)) ? undefined : f.html
   // Capture the fields and the document together, before any worker wait.
   const row = frameRow(f, '')
   const prior = frameMapOf(f)
-  let resting = onActor ? { html: '' } : atRest(f.canvasId, html ?? '', prior)
+  let resting = onActor
+    ? { html: '' }
+    : standing
+      ? { html: standing.source, map: standing }
+      : atRest(f.canvasId, html ?? '', prior)
   if (resting instanceof Promise) {
     resting = await resting
     if (!componentsOf?.(f.canvasId) || isActorCanvas(f.canvasId)) return
@@ -1040,7 +1045,30 @@ async function writeFrameRow(f: Frame, mustLand: boolean): Promise<void> {
   await db.insert(t.frames).values(row).onConflictDoUpdate({ target: t.frames.id, set })
   /* a save made while this one was in flight keeps the frame dirty */
   frameQueue.saved(f.id, generation)
-  if (html !== undefined) await syncAssetRefs(f, html)
+  if (standing) await syncAssetRefs(f, namesAssets(f.canvasId, standing) ? standing.view : '')
+  else if (html !== undefined) await syncAssetRefs(f, html)
+}
+
+/** The map of a frame held as its references, when those are what its row stores: every
+ *  definition they need is current and in the database. */
+function restingAlready(frame: Frame): FrameMap | undefined {
+  const map = standingMap(frame)
+  return map && storesAs(frame.canvasId, map) ? map : undefined
+}
+
+function storesAs(canvasId: string, map: FrameMap): boolean {
+  const defs = componentsOf?.(canvasId)
+  return !!defs && rendersFrom(map, defs, { stored: storedFor(canvasId) })
+}
+
+/** Can the frame show an asset? All it shows is in its source, its components' markup and the
+ *  values of their props, and what the canvas composes in for those. It can say yes for one that
+ *  every instance overrides. */
+function namesAssets(canvasId: string, { source, defs }: FrameMap): boolean {
+  const markup = defs.map(
+    ({ id, template, props }) => `<i ${DOOP_ATTR.instance}="${id}"></i>${template}${JSON.stringify(props)}`,
+  )
+  return extractAssetIds(assetView(canvasId, [source, ...markup].join('\n'))).size > 0
 }
 
 /** Move a frame to another page without touching its html, for a frame
@@ -1147,12 +1175,14 @@ const MAX_FRAME_VERSIONS = 50
 /** A version is stored like a frame's row: its instances as references, made when its turn
  *  to be written comes, once the canvas's queued component writes have landed (a reference
  *  needs its definition's row). A preview or a restore renders them from the components as
- *  they are then. `map` is the frame's when it was replaced. */
-export function saveFrameVersion(version: FrameVersion, map?: FrameMap) {
+ *  they are then. `map` is the frame's when it was replaced, `standing` when it was of that
+ *  HTML and not of an earlier one. */
+export function saveFrameVersion(version: FrameVersion, map?: FrameMap, standing = false) {
   void queueVersionWrite(version.frameId, version.canvasId, async () => {
     if (!isActorCanvas(version.canvasId) && componentsOf?.(version.canvasId)?.length)
       await pendingComponentWrites(version.canvasId)
-    const { html } = await atRest(version.canvasId, version.html, map)
+    const ready = map && standing && storesAs(version.canvasId, map)
+    const { html } = ready ? { html: map.source } : await atRest(version.canvasId, version.html, map)
     await appendFrameVersion({ ...version, html })
   })
 }
@@ -1314,6 +1344,12 @@ export async function syncAssetRefs(frame: Pick<Frame, 'id' | 'canvasId'>, html:
       .values(ids.map((assetId) => ({ assetId, frameId })))
       .onConflictDoNothing()
   }
+}
+
+/** Saves of these frames still waiting their turn are not made: their canvas is deleted, and a
+ *  row written after that would be of no canvas. */
+export function dropFrameSaves(frames: readonly Pick<Frame, 'id'>[]) {
+  for (const { id } of frames) frameQueue.cancel(id)
 }
 
 /** `onActor`: whether its actor is cleared too, for a canvas this process never read. */

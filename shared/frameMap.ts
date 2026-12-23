@@ -45,6 +45,8 @@ export interface FrameMap<Def = ComponentDef> extends MappedText {
   /** the source written out is the view to the character. Not so for a view holding markup a
    *  parser puts right (an attribute given twice): its reference renders it put right */
   exact: boolean
+  /** of the view (`viewDigest`), where the worker that rendered it worked it out */
+  digest?: string
 }
 
 const CLOSE = `</${USE_TAG}>`
@@ -115,12 +117,16 @@ function mapWith<Def>(
 
 /** The same map holding its source instead of its view, which is a hundred times the source where
  *  components are large: `view` writes it out again whenever it is asked for. */
-export function compactMap<Def>({ source, spans, defs, exact }: FrameMap<Def>, view: () => string): FrameMap<Def> {
+export function compactMap<Def>(
+  { source, spans, defs, exact, digest }: FrameMap<Def>,
+  view: () => string,
+): FrameMap<Def> {
   return {
     source,
     spans,
     defs,
     exact,
+    digest,
     get view() {
       return view()
     },
@@ -133,6 +139,7 @@ export interface PackedMap {
   spans: Uint32Array
   defs: number[]
   exact: boolean
+  digest?: string
 }
 
 /** Undefined for a map rendered from a definition that is not in the list. */
@@ -149,13 +156,14 @@ export function unpackMap<Def>(source: string, view: string, packed: PackedMap, 
     const [start = 0, end = 0, viewStart = 0, viewEnd = 0] = packed.spans.subarray(at, at + 4)
     spans.push({ start, end, viewStart, viewEnd })
   }
-  return mapOf(
+  const map = mapOf(
     source,
     view,
     spans,
     packed.defs.map((at) => list[at]!),
     packed.exact,
   )
+  return packed.digest ? Object.assign(map, { digest: packed.digest }) : map
 }
 
 /** A reference that still stands for what it did, in a changed document. */

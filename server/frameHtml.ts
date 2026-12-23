@@ -116,7 +116,8 @@ export function forgetView(frame: Frame) {
   versions.delete(frame)
   const current = resident(frame)
   if (current) views.delete(current.key)
-  /* a large view stays until others need its room: the version an edit replaced is filed from it */
+  const large = largeReader(frame)
+  if (large) largeViews.delete(large.key)
 }
 
 export function setResidentSource(
@@ -154,9 +155,10 @@ export function setResidentSource(
 /** The source of each large frame lined up with its HTML (server/frameMaps.ts keeps them). */
 export const frameMaps = new WeakMap<Frame, FrameMap>()
 
-/* Large frames have a cache of their own: one of them would push out every small one. A document
-   over its size is written out for each read. */
-const largeViews = new RenderCache(32 * 1024 * 1024, 64)
+/* Large frames have a cache of their own: one of them would push out every small one. Its size is
+   counted at two bytes a character, and a document of Latin letters alone takes one: about 32 MB
+   as a rule. A document over its size is written out for each read. */
+const largeViews = new RenderCache(64 * 1024 * 1024, 128)
 interface Large {
   key: symbol
   overview: ReturnType<typeof htmlOverview>
@@ -227,7 +229,12 @@ export function unloadHtml(frame: Frame) {
 
 export function htmlLoaded(frame: Frame): boolean {
   const descriptor = Object.getOwnPropertyDescriptor(frame, 'html')
-  return descriptor !== undefined && ('value' in descriptor || !!resident(frame) || !!largeReader(frame))
+  return descriptor !== undefined && ('value' in descriptor || rendersOnRead(frame))
+}
+
+/** Is the frame held as its references, small or large, its HTML written out when it is read? */
+function rendersOnRead(frame: Pick<WireFrame, 'html'>): boolean {
+  return !!resident(frame) || !!largeReader(frame)
 }
 
 /** A standalone copy of a frame carrying `html`, for a render of one frame
@@ -255,7 +262,6 @@ export function frameMeta(frame: WireFrame): WireFrame {
 export function carriesHtml(frame: WireFrame): boolean {
   const descriptor = Object.getOwnPropertyDescriptor(frame, 'html')
   return (
-    descriptor !== undefined &&
-    ('value' in descriptor ? typeof descriptor.value === 'string' : residentSource(frame) !== undefined)
+    descriptor !== undefined && ('value' in descriptor ? typeof descriptor.value === 'string' : rendersOnRead(frame))
   )
 }

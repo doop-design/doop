@@ -1,23 +1,24 @@
 import type { ComponentDef } from '../shared/components.ts'
 import { moveFrameMap, rendersFrom } from '../shared/frameLift.ts'
 import { compactMap, type FrameMap } from '../shared/frameMap.ts'
-import { wakingHtml } from '../shared/frameWake.ts'
+import { wakingHtml, type WakeTrace } from '../shared/frameWake.ts'
 import type { Frame } from '../shared/types.ts'
 import { env } from './env.ts'
-import { frameMaps, readsThrough, setRenderedHtml } from './frameHtml.ts'
+import { frameMaps, readsThrough, resident, setRenderedHtml } from './frameHtml.ts'
 import { WORKER_THRESHOLD } from './frameThread.ts'
 import { runOperation } from './workBudget.ts'
 
-/**
+/*
  * The source each loaded frame has, lined up with its HTML (shared/frameMap.ts): as its page
  * was read, then as it was last stored. A frame written since holds newer HTML than its map
- * describes, and the next save moves the map along by what changed. It is never the truth
- * about a frame, only what makes the next conversion small: without one, the whole frame is
- * converted, on a worker.
+ * describes, and the next save moves the map along by what changed. Without a map the whole
+ * frame is converted, on a worker.
  *
- * In step with the HTML a map holds nothing twice: of the source it has the references alone. It
- * goes with the HTML when the page leaves memory (`unloadHtml`).
+ * A frame that is mostly components is held as its source (`compacted`), and its HTML written
+ * out when something reads it. Any other holds its HTML, and its map of the source the
+ * references alone. The map goes with the HTML when the page leaves memory (`unloadHtml`).
  */
+
 /** The most a map's changes may have parsed on the main thread, about 10 ms of it. */
 export const MAX_PARSE_HERE = 4 * WORKER_THRESHOLD
 
@@ -54,17 +55,18 @@ function viewLength({ source, spans }: FrameMap): number {
  * (actions/propagation.ts), not whenever the HTML happens to be read.
  */
 function compacted(frame: Frame, map: FrameMap): FrameMap | undefined {
-  if (!env.DOOP_COMPACT_FRAME_STORAGE || !env.DOOP_LEAN_FRAME_STORAGE || !map.exact) return undefined
-  /* already written out on demand, from this map or an older one of the same HTML */
-  if (Object.getOwnPropertyDescriptor(frame, 'html')?.get) return undefined
+  const standing = readers.get(map)
+  if (standing && readsThrough(frame, standing)) return map
+  if (!env.DOOP_COMPACT_FRAME_STORAGE || !env.DOOP_LEAN_FRAME_STORAGE || !map.exact || resident(frame)) return undefined
   const { view, source, defs } = map
   if (frame.html !== view || source.length * 2 > view.length) return undefined
   const { id, canvasId } = frame
   const length = view.length
   const read = setRenderedHtml(frame, view, () =>
     runOperation('write out frame ' + id, canvasId, () => {
-      const html = wakingHtml(source, defs, id)
-      if (html.length !== length) throw new Error('Rendering changed for frame ' + id)
+      const trace: WakeTrace = { spans: [], used: new Set() }
+      const html = wakingHtml(source, defs, id, undefined, undefined, { trace })
+      if (html.length !== length || trace.madeUp) throw new Error('Rendering changed for frame ' + id)
       return html
     }),
   )
