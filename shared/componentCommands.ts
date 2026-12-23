@@ -52,6 +52,7 @@ import {
   type PartOverride,
 } from './components.ts'
 import { withIdStream } from './elementId.ts'
+import { firstBlock } from './htmlBlocks.ts'
 import { bodySlots, placeInHead } from './htmlSlots.ts'
 import { resolveElement } from './elementIds.ts'
 import { InvalidCommandError, isRecord, type FrameFields, type NewFrameFields } from './frameCommands.ts'
@@ -1087,8 +1088,8 @@ function withHeadTags(html: string, previous: string[], next: string[]): string 
 
 function withSourceCss(html: string, id: string, css: string): string {
   const block = `<style ${DOOP_ATTR.componentSource}="${id}">\n${css}\n</style>`
-  const existing = new RegExp(`<style[^>]*\\b${DOOP_ATTR.componentSource}="${id}"[^>]*>[\\s\\S]*?</style>`, 'i')
-  if (existing.test(html)) return html.replace(existing, () => block)
+  const existing = firstBlock(html, 'style', new RegExp(`\\b${DOOP_ATTR.componentSource}="${id}"`, 'i'))
+  if (existing) return html.slice(0, existing.start) + block + html.slice(existing.end)
   return placeInHead(html, `${block}\n`, 'end')
 }
 
