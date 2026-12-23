@@ -1,9 +1,0 @@
-# Add with -f docker-compose.yml -f docker-compose.s3.yml. Migrate existing files first (docs/compose-s3.md).
-services:
-  doop:
-    environment:
-      BUCKET: ${DOOP_S3_BUCKET:?Set DOOP_S3_BUCKET}
-      REGION: ${DOOP_S3_REGION:?Set DOOP_S3_REGION}
-      ACCESS_KEY_ID: ${DOOP_S3_ACCESS_KEY_ID:?Set DOOP_S3_ACCESS_KEY_ID}
-      SECRET_ACCESS_KEY: ${DOOP_S3_SECRET_ACCESS_KEY:?Set DOOP_S3_SECRET_ACCESS_KEY}
-      ENDPOINT: ${DOOP_S3_ENDPOINT:-}
