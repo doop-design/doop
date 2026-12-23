@@ -2,6 +2,7 @@ import { activityOf, saveActivity } from './support/activityLog.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as access from '../server/access.ts'
 import * as actions from '../server/actions.ts'
 import * as allowance from '../server/allowance.ts'
 import { buildMcpServer } from '../server/mcp.ts'
@@ -136,6 +137,7 @@ async function seedRoot(text: string) {
 beforeEach(async () => {
   vi.restoreAllMocks()
   stubCanvas(CANVAS)
+  vi.spyOn(access, 'durableHolders').mockResolvedValue([])
   /* writes always announce presence — keep it off the presence map */
   vi.spyOn(actions, 'heartbeatAgent').mockImplementation(() => {})
 })
@@ -185,6 +187,27 @@ describe('element-comment write MCP tools', () => {
         roleText: 'Done',
       })
       expect(heartbeat).toHaveBeenCalledTimes(1)
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses a reply when its mention recipients cannot be checked', async () => {
+    const root = comment({ id: 'm1' })
+    vi.spyOn(actions, 'comment').mockResolvedValue(root)
+    vi.spyOn(actions, 'openThread').mockResolvedValue({ root, frame: FRAME })
+    vi.mocked(access.durableHolders).mockRejectedValueOnce(new Error('lookup unavailable'))
+    const reply = vi.spyOn(actions, 'replyToComment').mockResolvedValue(comment({ id: 'm2' }))
+    const { client, close } = await connect()
+    try {
+      const result = await call(client, 'reply_to_comment', {
+        canvas_id: CANVAS.id,
+        comment_id: root.id,
+        text: '@Alice Hello',
+        agent_name: 'Claude',
+      })
+      expect(result.isError).toBe(true)
+      expect(reply).not.toHaveBeenCalled()
     } finally {
       await close()
     }

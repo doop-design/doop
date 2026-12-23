@@ -4,31 +4,30 @@ import { canEditComment, type CommentAnchorInput } from '../../shared/comments.t
 import type express from 'express'
 import { store } from '../store.ts'
 import * as actions from '../actions.ts'
-import { readCommentPeople, resolveCommentMentions, threadAuthorIds } from '../canvasPeople.ts'
+import { checkCommentRecipients, readCommentPeople, threadAuthorIds } from '../canvasPeople.ts'
 import { refundUnlessDone } from '../chargedWork.ts'
 import * as allowance from '../allowance.ts'
 import { mentionedRole } from '../../shared/agents.ts'
-import type { ElementComment } from '../../shared/types.ts'
+import type { Canvas, ElementComment } from '../../shared/types.ts'
 import { runCanvasWrite } from '../canvasWrites.ts'
-import { reportError } from '../errorReports.ts'
-import { blockedInteraction } from '../userBlocks.ts'
 import { requireCanvas, refuseAgentMention, requireFrame } from '../middleware/canvasAccess.ts'
 import { loadCanvasContent } from '../middleware/canvasLoading.ts'
 
-async function refuseBlocked(
+async function checkedMentions(
   req: express.Request,
   res: express.Response,
-  mentions: readonly string[],
-  thread?: readonly (ElementComment | undefined)[],
-): Promise<boolean> {
-  try {
-    if (!(await blockedInteraction(req.user!.id, mentions, thread))) return false
+  canvas: Canvas,
+  text: string,
+  thread?: readonly ElementComment[],
+) {
+  const mentions = await checkCommentRecipients(canvas, text, req.user!.id, { thread, picked: req.body?.mentions })
+  if (mentions === 'blocked') {
     res.status(403).json({ error: 'This interaction is unavailable.' })
-  } catch (err) {
-    reportError(err, { where: 'comments.blocks', req })
+  } else if (mentions === 'unavailable') {
     res.status(503).json({ error: 'Could not check who this comment reaches. Try again.' })
+  } else {
+    return mentions
   }
-  return true
 }
 
 export function mountCommentRoutes(app: express.Express): void {
@@ -39,10 +38,9 @@ export function mountCommentRoutes(app: express.Express): void {
     const { selector, elementId, snippet, x, y, elementOrigin } = req.body ?? {}
     const text = String(req.body?.text ?? '').trim()
     const canvas = store.getCanvas(frame.canvasId)
-    const mentions = canvas
-      ? await resolveCommentMentions(canvas, text, { picked: req.body?.mentions })
-      : { ids: [], roleText: text }
-    if (await refuseBlocked(req, res, mentions.ids)) return
+    if (!canvas) return res.status(404).json({ error: 'canvas not found' })
+    const mentions = await checkedMentions(req, res, canvas, text)
+    if (!mentions) return
     if (await refuseAgentMention(req, res, frame.canvasId, mentions.roleText)) return
     /* a comment that @mentions a resident agent is a new command to the team,
        so it's metered like a card; plain comments and replies stay free */
@@ -107,8 +105,8 @@ export function mountCommentRoutes(app: express.Express): void {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return res.status(400).json({ error: 'x and y must be numbers' })
     const body = String(text ?? '').trim()
     if (!body) return res.status(400).json({ error: 'empty text' })
-    const mentions = await resolveCommentMentions(canvas, body, { picked: req.body?.mentions })
-    if (await refuseBlocked(req, res, mentions.ids)) return
+    const mentions = await checkedMentions(req, res, canvas, body)
+    if (!mentions) return
     if (await refuseAgentMention(req, res, canvas.id, mentions.roleText)) return
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
     if (mentionedRole(mentions.roleText, actions.canvasRoster(canvas.id))) {
@@ -142,15 +140,10 @@ export function mountCommentRoutes(app: express.Express): void {
     if (!(await requireCanvas(req, res, found.canvasId, 'comment'))) return
     const text = String(req.body?.text ?? '').trim()
     const canvas = store.getCanvas(found.canvasId)
-    if (!text || !canvas || !(await actions.openThread(req.params.id))) {
-      return res.status(404).json({ error: 'thread resolved or empty text' })
-    }
-    const mentions = await resolveCommentMentions(canvas, text, {
-      authorIds: threadAuthorIds(found),
-      picked: req.body?.mentions,
-    })
-    const root = found.parentId ? await actions.comment(found.parentId) : undefined
-    if (await refuseBlocked(req, res, mentions.ids, [found, root])) return
+    const thread = text && canvas && (await actions.openThread(req.params.id))
+    if (!thread) return res.status(404).json({ error: 'thread resolved or empty text' })
+    const mentions = await checkedMentions(req, res, canvas, text, [found, thread.root])
+    if (!mentions) return
     if (await refuseAgentMention(req, res, found.canvasId, mentions.roleText)) return
     /* same rule as a fresh comment: only an @mention costs a resident task */
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined

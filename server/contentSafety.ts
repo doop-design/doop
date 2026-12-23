@@ -3,7 +3,7 @@ import { and, asc, count, eq, gt, gte, isNull, or, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { z } from 'zod'
 import { REPORT_KINDS, SAFETY_PAGE_SIZE, type SafetyReport } from '../shared/contentSafety.ts'
-import type { ActorKind, Canvas } from '../shared/types.ts'
+import type { Canvas } from '../shared/types.ts'
 import { canAccessCanvas } from './access.ts'
 import * as actions from './actions.ts'
 import { mentionableIds } from './canvasPeople.ts'
@@ -14,6 +14,7 @@ import { canvases, comments, safetyReports, safetyTerms, userBlocks } from './db
 import { pendingRow } from './db/writes/rowQueue.ts'
 import { holdForResponse } from './middleware/canvasLoading.ts'
 import { NO_PAGES, store } from './store.ts'
+import { humanAuthor } from './userBlocks.ts'
 
 // Installed Android builds can accept only the version they ship with.
 const TERMS_VERSION = '1'
@@ -60,16 +61,6 @@ async function readableCanvas(res: express.Response, userId: string, canvasId: s
   holdForResponse(res, canvasId, NO_PAGES)
   if (!(await canAccessCanvas(userId, canvas))) return undefined
   return store.getCanvas(canvasId)
-}
-
-// Agent replies carry the operator’s ID, and legacy replies may lack authorKind.
-function humanAuthor(comment: {
-  authorKind?: ActorKind | null
-  parentId?: string | null
-  fromUserId?: string | null
-}): string | undefined {
-  const human = comment.authorKind === 'user' || (!comment.authorKind && !comment.parentId)
-  return human ? (comment.fromUserId ?? undefined) : undefined
 }
 
 // Android can still display comments outside the server’s 100-entry cache.

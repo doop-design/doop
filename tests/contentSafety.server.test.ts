@@ -120,6 +120,23 @@ describe('Android collaboration safety', () => {
     expect((await peer.post(`/api/comments/${root.id}/replies`, { text: 'Hello again' })).ok).toBe(true)
   })
 
+  it('blocks known human replies without attributing legacy replies to an operator', async () => {
+    const board = await (await peer.post('/api/canvases', { name: 'Older thread' })).json()
+    await server.sql(`insert into comments
+      (id, canvas_id, page_id, x, y, snippet, from_name, from_user_id, text, at, parent_id, author_kind)
+      values
+      ('root', '${board.id}', '${board.pages[0].id}', 0, 0, '', 'Member', '${peerId}', 'Start', 1, null, null),
+      ('old', '${board.id}', '${board.pages[0].id}', 0, 0, '', 'Agent', '${ownerId}', 'Old', 2, 'root', null),
+      ('human', '${board.id}', '${board.pages[0].id}', 0, 0, '', 'Designer', '${ownerId}', 'New', 3, 'root', 'user')`)
+    expect((await owner.post('/api/safety/blocks', { canvasId, userId: peerId })).ok).toBe(true)
+    try {
+      expect((await peer.post('/api/comments/human/replies', { text: 'Hello' })).status).toBe(403)
+      expect((await peer.post('/api/comments/old/replies', { text: 'Hello' })).ok).toBe(true)
+    } finally {
+      await owner.delete('/api/safety/blocks/' + peerId)
+    }
+  })
+
   it('deletes outgoing reports and clears the subject on incoming reports when an account is deleted', async () => {
     const author = await new Client(server).signUp('departing@test.dev', 'Departing')
     const authorId = (await (await author.get('/api/me')).json()).id
