@@ -842,7 +842,10 @@ class AndroidFlowTest {
         compose.onNodeWithText("Block person").assertDoesNotExist()
         compose.onNodeWithText("Report person").assertDoesNotExist()
         compose.onNodeWithText("Report comment").assertExists()
-        Espresso.pressBack()
+        // The dropdown owns focus, so send Back to its window.
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Report comment").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithContentDescription("Comment actions for Sam").performClick()
         compose.onNodeWithText("Report comment").performClick()
         report("comment","first",2)
