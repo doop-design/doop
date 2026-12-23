@@ -13,7 +13,7 @@ import { instancesShown } from './frameHtml.ts'
  * counts are kept until that frame is written or rendered again: a frame write moves
  * the frame's `updatedAt` and a re-render its `rendered`, which is what a kept count is
  * checked against. A read after one frame changed scans that frame alone.
- * Unloaded pages keep their last known counts until they are read back, or take those of their row.
+ * Unloaded pages keep their last known counts until they are read back.
  *
  * Only counts are kept, never HTML, so the cache holds nothing a dropped canvas
  * (store.evictIdle) would need back, and a canvas that is deleted takes its
@@ -29,13 +29,6 @@ const stampOf = (frame: Frame) => `${frame.updatedAt}:${frame.rendered ?? 0}`
 
 const scanned = new WeakMap<Canvas, DependencyIndex>()
 
-const tally = { passes: 0, framesScanned: 0 }
-
-/** How often the index walked a canvas, and how many frames it had to read: what tests count. */
-export function usageScans(): { passes: number; framesScanned: number } {
-  return { ...tally }
-}
-
 /** The frame's HTML was read from storage again: what it renders from may have changed while
  *  it was out of memory (a component that gained a nested one), with neither `updatedAt` nor
  *  `rendered` moving, so its kept counts are counted again. */
@@ -49,7 +42,6 @@ function countsOf(kept: DependencyIndex, frame: Frame) {
   // A cold page keeps its last counts until it wakes. The store calls
   // forgetCounts if rendering on wake changed the stored document.
   if (known) return known
-  tally.framesScanned += 1
   // An unloaded, unindexed frame still triggers the existing page load
   // and retry. Never interpret a missing document as zero instances.
   const counts = instancesShown(frame)
@@ -58,22 +50,6 @@ function countsOf(kept: DependencyIndex, frame: Frame) {
   recordUndo(() => kept.delete(frame.id))
   kept.replace(frame.id, stamp, counts)
   return counts
-}
-
-/** How many instances of each component the frame shows. */
-export function instancesIn(canvas: Canvas, frame: Frame): ReadonlyMap<string, number> {
-  return countsOf(indexOf(canvas), frame)
-}
-
-/** The counts of a frame out of memory, as its row keeps them (server/htmlSummary.ts). */
-export function keepCounts(canvas: Canvas, frame: Frame, counts: ReadonlyMap<string, number>) {
-  indexOf(canvas).replace(frame.id, stampOf(frame), counts)
-}
-
-function indexOf(canvas: Canvas): DependencyIndex {
-  let kept = scanned.get(canvas)
-  if (!kept) scanned.set(canvas, (kept = new DependencyIndex()))
-  return kept
 }
 
 function addFrame(usage: ComponentUsage, frame: Frame, instances: number) {
@@ -86,8 +62,8 @@ function scan(
   canvas: Canvas,
   visit: (frame: Frame, index: DependencyIndex, counts: ReadonlyMap<string, number>) => void,
 ) {
-  tally.passes += 1
-  const kept = indexOf(canvas)
+  let kept = scanned.get(canvas)
+  if (!kept) scanned.set(canvas, (kept = new DependencyIndex()))
   const present = new Set<string>()
   for (const frame of canvas.frames) {
     present.add(frame.id)

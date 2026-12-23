@@ -794,6 +794,33 @@ describe.skipIf(!!sqliteUnavailable)('a component command run by the server and 
     expect(row.html).not.toContain(`component="${badge.id}"`)
   })
 
+  it('stores again every frame a deleted component is in, one only in what an override puts there too', async () => {
+    const own = store.createCanvas('put in', 'ada')
+    const make = (name: string, html: string) => createComponentFromHtml(own.id, { name, html }, human).component
+    const star = make('Star', '<b class="star">*</b>')
+    make('Panel', '<section class="panel"><div data-doop-slot="body">Empty</div></section>')
+    make('Shell', '<main class="shell"><h2>Title</h2><doop-use component="Panel"></doop-use></main>')
+    const frameId = actions.createFrame(
+      own.id,
+      { name: 'Screen', html: page('<doop-use component="Shell" id="shell1"></doop-use>') },
+      human,
+    )!.id
+    /* a Star in the slot of the Panel that Shell brings: in the frame's text it is only in Shell's overrides */
+    const filled = frameOf(frameId).html.replace('Empty', '<doop-use component="Star"></doop-use>')
+    actions.updateFrame(frameId, { html: filled }, human)
+    expect(restingHtml(frameOf(frameId).html, defs(own.id))).not.toMatch(/<doop-use component="[^"]*"[^>]*><doop-use/)
+
+    const run = await bothHosts(
+      { type: 'delete-component', component: star.id, by: human.name, libraryChecked: true },
+      { type: 'delete-component', component: star.id, actor: human },
+      own.id,
+    )
+    expectSameWrites(run, own.id)
+    expect(run.actor).toMatchObject({ result: run.server })
+    expect(run.server).toMatchObject({ frames: 1 })
+    expect([...run.store.wroteFrames.keys()]).toContain(frameId)
+  })
+
   it('refuses to change an instance of a deleted component, and to delete it twice', async () => {
     const instanceId = instanceIds(badge.id)[0]!
     const changes = [{ instanceId, props: { label: 'x' } }]

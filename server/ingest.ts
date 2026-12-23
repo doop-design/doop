@@ -1,4 +1,4 @@
-import { frameOutline } from './htmlSummary.ts'
+import { frameSyncMarker } from './storedText.ts'
 import { SYNC_PAGE_META } from './syncMarker.ts'
 import { env } from './env.ts'
 import type express from 'express'
@@ -95,7 +95,7 @@ const SNAPSHOT_CSP = [
 ].join('; ')
 
 function syncFrameMarker(frame: Frame) {
-  return frameOutline(frame).syncMarker
+  return frameSyncMarker(frame)
 }
 
 const BANNED_TAGS = 'script|noscript|iframe|frame|frameset|object|embed|applet|portal|fencedframe'

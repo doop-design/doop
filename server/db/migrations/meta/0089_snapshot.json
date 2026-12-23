@@ -1,5 +1,5 @@
 {
-  "id": "3985f6a9-73a7-4745-814c-e46ae97d2e6a",
+  "id": "45729854-881c-4ef5-9d4e-9d66fdbe1097",
   "prevId": "6b6c75d3-7191-4f91-b16d-e75337208445",
   "version": "7",
   "dialect": "postgresql",
@@ -1521,6 +1521,52 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.component_refs": {
+      "name": "component_refs",
+      "schema": "",
+      "columns": {
+        "frame_id": {
+          "name": "frame_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "component_id": {
+          "name": "component_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "placed": {
+          "name": "placed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "component_refs_frame_id_frames_id_fk": {
+          "name": "component_refs_frame_id_frames_id_fk",
+          "tableFrom": "component_refs",
+          "tableTo": "frames",
+          "columnsFrom": ["frame_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "component_refs_frame_id_component_id_pk": {
+          "name": "component_refs_frame_id_component_id_pk",
+          "columns": ["frame_id", "component_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.component_revisions": {
       "name": "component_revisions",
       "schema": "",
@@ -2689,9 +2735,33 @@
           "primaryKey": false,
           "notNull": false
         },
-        "html_summary": {
-          "name": "html_summary",
+        "outline_at": {
+          "name": "outline_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "html_length": {
+          "name": "html_length",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "colors": {
+          "name": "colors",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fonts": {
+          "name": "fonts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sync_marker": {
+          "name": "sync_marker",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

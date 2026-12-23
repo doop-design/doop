@@ -2,8 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { hasGuardedEdit } from './agentPropertyEdits.ts'
 import { isCompactCanvasView } from './canvasOverview.ts'
 import type { PageScope } from './canvasLifecycle.ts'
-import { swallow } from './db/writes/lifecycle.ts'
-import { loadHtmlSummaries, saveHtmlSummaries } from './htmlSummary.ts'
+import { loadOutlines } from './frameOutlines.ts'
 import { settleForRead } from './propagation.ts'
 import { store } from './store.ts'
 import { detached } from './journal.ts'
@@ -50,9 +49,9 @@ const WRITES_ONE_FRAME = new Set([
   'update_frame',
 ])
 
-/** Tools that list the canvas's frames or components and read no frame's HTML beyond what is kept
- *  of it (server/htmlSummary.ts). */
-const READS_SUMMARIES = new Set(['get_canvas', 'get_component', 'list_components'])
+/** Tools that list the canvas's frames or components: what they say of a frame is on its row
+ *  (server/frameOutlines.ts). */
+const LISTS = new Set(['get_canvas', 'get_component', 'list_components'])
 
 /** Load the canvases a tool call names and hold them while `run` works, so
  *  tools keep reading the store synchronously and a slow one (an import
@@ -70,7 +69,7 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
   // Ordinary instance updates still need the whole canvas.
   const input = args as Record<string, unknown> | undefined
   const indexOnly = tool === 'get_canvas' && isCompactCanvasView(input?.view)
-  const summaries = READS_SUMMARIES.has(tool) && !indexOnly
+  const lists = LISTS.has(tool) && !indexOnly
   const target = typeof input?.frame_id === 'string' ? input.frame_id : undefined
   const targeted = READS_ONE_FRAME.has(tool) || (tool === 'update_instances' && hasGuardedEdit(input?.instances))
   const scopeOn = (canvasId: string): PageScope | undefined => {
@@ -83,7 +82,7 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
     canvasIds.map(async (id) => {
       /* opened first: its components say which frames hold a main */
       if (preview || !(await store.open(id))) return
-      if (summaries) return loadHtmlSummaries(id)
+      if (lists) return loadOutlines(id)
       const scope = scopeOn(id)
       await (scope ? store.loadPages(id, scope.pages, scope.frames) : store.load(id))
     }),
@@ -96,14 +95,7 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
        write boundary of its own (server/journal.ts), committed when the tool returns.
        Detached from the HTTP request that carries it, so the calls of one batch never
        share a boundary and none waits on the response to be sent */
-    const answer = await detached(() => runOperation(`mcp ${tool || 'tool'}`, canvasIds[0], run))
-    if (summaries)
-      for (const id of canvasIds)
-        swallow(
-          detached(() => saveHtmlSummaries(id)),
-          'frames.html_summary',
-        )
-    return answer
+    return await detached(() => runOperation(`mcp ${tool || 'tool'}`, canvasIds[0], run))
   } finally {
     for (const release of releases) release()
   }

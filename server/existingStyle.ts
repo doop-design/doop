@@ -1,6 +1,9 @@
 import { canvasPages, COMPONENTS_PAGE, framePageId } from '../shared/pages.ts'
-import type { Canvas } from '../shared/types.ts'
-import { frameStyle } from './htmlSummary.ts'
+import type { Canvas, Frame } from '../shared/types.ts'
+import type { ComponentDef } from '../shared/components.ts'
+import { componentClosure } from '../shared/frameCompose.ts'
+import { styleIn } from './authoredCss.ts'
+import { frameStyle, placedIn } from './storedText.ts'
 
 /**
  * What an agent should know before adding to a canvas that already has a look: the colors
@@ -31,6 +34,32 @@ function tally(perFrame: (readonly string[])[], limit: number): { value: string;
     .slice(0, limit)
 }
 
+/** The colors and fonts each frame shows: those its own HTML names, and those in the markup of the
+ *  components it uses, as they are now. */
+function shownStyles(defs: readonly ComponentDef[], frames: readonly Frame[]) {
+  const brought = new Map<string, { colors: string[]; fonts: string[] }>()
+  const broughtBy = (id: string) => {
+    let style = brought.get(id)
+    if (!style)
+      brought.set(
+        id,
+        (style = styleIn(
+          componentClosure([id], defs)
+            .map(({ template }) => template)
+            .join('\n'),
+        )),
+      )
+    return style
+  }
+  return frames.map((frame) => {
+    const styles = [frameStyle(frame), ...[...placedIn(frame, defs).keys()].map(broughtBy)]
+    return {
+      colors: [...new Set(styles.flatMap(({ colors }) => colors))],
+      fonts: [...new Set(styles.flatMap(({ fonts }) => fonts))],
+    }
+  })
+}
+
 /** The established style of a canvas, or null when it has fewer than two of the user's frames. */
 export function existingStyle(canvas: Canvas): ExistingStyle | null {
   /* the Components page holds the library's mains, not screens in the canvas's style */
@@ -43,7 +72,7 @@ export function existingStyle(canvas: Canvas): ExistingStyle | null {
   if (frames.length < MIN_FRAMES) return null
   /* with tokens the palette is already named: nothing to read off the frames */
   if ((canvas.tokens ?? []).length) return { frames: frames.length, colors: [], fonts: [] }
-  const styles = frames.map(frameStyle)
+  const styles = shownStyles(canvas.components ?? [], frames)
   const colors = tally(
     styles.map((style) => style.colors),
     MAX_COLORS,

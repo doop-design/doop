@@ -79,14 +79,18 @@ it('conditionally converts a server row, resumes after restart and restores the 
     const reopened = database()
     expect(await maintainServerFrame(reopened, backup, 'apply')).toBe('already-applied')
     const [live] = await reopened.select().from(schema.frames)
-    expect(live).toMatchObject({ ...frame, html: source, updatedAt: 3 })
+    expect(live).toMatchObject({ ...frame, html: source, updatedAt: 3, outlineAt: 3, htmlLength: source.length })
+    /* what the frame uses is filed with the conversion */
+    const refs = () => reopened.select().from(schema.componentRefs)
+    expect(await refs()).toEqual([{ frameId: frame.id, componentId: def.id, placed: 1 }])
     expect(auditFrame('server', live!, await maintenanceDefinitions(reopened, frame.canvasId))).toEqual({
       kind: 'unchanged',
     })
     expect(await maintainServerFrame(reopened, backup, 'restore')).toBe('restored')
     expect(await maintainServerFrame(reopened, backup, 'restore')).toBe('already-restored')
     expect(await maintainServerFrame(reopened, backup, 'apply')).toBe('conflict')
-    expect((await reopened.select().from(schema.frames))[0]).toMatchObject({ ...frame, updatedAt: 4 })
+    expect((await reopened.select().from(schema.frames))[0]).toMatchObject({ ...frame, updatedAt: 4, outlineAt: 4 })
+    expect(await refs()).toEqual([{ frameId: frame.id, componentId: def.id, placed: 1 }])
     await reopened.update(schema.canvases).set({ frameStore: 'actor' })
     const fresh = auditFrame('server', { ...frame, updatedAt: 4 }, [def], 5)
     if (fresh.kind !== 'convert') throw new Error(fresh.kind)

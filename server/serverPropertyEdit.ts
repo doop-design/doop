@@ -14,12 +14,14 @@ import { sameDefinitions } from './actorRender.ts'
 import { appendFrameVersion, frameWriteBusy, loadFrameHtml, syncAssetRefs } from './db/persist.ts'
 import { frames } from './db/schema.ts'
 import { commitServerPropertyEdit } from './db/writes/componentTransaction.ts'
+import { outlineColumns, writeOutlined } from './db/writes/frameOutline.ts'
 import { versionCanvas } from './db/writes/versionQueue.ts'
 import { htmlLoaded } from './frameHtml.ts'
 import { currentFrameMap, keepFrameMap } from './frameMaps.ts'
 import { detached, transaction } from './journal.ts'
 import { holdPropertyCommit, pendingPropertyCommit } from './propertyCommit.ts'
 import { store } from './store.ts'
+import { keepOutline, outlineIn } from './storedText.ts'
 
 interface PatchedView {
   view: string
@@ -93,10 +95,19 @@ export async function writeServerProperty(frame: Frame, input: unknown, actor: A
         const updatedAt = nextVersion(Date.now(), version)
         const history = planHtmlChange({ ...priorState(frame), html: source }, actor, 'tweak')
         const approval = approvalAfterDesignChange(frame.approval) ?? null
-        await tx
+        const outline = outlineIn(patch.source, components)
+        const write = tx
           .update(frames)
-          .set({ html: patch.source, updatedAt, updatedBy: actor.name, approval })
+          .set({
+            html: patch.source,
+            updatedAt,
+            updatedBy: actor.name,
+            approval,
+            ...outlineColumns(outline, updatedAt),
+          })
           .where(eq(frames.id, frameId))
+          .returning({ id: frames.id })
+        await writeOutlined(tx, write, outline)
         if (history.version) await appendFrameVersion(history.version, tx)
         await syncAssetRefs(frame, view, tx)
         reference = referenceChange(patch)
@@ -104,6 +115,7 @@ export async function writeServerProperty(frame: Frame, input: unknown, actor: A
           history.publish()
           updateFrame(frameId, { html: view }, actor, { adopted: { updatedAt, stored: true, property: true } })
           keepFrameMap(frame, map)
+          keepOutline(frame, outline)
         }
         return updatedAt
       },

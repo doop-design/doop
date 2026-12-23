@@ -69,7 +69,7 @@ export function residentSource(frame: WireFrame) {
 
 /** Capture these from the expanded view while it is available. The compact source
  * may have a different length or hide a marker inside a component. */
-export function htmlOverview(html: string) {
+function htmlOverview(html: string) {
   return {
     length: html.length,
     empty: html.trim().length === 0,
