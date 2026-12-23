@@ -25,7 +25,8 @@ const { componentDetail, deletedComponentsInUse } = await import('../server/comp
 const { previewOf } = await import('../server/chatgptApp.ts')
 const { onOperation } = await import('../server/workBudget.ts')
 const { setActorCanvas } = await import('../server/actorCanvasRegistry.ts')
-const { noteUndescribed } = await import('../server/storedText.ts')
+const { frameStyle, noteUndescribed } = await import('../server/storedText.ts')
+const { styleIn } = await import('../server/authoredCss.ts')
 
 /* as server/wiring.ts has it */
 persist.restFramesThrough((canvasId) => (store.getCanvas(canvasId) ? store.getComponents(canvasId) : undefined))
@@ -154,12 +155,8 @@ it('answers the lists from the rows as from the HTML, without reading a frame', 
     existingStyle: { fonts: [{ family: 'Brand Sans', frames: 1 }] },
   })
   expect(full.preview.frames.filter((frame) => frame.empty)).toHaveLength(1)
-  expect(full.components[0]!.usage_by_frame.map(({ name, instances }) => [name, instances])).toEqual(
-    expect.arrayContaining([
-      ['Buttons', 0],
-      ['Icon', 1],
-    ]),
-  )
+  /* not the frames with a Button: one of them shows a Star in its place */
+  expect(full.components[0]!.usage_by_frame.map(({ name, instances }) => [name, instances])).toEqual([['Icon', 1]])
 })
 
 it('follows a component that is built from another one, with no frame read or row written', async () => {
@@ -273,6 +270,63 @@ it('counts a deleted component that frames still show', async () => {
   expect(deletedComponentsInUse(store.getCanvas(canvasId)!)).toMatchObject([
     { name: 'Button', instances: 3, frames: 2 },
   ])
+})
+
+it('says a deleted component is in use where one built from it is placed, and only there', async () => {
+  const deleted = { ...icon, status: 'deleted' as const, deletedAt: 5 }
+  const inUse = async (html: Record<string, string>) => {
+    const { canvasId } = await coldCanvas(html, [deleted, star, panel, button])
+    await answer(canvasId)
+    return deletedComponentsInUse(store.getCanvas(canvasId)!)
+  }
+  expect(await inUse({ Buttons: HTML.Buttons })).toMatchObject([
+    { name: 'Icon', instances: 0, frames: 0, inside: ['Button'] },
+  ])
+  expect(await inUse({ Filled: HTML.Filled })).toEqual([])
+})
+
+it('has the colors and fonts set on the instances themselves', async () => {
+  const badge = {
+    ...component(
+      'cbadge0001',
+      'Badge',
+      '<div data-doop-part="root" data-doop-prop="style.border-color:tint"><doop-use component="cbutton001" data-doop-part="go" overrides="{&quot;ic&quot;:{&quot;style&quot;:{&quot;color&quot;:&quot;#a10001&quot;}}}"></doop-use></div>',
+    ),
+    props: [{ name: 'tint', type: 'text' as const }],
+  }
+  const { canvasId, ids } = await coldCanvas(
+    {
+      Styled: `<p><doop-use component="cbutton001" overrides='{"root":{"style":{"background":"#A10002","font-family":"\\"Set Sans\\", serif"}}}'></doop-use></p>`,
+      Nested: `<p><doop-use component="cbadge0001" overrides='{"go":{"use":{"parts":{"ic":{"use":{"parts":{"root":{"style":{"color":"#a10003"}}}}}}}}}'></doop-use></p>`,
+      Filled: `<p><doop-use component="cpanel0001"><b style="color:#a10004">x</b><doop-use component="cbutton001" overrides='{"root":{"style":{"color":"#a10005"}}}'></doop-use></doop-use></p>`,
+      Rewritten: `<p><doop-use component="cpanel0001" overrides='{"body":{"html":"<i style=\\"color:#a10006;font-family:Inner Sans\\">x</i>"}}'></doop-use></p>`,
+      Tinted: '<p><doop-use component="cbadge0001" tint="#a10007"></doop-use></p>',
+    },
+    [icon, star, panel, button, badge],
+  )
+  await loadOutlines(canvasId)
+  const frame = (name: string) => store.getFrame(ids[name as Name])!
+  const own = Object.fromEntries(Object.keys(ids).map((name) => [name, frameStyle(frame(name))]))
+  expect(loaded(canvasId)).toEqual([])
+  expect(own).toMatchObject({
+    Styled: { colors: ['#a10002'], fonts: ['Set Sans'] },
+    Nested: { colors: ['#a10003'], fonts: [] },
+    Filled: { colors: ['#a10004', '#a10005'], fonts: [] },
+    Rewritten: { colors: ['#a10006'], fonts: ['Inner Sans'] },
+    Tinted: { colors: ['#a10007'], fonts: [] },
+  })
+  /* and with what the components bring, nothing a frame shows is missing */
+  const templates = [icon, star, panel, button, badge].map(({ template }) => styleIn(template))
+  await store.load(canvasId)
+  for (const [name, { colors, fonts }] of Object.entries(own)) {
+    const shown = styleIn(frame(name).html)
+    expect(shown.colors.length, name).toBeGreaterThan(0)
+    expect([...colors, ...templates.flatMap((style) => style.colors)], name).toEqual(
+      expect.arrayContaining(shown.colors),
+    )
+    expect(fonts, name).toEqual(expect.arrayContaining(shown.fonts))
+  }
+  expect(styleIn(badge.template).colors).toEqual(['#a10001'])
 })
 
 it('has the colors at hand when the tokens that stood for them are gone', async () => {

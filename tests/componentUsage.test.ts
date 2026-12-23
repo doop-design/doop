@@ -120,22 +120,21 @@ describe('component usage', () => {
     const { canvas, button, tag, frames } = fixture()
     const named = (placement: { frames: { name: string; instances: number }[] }) =>
       Object.fromEntries(placement.frames.map((frame) => [frame.name, frame.instances]))
-    /* two on every fifth page, one in the main of Card, and none of their own on the pages a Card
-       brings one to. A page that only spells the attribute in its text shows none */
+    /* two on every fifth page and one in the main of Card. Not the pages a Card brings one to, nor
+       one that only spells the attribute in its text */
     expect(placementsOf(canvas).get(button.def.id)).toMatchObject({ instances: 9, inside: ['Card'] })
     const buttons = { 'Card main': 1, 'Page 0': 2, 'Page 5': 2, 'Page 10': 2, 'Page 15': 2 }
-    const inCards = { 'Page 1': 0, 'Page 6': 0, 'Page 11': 0, 'Page 16': 0 }
-    expect(named(placementsOf(canvas).get(button.def.id)!)).toEqual({ ...buttons, ...inCards })
+    expect(named(placementsOf(canvas).get(button.def.id)!)).toEqual(buttons)
     expect(componentDetail(canvas, button.def).usage_by_frame).toEqual(placementsOf(canvas).get(button.def.id)!.frames)
     expect(placementsOf(canvas).get(tag.def.id)).toMatchObject({ instances: 4, inside: [] })
 
     actions.updateFrame(frames[0]!.id, { html: doc(`<doop-use component="Tag"></doop-use>`), name: 'Renamed' }, actor)
-    actions.setFrameApproval(frames[1]!.id, true, { id: 'u', name: 'Reviewer' })
+    actions.setFrameApproval(frames[10]!.id, true, { id: 'u', name: 'Reviewer' })
     actions.deleteFrame(frames[5]!.id, actor)
     const after = placementsOf(canvas)
-    expect(named(after.get(button.def.id)!)).toEqual({ 'Card main': 1, 'Page 10': 2, 'Page 15': 2, ...inCards })
+    expect(named(after.get(button.def.id)!)).toEqual({ 'Card main': 1, 'Page 10': 2, 'Page 15': 2 })
     expect(named(after.get(tag.def.id)!)).toMatchObject({ Renamed: 1 })
-    expect(after.get(button.def.id)!.frames.find((frame) => frame.name === 'Page 1')).toMatchObject({ approved: true })
+    expect(after.get(button.def.id)!.frames.find((frame) => frame.name === 'Page 10')).toMatchObject({ approved: true })
   })
 
   it('reads each frame once for the lists, and only written frames after that', async () => {

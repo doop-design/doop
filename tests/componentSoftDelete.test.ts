@@ -132,7 +132,7 @@ describe('deleting a component', () => {
     expect(catalog(canvas).map((entry) => entry.name)).toEqual(['Card'])
     /* the list tells the ones placed from the ones a Card brings */
     expect(deletedComponentsInUse(canvas)).toMatchObject([
-      { id: button.id, name: 'Button', instances: 4, inside: ['Card'], frames: 7 },
+      { id: button.id, name: 'Button', instances: 4, inside: ['Card'], frames: 4 },
     ])
   })
 
@@ -540,7 +540,7 @@ describe('agents', () => {
     const listed = await call('get_canvas', { canvas_id: canvas.id })
     expect(listed.data.components.map((entry: { name: string }) => entry.name)).toEqual(['Card'])
     expect(listed.data.deletedComponents).toMatchObject([
-      { id: button.id, name: 'Button', instances: 4, inside: ['Card'], frames: 7 },
+      { id: button.id, name: 'Button', instances: 4, inside: ['Card'], frames: 4 },
     ])
 
     const frame = await call('get_frame', { frame_id: frames[0]!.id })

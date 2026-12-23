@@ -264,10 +264,28 @@ export function referenceNames(text: string): Map<string, number> {
 
 function collectNames(text: string, add: (ref: string) => void) {
   for (const match of text.matchAll(USE_REFERENCE)) add(match[1] ?? '')
+  eachOverrides(text, NAMES_COMPONENT, (parts, written) => {
+    if (!parts) for (const swap of written.matchAll(SWAP_REFERENCE)) add(swap[1] ?? '')
+    /* a nested instance swapped to another component, and the instances in the content of a
+       nested slot or of a part rewritten whole */
+    eachPart(parts, (part) => {
+      if (typeof part.swap === 'string') add(part.swap)
+      for (const content of [part.html, part.slot]) if (typeof content === 'string') collectNames(content, add)
+    })
+  })
+}
+
+/** The overrides of each reference in a text that `mentions` finds something in, by part, and as
+ *  written: `parts` is null for ones that are not JSON. */
+function eachOverrides(
+  text: string,
+  mentions: RegExp,
+  visit: (parts: InstanceOverrides['parts'] | null, written: string) => void,
+) {
   for (const match of text.matchAll(USE_OVERRIDES)) {
     const written = match[1] ?? match[2] ?? ''
-    if (!NAMES_COMPONENT.test(written)) continue
-    let parts: InstanceOverrides['parts']
+    if (!mentions.test(written)) continue
+    let parts: InstanceOverrides['parts'] | null = null
     try {
       parts = JSON.parse(
         written
@@ -276,22 +294,44 @@ function collectNames(text: string, add: (ref: string) => void) {
           .replace(/&amp;/g, '&'),
       )
     } catch {
-      for (const swap of written.matchAll(SWAP_REFERENCE)) add(swap[1] ?? '')
-      continue
+      /* `visit` has what is written */
     }
-    collectPartNames(parts, add)
+    visit(parts, written)
   }
 }
 
-/** What an instance's overrides put in it: a nested instance swapped to another component, and
- *  the instances in the content of a nested slot or of a part rewritten whole. */
-function collectPartNames(parts: InstanceOverrides['parts'] | null, add: (ref: string) => void) {
+/** Every part an instance's overrides change, those of its nested instances too. */
+function eachPart(parts: InstanceOverrides['parts'] | null, visit: (part: PartOverride) => void) {
   for (const part of Object.values(parts ?? {})) {
     if (!part) continue
-    if (typeof part.swap === 'string') add(part.swap)
-    for (const content of [part.html, part.slot]) if (typeof content === 'string') collectNames(content, add)
-    collectPartNames(part.use?.parts, add)
+    visit(part)
+    eachPart(part.use?.parts, visit)
   }
+}
+
+const USE_OPENING = /<doop-use\b[^>]*/gi
+const COLOR_ATTRIBUTE = /\s[a-z][\w-]*="(#[0-9a-f]{3,8})"/gi
+const COLOR = /^#[0-9a-f]{3,8}$/i
+/* most overrides change words, and are not read */
+const NAMES_STYLE = /#[0-9a-f]{3}|font-family/i
+
+/** The style a text's references give their instances, which stands in no `style` attribute of
+ *  the text: the declarations they set, a color a prop is given, and the markup they put in a part.
+ *  What a prop is for is the component's to say, so any with a color for its value counts. */
+export function referenceStyles(text: string): { declarations: string[]; markup: string[] } {
+  const declarations: string[] = []
+  const markup: string[] = []
+  for (const [opening] of text.matchAll(USE_OPENING))
+    for (const [, color] of opening.matchAll(COLOR_ATTRIBUTE)) declarations.push(`color:${color}`)
+  eachOverrides(text, NAMES_STYLE, (parts) =>
+    eachPart(parts, (part) => {
+      for (const [name, value] of Object.entries(part.style ?? {})) if (value) declarations.push(`${name}:${value}`)
+      for (const value of Object.values(part.use?.props ?? {}))
+        if (COLOR.test(value)) declarations.push(`color:${value}`)
+      for (const content of [part.html, part.slot]) if (typeof content === 'string') markup.push(content)
+    }),
+  )
+  return { declarations, markup }
 }
 
 /** The instances a frame's text places itself, by component: its references with what their

@@ -201,7 +201,7 @@ export function catalog(
 export function deletedComponentsInUse(canvas: Canvas, placements = placementsOf(canvas)) {
   return (canvas.components ?? []).flatMap((def) => {
     const used = isDeleted(def) ? placements.get(def.id) : undefined
-    return used?.frames.length
+    return used?.inUse
       ? [
           {
             id: def.id,

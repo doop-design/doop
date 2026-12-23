@@ -306,8 +306,9 @@ Two questions, two answers.
 Where is each component used, for the lists people and agents read: `server/componentPlacements.ts`, from what each
 frame places ([`component_refs`](../reference/frame-storage.md)) and what each component is built from (its definition).
 `instances` counts the ones placed, swapped ones and ones in a slot included; `inside` names the components that have it
-in their template; `usage_by_frame` lists every frame showing it, with 0 for one that has it only inside another
-component. No frame is rendered, and none out of memory is read. `catalog(canvas)` (the list in `get_canvas`,
+in their template; `usage_by_frame` lists the frames placing it. A frame that has it only through another component is
+not listed: an instance may hide, swap or fill in what its template holds, which only rendering tells. A deleted
+component is in use while it, or a component built from it, is placed. No frame is rendered, and none out of memory is read. `catalog(canvas)` (the list in `get_canvas`,
 `list_components` and the resident prompt) takes every component's answer from one pass.
 
 What does a change to one component reach: `server/componentUsage.ts`, from the frames as they render, nested copies

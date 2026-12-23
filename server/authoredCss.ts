@@ -1,3 +1,4 @@
+import { referenceStyles } from '../shared/componentCommands.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /* What the CSS an author wrote into a frame says: its colors and its fonts. */
@@ -11,7 +12,10 @@ const DOOP_STYLE = new RegExp(
 export function authoredCss(html: string): { sheets: string[]; inline: string[] } {
   const own = html.replace(DOOP_STYLE, '')
   const sheets = [...own.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((match) => match[1] ?? '')
-  const inline = [...own.matchAll(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((match) => match[1] ?? match[2] ?? '')
+  /* a quoted font name stands in the attribute as &quot;, whose semicolon would end the declaration */
+  const inline = [...own.matchAll(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((match) =>
+    (match[1] ?? match[2] ?? '').replace(/&quot;/g, '"'),
+  )
   return { sheets, inline }
 }
 
@@ -77,9 +81,20 @@ function fontsIn(css: string): Set<string> {
   return found
 }
 
-/** The colors and fonts a document's own CSS names, each once, in the order they come. */
+/** The author's CSS with what references set on their instances, the markup they put in one read too. */
+function shownCss(html: string): { sheets: string[]; inline: string[] } {
+  const { declarations, markup } = referenceStyles(html)
+  const within = [authoredCss(html), ...markup.map(shownCss)]
+  return {
+    sheets: within.flatMap(({ sheets }) => sheets),
+    inline: [...within.flatMap(({ inline }) => inline), ...declarations],
+  }
+}
+
+/** The colors and fonts a document names, in its own CSS and in what it changes on the instances it
+ *  places, each once. */
 export function styleIn(html: string): { colors: string[]; fonts: string[] } {
-  const { sheets, inline } = authoredCss(html)
+  const { sheets, inline } = shownCss(html)
   const colors = new Set([
     ...sheets.flatMap((sheet) => [...hexesIn(sheet, { sheet: true })]),
     ...inline.flatMap((style) => [...hexesIn(style, { sheet: false })]),
