@@ -13,9 +13,9 @@ import { WORKER_THRESHOLD } from '../frameThread.ts'
 import { renderOffThread } from '../propagationThread.ts'
 import { refreshResident } from '../compactResident.ts'
 import { htmlLoaded } from '../frameHtml.ts'
-import { frameMapOf, keepFrameMap } from '../frameMaps.ts'
+import { frameMapOf, keepFrameMap, standingMap } from '../frameMaps.ts'
 import { unpackMap } from '../../shared/frameMap.ts'
-import type { Actor } from '../../shared/types.ts'
+import type { Actor, Frame } from '../../shared/types.ts'
 import { broadcast, setKey, logActivity, touch } from './effects.ts'
 import { priorState, noteHtmlChange } from './versions.ts'
 import { isFrameMidStream } from './playback.ts'
@@ -76,6 +76,13 @@ function propagationScope(): 'all' | 'loaded' {
   return 'loaded'
 }
 
+/** Does the frame show this component, or hold its main? */
+function holdsComponent(frame: Frame, id: string): boolean {
+  const map = standingMap(frame)
+  if (!map) return referencesComponent(frame.html, id)
+  return map.defs.some((def) => def.id === id) || referencesComponent(map.source, id)
+}
+
 /** One frame's turn in the queue. Where what the frame stores is unchanged (its instances are
  *  references, and the component is what moved) it is rendered again in memory and the room
  *  shown the new rendering: no row, no version, and `updatedAt` stays, so a save in flight
@@ -107,7 +114,7 @@ export async function propagateIntoFrame(
     broadcast(canvasId, { type: 'frame:updated', frame: rendered, actor, rerender: true })
     return { touched: { id: rendered.id, name: rendered.name, approvalLost: false } }
   }
-  if (!followed.some((id) => referencesComponent(frame.html, id))) return {}
+  if (!followed.some((id) => holdsComponent(frame, id))) return {}
   const stamp = frame.updatedAt
   const priorHtml = frame.html
   let result: FinishedRender | undefined

@@ -1,8 +1,12 @@
 import type { ComponentDef } from '../shared/components.ts'
-import { moveFrameMap } from '../shared/frameLift.ts'
-import type { FrameMap } from '../shared/frameMap.ts'
+import { moveFrameMap, rendersFrom } from '../shared/frameLift.ts'
+import { compactMap, type FrameMap } from '../shared/frameMap.ts'
+import { wakingHtml } from '../shared/frameWake.ts'
 import type { Frame } from '../shared/types.ts'
+import { env } from './env.ts'
+import { frameMaps, readsThrough, setRenderedHtml } from './frameHtml.ts'
 import { WORKER_THRESHOLD } from './frameThread.ts'
+import { runOperation } from './workBudget.ts'
 
 /**
  * The source each loaded frame has, lined up with its HTML (shared/frameMap.ts): as its page
@@ -14,26 +18,67 @@ import { WORKER_THRESHOLD } from './frameThread.ts'
  * In step with the HTML a map holds nothing twice: of the source it has the references alone. It
  * goes with the HTML when the page leaves memory (`unloadHtml`).
  */
-const maps = new WeakMap<Frame, FrameMap>()
-
 /** The most a map's changes may have parsed on the main thread, about 10 ms of it. */
 export const MAX_PARSE_HERE = 4 * WORKER_THRESHOLD
 
 export function frameMapOf(frame: Frame): FrameMap | undefined {
-  return maps.get(frame)
+  return frameMaps.get(frame)
 }
 
 /** A small frame gets none: all of it is converted in less time than it takes to look after one. */
 export function keepFrameMap(frame: Frame, map: FrameMap | undefined) {
-  if (map && map.view.length >= WORKER_THRESHOLD) maps.set(frame, map)
-  else maps.delete(frame)
+  if (map && viewLength(map) >= WORKER_THRESHOLD) frameMaps.set(frame, compacted(frame, map) ?? map)
+  else frameMaps.delete(frame)
+}
+
+/* what writes out the HTML of the frame each compact map is of */
+const readers = new WeakMap<FrameMap, () => string>()
+
+/** The map of a frame whose HTML is written out from it: what it says of the frame needs no
+ *  look at the HTML. */
+export function standingMap(frame: Frame): FrameMap | undefined {
+  const map = frameMaps.get(frame)
+  const read = map && readers.get(map)
+  return read && readsThrough(frame, read) ? map : undefined
+}
+
+/** How long a map's view is, without writing it out. */
+function viewLength({ source, spans }: FrameMap): number {
+  return spans.reduce((length, span) => length + span.viewEnd - span.viewStart - (span.end - span.start), source.length)
+}
+
+/**
+ * A frame its map describes to the character holds the source alone from here on, and its HTML
+ * is written out when something reads it. It comes from the definitions the map names, as they
+ * were: a component that changed since shows in the frame once it is rendered again
+ * (actions/propagation.ts), not whenever the HTML happens to be read.
+ */
+function compacted(frame: Frame, map: FrameMap): FrameMap | undefined {
+  if (!env.DOOP_COMPACT_FRAME_STORAGE || !env.DOOP_LEAN_FRAME_STORAGE || !map.exact) return undefined
+  /* already written out on demand, from this map or an older one of the same HTML */
+  if (Object.getOwnPropertyDescriptor(frame, 'html')?.get) return undefined
+  const { view, source, defs } = map
+  if (frame.html !== view || source.length * 2 > view.length) return undefined
+  const { id, canvasId } = frame
+  const length = view.length
+  const read = setRenderedHtml(frame, view, () =>
+    runOperation('write out frame ' + id, canvasId, () => {
+      const html = wakingHtml(source, defs, id)
+      if (html.length !== length) throw new Error('Rendering changed for frame ' + id)
+      return html
+    }),
+  )
+  const compact = compactMap(map, read)
+  readers.set(compact, read)
+  return compact
 }
 
 /** The map of a loaded frame's HTML as it stands, moved along by what was written since the one
  *  it has. Undefined where only converting the whole frame can tell. */
 export function currentFrameMap(frame: Frame, defs: readonly ComponentDef[]): FrameMap | undefined {
-  const held = maps.get(frame)
+  const held = frameMaps.get(frame)
   if (!held) return undefined
+  if (standingMap(frame) && rendersFrom(held, defs)) return held
   try {
     const map = moveFrameMap(held, frame.html, defs, { maxParse: MAX_PARSE_HERE })
     if (map && map !== held) keepFrameMap(frame, map)

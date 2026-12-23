@@ -113,6 +113,20 @@ function mapWith<Def>(
   }
 }
 
+/** The same map holding its source instead of its view, which is a hundred times the source where
+ *  components are large: `view` writes it out again whenever it is asked for. */
+export function compactMap<Def>({ source, spans, defs, exact }: FrameMap<Def>, view: () => string): FrameMap<Def> {
+  return {
+    source,
+    spans,
+    defs,
+    exact,
+    get view() {
+      return view()
+    },
+  }
+}
+
 /** A map as one thread hands it to another: the documents go beside it, and the definitions as
  *  their places in the list both threads have, since a copy of one is another object. */
 export interface PackedMap {

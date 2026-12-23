@@ -194,7 +194,8 @@ describe('a large frame edited again', () => {
     work.finish()
     await settleWrites(() => frame)
     expect(insert).toHaveBeenCalledTimes(1)
-    expect(frameMapOf(frame)).toBe(map)
+    expect(frameMapOf(frame)?.source).toBe(map!.source)
+    expect(frame.html).toBe(view)
   })
 
   it('holds a map no longer than the page it is of', () => {

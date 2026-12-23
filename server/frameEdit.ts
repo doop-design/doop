@@ -8,6 +8,7 @@ import { canvasSupplies } from './canvasFaces.ts'
 import { streamState } from './actions/playback.ts'
 import { updateFrame } from './actions/frames.ts'
 import type editFrame from './editFrameWorker.ts'
+import { loadedHtmlLength } from './frameHtml.ts'
 import { editAgentFrame, patchFrame } from './framePatch.ts'
 import { frameThread, WORKER_THRESHOLD } from './frameThread.ts'
 import { describeInlineData } from './inlineData.ts'
@@ -66,7 +67,7 @@ function prepare<T>(
   const { canvasId, id: frameId } = frame
   const canvas = store.getCanvas(canvasId)
   const size = 'incoming' in change ? change.incoming.length : Math.max(change.find.length, change.replace.length)
-  if (!canvas || streamState(frameId) || Math.max(frame.html.length, size) < WORKER_THRESHOLD) return local()
+  if (!canvas || streamState(frameId) || Math.max(loadedHtmlLength(frame), size) < WORKER_THRESHOLD) return local()
 
   noteCanvas(canvasId)
   const incoming = 'incoming' in change ? change.incoming : editAgentFrame(frame, change.find, change.replace)
