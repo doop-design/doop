@@ -7,7 +7,7 @@ import { usageByComponent } from './componentUsage.ts'
 import { customAgentsForCanvas } from './customAgents.ts'
 import { env } from './env.ts'
 import { existingStyle, existingStyleBrief } from './existingStyle.ts'
-import { residentOverview } from './frameHtml.ts'
+import { frameOutline } from './htmlSummary.ts'
 import { fontsForCanvas } from './fonts.ts'
 import { describeSyncFlow, getSyncFlow } from './ingest.ts'
 import { store } from './store.ts'
@@ -69,27 +69,7 @@ function statusFilter(
 }
 
 /** A frame as tool results list it: where it is and what state it is in, never its HTML. */
-export function frameSummary(
-  f: {
-    canvasId?: string
-    pageId?: string
-    id: string
-    name: string
-    x: number
-    y: number
-    width: number
-    height: number
-    updatedAt: number
-    updatedBy: string
-    html: string
-    demo?: boolean
-    hidden?: boolean
-    locked?: boolean
-    rotation?: number
-    approval?: FrameApproval | null
-  },
-  images?: FrameImage[],
-) {
+export function frameSummary(f: Frame, images?: FrameImage[]) {
   return {
     id: f.id,
     pageId: f.pageId,
@@ -107,7 +87,7 @@ export function frameSummary(
     updatedAt: new Date(f.updatedAt).toISOString(),
     updatedBy: f.updatedBy,
     ...(images?.length ? { images } : {}),
-    htmlBytes: residentOverview(f)?.length ?? f.html.length,
+    htmlBytes: frameOutline(f).length,
     /* public render of the CURRENT design — downloadable/hotlinkable
        (append &download, or .jpg?quality=90 for JPEG) */
     image_url: `${env.BETTER_AUTH_URL}/i/${f.id}.png?scale=2`,

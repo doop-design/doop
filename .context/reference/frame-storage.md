@@ -266,9 +266,12 @@ page: [INDEX.md](INDEX.md).
   Frame routes use `loadForFrames` except deletion and instance edits, which load the whole canvas.
   Comment routes load the pinned frame and any destination frame.
   Room `join` and `page:load` read one page for clients that support page loading.
-  MCP tools naming `canvas_id`, `frame_id` or `frame_ids` (`server/toolLoads.ts` wraps `registerTool`),
-  resident sweeps, automation pulls, ingest and the local and Gemini agent endpoints load the whole canvas by default. The compact
-  `get_canvas` views need only the index (`store.loadPages(id, [])` for MCP and resident reads of another canvas).
+  MCP tools and the agent API (`server/toolLoads.ts` wraps `registerTool`) load by what the tool reads: one that
+  reads a single frame loads that frame, one that writes a single frame loads it and the component mains
+  (`store.frameScope`), neither its page. A tool is on one of the two lists there only when it reads no other frame's
+  HTML. The compact `get_canvas` views need only the index (`store.loadPages(id, [])` for MCP and resident reads of
+  another canvas); the full view, `list_components` and `get_component` need the HTML summaries below. Every other tool,
+  resident sweeps, automation pulls, ingest and the local and Gemini agent endpoints load the whole canvas.
   `/i/` renders read the one frame's HTML
   (`store.renderableFrame`) instead of loading its page. Reading an unloaded frame's `html` throws
   `FrameHtmlNotLoadedError` and starts loading that frame's page, so a missed entry point fails loudly rather
@@ -276,6 +279,15 @@ page: [INDEX.md](INDEX.md).
   rebuild (it read all frame HTML on every boot), and a ref a failed write left behind is put right by the
   frame's next save. Tests: `lazyFrameHtml.test.ts`,
   `lazyFrameHtml.server.test.ts` (a restart, then REST, the room, MCP and an idle drop), `pageLoading.server.test.ts`.
+- HTML summaries (`server/htmlSummary.ts`, `frames.html_summary`): what a list of a canvas's frames says of each (its rendered
+  length, whether it is empty, its sync marker, the instances it shows, and its colors and fonts while the canvas has
+  no tokens), kept on the frame's row so `get_canvas` reads no HTML of a frame it has described before. Each holds for
+  one `updatedAt` and one stamp of the components the frame shows (a changed component changes the frame with no write),
+  and for one `VERSION` of the code that works them out. `loadHtmlSummaries` loads the HTML of the frames whose summary is
+  missing or out of date, and of no other; `saveHtmlSummaries` keeps the new ones after the answer, once no component
+  change is on its way to a frame. A save of a frame leaves the column alone, and nothing else may read it. Not kept:
+  a frame showing a missing component, one whose own save has not landed (the next call tries again), and a summary over
+  16 KB. Tests: `htmlSummary.test.ts`, `lazyFrameHtml.test.ts`.
 - Canvases in memory (`server/store.ts`, `server/db/persist.ts` `readCanvas`): `store.open(canvasId)` is how an
   entry point reaches a canvas: it answers the canvas with its metadata, frames (without HTML), members, components,
   tokens and guidelines in memory, reading them from the database when they are not there (one read

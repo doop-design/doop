@@ -303,7 +303,8 @@ Tests: `workBudget.test.ts`, `workBudget.server.test.ts`.
 
 `server/componentUsage.ts` answers "where is each component used" for a whole canvas from one pass over
 its frames: a string scan for instance markers, never a parse, kept per frame until that frame is written
-(its `updatedAt` moves) or rendered again (its `rendered` moves). `catalog(canvas)` (the list in `get_canvas`, `list_components` and the
+(its `updatedAt` moves) or rendered again (its `rendered` moves). A frame out of memory takes its counts from its
+row ([HTML summaries](../reference/frame-storage.md)). `catalog(canvas)` (the list in `get_canvas`, `list_components` and the
 resident prompt) takes every component's count from that one pass instead of splitting every frame once per
 component. `update_component`'s impact (instances, frames, approvals affected) reads the same index and
 parses no frame; there is no dry run and no orphaned-override report, since an update is undone with

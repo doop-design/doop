@@ -360,6 +360,22 @@ export const propertyEdits = pgTable(
   ],
 )
 
+/** What lists of a canvas's frames say about one frame, worked out from its HTML
+ *  (server/htmlSummary.ts): true of the frame as written at `at`, with its components as
+ *  `components` stamps them, and of no other state. Null or out of date, it is worked out again. */
+export interface StoredHtmlSummary {
+  v: number
+  at: number
+  components: string
+  length: number
+  empty?: true
+  syncMarker?: string
+  /** instances shown, by component id */
+  uses: Record<string, number>
+  /** left out while the canvas has design tokens, when nothing asks for it */
+  style?: { colors: string[]; fonts: string[] }
+}
+
 export const frames = pgTable(
   'frames',
   {
@@ -388,6 +404,7 @@ export const frames = pgTable(
     /** degrees clockwise about the centre (shared/frameRotation.ts); null = 0 */
     rotation: doublePrecision('rotation'),
     approval: jsonb('approval').$type<FrameApproval>(),
+    htmlSummary: jsonb('html_summary').$type<StoredHtmlSummary>(),
   },
   (t) => [index('frames_canvas_idx').on(t.canvasId)],
 )

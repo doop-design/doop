@@ -1,6 +1,6 @@
 import { canvasPages, COMPONENTS_PAGE, framePageId } from '../shared/pages.ts'
 import type { Canvas } from '../shared/types.ts'
-import { authoredCss, hexesIn } from './reuseNotes.ts'
+import { frameStyle } from './htmlSummary.ts'
 
 /**
  * What an agent should know before adding to a canvas that already has a look: the colors
@@ -21,39 +21,8 @@ export interface ExistingStyle {
   fonts: { family: string; frames: number }[]
 }
 
-const GENERIC_FONTS = new Set([
-  'serif',
-  'sans-serif',
-  'monospace',
-  'cursive',
-  'fantasy',
-  'system-ui',
-  'ui-sans-serif',
-  'ui-serif',
-  'ui-monospace',
-  'inherit',
-  'initial',
-  'unset',
-  '-apple-system',
-  'blinkmacsystemfont',
-])
-
-/** The first named family of each font-family declaration, `var(--…)` and generics left out. */
-function fontsIn(css: string): Set<string> {
-  const found = new Set<string>()
-  for (const match of css.matchAll(/font-family\s*:\s*([^;}]+)/gi)) {
-    const first = (match[1] ?? '')
-      .split(',')[0]
-      ?.trim()
-      .replace(/^['"]|['"]$/g, '')
-    if (!first || first.startsWith('var(') || GENERIC_FONTS.has(first.toLowerCase())) continue
-    found.add(first)
-  }
-  return found
-}
-
 /** How many frames name each value, most first. */
-function tally(perFrame: Set<string>[], limit: number): { value: string; frames: number }[] {
+function tally(perFrame: (readonly string[])[], limit: number): { value: string; frames: number }[] {
   const counts = new Map<string, number>()
   for (const values of perFrame) for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
   return [...counts]
@@ -74,19 +43,13 @@ export function existingStyle(canvas: Canvas): ExistingStyle | null {
   if (frames.length < MIN_FRAMES) return null
   /* with tokens the palette is already named: nothing to read off the frames */
   if ((canvas.tokens ?? []).length) return { frames: frames.length, colors: [], fonts: [] }
-  const css = frames.map((frame) => authoredCss(frame.html))
+  const styles = frames.map(frameStyle)
   const colors = tally(
-    css.map(
-      ({ sheets, inline }) =>
-        new Set([
-          ...sheets.flatMap((sheet) => [...hexesIn(sheet, { sheet: true })]),
-          ...inline.flatMap((style) => [...hexesIn(style, { sheet: false })]),
-        ]),
-    ),
+    styles.map((style) => style.colors),
     MAX_COLORS,
   )
   const fonts = tally(
-    css.map(({ sheets, inline }) => new Set([...sheets, ...inline].flatMap((block) => [...fontsIn(block)]))),
+    styles.map((style) => style.fonts),
     MAX_FONTS,
   ).map(({ value, frames }) => ({ family: value, frames }))
   return { frames: frames.length, colors, fonts }
