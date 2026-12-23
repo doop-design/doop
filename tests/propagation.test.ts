@@ -36,12 +36,16 @@ vi.mock('../server/components.ts', async (original) => {
 import { restingHtml } from '../shared/frameRest.ts'
 import { wakingHtml } from '../shared/frameWake.ts'
 import { refreshResident, retainCompactRead } from '../server/compactResident.ts'
+import { currentFrameMap, frameMapOf, keepFrameMap, standingMap } from '../server/frameMaps.ts'
+import { restingMap } from '../shared/frameLift.ts'
+import { withoutSlotKeys } from '../shared/slotKeys.ts'
 import { residentDigest, residentSource, residentOverview } from '../server/frameHtml.ts'
 import { transaction } from '../server/journal.ts'
 import { store } from '../server/store.ts'
 import { onOperation } from '../server/workBudget.ts'
 import * as actions from '../server/actions.ts'
 import * as propagation from '../server/propagation.ts'
+import type { RenderInput } from '../server/propagationRender.ts'
 import { blankComponent, prepareFrameHtml } from '../server/components.ts'
 import { updateComponent } from '../server/componentActions.ts'
 import { withCanvasFaces } from '../server/canvasFaces.ts'
@@ -217,15 +221,17 @@ describe('the propagation queue', () => {
       expect(residentDigest(frame)).toBeUndefined()
       expect(residentOverview(frame)).toBeUndefined()
       const expected = wakingHtml(stored, defs, frame.id)
-      expect(frameSummary(frame).htmlBytes).toBe(expected.length)
-      expect(residentOverview(frame)?.length).toBe(expected.length)
+      expect(frameSummary(frame).htmlBytes).toBe(stored.length)
+      expect(residentOverview(frame)).toBeUndefined()
       expect(frame.html).toBe(expected)
+      expect(residentOverview(frame)?.length).toBe(expected.length)
       expect(frame.html).toContain('btn fresh')
       expect(residentDigest(frame)).toBeTruthy()
     }
     const first = copies[0]!
     const prior = residentDigest(first)
-    const length = first.html.length
+    /* what is stored names the component and says nothing of its markup */
+    const length = entries[0]!.stored.length
     const mark = first.rendered
     const def = current(canvas.id, button.id)
     const change = (template: string) =>
@@ -239,7 +245,7 @@ describe('the propagation queue', () => {
       transaction(() => {
         store.rerenderFrame(first.id, upgrade)
         expect(residentDigest(first)).toBeUndefined()
-        expect(frameSummary(first).htmlBytes).toBeGreaterThan(length)
+        expect(frameSummary(first).htmlBytes).toBe(length)
         expect(first.html).toContain('btn again-longer')
         throw new Error('refused')
       }),
@@ -248,6 +254,71 @@ describe('the propagation queue', () => {
     expect(residentDigest(first)).toBe(prior)
     expect(frameSummary(first).htmlBytes).toBe(length)
     expect(first.html).toContain('btn fresh')
+  })
+
+  it.each([
+    ['small', 1],
+    ['large', 400],
+  ])(
+    'writes a %s frame in memory when a slot it fills is renamed, and not when the slot is restyled',
+    async (_size, count) => {
+      const canvas = store.createCanvas('slots')
+      const panel = blankComponent({ name: 'Panel', by: 'Tester' })
+      store.saveComponent(canvas.id, panel)
+      const main = actions.createFrame(canvas.id, { name: 'Panel main', html: '' }, actor)!
+      const html = doc(
+        `<section ${DOOP_ATTR.component}="${panel.id}"><header data-doop-slot="top"></header><div data-doop-slot="body"></div></section>`,
+      )
+      actions.updateFrame(main.id, { html }, actor)
+      const frame = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
+      const use = `<doop-use component="Panel"><template slot="top"><i>My top</i></template><template slot="body"><i>My body</i></template></doop-use>`
+      actions.updateFrame(frame.id, { html: doc(use.repeat(count)) }, actor)
+      await propagation.whenIdle()
+      /* read from a row stored before slot content had keys */
+      const defs = store.getComponents(canvas.id)
+      const stored = withoutSlotKeys(restingHtml(frame.html, defs))
+      expect(stored).not.toBe(restingHtml(frame.html, defs))
+      retainCompactRead(frame, stored, frame.html, defs)
+      if (count === 1) expect(residentSource(frame)).toBe(stored)
+
+      const written = vi.spyOn(store, 'updateFrame')
+      const writes = () => written.mock.calls.filter(([id]) => id === frame.id).length
+      const edit = async (from: string, to: string) => {
+        actions.updateFrame(main.id, { html: framed(main.id).replace(from, to) }, actor)
+        await propagation.whenIdle()
+      }
+      await edit('<header', '<header class="tall"')
+      expect(frame.html).toContain('class="tall"')
+      expect(writes()).toBe(0)
+      await edit('data-doop-slot="top"', 'data-doop-slot="head"')
+      expect(writes()).toBe(1)
+      expect(frame.html.match(/<header[^>]*><i>My top<\/i><\/header><div[^>]*><i>My body<\/i><\/div>/g)).toHaveLength(
+        count,
+      )
+      expect(restingHtml(frame.html, store.getComponents(canvas.id))).toContain('<template slot="head"')
+    },
+  )
+
+  it('moves content a component puts in a slot when its template is edited to name another', async () => {
+    const canvas = store.createCanvas('slots')
+    const make = (name: string, html: string) => {
+      const def = blankComponent({ name, by: 'Tester' })
+      store.saveComponent(canvas.id, def)
+      const main = actions.createFrame(canvas.id, { name, html: '' }, actor)!
+      const root = html.replace(/^<(\w+)/, `<$1 ${DOOP_ATTR.component}="${def.id}"`)
+      actions.updateFrame(main.id, { html: doc(root) }, actor)
+      return def.id
+    }
+    make('Panel', '<section><header data-doop-slot="top"></header><div data-doop-slot="body"></div></section>')
+    const use = '<doop-use component="Panel"><template slot="top"><b>Mine</b></template></doop-use>'
+    const shell = make('Shell', `<main>${use}</main>`)
+    const frame = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
+    actions.updateFrame(frame.id, { html: doc('<doop-use component="Shell"></doop-use>') }, actor)
+    expect(frame.html).toMatch(/<header[^>]*><b>Mine<\/b><\/header><div[^>]*><\/div>/)
+    expect(current(canvas.id, shell).template).toContain('<template slot="top" data-doop-slot-key=')
+    updateComponent(canvas.id, shell, { find: 'slot="top"', replace: 'slot="body"' }, actor)
+    await propagation.whenIdle()
+    expect(frame.html).toMatch(/<header[^>]*><\/header><div[^>]*><b>Mine<\/b><\/div>/)
   })
 
   it('returns from a main edit without touching any other frame, then reaches them all', async () => {
@@ -497,6 +568,37 @@ describe('large frame propagation', () => {
     } finally {
       stop()
     }
+  })
+
+  /* mostly text of its own, a frame holds its HTML; mostly components, the references alone */
+  it.each([
+    { kind: 'text', content: '', sent: true },
+    { kind: 'components', content: '<doop-use component="Button" label="More"></doop-use>'.repeat(1500), sent: false },
+  ])('leaves a frame of $kind lined up with its row, which a component change does not touch', async (large) => {
+    const { canvas, button, buttonMain, target } = await largeFrame()
+    const defs = () => store.getComponents(canvas.id)
+    if (large.content) actions.updateFrame(target.id, { html: doc(large.content + '<p>body</p>') }, actor)
+    await propagation.whenIdle()
+    keepFrameMap(target, restingMap(target.html, defs()).map)
+    const { source } = frameMapOf(target)!
+    const { updatedAt } = target
+    const before = current(canvas.id, button.id)
+    const run = vi.spyOn(Piscina.prototype, 'run')
+    restyle(buttonMain.id, 'fresh')
+    await propagation.whenIdle()
+    /* the worker renders it from its source, and writes out itself the HTML nobody holds */
+    expect(run).toHaveBeenCalledTimes(1)
+    const { html, held } = run.mock.calls[0]![0] as RenderInput
+    expect(html !== undefined).toBe(large.sent)
+    expect(standingMap(target) !== undefined).toBe(!large.sent)
+    expect(held).toMatchObject({ source, exact: true })
+    expect(held?.defs).toContain(before)
+    expect(target.html).toContain('btn fresh')
+    expect(target.updatedAt).toBe(updatedAt)
+    expect(frameMapOf(target)).toMatchObject({ source, view: target.html })
+    /* so the next edit converts what it changes, and no more */
+    target.html = target.html.replace('<p>body</p>', '<p>edited</p>')
+    expect(currentFrameMap(target, defs())?.source).toBe(restingHtml(target.html, defs()))
   })
 
   it('keeps a nested main and its copies in sync through the worker', async () => {

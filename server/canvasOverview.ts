@@ -3,11 +3,11 @@ import * as actions from './actions.ts'
 import type { TOOL_SHAPES } from './agentToolShapes.ts'
 import { imagesForFrames } from './assets.ts'
 import { catalog, deletedComponentsInUse, libraryCatalog } from './componentActions.ts'
-import { usageByComponent } from './componentUsage.ts'
+import { placementsOf } from './componentPlacements.ts'
 import { customAgentsForCanvas } from './customAgents.ts'
 import { env } from './env.ts'
 import { existingStyle, existingStyleBrief } from './existingStyle.ts'
-import { residentOverview } from './frameHtml.ts'
+import { frameLength } from './storedText.ts'
 import { fontsForCanvas } from './fonts.ts'
 import { describeSyncFlow, getSyncFlow } from './ingest.ts'
 import { store } from './store.ts'
@@ -69,27 +69,7 @@ function statusFilter(
 }
 
 /** A frame as tool results list it: where it is and what state it is in, never its HTML. */
-export function frameSummary(
-  f: {
-    canvasId?: string
-    pageId?: string
-    id: string
-    name: string
-    x: number
-    y: number
-    width: number
-    height: number
-    updatedAt: number
-    updatedBy: string
-    html: string
-    demo?: boolean
-    hidden?: boolean
-    locked?: boolean
-    rotation?: number
-    approval?: FrameApproval | null
-  },
-  images?: FrameImage[],
-) {
+export function frameSummary(f: Frame, images?: FrameImage[]) {
   return {
     id: f.id,
     pageId: f.pageId,
@@ -107,7 +87,7 @@ export function frameSummary(
     updatedAt: new Date(f.updatedAt).toISOString(),
     updatedBy: f.updatedBy,
     ...(images?.length ? { images } : {}),
-    htmlBytes: residentOverview(f)?.length ?? f.html.length,
+    htmlBytes: frameLength(f),
     /* public render of the CURRENT design — downloadable/hotlinkable
        (append &download, or .jpg?quality=90 for JPEG) */
     image_url: `${env.BETTER_AUTH_URL}/i/${f.id}.png?scale=2`,
@@ -181,8 +161,8 @@ export async function canvasOverview(
   const customAgents = customAgentsForCanvas(c)
   const sharedLibraries = libraryCatalog(c)
   /* one pass over the canvas's frames answers for the catalog and for what was deleted */
-  const componentUsage = usageByComponent(c)
-  const deletedInUse = deletedComponentsInUse(c, componentUsage)
+  const placements = placementsOf(c)
+  const deletedInUse = deletedComponentsInUse(c, placements)
   const tokens = store.getTokens(c.id)
   const tokenThemes = store.getTokenThemes(c.id)
   /* a canvas that already has a look: what its frames share, so new work reuses it */
@@ -238,7 +218,7 @@ export async function canvasOverview(
         bytes: d.markdown.length,
       })),
       ...(activeComponents(c.components).length
-        ? { components: catalog(c, activeComponents(c.components), componentUsage) }
+        ? { components: catalog(c, activeComponents(c.components), placements) }
         : {}),
       ...(deletedInUse.length ? { deletedComponents: deletedInUse } : {}),
       ...(sharedLibraries.length ? { workspaceLibraries: sharedLibraries } : {}),

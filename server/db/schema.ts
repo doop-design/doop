@@ -388,8 +388,33 @@ export const frames = pgTable(
     /** degrees clockwise about the centre (shared/frameRotation.ts); null = 0 */
     rotation: doublePrecision('rotation'),
     approval: jsonb('approval').$type<FrameApproval>(),
+    /** What the frame's stored HTML says of it, written with it (server/storedText.ts): its length
+     *  (0 for a blank one), its own colors and fonts, the page it is synced from. True, with its
+     *  `component_refs`, while `outline_at` is `updated_at`: a frame saved by a release without
+     *  these moves only the second. Null: not known until the frame's next save. */
+    outlineAt: bigint('outline_at', { mode: 'number' }),
+    htmlLength: integer('html_length'),
+    colors: jsonb('colors').$type<string[]>(),
+    fonts: jsonb('fonts').$type<string[]>(),
+    syncMarker: text('sync_marker'),
   },
   (t) => [index('frames_canvas_idx').on(t.canvasId)],
+)
+
+/** Which components a frame uses: how many instances of each its own HTML places. Written in the
+ *  transaction that writes the frame's HTML. What those components are built from is in their
+ *  definitions, not here, so a change to a component leaves these rows as they are. Component ids
+ *  are the canvas's own: a copied canvas keeps them. */
+export const componentRefs = pgTable(
+  'component_refs',
+  {
+    frameId: text('frame_id')
+      .notNull()
+      .references(() => frames.id, { onDelete: 'cascade' }),
+    componentId: text('component_id').notNull(),
+    placed: integer('placed').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.frameId, t.componentId] })],
 )
 
 /** Frame design history: the HTML (and size) a frame had before a burst of

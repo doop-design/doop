@@ -27,11 +27,6 @@ export function restingHtml(html: string, defs: readonly ComponentDef[], options
   return referencesFor(html, defs, options)
 }
 
-/** Would these two documents be stored as the same HTML? */
-export function sameAtRest(a: string, b: string, defs: readonly ComponentDef[]): boolean {
-  return a === b || restingHtml(a, defs) === restingHtml(b, defs)
-}
-
 export { definitionSerial, forgetKeptReferences, type RestOptions } from '../shared/frameRest.ts'
 export {
   needsWaking,

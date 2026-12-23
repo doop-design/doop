@@ -1,9 +1,10 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { attrOf, isElement, kidsOf, matchesUseRanges, reviveLostUses } from './componentEngine.ts'
+import { attrOf, isElement, kidsOf, matchesUseRanges, partsOfShared, reviveLostUses } from './componentEngine.ts'
 import { MAX_INSTANCE_DEPTH, USE_TAG, type ComponentDef } from './components.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { isElementId } from './elementId.ts'
 import type { SourceHtml } from './frameHtml.ts'
+import { isSlotFill } from './slotKeys.ts'
 
 /** Slot content is expanded independently of its owner. Check the source
  * ranges for each fill against that resolver, including any tags the HTML
@@ -26,12 +27,15 @@ export function slotReferences(
   const def = definitions?.get(attrOf(use, 'component') ?? '')
   if ((definitions && !def?.slots.length) || depth >= MAX_INSTANCE_DEPTH) return
   const names = new Set(def?.slots.map(({ name }) => name))
+  const slots = def && partsOfShared(def.template)
   const location = use.sourceCodeLocation
   let at = location?.startTag?.endOffset
   const references: SlotReference[] = []
   for (const child of use.childNodes) {
-    if (!isElement(child) || child.tagName !== 'template' || !('content' in child) || child.attrs.length !== 1) return
-    const name = attrOf(child, 'slot')
+    if (!isElement(child) || child.tagName !== 'template' || !('content' in child) || !isSlotFill(child.attrs)) return
+    /* its name now: stored with its key, the slot may have been renamed since */
+    const slot = slots?.get(attrOf(child, DOOP_ATTR.slotKey) ?? '')
+    const name = attrOf(slot?.isSlot ? slot.el : child, slot?.isSlot ? DOOP_ATTR.slot : 'slot')
     const span = child.sourceCodeLocation
     if (!name || (def && !names.delete(name)) || !span?.startTag || !span.endTag || span.startOffset !== at) return
     const start = span.startTag.endOffset

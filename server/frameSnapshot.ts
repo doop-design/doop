@@ -1,6 +1,7 @@
 import { wireComponent, type ComponentDef } from '../shared/components.ts'
 import type { Frame } from '../shared/types.ts'
 import { resident } from './frameHtml.ts'
+import { standingMap } from './frameMaps.ts'
 
 export type FrameDocument =
   | { html: string }
@@ -10,7 +11,7 @@ export const readBatchChars = 512 * 1024
 
 /** Capture one revision without invoking compact getters. The store replaces
  * definitions, so each batch shares copies without retaining old revisions.
- * Compact residents exclude hollow definitions and out-of-date instances. */
+ * Frames held as their references exclude hollow definitions and out-of-date instances. */
 export function frameSnapshots() {
   const copies = new Map<ComponentDef, ComponentDef>()
   function copy(def: ComponentDef) {
@@ -22,7 +23,7 @@ export function frameSnapshots() {
     return kept
   }
   return (frame: Frame): FrameDocument => {
-    const compact = resident(frame)
+    const compact = resident(frame) ?? standingMap(frame)
     if (!compact?.defs) return { html: frame.html }
     const { source, defs, digest } = compact
     return { id: frame.id, source, digest, defs: defs.map(copy) }

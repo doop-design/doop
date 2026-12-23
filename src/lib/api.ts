@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid'
 import type { PropertyCommand, ReferenceChange } from '../../shared/componentPropertyCommand'
 import type { InstanceChange as InstanceChangeInput } from '../../shared/componentCommands'
+import { SEND_WHOLE, compactSave, editedHtml, type HtmlEdit } from '../../shared/compactSave'
 export type { InstanceChangeInput }
 import { useStore } from './store'
 import { frameHtmlReady } from './pages'
@@ -550,6 +551,29 @@ export async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json()
 }
 
+/** Save a frame. A large one the server sent as its source goes back without the instances the
+ *  edit left alone (shared/compactSave.ts), unless the server asks for all of it. */
+async function patchFrame(
+  frameId: string,
+  body: Partial<Frame> & { expectedUpdatedAt?: number; actor: object; requestId?: string },
+): Promise<Frame> {
+  const send = <T>(sent: object) =>
+    req<T>('/api/frames/' + frameId, { method: 'PATCH', body: JSON.stringify({ ...body, ...sent }) })
+  const { html, requestId } = body
+  const { references } = editorSession()
+  const held = html === undefined || requestId ? undefined : references.get(frameId)
+  const compact = held && compactSave(held, html!)
+  if (!compact) return send<Frame>({})
+  try {
+    const { htmlEdit, ...saved } = await send<Frame & { htmlEdit?: HtmlEdit }>(compact)
+    return htmlEdit ? { ...saved, html: editedHtml(html!, htmlEdit) } : saved
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.body.error !== SEND_WHOLE) throw error
+    if (references.get(frameId) === held) references.delete(frameId)
+    return send<Frame>({})
+  }
+}
+
 /** `fetch` for the app's own API: a call the server failed (5xx) or that got no answer is
  *  reported to analytics (src/lib/apiFailures.ts) on its way to the caller, who sees the
  *  response or the rejection exactly as `fetch` gave it. */
@@ -919,10 +943,7 @@ export const api = {
          writes, the server hands it to the actor under that id, which answers one it already
          committed as committed rather than writing it twice */
       const save = (requestId?: string) =>
-        req<Frame>('/api/frames/' + frameId, {
-          method: 'PATCH',
-          body: JSON.stringify({ ...sent, expectedUpdatedAt, actor: actor(), ...(requestId ? { requestId } : {}) }),
-        })
+        patchFrame(frameId, { ...sent, expectedUpdatedAt, actor: actor(), ...(requestId ? { requestId } : {}) })
       /* A queued Inspector edit belongs to the canvas where it was typed.
          Capture its source and destination before waiting for the prior write. */
       const canvas = useStore.getState().canvas

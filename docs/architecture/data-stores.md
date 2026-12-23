@@ -46,6 +46,7 @@ flowchart LR
 | Earlier versions of a frame                     | `frame_versions`, on actor canvases too                                                                                                           |
 | Comments and replies                            | `comments`, pinned to an element (by its id in the frame HTML), a point on a frame or a point on the canvas                                       |
 | Components                                      | `components`, earlier states in `component_revisions`; on actor canvases, only in the actor's database                                            |
+| Which components a frame uses                   | `component_refs`, written with the frame's HTML; on actor canvases, right after it                                                                |
 | Published library components                    | `library_components`: the snapshot other canvases of the workspace use                                                                            |
 | Design tokens                                   | `design_tokens`, the theme list on the canvas row; on actor canvases, only in the actor's database                                                |
 | Style guides                                    | `guidelines`, history in `guideline_versions`                                                                                                     |
@@ -77,7 +78,7 @@ warns at boot). A self-hosted instance must set it for the encryption to apply.
 | Legacy OAuth                | oauth_application, oauth_access_token, oauth_consent                                                                                                                                                       | Earlier OAuth schema                                    |
 | Per-person settings         | onboarding_profiles, notification_prefs, image_description_prefs, image_prefs, local_agent_preferences, cli_agent_preferences, agent_defaults, resident_usage, feature_flags                               | Keyed by person                                         |
 | Instance                    | instance_settings                                                                                                                                                                                          | One row for the whole instance                          |
-| Canvases and frames         | canvases, canvas_members, frames, asset_refs, guidelines, guideline_versions, frame_versions, activity                                                                                                     | Pages, guides and themes are JSON on the canvas         |
+| Canvases and frames         | canvases, canvas_members, frames, asset_refs, component_refs, guidelines, guideline_versions, frame_versions, activity                                                                                     | Pages, guides and themes are JSON on the canvas         |
 | Comments                    | comments                                                                                                                                                                                                   | Replies point at their root                             |
 | Components and tokens       | components, component_revisions, design_tokens, library_components, property_edits                                                                                                                         | Actor canvases also use SQLite                          |
 | Assets and fonts            | assets, fonts, backgrounds                                                                                                                                                                                 | Bytes live in object storage                            |
@@ -104,6 +105,7 @@ erDiagram
   canvases ||--o{ components : "defines"
   canvases ||--o{ design_tokens : "defines"
   frames }o--o{ assets : "uses"
+  frames }o--o{ components : "uses"
 ```
 
 The diagram shows logical relationships. Check the [schema](../../server/db/schema.ts) for database constraints.

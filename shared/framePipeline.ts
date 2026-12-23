@@ -29,6 +29,7 @@ import {
   type ComponentProp,
 } from './components.ts'
 import { componentClosure, sourceOf } from './frameCompose.ts'
+import type { FrameMap } from './frameMap.ts'
 import { hostIconLinks } from './hostedIcons.ts'
 import { refuseUnclosedUses } from './writeRefusal.ts'
 import { restingHtml, rendersWhole } from './frameRest.ts'
@@ -299,6 +300,9 @@ export interface PreparedHtml {
   moved: ComponentDef[]
   /** components this write took up from the workspace library: the room needs them, and their tokens */
   adopted: ComponentDef[]
+  /** the frame as it is now stored, lined up with `html`, from a write that was prepared from
+   *  what it changes (shared/framePatch.ts) */
+  map?: FrameMap
 }
 
 /** Options of a frame write's preparation. `refuseUnclosed`: an agent's whole write, refused
@@ -328,7 +332,7 @@ export function prepareFrameHtml(
   if (!touchesComponents(incoming)) {
     const lost = frameId && priorHtml.includes(`${DOOP_ATTR.component}="`)
     const moved = lost ? prepareMains(store, frameId, incoming, by, contextFor(store)).moved : []
-    return { html: incoming, issues: removedInstanceIssues(priorHtml, incoming), changed: [], moved, adopted: [] }
+    return { html: incoming, issues: removedInstances(priorHtml, incoming), changed: [], moved, adopted: [] }
   }
   const adoption: LibraryAdoption = { by, added: [] }
   const ctx = contextFor(store, adoption)
@@ -341,7 +345,7 @@ export function prepareFrameHtml(
     const html = syncComponentHead(instances, closureOf(usedComponentIds(instances), store))
     return {
       html,
-      issues: dedupeIssues([...ctx.issues, ...removedInstanceIssues(priorHtml, html)]),
+      issues: dedupeIssues([...ctx.issues, ...removedInstances(priorHtml, html)]),
       changed: mains.changed,
       moved: mains.moved,
       adopted: adoption.added,
@@ -366,7 +370,9 @@ export function prepareFrameHtml(
 /* the leading space: an element's attribute, not a selector in a stylesheet */
 const INSTANCE_ID = new RegExp(`\\s${DOOP_ATTR.instance}="[^"]+"`, 'g')
 
-function removedInstanceIssues(prior: string, next: string): ComponentIssue[] {
+/** What a write that left out instances says of it. `prior` and `next`: the frame before and
+ *  after, or as much of it as differs. */
+export function removedInstances(prior: string, next: string): ComponentIssue[] {
   if (!prior.includes(DOOP_ATTR.instance)) return []
   const before = prior.match(INSTANCE_ID)?.length ?? 0
   const after = next.match(INSTANCE_ID)?.length ?? 0

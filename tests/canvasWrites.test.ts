@@ -47,8 +47,12 @@ const {
   wireCanvasWrites,
 } = await import('../server/canvasWrites.ts')
 const { newInlineData } = await import('../shared/inlineData.ts')
-const { blankComponent } = await import('../server/components.ts')
-const { ComponentError, createComponentFromHtml, updateComponent } = await import('../server/componentActions.ts')
+const { blankComponent, prepareFrameHtml } = await import('../server/components.ts')
+const { frameMapOf, keepFrameMap } = await import('../server/frameMaps.ts')
+const { restingMap } = await import('../shared/frameLift.ts')
+const { restingHtml } = await import('../shared/frameRest.ts')
+const { ComponentError, compactFrameHtml, createComponentFromHtml, instancesIn, updateComponent } =
+  await import('../server/componentActions.ts')
 const { openTransaction, transaction } = await import('../server/journal.ts')
 const { runOperation, usage, WorkBudgetError } = await import('../server/workBudget.ts')
 const { withArgsCanvases } = await import('../server/toolLoads.ts')
@@ -223,6 +227,141 @@ describe('browser saves', () => {
     await next
     expect(run).toHaveBeenCalledOnce()
     expect(frame).toMatchObject({ name: 'Screen', html: doc('small') })
+  })
+})
+
+describe('a browser save of a large frame of components', () => {
+  const uses = Array.from({ length: 400 }, (_, at) => `<doop-use component="Tag" label="Row ${at}"></doop-use>`).join(
+    '',
+  )
+
+  afterEach(() => vi.restoreAllMocks())
+
+  /** A frame with its map, as a page read leaves one (server/store.ts `takeStoredHtml`). */
+  function screen(body = uses) {
+    createComponentFromHtml(canvasId, { name: 'Tag', html: '<b class="tag" data-doop-prop="label">New</b>' }, agent)
+    const frame = actions.createFrame(canvasId, { name: 'Screen', html: doc(`<p>before</p>${body}`) }, user)!
+    keepFrameMap(frame, restingMap(frame.html, store.getComponents(canvasId)).map)
+    expect(frame.html.length).toBeGreaterThan(32 * 1024)
+    return frame
+  }
+  const save = (frame: Frame, html: string) =>
+    runCanvasWrite(canvasId, { type: 'write-frame', browser: true, frameId: frame.id, actor: user, patch: { html } })
+  const sourceOf = (frame: Frame) => frameMapOf(frame)?.source
+  const resting = (frame: Frame) => restingHtml(frame.html, store.getComponents(canvasId))
+
+  it('is prepared here from what it changes, one save after another', async () => {
+    const frame = screen()
+    const run = vi.spyOn(Piscina.prototype, 'run')
+    for (const [from, to] of [
+      ['<p>before</p>', '<p>after</p>'],
+      ['>Row 7<', '>Row seven<'],
+      ['<p>after</p>', '<p>after</p><doop-use component="Tag" label="Added"></doop-use>'],
+    ] as const) {
+      const html = frame.html.replace(from, () => to)
+      const whole = prepareFrameHtml(store.getCanvas(canvasId)!, frame.id, html, user.name, frame.html).html
+      await save(frame, html)
+      if (!to.includes('doop-use')) expect(frame.html).toBe(whole)
+      expect(sourceOf(frame)).toBe(resting(frame))
+    }
+    expect(frame.html).toMatch(/<p>after<\/p><b class="tag"[^>]*>Added<\/b>/)
+    expect(sourceOf(frame)).toContain('label="Row seven"')
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('takes a document with its instances as references for the frame it is', async () => {
+    const frame = screen()
+    const run = vi.spyOn(Piscina.prototype, 'run')
+    const expanded = frame.html.replace('before', 'after')
+    await save(frame, sourceOf(frame)!.replace('before', 'after'))
+    expect(frame.html).toBe(expanded)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('goes to the worker when the write is about more than what it changes', async () => {
+    const frame = screen()
+    const run = vi.spyOn(Piscina.prototype, 'run')
+    /* a component's main moves in */
+    const main = `<i data-doop-component="${store.getComponents(canvasId)[0]!.id}">Main</i>`
+    await save(frame, frame.html.replace('<p>before</p>', `<p>before</p>${main}`))
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it('goes to the worker once the component it was rendered from is another', async () => {
+    const frame = screen()
+    const [def] = store.getComponents(canvasId)
+    store.saveComponent(canvasId, { ...def!, description: 'Marks a row' })
+    const run = vi.spyOn(Piscina.prototype, 'run')
+    await save(frame, frame.html.replace('before', 'after'))
+    expect(run).toHaveBeenCalledOnce()
+    expect(frame.html).toContain('<p>after</p>')
+  })
+
+  it('reads to an agent as the whole frame does, and takes its edits from what it read', async () => {
+    const frame = screen()
+    const whole = { ...frame }
+    expect(compactFrameHtml(frame)).toBe(compactFrameHtml(whole))
+    expect(instancesIn(frame)).toEqual(instancesIn(whole))
+    expect(instancesIn(frame)).toHaveLength(400)
+
+    const run = vi.spyOn(Piscina.prototype, 'run')
+    const edit = (find: string, replace: string) =>
+      runCanvasWrite(canvasId, {
+        type: 'edit-frame-html',
+        frameId: frame.id,
+        find,
+        replace,
+        actor: agent,
+        inline: 'mcp',
+      })
+    expect(await edit('label="Row 7"', 'label="Row seven"')).toMatchObject({ ok: true })
+    expect(await edit('<p>before</p>', '<p>after</p>')).toMatchObject({ ok: true })
+    expect(frame.html).toMatch(/<p>after<\/p>.*>Row 6<.*>Row seven<.*>Row 8</s)
+    expect(sourceOf(frame)).toBe(resting(frame))
+    /* the same document sent back whole, in the form it was read in */
+    const rewritten = compactFrameHtml(frame).replace('label="Row 9"', 'label="Row nine"')
+    const { html } = frame
+    actions.updateFrame(frame.id, { html: rewritten }, agent)
+    expect(frame.html).toBe(html.replace('&quot;Row 9&quot;', '&quot;Row nine&quot;').replace('>Row 9<', '>Row nine<'))
+    expect(sourceOf(frame)).toBe(resting(frame))
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('tells an agent why an edit cannot be made, as for any frame', async () => {
+    const frame = screen()
+    const edit = (find: string) =>
+      runCanvasWrite(canvasId, {
+        type: 'edit-frame-html',
+        frameId: frame.id,
+        find,
+        replace: 'x',
+        actor: agent,
+        inline: 'mcp',
+      })
+    expect(await edit('component="Tag"')).toEqual({ ok: false, problem: { problem: 'ambiguous', count: 400 } })
+    expect(await edit('nowhere')).toEqual({ ok: false, problem: { problem: 'not_found' } })
+  })
+
+  it('reads to an agent by the name a component has now', () => {
+    const frame = screen()
+    expect(compactFrameHtml(frame)).toContain('<doop-use component="Tag"')
+    const [def] = store.getComponents(canvasId)
+    store.saveComponent(canvasId, { ...def!, name: 'Badge' })
+    expect(compactFrameHtml(frame)).toContain('<doop-use component="Badge"')
+    expect(compactFrameHtml(frame)).not.toContain('component="Tag"')
+    expect(instancesIn(frame)[0]).toMatchObject({ component: 'Badge' })
+  })
+
+  it('leaves the frame, its map and the room alone when the save is refused', async () => {
+    const frame = screen()
+    const { html } = frame
+    const source = sourceOf(frame)
+    sent = []
+    refuseNextWrite()
+    await expect(save(frame, html.replace('before', 'after'))).rejects.toThrow('storage refused')
+    expect(frame.html).toBe(html)
+    expect(sourceOf(frame)).toBe(source)
+    expect(sent).toEqual([])
   })
 })
 

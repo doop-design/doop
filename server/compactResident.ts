@@ -1,6 +1,7 @@
 import { rememberBrowserSource } from './browserSource.ts'
 import { renderNotices } from './componentRenderReports.ts'
 import { createHash } from 'node:crypto'
+import { slotsOf } from '../shared/componentEngine.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import { isDeleted, isHollow, renderRevOf } from '../shared/components.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
@@ -8,6 +9,7 @@ import { componentsUsedBy } from '../shared/frameCompose.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
 import { restingHtml } from '../shared/frameRest.ts'
 import { readStored, wakingHtml } from '../shared/frameWake.ts'
+import { sameStored } from '../shared/slotKeys.ts'
 import type { Frame } from '../shared/types.ts'
 import { env } from './env.ts'
 import { WORKER_THRESHOLD } from './frameThread.ts'
@@ -55,8 +57,8 @@ export function verifyCompactRead(
         used.some((def) => isHollow(def) || isDeleted(def) || def.template.length >= WORKER_THRESHOLD)
       )
         return
-      const source = restingHtml(view, used)
-      if (source !== stored || wakingHtml(source, used, id) !== view) return
+      const source = stored as SourceHtml
+      if (!sameStored(restingHtml(view, used), source) || wakingHtml(source, used, id) !== view) return
       return { source, expected: digest(view), indices: used.map((def) => defs.indexOf(def)) }
     })
   } catch {
@@ -88,7 +90,7 @@ export type ResidentRefresh = (frame: Frame) => void
 
 // Definitions are replaced on save. Scan their text once even when a
 // template is used thousands of times, without keeping an old revision alive.
-const shapes = new WeakMap<ComponentDef, { assets: boolean; children: string }>()
+const shapes = new WeakMap<ComponentDef, { assets: boolean; children: string; slots: string }>()
 function shape(def: ComponentDef) {
   const cached = shapes.get(def)
   if (cached) return cached
@@ -99,7 +101,7 @@ function shape(def: ComponentDef) {
   // a descendant to a definition outside the previous closure. Compare
   // the full opening tags, including quoted values containing ">".
   const children = JSON.stringify(def.template.match(/<doop-use\b(?:[^<>"']|"[^"]*"|'[^']*')*>/gi) ?? [])
-  const value = { assets, children }
+  const value = { assets, children, slots: JSON.stringify(slotsOf(def.template)) }
   shapes.set(def, value)
   return value
 }
@@ -120,7 +122,8 @@ export function refreshResident(
     const def = defs.find((candidate) => candidate.id === old.id)
     if (!def || isHollow(def) || isDeleted(def) || def.template.length >= WORKER_THRESHOLD) return
     if (renderRevOf(def) !== renderRevOf(old)) {
-      if (def.name !== old.name || shape(def).children !== shape(old).children) return
+      const [now, then] = [shape(def), shape(old)]
+      if (def.name !== old.name || now.children !== then.children || now.slots !== then.slots) return
       different = true
     }
     next.push(def)

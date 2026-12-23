@@ -12,6 +12,7 @@ vi.mock('../server/db/persist.ts', () => {
   const noop = () => undefined
   return {
     deleteCanvas: noop,
+    dropFrameSaves: noop,
     deleteFrame: noop,
     deleteGuideline: noop,
     deleteToken: noop,

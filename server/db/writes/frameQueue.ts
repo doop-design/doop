@@ -3,7 +3,7 @@ import { noteFailedWrite, swallow } from './lifecycle.ts'
 
 /** The writer owns SQL and compaction. The queue owns debounce, generation
  * checks and retries. A write finishing late can only clear its own generation. */
-export function createFrameQueue(writeFrameRow: (frame: Frame, allowWorker: boolean) => Promise<void>) {
+export function createFrameQueue(writeFrameRow: (frame: Frame, mustLand: boolean) => Promise<void>) {
   /* Streaming appends update a frame's html on every chunk — debounce per frame
    so the DB sees one row write per burst, not one per keystroke of the reveal. */
   const frameTimers = new Map<string, NodeJS.Timeout>()
@@ -32,7 +32,7 @@ export function createFrameQueue(writeFrameRow: (frame: Frame, allowWorker: bool
     if (existing) clearTimeout(existing)
     frameTimers.delete(f.id)
     // This caller needs its row on disk even if a later save starts before it returns.
-    await writeFrame(f, false)
+    await writeFrame(f, true)
   }
 
   function queueFrameRow(f: Frame, immediate = false) {
@@ -53,10 +53,10 @@ export function createFrameQueue(writeFrameRow: (frame: Frame, allowWorker: bool
     )
   }
 
-  async function writeFrame(f: Frame, allowWorker = true) {
+  async function writeFrame(f: Frame, mustLand = false) {
     writesInFlight.set(f.id, (writesInFlight.get(f.id) ?? 0) + 1)
     try {
-      await writeFrameRow(f, allowWorker)
+      await writeFrameRow(f, mustLand)
     } catch (error) {
       /* not given up: the frame stays dirty, and the idle sweep writes it again (retryFrameWrite) */
       noteFailedWrite('frames', false)
