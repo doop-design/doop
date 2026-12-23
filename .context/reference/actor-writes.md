@@ -195,7 +195,7 @@ page: [INDEX.md](INDEX.md).
 - Once an actor canvas is open, the revision memory holds is noted (`noteAppliedBaseline`). An actor canvas's
   follower whose index is ahead of memory on a reconnect (`whenBehind`) gives a reply on its way the feeder's grace
   (`catchUpTo`, `gapMs`) before reading memory again. A frame filed while its HTML was out of memory has its
-  `asset_refs` worked out from its HTML read back, or when its page is next read (`server/actorRefs.ts`); an
+  `asset_refs` and `component_refs` worked out from its HTML read back, or when its page is next read (`server/actorRefs.ts`); an
   upgrade made reading an actor canvas's frame is memory's alone. Tests: `tests/actorCanvases.fast.test.ts`,
   `tests/actorRefs.test.ts`, `tests/canvasWrites.test.ts`, `tests/actorHostFeeder.test.ts`, and
   `tests/actorNewCanvas.server.test.ts` (end to end).

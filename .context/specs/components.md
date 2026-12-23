@@ -301,13 +301,22 @@ Tests: `workBudget.test.ts`, `workBudget.server.test.ts`.
 
 ## Usage counts
 
-`server/componentUsage.ts` answers "where is each component used" for a whole canvas from one pass over
-its frames: a string scan for instance markers, never a parse, kept per frame until that frame is written
-(its `updatedAt` moves) or rendered again (its `rendered` moves). `catalog(canvas)` (the list in `get_canvas`, `list_components` and the
-resident prompt) takes every component's count from that one pass instead of splitting every frame once per
-component. `update_component`'s impact (instances, frames, approvals affected) reads the same index and
-parses no frame; there is no dry run and no orphaned-override report, since an update is undone with
-`restore_component_version`. Tests: `componentUsage.test.ts`.
+Two questions, two answers.
+
+Where is each component used, for the lists people and agents read: `server/componentPlacements.ts`, from what each
+frame places ([`component_refs`](../reference/frame-storage.md)) and what each component is built from (its definition).
+`instances` counts the ones placed, swapped ones and ones in a slot included; `inside` names the components that have it
+in their template; `usage_by_frame` lists the frames placing it. A frame that has it only through another component is
+not listed: an instance may hide, swap or fill in what its template holds, which only rendering tells. A deleted
+component is in use while it, or a component built from it, is placed. No frame is rendered, and none out of memory is read. `catalog(canvas)` (the list in `get_canvas`,
+`list_components` and the resident prompt) takes every component's answer from one pass.
+
+What does a change to one component reach: `server/componentUsage.ts`, from the frames as they render, nested copies
+counted one by one. One pass over the canvas's frames: a string scan for instance markers, never a parse, kept per frame
+until that frame is written (its `updatedAt` moves) or rendered again (its `rendered` moves). `update_component`'s impact
+(instances, frames, approvals affected) and a deletion's count read this and parse no frame; there is no dry run and no
+orphaned-override report, since an update is undone with `restore_component_version`. Tests: `componentUsage.test.ts`,
+`componentRefs.test.ts`.
 
 ## Agent surface
 

@@ -604,11 +604,19 @@ describe.each([
       } finally {
         room.close()
       }
-      const saved = await restart()
+      const saved = await restart([
+        ['select outline_at, html_length from frames where id = $1', [frame.id]],
+        ['select component_id, placed from component_refs where frame_id = $1', [frame.id]],
+      ])
       expect(saved.frames.get(frame.id)).toEqual({
         html: source.replace('label="Old"', 'label="New"'),
         updatedAt: version,
       })
+      /* what the frame uses is filed in the edit's own transaction */
+      expect(saved.edited).toEqual([
+        [{ outline_at: version, html_length: source.length }],
+        [{ component_id: badgeId, placed: 2 }],
+      ])
       expect(saved.versions.filter((v) => v.frameId === frame.id)).toEqual([{ frameId: frame.id, html: source }])
       // Before a canvas read can warm the rest of the page, only this
       // frame should be resident. Old and New have the same length.

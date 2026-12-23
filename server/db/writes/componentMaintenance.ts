@@ -3,6 +3,8 @@ import { and, eq } from 'drizzle-orm'
 import { checkConversion, validBackup } from '../../../shared/componentMaintenance.ts'
 import type { ComponentDef } from '../../../shared/components.ts'
 import type { Db } from '../index.ts'
+import { outlineIn } from '../../storedText.ts'
+import { outlineColumns, writeOutlined } from './frameOutline.ts'
 import { canvases, components, frames } from '../schema.ts'
 
 type Reader = Pick<Db, 'select'>
@@ -55,7 +57,13 @@ export async function maintainServerFrame(
     const defs = await maintenanceDefinitions(tx, canvasId, true)
     const patch = checkConversion('server', row, defs, backup, action)
     if (typeof patch === 'string') return patch
-    await tx.update(frames).set(patch).where(where)
+    const outline = outlineIn(patch.html, defs)
+    const write = tx
+      .update(frames)
+      .set({ ...patch, ...outlineColumns(outline, patch.updatedAt) })
+      .where(where)
+      .returning({ id: frames.id })
+    await writeOutlined(tx, write, outline)
     return action === 'apply' ? 'applied' : 'restored'
   })
 }

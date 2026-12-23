@@ -29,18 +29,22 @@ vi.mock('../server/db/index.ts', async () => {
   /* the queries the save path makes, all finding nothing */
   const found = async () => []
   const rows = { orderBy: () => ({ limit: found, offset: found }) }
-  return {
-    db: {
-      insert: (table: unknown) => ({
-        values: (row: unknown) =>
-          table === frameVersions
-            ? insert(row)
-            : { onConflictDoUpdate: async () => insert(row), onConflictDoNothing: async () => insert(row) },
-      }),
-      select: () => ({ from: () => ({ where: () => rows }) }),
-      delete: () => ({ where: async () => {} }),
-    },
+  const db = {
+    insert: (table: unknown) => ({
+      values: (row: unknown) =>
+        table === frameVersions
+          ? insert(row)
+          : /* a frame's row, written in one statement with what it uses (writeOutlined) */
+            {
+              onConflictDoUpdate: () => ({ returning: () => insert(row) }),
+              onConflictDoNothing: async () => insert(row),
+            },
+    }),
+    select: () => ({ from: () => ({ where: () => rows }) }),
+    delete: () => ({ where: async () => {} }),
+    execute: async () => {},
   }
+  return { db }
 })
 
 restFramesThrough(() => [])
@@ -262,7 +266,9 @@ describe('a large frame edited again', () => {
       expect(refs).toEqual(view.includes('/a/pic123.png') ? [[{ assetId: 'pic123', frameId: 'assets' }]] : [])
       expect(view.includes('/a/pic123.png')).toBe(where !== 'nothing')
       /* its HTML is written out to look for them only when it can hold one */
-      expect(written).toEqual(where === 'nothing' ? [] : ['write out frame assets'])
+      expect(written.filter((name) => name !== 'describe frame')).toEqual(
+        where === 'nothing' ? [] : ['write out frame assets'],
+      )
     } finally {
       stop()
       restFramesThrough(() => [def])

@@ -221,15 +221,17 @@ describe('the propagation queue', () => {
       expect(residentDigest(frame)).toBeUndefined()
       expect(residentOverview(frame)).toBeUndefined()
       const expected = wakingHtml(stored, defs, frame.id)
-      expect(frameSummary(frame).htmlBytes).toBe(expected.length)
-      expect(residentOverview(frame)?.length).toBe(expected.length)
+      expect(frameSummary(frame).htmlBytes).toBe(stored.length)
+      expect(residentOverview(frame)).toBeUndefined()
       expect(frame.html).toBe(expected)
+      expect(residentOverview(frame)?.length).toBe(expected.length)
       expect(frame.html).toContain('btn fresh')
       expect(residentDigest(frame)).toBeTruthy()
     }
     const first = copies[0]!
     const prior = residentDigest(first)
-    const length = first.html.length
+    /* what is stored names the component and says nothing of its markup */
+    const length = entries[0]!.stored.length
     const mark = first.rendered
     const def = current(canvas.id, button.id)
     const change = (template: string) =>
@@ -243,7 +245,7 @@ describe('the propagation queue', () => {
       transaction(() => {
         store.rerenderFrame(first.id, upgrade)
         expect(residentDigest(first)).toBeUndefined()
-        expect(frameSummary(first).htmlBytes).toBeGreaterThan(length)
+        expect(frameSummary(first).htmlBytes).toBe(length)
         expect(first.html).toContain('btn again-longer')
         throw new Error('refused')
       }),

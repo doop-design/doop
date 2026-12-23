@@ -14,7 +14,7 @@
    component works whichever one the host speaks. */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { residentOverview } from './frameHtml.ts'
+import { frameLength } from './storedText.ts'
 import { env } from './env.ts'
 import { SCREENSHOT_QUALITY } from './previews.ts'
 import type { Frame } from '../shared/types.ts'
@@ -72,7 +72,7 @@ export function previewOf(canvas: { id: string; name: string }, frames: Frame[])
          card's content policy (resourceDomains below) does not allow */
       image_url: `${origin()}/i/${f.id}.jpg?scale=1&quality=${SCREENSHOT_QUALITY}&v=${f.updatedAt}&card`,
       url: `${canvasUrl}?frame=${f.id}`,
-      empty: residentOverview(f)?.empty ?? f.html.trim().length === 0,
+      empty: frameLength(f) === 0,
     })),
   }
 }
