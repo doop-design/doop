@@ -373,6 +373,88 @@ describe('a frame the server could not make again', () => {
     )
   })
 
+  it('is linked with the frames of its group that came back before it, both ways', async () => {
+    const to = (...ids: string[]) =>
+      ids.map((id) => `<a data-doop-on="click" data-doop-action="navigate:${id}">${id}</a>`).join('')
+    const trio = [
+      { ...a, name: 'A', html: to('b', 'c') },
+      { ...a, id: 'b', name: 'B', html: to('a', 'c') },
+      { ...a, id: 'c', name: 'C', html: to('a', 'b') },
+    ]
+    useStore.getState().setCanvas({ id: 'c', name: 'Canvas', frames: trio, createdAt: 1, updatedAt: 1 })
+    let version = 20
+    vi.mocked(api.updateFrame).mockImplementation(async (id, patch, expected) => {
+      /* each save is of the frame as it is now, never of an older one */
+      expect(expected).toBe(current(id)!.updatedAt)
+      return { ...current(id)!, ...patch, updatedAt: ++version }
+    })
+    /* one more comes back with each undo */
+    const offline = new TypeError('Failed to fetch')
+    remake().mockRejectedValueOnce(offline).mockRejectedValueOnce(offline)
+    remove(trio)
+    await undo()
+    expect(names()).toEqual(['C'])
+    vi.mocked(api.createFrame).mockRejectedValueOnce(offline)
+    await undo()
+    expect(names()).toEqual(['C', 'B'])
+    await undo()
+    expect(names()).toEqual(['C', 'B', 'A'])
+
+    const frames = useStore.getState().canvas!.frames
+    const named = new Map(frames.map((frame) => [frame.id, frame.name]))
+    const links = (name: string) =>
+      [...frames.find((frame) => frame.name === name)!.html.matchAll(/navigate:([\w-]+)/g)].map(([, id]) =>
+        named.get(id!),
+      )
+    expect(links('A')).toEqual(['B', 'C'])
+    expect(links('B')).toEqual(['A', 'C'])
+    expect(links('C')).toEqual(['A', 'B'])
+  })
+
+  it('is made once, though the page of the frame it links to cannot be read', async () => {
+    const pages = [
+      { id: 'one', name: 'One' },
+      { id: 'two', name: 'Two' },
+    ]
+    const pair = [
+      { ...a, pageId: 'one', html: '<a data-doop-on="click" data-doop-action="navigate:b">B</a>' },
+      { ...b, pageId: 'two', html: '<a data-doop-on="click" data-doop-action="navigate:a">A</a>' },
+    ]
+    useStore.getState().setCanvas({ id: 'c', name: 'Canvas', pages, frames: pair, createdAt: 1, updatedAt: 1 })
+    const create = remake().mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    remove(pair)
+    await undo()
+    expect(names()).toEqual(['B'])
+
+    /* what this browser holds of B is out of date */
+    const link = pair[1]!.html
+    useStore.getState().patchFrameLocal(useStore.getState().canvas!.frames[0]!.id, { html: `<i>old</i>${link}` })
+    useStore.getState().setPageStale('two')
+    vi.useFakeTimers()
+    const notices: (string | undefined)[] = []
+    const unsubscribe = useStore.subscribe((state) => notices.push(state.notice?.text))
+    const update = vi.mocked(api.updateFrame)
+    update.mockClear()
+    const undone = undo()
+    await vi.runAllTimersAsync()
+    await undone
+    vi.useRealTimers()
+    unsubscribe()
+    const [backB, backA] = useStore.getState().canvas!.frames
+    expect([backB!.name, backA!.name]).toEqual(['B', 'A'])
+    /* B's HTML is not here to be written: it stays as the server has it */
+    expect(update.mock.calls.map(([id]) => id)).not.toContain(backB!.id)
+    expect(notices).toContainEqual(expect.stringMatching(/save the design/))
+    await undo()
+    expect(create).toHaveBeenCalledTimes(3)
+
+    /* nor is the old copy what comes back later */
+    await redo()
+    await redo()
+    await undo()
+    expect(create.mock.lastCall![1]).toMatchObject({ name: 'B', html: expect.not.stringContaining('old') })
+  })
+
   it('stays to be redone, alone or on a page that did come back', async () => {
     const create = remake()
     recordCreates([a])
