@@ -1398,14 +1398,13 @@ export function useMarkup(
 ): string {
   const rest: Record<string, PartOverride> = {}
   const slotChildren: string[] = []
-  const stored = name === state.componentId
   const slotParts = def ? partsOfShared(def.template) : new Map<string, PartInfo>()
   for (const [key, override] of Object.entries(state.overrides.parts ?? {})) {
     const { slot, ...others } = override
     if (slot !== undefined) {
       const el = slotParts.get(key)?.el
       const slotName = (el && attrOf(el, DOOP_ATTR.slot)) ?? key
-      slotChildren.push(stored ? slotFill(slotName, key, slot) : slotFill(slotName, undefined, withoutSlotKeys(slot)))
+      slotChildren.push(slotFill(slotName, key, slot))
     }
     if (Object.keys(others).length) rest[key] = others
   }
@@ -1414,11 +1413,9 @@ export function useMarkup(
   if ((!part || withId) && isElementId(state.instanceId)) tag += attrText('id', state.instanceId)
   for (const [prop, value] of Object.entries(state.overrides.props ?? {}).sort(([a], [b]) => a.localeCompare(b)))
     tag += attrText(prop, value)
-  if (Object.keys(rest).length) {
-    const json = stableJson(rest)
-    tag += attrText('overrides', stored ? json : withoutSlotKeys(json))
-  }
-  return `${tag}>${slotChildren.join('')}</${USE_TAG}>`
+  if (Object.keys(rest).length) tag += attrText('overrides', stableJson(rest))
+  const markup = `${tag}>${slotChildren.join('')}</${USE_TAG}>`
+  return name === state.componentId ? markup : withoutSlotKeys(markup)
 }
 
 /** The content of one slot in a `<doop-use>`: `key` for a stored one. */

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { compactDocument, contextOfDefs } from '../shared/componentEngine.ts'
+import { sameMarkup } from '../shared/attrAngles.ts'
+import { compactDocument, contextOfDefs, escapeAttr } from '../shared/componentEngine.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import { blankComponent, prepareFrameHtml, type FrameWriteStore } from '../shared/framePipeline.ts'
 import { restingHtml } from '../shared/frameRest.ts'
@@ -188,12 +189,48 @@ describe('two stored texts', () => {
     expect(sameStored(b, a)).toBe(same)
     /* and as an overrides attribute holds it, two deep */
     const inside = (html: string) => {
-      const attr = (value: object) => JSON.stringify(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;')
-      const one = `<doop-use component="c" overrides="${attr({ p: { slot: html } })}"></doop-use>`
-      return `<doop-use component="c" overrides="${attr({ p: { slot: one } })}"></doop-use>`
+      const holding = (slot: string) =>
+        `<doop-use component="c" overrides="${escapeAttr(JSON.stringify({ p: { slot } }))}"></doop-use>`
+      return holding(holding(html))
     }
     expect(inside(a)).toContain('&amp;quot;')
     expect(sameStored(inside(a), inside(b))).toBe(same)
     expect(withoutSlotKeys(inside(fill('top', 'abcd')))).toBe(inside(fill('top')))
+  })
+})
+
+describe('a slot key that is content', () => {
+  const tag = '<template slot="top" data-doop-slot-key="demo">'
+  const shownTag = tag.replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  it.each([
+    ['an attribute in a text', '<code> data-doop-slot-key="demo"</code>'],
+    ['a tag in a text', `<code>${shownTag}</code>`],
+    ['a script', `<script>const html = '${tag}'</script>`],
+    ['a comment', `<!-- ${tag} -->`],
+    ['another attribute', `<i title="${escapeAttr(tag)}"></i>`],
+  ])('is left as it is in %s', (_what, content) => {
+    expect(withoutSlotKeys(content)).toBe(content)
+    expect(slotsAsEdited(content, '')).toBe(content)
+    expect(sameMarkup(content, content.replace('demo', 'other'))).toBe(false)
+  })
+
+  it('is left as it is in the overrides of an instance, beside one that is not', () => {
+    const holding = (slot: string) =>
+      `<doop-use component="c" overrides="${escapeAttr(JSON.stringify({ p: { slot } }))}"></doop-use>`
+    const content = `<code>${shownTag}</code><i title="${escapeAttr(tag)}"></i><script>'${tag}'</script>`
+    expect(withoutSlotKeys(holding(content))).toBe(holding(content))
+    const use = (fill: string) => holding(`${content}<doop-use component="d">${fill}x</template></doop-use>`)
+    expect(withoutSlotKeys(use(tag))).toBe(use('<template slot="top">'))
+  })
+
+  it('is what an agent reads, and saves back', () => {
+    const text = `<code> data-doop-slot-key="demo" ${shownTag}</code>`
+    const view = written(body(FILLED.replace('<i>My body</i>', text)))
+    const agents = compactDocument(
+      view,
+      contextOfDefs(() => defs),
+    )
+    expect(agents).toContain(text)
+    expect(written(agents, view)).toBe(view)
   })
 })
