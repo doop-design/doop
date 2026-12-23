@@ -80,17 +80,6 @@ const SEARCH_LABEL: Partial<Record<Tab, PlainMessageKey>> = {
   feedback: 'admin.searchFeedback',
 }
 
-/**
- * The instance index: every canvas, every account. Read-only apart from
- * support fixes on an account (ban, add to a workspace) and closing content
- * reports — the way to
- * look inside someone's canvas is "view as", which hands you a real (but
- * read-only, 15-minute) session as its owner rather than granting admins a
- * privileged read path through the canvas gate.
- *
- * Its own screen, like Settings: a rail of its panes and the way back,
- * rather than the app rail with the instance tacked on under everything else.
- */
 export function Admin() {
   const t = useT()
   const [data, setData] = useState<{ total: number; canvases: AdminCanvas[] } | null>(null)
@@ -101,7 +90,6 @@ export function Admin() {
      window.confirm is a silent "cancel" in the desktop shell's webview */
   const [confirmBan, setConfirmBan] = useState<{ user: AdminUser; banned: boolean } | null>(null)
   const [addingToWorkspace, setAddingToWorkspace] = useState<AdminUser | null>(null)
-  /* why the last view-as or ban did not happen */
   const [accountError, setAccountError] = useState<PlainMessageKey | null>(null)
   const [q, setQ] = useState('')
   const [denied, setDenied] = useState(false)

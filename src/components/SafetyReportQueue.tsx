@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ReportKind, SafetyReport } from '../../shared/contentSafety'
+import { SAFETY_PAGE_SIZE, type ReportKind, type SafetyReport } from '../../shared/contentSafety'
 import { adminApi, type AdminCanvas, type AdminUser } from '../lib/api'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { timeAgo } from '../lib/time'
@@ -19,7 +19,8 @@ const kindLabel = {
 function canvasPath(report: SafetyReport) {
   const path = `/c/${encodeURIComponent(report.canvasId)}`
   if (!report.targetId || (report.kind !== 'frame' && report.kind !== 'comment')) return path
-  return `${path}?${report.kind}=${encodeURIComponent(report.targetId)}`
+  const id = report.kind === 'comment' ? (report.threadId ?? report.targetId) : report.targetId
+  return `${path}?${report.kind}=${encodeURIComponent(id)}`
 }
 
 interface Props {
@@ -33,6 +34,9 @@ export function SafetyReportQueue({ canvases, users, onViewAs, onBan }: Props) {
   const t = useT()
   const [reports, setReports] = useState<SafetyReport[] | null>(null)
   const [revision, setRevision] = useState(0)
+  const [after, setAfter] = useState<string>()
+  const [more, setMore] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [resolving, setResolving] = useState(false)
@@ -41,24 +45,33 @@ export function SafetyReportQueue({ canvases, users, onViewAs, onBan }: Props) {
 
   useEffect(() => {
     let live = true
-    adminApi.safetyReports().then(
+    adminApi.safetyReports(after).then(
       (rows) => {
-        if (live) setReports(rows)
+        if (!live) return
+        setReports((previous) => (after && previous ? [...previous, ...rows] : rows))
+        setMore(rows.length === SAFETY_PAGE_SIZE)
+        setLoading(false)
       },
       () => {
-        if (live) setFailed(true)
+        if (live) {
+          setFailed(true)
+          setLoading(false)
+        }
       },
     )
     return () => {
       live = false
     }
-  }, [revision])
+  }, [revision, after])
 
   function refresh(afterResolve = false) {
     setResolved(afterResolve)
     setFailed(false)
     setResolveError(null)
+    setLoading(true)
     setReports(null)
+    setAfter(undefined)
+    setMore(false)
     setRevision((r) => r + 1)
   }
 
@@ -78,7 +91,7 @@ export function SafetyReportQueue({ canvases, users, onViewAs, onBan }: Props) {
   }
 
   const accounts = new Map(users.map((user) => [user.id, user]))
-  const loading = !reports && !failed
+  const last = reports?.at(-1)
   return (
     <section className="mt-5 max-w-[1000px]" aria-label={t('admin.safetyNav')}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -104,7 +117,6 @@ export function SafetyReportQueue({ canvases, users, onViewAs, onBan }: Props) {
         {reports?.map((report) => {
           const canvas = canvases.find((item) => item.id === report.canvasId)
           const owner = accounts.get(report.canvasOwnerId ?? canvas?.ownerId ?? '')
-          // Only the server can attribute a report. The owner need not be its subject.
           const subject = report.subjectId ? accounts.get(report.subjectId) : undefined
           const href = canvasPath(report)
           return (
@@ -119,6 +131,10 @@ export function SafetyReportQueue({ canvases, users, onViewAs, onBan }: Props) {
                 <h3 className="mt-2 font-medium">{report.reason}</h3>
                 {report.details && <p className="mt-1 whitespace-pre-wrap text-ink-soft">{report.details}</p>}
                 <dl className="mt-3 grid gap-1 text-body sm:grid-cols-[auto_1fr] sm:gap-x-3">
+                  <dt className="text-ink-faint">{t('admin.safetyReportId')}</dt>
+                  <dd>
+                    <code>{report.id}</code>
+                  </dd>
                   <dt className="text-ink-faint">{t('admin.safetyCanvas')}</dt>
                   <dd>
                     {canvas && <span className="mr-2">{canvas.name}</span>}
@@ -170,6 +186,18 @@ export function SafetyReportQueue({ canvases, users, onViewAs, onBan }: Props) {
           )
         })}
       </ol>
+      {more && last && !failed && (
+        <Button
+          variant="ghost"
+          disabled={loading || resolving}
+          onClick={() => {
+            setLoading(true)
+            setAfter(`${last.createdAt}.${last.id}`)
+          }}
+        >
+          {t('admin.safetyMore')}
+        </Button>
+      )}
       <ConfirmDialog
         open={confirm !== null}
         onOpenChange={(open) => !open && setConfirm(null)}

@@ -162,8 +162,6 @@
       }
     },
     {
-      // Repo maintenance scripts, the iOS and Android dev helpers and the desktop release scripts: plain ESM run
-      // directly by node or bun, so they get node globals rather than the browser set.
       "files": [
         "scripts/**/*.{js,mjs}",
         "ios/scripts/**/*.{js,mjs}",

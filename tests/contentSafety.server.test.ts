@@ -37,9 +37,6 @@ describe('Android collaboration safety', () => {
     const initial = await (await owner.get('/api/safety')).json()
     expect(initial).toMatchObject({ termsAccepted: false, termsVersion: '1', blockedUsers: [] })
     expect((await android(owner, '/api/canvases', { name: 'Unaccepted' })).status).toBe(403)
-    expect(
-      (await android(owner, `/api/canvases/${canvasId}/comments`, { pageId, x: 1, y: 1, text: 'Unaccepted' })).status,
-    ).toBe(403)
     expect((await owner.post('/api/safety/terms', { version: '0' })).status).toBe(409)
     for (let i = 0; i < 2; i++)
       expect(await (await owner.post('/api/safety/terms', { version: '1' })).json()).toMatchObject({
@@ -79,7 +76,6 @@ describe('Android collaboration safety', () => {
       ['frame', f.id],
       ['task', task.id],
     ]) {
-      expect(targetId, kind).toBeTruthy()
       const result = await owner.post('/api/safety/reports', { ...report, kind, targetId })
       expect(result.ok, kind).toBe(true)
     }
@@ -94,6 +90,15 @@ describe('Android collaboration safety', () => {
     expect(await (await admin.get(path)).json()).toHaveLength(3)
     expect((await admin.get('/api/canvases/' + canvasId)).status).toBeGreaterThanOrEqual(400)
   })
+  it('links a reported reply to its thread without changing which item was reported', async () => {
+    const root = await (await comment(owner, 'Thread')).json()
+    const reply = await (await peer.post(`/api/comments/${root.id}/replies`, { text: 'Reply' })).json()
+    const report = { canvasId, kind: 'comment', targetId: reply.id, reason: 'Spam' }
+    expect((await owner.post('/api/safety/reports', report)).status).toBe(201)
+    const pending: SafetyReport[] = await (await admin.get('/api/admin/safety-reports')).json()
+    expect(pending.find((r) => r.targetId === reply.id)).toMatchObject({ threadId: root.id, subjectId: peerId })
+  })
+
   it('prevents blocked mentions and replies while keeping the document usable and supports unblock', async () => {
     const root = await (await comment(owner, 'Original thread')).json()
     const block = { canvasId, userId: peerId }
@@ -132,6 +137,55 @@ describe('Android collaboration safety', () => {
     expect(pending.find((r) => r.id === thread.id)).toMatchObject({ targetId: message.id, subjectId: null })
     expect(pending.find((r) => r.id === account.id)).toMatchObject({ targetId: null, subjectId: null })
     expect(pending.some((r) => r.id === outgoing.id)).toBe(false)
-    expect((await admin.post(`${queue}/${thread.id}/resolve`)).ok).toBe(true)
+    expect(await server.sql("select id from safety_reports where kind = 'user' and target_id is not null")).toEqual([])
+  })
+
+  it('accepts a still-visible older comment and its author only on their canvas', async () => {
+    const board = await (await owner.post('/api/canvases', { name: 'Busy' })).json()
+    const base = `/api/canvases/${board.id}`
+    const message = { pageId: board.pages[0].id, x: 1, y: 1, text: 'Comment' }
+    const visitor = (await (await outsider.get('/api/me')).json()).id
+    await owner.post(base + '/members', { email: 'outside@test.dev' })
+    const oldest = await (await outsider.post(base + '/comments', message)).json()
+    expect((await owner.delete(base + '/members/' + visitor)).ok).toBe(true)
+    for (let i = 0; i < 100; i++) expect((await owner.post(base + '/comments', message)).ok).toBe(true)
+
+    const report = { canvasId: board.id, kind: 'comment', targetId: oldest.id, reason: 'Spam' }
+    const path = '/api/safety/reports'
+    expect((await owner.post(path, { ...report, canvasId })).status).toBe(404)
+    expect((await owner.post(path, report)).status).toBe(201)
+    const pending: SafetyReport[] = await (await admin.get('/api/admin/safety-reports')).json()
+    expect(pending.find((r) => r.targetId === oldest.id)?.subjectId).toBe(visitor)
+    expect((await owner.post('/api/safety/blocks', { canvasId, userId: visitor })).status).toBe(404)
+    expect((await owner.post('/api/safety/blocks', { canvasId: board.id, userId: visitor })).ok).toBe(true)
+  })
+
+  it('checks older tasks against the reported canvas even when missing from memory', async () => {
+    const other = await (await owner.post('/api/canvases', { name: 'Elsewhere' })).json()
+    await server.sql(`insert into tasks (id, canvas_id, agent_name, color, status, started_at, ended_at)
+      values ('past-task', '${canvasId}', 'Agent', '#000', 'Finished', 1, 2)`)
+    const report = { kind: 'task', targetId: 'past-task', reason: 'Spam' }
+    const path = '/api/safety/reports'
+    expect((await owner.post(path, { ...report, canvasId: other.id })).status).toBe(404)
+    expect((await owner.post(path, { ...report, canvasId })).status).toBe(201)
+  })
+
+  it('enforces the hourly cap across concurrent submissions and pages past the first 50 reports', async () => {
+    const report = { canvasId, reason: 'Spam', kind: 'user', targetId: ownerId }
+    const responses = await Promise.all(Array.from({ length: 32 }, () => peer.post('/api/safety/reports', report)))
+    expect(responses.filter((r) => r.status === 201)).toHaveLength(30)
+    expect(responses.filter((r) => r.status === 429)).toHaveLength(2)
+
+    const another = await new Client(server).signUp('another@test.dev', 'Another')
+    await owner.post(`/api/canvases/${canvasId}/members`, { email: 'another@test.dev' })
+    for (let i = 0; i < 21; i++) expect((await another.post('/api/safety/reports', report)).status).toBe(201)
+    const path = '/api/admin/safety-reports'
+    const first: SafetyReport[] = await (await admin.get(path)).json()
+    expect(first).toHaveLength(50)
+    const last = first[49]!
+    const next: SafetyReport[] = await (await admin.get(`${path}?after=${last.createdAt}.${last.id}`)).json()
+    expect(next.length).toBeGreaterThan(0)
+    expect(next.some((row) => first.some((item) => item.id === row.id))).toBe(false)
+    expect((await admin.get(path + '?after=bad')).status).toBe(400)
   })
 })

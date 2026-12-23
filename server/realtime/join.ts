@@ -117,7 +117,6 @@ async function joinAsGuest(
   const sent: SentFrames = new Map()
   const opened = canvasForInit(canvas, onDemand ? pageId : 'all', { composes, sent, canvasId: canvas.id }, ahead)
   const { guidelines: _guidelines, memberIds: _memberIds, memberRoles: _memberRoles, ...shown } = opened.canvas
-  /* it joins right after, with no wait between: a refused `init` leaves no connection in the room */
   const initSent = send(ws, {
     type: 'init',
     canvas: {
@@ -155,7 +154,6 @@ async function joinAsGuest(
     shown: new Set([pageId]),
     onDemand,
     composes,
-    /* a guest gets no ticket for the actor: the room sends it frames' HTML */
     actorReads: false,
     sent,
   })
@@ -298,7 +296,7 @@ export async function joinRoom(
     )
     const others = [...room(msg.canvasId)].filter((c) => c.ws !== ws && !c.silent).map((c) => c.presence)
     const agents = agentsInRoom(msg.canvasId)
-    /* it joins right after, with no wait between: a refused `init` leaves no connection in the room */
+    // An await before joinConnection could lose a room broadcast after this snapshot.
     const initSent = send(ws, {
       type: 'init',
       canvas: {

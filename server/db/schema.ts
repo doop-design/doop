@@ -1400,7 +1400,6 @@ export const instanceSettings = pgTable('instance_settings', {
   updatedBy: text('updated_by'),
 })
 
-/** The version of the community rules an account last accepted (server/contentSafety.ts). */
 export const safetyTerms = pgTable('safety_terms', {
   userId: text('user_id')
     .primaryKey()
@@ -1409,7 +1408,6 @@ export const safetyTerms = pgTable('safety_terms', {
   acceptedAt: bigint('accepted_at', { mode: 'number' }).notNull(),
 })
 
-/** `userId` blocked `blockedId`. */
 export const userBlocks = pgTable(
   'user_blocks',
   {
@@ -1423,9 +1421,6 @@ export const userBlocks = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.blockedId] }), index('user_blocks_blocked_idx').on(t.blockedId)],
 )
 
-/** Content reports for the instance's admins: a pointer to the reported item, never a copy of
- *  private canvas HTML or prompts. The account reported is in `subjectId` alone, so a deleted
- *  account leaves the report but not its id. */
 export const safetyReports = pgTable(
   'safety_reports',
   {

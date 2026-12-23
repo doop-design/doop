@@ -30,7 +30,6 @@ function clientMessage(ws: WebSocket, raw: WebSocket.RawData): ClientMessage | u
   }
   const parsed = clientMessageSchema.safeParse(data)
   if (parsed.success) return parsed.data
-  /* dropped, a join whose limit cannot be read would leave its client waiting for an `init` */
   if (parsed.error.issues.some((issue) => issue.path[0] === 'maxEventBytes')) ws.close(1008, 'invalid maxEventBytes')
   if (!loggedMalformed.has(ws)) {
     loggedMalformed.add(ws)
@@ -64,8 +63,6 @@ export function attachRealtime(server: http.Server): WebSocketServer {
       clientNoContextTakeover: true,
     },
   })
-  /* a client that must bound what it is sent checks, here or with `room:limits`, that this
-     server enforces `maxEventBytes` before it joins */
   wss.on('headers', (headers) => headers.push('Doop-Room-Limits: 1'))
   wss.on('connection', (ws, upgradeReq) => {
     /* the session cookie rides the upgrade request; resolve it once */
@@ -89,7 +86,6 @@ export function attachRealtime(server: http.Server): WebSocketServer {
 
       if (msg.type === 'join') return joinRoom(ws, msg, sessionPromise)
       if (!conn) {
-        /* what the upgrade header says, for a client behind a proxy that strips it */
         if (msg.type === 'room:limits') send(ws, { type: 'room:limits', version: 1 })
         return
       }

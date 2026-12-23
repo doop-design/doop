@@ -18,10 +18,8 @@ vi.mock('../src/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/lib/api')>()),
   adminApi,
 }))
-/* App re-renders the page after a navigation; here the test does it (openQueue) */
 vi.mock('../src/lib/navigate', () => ({ navigate: (to: string) => history.replaceState(null, '', to) }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
-/* the rail pulls in auth, workspaces and modals — none of it is under test */
 vi.mock('../src/components/AppRail', () => ({
   AppRail: ({ children }: { children?: ReactNode }) => <aside>{children}</aside>,
   RailFooter: () => null,
@@ -84,6 +82,7 @@ it('keeps reporter input inert and confirms a ban of the server-identified autho
   expect(row.textContent).toContain(report.details)
   expect(row.querySelector('img')).toBeNull()
   expect(row.textContent).toContain('comment-one')
+  expect(row.textContent).toContain('report-one')
   await click('Ban', row)
   const dialog = document.querySelector('[role="alertdialog"]')!
   expect(dialog.textContent).toContain('author@example.test')
@@ -97,10 +96,11 @@ it('keeps reporter input inert and confirms a ban of the server-identified autho
 it('opens a report outside the recent canvas list through the existing owner session', async () => {
   const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
   adminApi.impersonate.mockResolvedValue({})
+  adminApi.safetyReports.mockResolvedValueOnce([{ ...report, threadId: 'root' }])
   await openQueue()
   await click('Open canvas as Owner')
   expect(adminApi.impersonate).toHaveBeenCalledWith('owner')
-  expect(assign).toHaveBeenCalledWith('/c/board?comment=comment-one')
+  expect(assign).toHaveBeenCalledWith('/c/board?comment=root')
 })
 
 it('stays on the queue and says so when an account switch or a ban fails', async () => {
@@ -143,12 +143,21 @@ it('retries loading, keeps a failed resolution pending and refreshes only after 
   await click('Resolve report', document.querySelector('[role="alertdialog"]')!)
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('Could not resolve')
   expect(container.textContent).toContain('comment-one')
-  expect(adminApi.safetyReports).toHaveBeenCalledTimes(2)
   adminApi.safetyReports.mockResolvedValueOnce([])
   await click('Resolve report')
   await click('Resolve report', document.querySelector('[role="alertdialog"]')!)
   expect(adminApi.resolveSafetyReport).toHaveBeenLastCalledWith('report-one')
-  expect(adminApi.safetyReports).toHaveBeenCalledTimes(3)
   expect(container.textContent).toContain('No pending reports.')
   expect(container.textContent).not.toContain('comment-one')
+})
+
+it('loads later reports without dropping the first page', async () => {
+  const rows = Array.from({ length: 50 }, (_, i) => ({ ...report, id: 'row-' + i }))
+  adminApi.safetyReports.mockResolvedValueOnce(rows).mockResolvedValueOnce([{ ...report, reason: 'Later' }])
+  await openQueue()
+  await click('Load more reports')
+  expect(adminApi.safetyReports).toHaveBeenLastCalledWith('1.row-49')
+  expect(container.querySelectorAll('li')).toHaveLength(51)
+  expect(container.textContent).toContain('Later')
+  expect(container.textContent).not.toContain('Load more reports')
 })

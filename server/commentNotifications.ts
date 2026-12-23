@@ -163,7 +163,6 @@ async function flush(key: string) {
     if (!canvas || !(await canAccessCanvas(batch.userId, canvas))) return
     const [person] = await mailableForComments([batch.userId])
     if (!person) return
-    /* read now, as a block may have been added while the mail waited */
     const blocked = await blockedAuthors(batch.userId)
     const items = batch.items.filter(({ comment }) => !comment.fromUserId || !blocked.has(comment.fromUserId))
     if (!items.length) return

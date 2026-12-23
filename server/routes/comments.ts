@@ -15,8 +15,6 @@ import { blockedInteraction } from '../userBlocks.ts'
 import { requireCanvas, refuseAgentMention, requireFrame } from '../middleware/canvasAccess.ts'
 import { loadCanvasContent } from '../middleware/canvasLoading.ts'
 
-/** Refuse a comment that would reach someone who blocked its author (server/userBlocks.ts).
- *  True when it answered. One that cannot be checked is refused too, and can be sent again. */
 async function refuseBlocked(
   req: express.Request,
   res: express.Response,

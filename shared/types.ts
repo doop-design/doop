@@ -734,11 +734,9 @@ export type ClientMessage =
       actorReads?: boolean
       pageId?: string
       frameId?: string
-      /** the largest server message this client can take, in UTF-8 bytes of the JSON before
-       *  compression. A larger one is not sent: the socket closes with 1009 instead */
+      /** The server closes with 1009 when uncompressed UTF-8 JSON exceeds this byte limit. */
       maxEventBytes?: number
     }
-  /** asked before joining: does this server enforce `maxEventBytes`? */
   | { type: 'room:limits' }
   /** the browser opens a page whose frames' HTML it does not hold (or holds stale) */
   | { type: 'page:load'; pageId: string }

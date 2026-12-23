@@ -1,30 +1,24 @@
 import express from 'express'
-import { and, asc, count, eq, gte, isNull } from 'drizzle-orm'
+import { and, asc, count, eq, gt, gte, isNull, or, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { z } from 'zod'
-import { REPORT_KINDS, type SafetyReport } from '../shared/contentSafety.ts'
-import type { Canvas, ElementComment } from '../shared/types.ts'
+import { REPORT_KINDS, SAFETY_PAGE_SIZE, type SafetyReport } from '../shared/contentSafety.ts'
+import type { ActorKind, Canvas } from '../shared/types.ts'
 import { canAccessCanvas } from './access.ts'
 import * as actions from './actions.ts'
 import { mentionableIds } from './canvasPeople.ts'
 import { db } from './db/index.ts'
 import { user } from './db/auth-schema.ts'
-import { canvases, safetyReports, safetyTerms, userBlocks } from './db/schema.ts'
+import { taskCanvasId } from './db/persist.ts'
+import { canvases, comments, safetyReports, safetyTerms, userBlocks } from './db/schema.ts'
+import { pendingRow } from './db/writes/rowQueue.ts'
 import { holdForResponse } from './middleware/canvasLoading.ts'
 import { NO_PAGES, store } from './store.ts'
 
-/**
- * Community safety: the rules an account accepts, the people it blocks and the content it
- * reports, at /api/safety, and the admins' queue of reports at /api/admin/safety-reports. The
- * Android app is the client of the first (the app stores ask it of an app that shows people's
- * content); what a block stops is in server/userBlocks.ts.
- */
-
-/** the version of the community rules the clients show */
+// Installed Android builds can accept only the version they ship with.
 const TERMS_VERSION = '1'
 const HOUR_MS = 3_600_000
 const MAX_REPORTS_PER_HOUR = 30
-const QUEUE_PAGE = 50
 
 const id = z.string().trim().min(1).max(128)
 const reportSchema = z.object({
@@ -54,43 +48,70 @@ async function safetyState(userId: string) {
   return { termsVersion: TERMS_VERSION, termsAccepted: await termsAccepted(userId), blockedUsers }
 }
 
-/** The Android app may not write to a canvas before its account accepts the community rules:
- *  checked here as well as in the app. Reads, deletions, reports and account recovery go
- *  through, and so does every client that does not say it is the Android app. */
 export async function requireAndroidTerms(req: express.Request, res: express.Response, next: express.NextFunction) {
   const contributes = ['POST', 'PUT', 'PATCH'].includes(req.method)
   if (req.get('X-Doop-Client') !== 'android' || !contributes || (await termsAccepted(req.user!.id))) return next()
   res.status(403).json({ error: 'Accept the community rules before contributing.' })
 }
 
-/** The canvas, kept in memory until the response is done, when the person may open it. */
 async function readableCanvas(res: express.Response, userId: string, canvasId: string): Promise<Canvas | undefined> {
   const canvas = await store.open(canvasId)
   if (!canvas) return undefined
   holdForResponse(res, canvasId, NO_PAGES)
   if (!(await canAccessCanvas(userId, canvas))) return undefined
-  /* the canvas as it is now: it may have been deleted while access was read */
   return store.getCanvas(canvasId)
 }
 
-/** Who wrote a comment. An agent's reply carries the account that ran the agent, who did not
- *  write it; replies from before `authorKind` could be either, so they name nobody. */
-function humanAuthor(comment: ElementComment): string | undefined {
+// Agent replies carry the operator’s ID, and legacy replies may lack authorKind.
+function humanAuthor(comment: {
+  authorKind?: ActorKind | null
+  parentId?: string | null
+  fromUserId?: string | null
+}): string | undefined {
   const human = comment.authorKind === 'user' || (!comment.authorKind && !comment.parentId)
-  return human ? comment.fromUserId : undefined
+  return human ? (comment.fromUserId ?? undefined) : undefined
 }
 
-/** `isPresent`: whether the person is visible in the canvas's room right now. */
+// Android can still display comments outside the server’s 100-entry cache.
+async function reportedComment(canvasId: string, id: string) {
+  const live = (await actions.comments(canvasId)).find((item) => item.id === id)
+  if (live) return live
+  await pendingRow(comments, id)
+  const [stored] = await db
+    .select({ fromUserId: comments.fromUserId, authorKind: comments.authorKind, parentId: comments.parentId })
+    .from(comments)
+    .where(and(eq(comments.canvasId, canvasId), eq(comments.id, id)))
+  return stored
+}
+
+async function wroteComment(canvasId: string, userId: string) {
+  if ((await actions.comments(canvasId)).some((item) => humanAuthor(item) === userId)) return true
+  const [stored] = await db
+    .select({ id: comments.id })
+    .from(comments)
+    .where(
+      and(
+        eq(comments.canvasId, canvasId),
+        eq(comments.fromUserId, userId),
+        or(eq(comments.authorKind, 'user'), and(isNull(comments.authorKind), isNull(comments.parentId))),
+      ),
+    )
+    .limit(1)
+  return !!stored
+}
+
+async function accountExists(userId: string): Promise<boolean> {
+  const [account] = await db.select({ id: user.id }).from(user).where(eq(user.id, userId))
+  return !!account
+}
+
 export function createSafetyRouter(isPresent: (canvasId: string, userId: string) => boolean): express.Router {
-  /** Someone met on this canvas: in its room, on it for good, or the author of a comment. */
   async function isParticipant(canvas: Canvas, userId: string): Promise<boolean> {
     const met =
       isPresent(canvas.id, userId) ||
       (await mentionableIds(canvas)).includes(userId) ||
-      (await actions.comments(canvas.id)).some((comment) => humanAuthor(comment) === userId)
-    if (!met) return false
-    const [account] = await db.select({ id: user.id }).from(user).where(eq(user.id, userId))
-    return !!account
+      (await wroteComment(canvas.id, userId))
+    return met && accountExists(userId)
   }
 
   const router = express.Router()
@@ -135,54 +156,61 @@ export function createSafetyRouter(isPresent: (canvasId: string, userId: string)
     const canvas = await readableCanvas(res, reporterId, canvasId)
     if (!canvas) return res.status(404).json({ error: 'Canvas not found.' })
 
-    const comment =
-      kind === 'comment' ? (await actions.comments(canvasId)).find((item) => item.id === targetId) : undefined
+    const comment = kind === 'comment' ? await reportedComment(canvasId, targetId) : undefined
     const targetExists = {
       user: () => isParticipant(canvas, targetId),
       comment: () => !!comment,
       frame: () => canvas.frames.some((frame) => frame.id === targetId),
-      task: async () => (await actions.tasks(canvasId)).some((task) => task.id === targetId),
+      task: async () => (await actions.task(canvasId, targetId)) != null || (await taskCanvasId(targetId)) === canvasId,
     }
     if (!(await targetExists[kind]())) return res.status(404).json({ error: 'This item is no longer available.' })
 
-    const createdAt = Date.now()
-    const [recent] = await db
-      .select({ n: count() })
-      .from(safetyReports)
-      .where(and(eq(safetyReports.reporterId, reporterId), gte(safetyReports.createdAt, createdAt - HOUR_MS)))
-    if (recent && recent.n >= MAX_REPORTS_PER_HOUR)
-      return res.status(429).json({ error: 'Too many reports. Try again later.' })
-
-    /* a comment outlives its author's account: it can still be reported, naming nobody */
     const author = comment && humanAuthor(comment)
-    const authorId = author && (await isParticipant(canvas, author)) ? author : null
+    const authorId = author && (await accountExists(author)) ? author : null
     const reportId = nanoid()
-    await db.insert(safetyReports).values({
-      ...parsed.data,
-      id: reportId,
-      reporterId,
-      subjectId: kind === 'user' ? targetId : authorId,
-      /* a reported person is in `subjectId` alone, which is cleared with their account */
-      targetId: kind === 'user' ? null : targetId,
-      createdAt,
+    const saved = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`safety-reports:${reporterId}`}))`)
+      const createdAt = Date.now()
+      const [recent] = await tx
+        .select({ n: count() })
+        .from(safetyReports)
+        .where(and(eq(safetyReports.reporterId, reporterId), gte(safetyReports.createdAt, createdAt - HOUR_MS)))
+      if (recent && recent.n >= MAX_REPORTS_PER_HOUR) return false
+      await tx.insert(safetyReports).values({
+        ...parsed.data,
+        id: reportId,
+        reporterId,
+        subjectId: kind === 'user' ? targetId : authorId,
+        // Account deletion clears subjectId but leaves targetId intact.
+        targetId: kind === 'user' ? null : targetId,
+        createdAt,
+      })
+      return true
     })
+    if (!saved) return res.status(429).json({ error: 'Too many reports. Try again later.' })
     res.status(201).json({ id: reportId })
   })
 
   return router
 }
 
-/** The queue, mounted in adminRouter behind its role check. A report points at a canvas and
- *  gives no way into it: an admin opens one by viewing as someone who can. */
 export const moderationRouter = express.Router()
 
-moderationRouter.get('/', async (_req, res) => {
+moderationRouter.get('/', async (req, res) => {
+  let after
+  if (req.query.after !== undefined) {
+    const cursor = typeof req.query.after === 'string' && /^(\d{1,15})\.([A-Za-z0-9_-]{1,128})$/.exec(req.query.after)
+    if (!cursor) return res.status(400).json({ error: 'Invalid report cursor.' })
+    const at = Number(cursor[1])
+    after = or(gt(safetyReports.createdAt, at), and(eq(safetyReports.createdAt, at), gt(safetyReports.id, cursor[2]!)))
+  }
   const rows = await db
     .select({
       id: safetyReports.id,
       canvasId: safetyReports.canvasId,
       canvasOwnerId: canvases.ownerId,
       kind: safetyReports.kind,
+      threadId: comments.parentId,
       targetId: safetyReports.targetId,
       reason: safetyReports.reason,
       details: safetyReports.details,
@@ -191,11 +219,20 @@ moderationRouter.get('/', async (_req, res) => {
     })
     .from(safetyReports)
     .leftJoin(canvases, eq(canvases.id, safetyReports.canvasId))
-    .where(isNull(safetyReports.resolvedAt))
+    .leftJoin(
+      comments,
+      and(
+        eq(safetyReports.kind, 'comment'),
+        eq(comments.id, safetyReports.targetId),
+        eq(comments.canvasId, safetyReports.canvasId),
+      ),
+    )
+    .where(and(isNull(safetyReports.resolvedAt), after))
     .orderBy(asc(safetyReports.createdAt), asc(safetyReports.id))
-    .limit(QUEUE_PAGE)
-  const reports: SafetyReport[] = rows.map(({ canvasOwnerId, ...report }) => ({
+    .limit(SAFETY_PAGE_SIZE)
+  const reports: SafetyReport[] = rows.map(({ canvasOwnerId, threadId, ...report }) => ({
     ...report,
+    ...(threadId ? { threadId } : {}),
     targetId: report.kind === 'user' ? report.subjectId : report.targetId,
     ...(canvasOwnerId ? { canvasOwnerId } : {}),
   }))

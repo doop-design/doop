@@ -1449,8 +1449,8 @@ export const adminApi = {
     req<AdminInstanceSettings>('/api/admin/instance-settings', { method: 'PATCH', body: JSON.stringify(patch) }),
   stats: () => req<AdminStats>('/api/admin/stats'),
   users: () => req<AdminUser[]>('/api/admin/users'),
-  /** the oldest pending content reports first */
-  safetyReports: () => req<SafetyReport[]>('/api/admin/safety-reports'),
+  safetyReports: (after?: string) =>
+    req<SafetyReport[]>('/api/admin/safety-reports' + (after ? '?after=' + encodeURIComponent(after) : '')),
   resolveSafetyReport: (id: string) =>
     req<{ ok: true }>(`/api/admin/safety-reports/${encodeURIComponent(id)}/resolve`, { method: 'POST' }),
   workspaces: () => req<AdminWorkspace[]>('/api/admin/workspaces'),

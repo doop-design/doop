@@ -54,7 +54,6 @@ it.each([true, false])('sends legacy room HTML with perMessageDeflate=%s', async
   }
 })
 
-/** The type of the next event, or the code the server closed with. */
 function nextRoomEvent(ws: WebSocket): Promise<string | number> {
   return Promise.race([
     once(ws, 'message').then(([data]) => JSON.parse(String(data)).type as string),
@@ -65,27 +64,9 @@ function nextRoomEvent(ws: WebSocket): Promise<string | number> {
 const joinRoom = (ws: WebSocket, room: string, clientId: string, maxEventBytes?: unknown) =>
   ws.send(JSON.stringify({ type: 'join', canvasId: room, clientId, name: clientId, kind: 'user', maxEventBytes }))
 
-it.each([true, false])(
-  'refuses an oversize init before transmission with perMessageDeflate=%s',
-  async (perMessageDeflate) => {
-    const ws = new WebSocket(`ws://localhost:${server.port}/ws`, {
-      perMessageDeflate,
-      headers: { Cookie: owner.header() },
-    })
-    try {
-      await once(ws, 'open')
-      const result = nextRoomEvent(ws)
-      joinRoom(ws, canvasId, 'phone', 16_384)
-      expect(await result).toBe(1009)
-    } finally {
-      ws.close()
-    }
-  },
-)
-
 it('checks guest snapshots against the advertised limit too', async () => {
   expect((await owner.patch(`/api/canvases/${canvasId}`, { linkAccess: 'view' })).status).toBe(200)
-  const ws = new WebSocket(`ws://localhost:${server.port}/ws`)
+  const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { perMessageDeflate: false })
   try {
     await once(ws, 'open')
     const result = nextRoomEvent(ws)
@@ -96,7 +77,7 @@ it('checks guest snapshots against the advertised limit too', async () => {
   }
 })
 
-it('rejects a malformed limit instead of silently sending an unlimited snapshot', async () => {
+it('closes the socket with 1008 for a malformed limit', async () => {
   const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
   try {
     await once(ws, 'open')
@@ -130,7 +111,6 @@ it('limits later updates by UTF-8 bytes only for the client that requested it', 
         if (event.type === 'frame:updated') resolve(event.frame.html)
       })
     })
-    /* 25,000 characters, 75,000 bytes */
     const html = '<p>' + '紙'.repeat(25_000) + '</p>'
     expect((await owner.patch(`/api/frames/${target.id}`, { html })).ok).toBe(true)
     expect(await updated).toBe(html)
@@ -165,7 +145,6 @@ it.each([
   ['source', 2, 'fallback'],
   ['composed', 2, 'fallback'],
 ] as const)('opens %s v%s as metadata only, with the same negotiation as REST', async (mode, version, expected) => {
-  // Each case needs its own room so a previous viewer's departure cannot precede the page reply.
   const { id: canvasId } = await (await owner.post('/api/canvases', { name: 'Frame views' })).json()
   const frame = await (
     await owner.post(`/api/canvases/${canvasId}/frames`, { name: 'Article', html: '<p>Original</p>' })

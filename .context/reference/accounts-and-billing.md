@@ -247,10 +247,32 @@ page: [INDEX.md](INDEX.md).
   `POST /reports` reports a person, comment, frame or agent task on a canvas the person can open, 30 an hour. The
   server names the reported account itself: a comment's human author, never the account an agent ran for, and
   nobody for a frame, a task or a reply older than `authorKind`. Deleting an account removes reports it filed and clears
-  its subject and reviewer IDs from other reports. Admins read the oldest 50 pending at `/admin?pane=safety` (`SafetyReportQueue`,
-  `/api/admin/safety-reports`), open the canvas by viewing as its owner, ban the reported account, and resolve;
-  resolving changes nothing but the queue. Tests: `contentSafety.server.test.ts`, `adminSafetyReports.test.tsx`,
+  its subject and reviewer IDs from other reports. Admins read pending reports oldest first, 50 at a time
+  (`/admin?pane=safety`, `SafetyReportQueue`, `/api/admin/safety-reports?after=<createdAt>.<id>`). Tests:
+  `contentSafety.server.test.ts`, `adminSafetyReports.test.tsx`, `shareLinkRoles.server.test.ts`,
   the blocked mail in `commentNotifications.test.ts`.
+
+  **Handling reports**
+  - Check the whole queue, including later pages. If someone lost access or a visitor left before they
+    could report or block them, take the canvas link, approximate time and any invitation through private
+    support (Settings → Contact support for Doop Cloud, the instance operator for self-hosted servers).
+    Do not ask them to reopen sharing. Escalate repeated invitations or floods to the operator. The queue
+    omits reporter identities. Only authorized operators should investigate abuse using report IDs.
+  - Inspect related reports before banning an owner. Reports point to live content, which might have
+    changed. View as the owner is read-only. For an admin, banned or missing owner, the link uses your
+    own access. If the canvas is private, ask an authorized member to review or escalate to the operator.
+    Never grant yourself access or unban someone to inspect a report.
+  - The web canvas shows only recent history. If a comment or task is missing, an authorized instance
+    operator can check the stored row in `comments` or `tasks`. Match both `canvas_id` and `id` against
+    the report's canvas and target. For a reply, check the parent on the same canvas. Do not copy
+    private content into tickets. If the item is gone, do not infer a violation from the report alone.
+  - For a violation, ask the owner to unpublish the canvas and restrict link sharing, or an authorized
+    editor to remove the offending frame. If that is unsafe or insufficient (including comments or tasks
+    that cannot be removed in the editor), escalate to the instance operator to restrict access to the
+    affected content. Share only the IDs needed to act. Verify that access has actually been restricted
+    before closing the report. A ban affects the account alone. Do not infer authorship from canvas
+    ownership or from who ran an agent. Resolve closes the report without changing the content.
+
 - Profile photos (`shared/avatar.ts`, `server/avatars.ts`): Settings → Your account → Photo uploads a
   PNG/JPG/WebP/GIF under 2 MB as raw bytes to `POST /api/me/avatar`, which stores it as an ordinary
   immutable `/a/` asset and points better-auth's `user.image` at it; `DELETE /api/me/avatar` puts the
