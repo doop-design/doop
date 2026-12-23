@@ -1,7 +1,5 @@
-// Runs in a network-blocked WebView against an inert DOMParser document.
-// Keep syntax compatible with the Android 8 system WebView (Chromium 58).
 // Frame scripts are never loaded or executed. ID remapping mirrors src/lib/layers.ts.
-// oxlint-disable-next-line no-undef -- Chromium 58 has no globalThis, and this only runs in a WebView
+// oxlint-disable-next-line no-undef -- Android 8 WebView lacks globalThis
 window.doopEditSelection = function (html, selector, action, markup) {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const matches = selector ? doc.querySelectorAll(selector) : [doc.body]

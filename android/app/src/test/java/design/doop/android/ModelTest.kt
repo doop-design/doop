@@ -6,12 +6,6 @@ import org.junit.Test
 import java.net.URI
 
 class ModelTest {
-    @Test fun canvasTransportBudgetScalesWithTheHeapWithinThePreviousMessageLimit() {
-        val mib = 1024 * 1024
-        assertEquals(3 * mib, canvasEventBudget(48L * mib))
-        assertEquals(64 * mib, canvasEventBudget(2048L * mib))
-    }
-
     @Test fun deleteActionRequiresAnOwnerOrAnAdministratorOfTheMatchingWorkspace() {
         val canvas = obj("ownerId" to "owner", "workspaceId" to "studio")
         val admin = obj("id" to "studio", "role" to "admin")

@@ -1,5 +1,6 @@
 package design.doop.android
 
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import okhttp3.*
@@ -12,10 +13,8 @@ private const val JOIN_TIMEOUT_MS = 12_000L
 private const val INITIAL_RETRY_MS = 2_000L
 private const val MAX_RETRY_MS = 30_000L
 private const val CANVAS_NOT_FOUND = "This canvas no longer exists."
-// OkHttp inflates the entire WebSocket message before onMessage.
-internal fun canvasEventBudget(heapBytes: Long): Int =
-    (heapBytes / 16).coerceAtMost(64L * 1024 * 1024).toInt()
-private val maxEventBytes = canvasEventBudget(Runtime.getRuntime().maxMemory())
+internal val maxEventBytes =
+    (Runtime.getRuntime().maxMemory() / 16).coerceAtMost(64L * 1024 * 1024).toInt()
 
 class CanvasModel(val id:String,val client:DoopClient,private val userName:String,parent:CoroutineScope) {
     private val scope=CoroutineScope(parent.coroutineContext+SupervisorJob(parent.coroutineContext[Job]))
@@ -48,7 +47,45 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
     private var joinTimeout:Job?=null
     private var accountRefresh:Job?=null
     private var retryDelay=INITIAL_RETRY_MS
+    private var slowJoin = false
     private val clientId="android-${UUID.randomUUID()}"
+    internal var inspector by mutableStateOf<InspectorTarget?>(null)
+    internal val prompt = TextFieldState()
+    internal var references by mutableStateOf(listOf<String>())
+    internal var assignment by mutableStateOf<String?>(null)
+    internal var sendingPrompt by mutableStateOf(false)
+    private enum class PromptScope { Selection, Canvas, NeedsConfirmation }
+    private var promptScope by mutableStateOf(PromptScope.Selection)
+    internal val promptUsesSelection get() = promptScope == PromptScope.Selection
+    internal val promptTargetChanged get() = promptScope == PromptScope.NeedsConfirmation
+    internal fun askAboutCanvas() {
+        promptScope = PromptScope.Canvas
+    }
+    internal fun useCurrentPromptTarget() {
+        promptScope = PromptScope.Selection
+    }
+
+    private data class CommentTarget(val page: String, val frame: String?, val selector: String?)
+    private data class CommentDraft(val target: CommentTarget, val text: String)
+    private val commentTarget get() = CommentTarget(activePage, selectedId, element?.selector)
+    private var draft by mutableStateOf<CommentDraft?>(null)
+    internal val commentTargetChanged get() = draft?.let { it.target != commentTarget } == true
+    internal var commentDraft: String
+        get() = draft?.text.orEmpty()
+        set(value) {
+            draft = if (value.isEmpty()) null else CommentDraft(draft?.target ?: commentTarget, value)
+        }
+    internal fun useCurrentCommentTarget() {
+        draft = draft?.copy(target = commentTarget)
+    }
+    internal suspend fun postDraft() {
+        val pending = draft ?: return
+        if (pending.text.isBlank() || commentTargetChanged) return
+        comment(pending.text, selected, element)
+        if (draft === pending) draft = null
+    }
+
+    internal var postingComment by mutableStateOf(false)
     private val pendingMoves=mutableMapOf<String,Pair<Float,Float>>()
     private var paged = false
     private var viewport: Viewport? = null
@@ -150,6 +187,7 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
         wanted=emptyList()
     }
     fun retryConnection() {
+        if (connecting) return
         stop()
         waitingForRetry=false
         start()
@@ -183,17 +221,23 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
             joinTimeout = scope.launch {
                 delay(timeout)
                 if (probing) waitForRetry("The server didn’t confirm canvas size limits in time. Check your connection and retry.")
-                else failed(current, retryMessage = "The canvas took too long to load. Retrying…")
+                else {
+                    slowJoin = true
+                    failed(current, retryMessage = "The canvas took too long to load. Retrying…")
+                }
             }
         }
         armTimeout(JOIN_TIMEOUT_MS)
-        socket=client.http.newWebSocket(client.request("/ws"),object:WebSocketListener() {
+        // A WebSocket pong can queue behind the initial snapshot.
+        val transport = if (slowJoin) {
+            client.http.newBuilder().pingInterval(70, java.util.concurrent.TimeUnit.SECONDS).build()
+        } else client.http
+        socket=transport.newWebSocket(client.request("/ws"),object:WebSocketListener() {
             @Volatile private var joined = false
 
             private fun join(webSocket: WebSocket) {
                 probing = false
-                // Let a slow initial snapshot finish on retry, without delaying first failure feedback.
-                armTimeout(if (retryDelay > INITIAL_RETRY_MS) 120_000L else JOIN_TIMEOUT_MS)
+                armTimeout(if (slowJoin) 120_000L else JOIN_TIMEOUT_MS)
                 val request = obj("type" to "join", "canvasId" to id, "clientId" to clientId,
                     "name" to userName, "kind" to "user", "maxEventBytes" to maxEventBytes,
                     "frameViews" to obj("mode" to "composed", "version" to 1, "ifEnabled" to true))
@@ -203,7 +247,6 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
             override fun onOpen(webSocket:WebSocket,response:Response) {
                 scope.launch {
                     if(current!=generation || !active) return@launch
-                    // A proxy can strip the upgrade header. Only this socket can confirm support.
                     when (response.headers("Doop-Room-Limits")) {
                         listOf("1") -> join(webSocket)
                         emptyList<String>() -> {
@@ -260,6 +303,7 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
         joinTimeout?.cancel()
         joinTimeout=null
         retryDelay=INITIAL_RETRY_MS
+        slowJoin = false
         board=if(pendingMoves.isEmpty()) next else next.copy(frames=next.frames.map { f ->
             pendingMoves[f.id]?.let { f.copy(x=it.first,y=it.second) } ?: f
         })
@@ -324,6 +368,10 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
         if(cursorX!=null && cursorY!=null) send(obj("type" to "cursor","x" to cursorX,"y" to cursorY))
     }
     fun select(id:String?) {
+        useCurrentPromptTarget()
+        setSelection(id)
+    }
+    private fun setSelection(id:String?) {
         board?.frames?.find { it.id==id }?.let { activePage=board!!.pageOf(it) }
         selectedId = id
         element = null
@@ -337,8 +385,14 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
     private fun reconcile() {
         val b=board ?: return
         if(pages.none { it.id==activePage }) { activePage=pages.first().id;viewportCommand++ }
-        if(selectedId!=null && pageFrames.none { it.id==selectedId }) select(null)
-        element?.let { e -> if(b.frames.none { it.id==e.frameId && it.html==e.html && it.canPreview }) element=null }
+        val lostFrame = selectedId != null && pageFrames.none { it.id == selectedId }
+        val lostElement = element?.let { e ->
+            b.frames.none { it.id == e.frameId && it.html == e.html && it.canPreview }
+        } == true
+        if (lostFrame || lostElement) {
+            if (promptUsesSelection && prompt.text.isNotBlank()) promptScope = PromptScope.NeedsConfirmation
+            if (lostFrame) setSelection(null) else element = null
+        }
     }
     private fun upsert(frame:Frame) {
         val b=board ?: return
@@ -491,11 +545,20 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
             }
         }
     }
-    suspend fun queue(prompt:String,assignment:String?,references:List<String>,scoped:Boolean) {
+    suspend fun queue(prompt:String,assignment:String?,references:List<String>) {
+        check(!promptTargetChanged) { "Your selection changed. Choose a target for this prompt." }
         check(connected && hasEditAccess) { "You need edit access to send a prompt." }
         val body=obj("title" to (prompt.trim()+if(references.isEmpty()) "" else "\n\nReferenced canvas context:\n"+references.joinToString("\n")))
         assignment?.let { body.put("agents",org.json.JSONArray(listOf(it))) }
-        if(scoped) selected?.let { f -> body.put("scope",obj("frameId" to f.id).apply { element?.takeIf { it.html==f.html }?.let { put("selector",it.selector) } }) }
+        if (promptUsesSelection && selectedId != null) {
+            val frame = checkNotNull(selected) { "This frame changed. Select it again." }
+            val target = obj("frameId" to frame.id)
+            element?.let {
+                check(it.frameId == frame.id && it.html == frame.html) { "This element changed. Select it again." }
+                target.put("selector", it.selector)
+            }
+            body.put("scope", target)
+        }
         client.data("/api/canvases/$id/cards","POST",body)
     }
     suspend fun comment(text:String,frame:Frame?,selection:ElementSelection?) {

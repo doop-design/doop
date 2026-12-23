@@ -43,7 +43,6 @@ fun DoopField(
     enabled: Boolean = true,
     maxLines: Int = 1,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    code: Boolean = false,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     trailing: @Composable (() -> Unit)? = null,
     invalid: Boolean = false,
@@ -61,12 +60,7 @@ fun DoopField(
         trailingIcon = trailing,
         isError = invalid,
         shape = MaterialTheme.shapes.small,
-        textStyle =
-            if (code)
-                MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                )
-            else MaterialTheme.typography.bodyLarge,
+        textStyle = MaterialTheme.typography.bodyLarge,
         colors = fieldColors(),
     )
 }
@@ -419,7 +413,6 @@ fun ActionRow(
     detail: String? = null,
     value: String? = null,
     opensPanel: Boolean = false,
-    opensBrowser: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -460,13 +453,6 @@ fun ActionRow(
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-        if (opensBrowser)
-            Icon(
-                DoopIcons.External,
-                "Opens in browser",
-                Modifier.size(16.dp),
-                tint = colors.onSurfaceVariant,
             )
         val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
         if (opensPanel)

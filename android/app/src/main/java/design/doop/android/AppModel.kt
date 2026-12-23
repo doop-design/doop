@@ -2,6 +2,7 @@ package design.doop.android
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.*
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
@@ -252,7 +253,7 @@ class AppModel(application: Application): AndroidViewModel(application) {
         action {
             try {
                 val confirmed = try {
-                    withTimeoutOrNull(4_000) { current.data("/api/auth/sign-out", "POST") } != null
+                    withTimeoutOrNull(4_000) { current.signOut() } != null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -269,6 +270,8 @@ class AppModel(application: Application): AndroidViewModel(application) {
     }
 
     private fun clearAccountData() {
+        newCanvasName = null
+        creatingCanvas = false
         closeBoard()
         updateFollowAgents(false)
         user = null
@@ -350,12 +353,63 @@ class AppModel(application: Application): AndroidViewModel(application) {
         action { restoreNow(reason) }
     }
 
+    internal var newCanvasName by mutableStateOf<String?>(null)
+    internal var creatingCanvas by mutableStateOf(false)
+        private set
+
+    internal fun submitCanvas(name: String, workspaceId: String?) {
+        if (creatingCanvas) return
+        creatingCanvas = true
+        val current = client
+        action {
+            try {
+                createCanvas(name, workspaceId)
+                if (current === client) newCanvasName = null
+            } catch (e: java.io.IOException) {
+                if (e is ApiException) throw e
+                error("Couldn’t reach Doop. Check your connection and try again.")
+            } finally {
+                if (current === client) creatingCanvas = false
+            }
+        }
+    }
+
     suspend fun createCanvas(name:String,workspaceId:String?) {
         check(safety?.termsAccepted == true)
         val current = client
         val result=current.json("/api/canvases","POST",obj("name" to name.trim().ifBlank { "Untitled canvas" }).apply { workspaceId?.let { put("workspaceId",it) } })
         if (current === client && user != null) openBoard(result.getString("id"))
     }
+    internal fun sendPrompt(model: CanvasModel) {
+        if (board !== model || model.sendingPrompt || model.promptTargetChanged) return
+        model.sendingPrompt = true
+        val prompt = model.prompt.text.toString()
+        val refs = model.references
+        val agent = model.assignment
+        action {
+            try {
+                model.queue(prompt, agent, refs)
+                if (model.prompt.text.toString() == prompt) model.prompt.clearText()
+                if (model.references == refs) model.references = emptyList()
+                if (model.assignment == agent) model.assignment = null
+            } finally {
+                model.sendingPrompt = false
+            }
+        }
+    }
+
+    internal fun postComment(model: CanvasModel) {
+        if (board !== model || model.postingComment) return
+        model.postingComment = true
+        action {
+            try {
+                model.postDraft()
+            } finally {
+                model.postingComment = false
+            }
+        }
+    }
+
     fun openBoard(id:String) {
         if (loading || safety?.termsAccepted != true) {
             if (loading || user != null || restoreFailed) pendingBoardId = id
@@ -363,6 +417,7 @@ class AppModel(application: Application): AndroidViewModel(application) {
         }
         pendingBoardId = null
         settings = false
+        if (board?.id == id) return
         board?.dispose()
         board = CanvasModel(id, client, user?.optString("name") ?: "Android", viewModelScope)
         if (foreground) board?.start()

@@ -63,7 +63,6 @@ data class Frame(val id: String, val canvasId: String, val name: String, val x: 
     }
     fun json() = body().put("id", id).put("canvasId", canvasId).put("updatedAt", updatedAt).put("rendered",rendered)
     companion object {
-        // blitz_jni.c rejects larger documents, but the web inspector allows larger frames.
         internal const val MAX_PREVIEW_SIZE = 10_000f
         private const val MAX_PLACEHOLDER_SIZE = 100_000f
         fun parse(o: JSONObject) = Frame(o.getString("id"), o.optString("canvasId"), o.optString("name", "Untitled frame"),

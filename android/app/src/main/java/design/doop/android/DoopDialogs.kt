@@ -8,7 +8,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -70,15 +69,17 @@ fun ActionDialog(
     onConfirm: suspend () -> Unit,
     destructive: Boolean = false,
     confirmEnabled: Boolean = true,
+    pending: Boolean = false,
     content: @Composable ColumnScope.(submit: () -> Unit, busy: Boolean) -> Unit,
 ) {
-    var busy by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    val busy = submitting || pending
     var error by remember { mutableStateOf<String?>(null) }
     val revealError = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
     fun submit() {
-        if (busy || !confirmEnabled) return
-        busy = true
+        if (submitting || pending || !confirmEnabled) return
+        submitting = true
         error = null
         scope.launch {
             try {
@@ -93,7 +94,7 @@ fun ActionDialog(
                         else -> e.message ?: "Couldn’t finish. Try again."
                     }
             } finally {
-                busy = false
+                submitting = false
             }
         }
     }
@@ -151,18 +152,20 @@ fun ActionDialog(
 fun TextEntryDialog(
     title: String,
     label: String,
-    initial: String,
+    text: String,
+    onTextChange: (String) -> Unit,
     onDismiss: () -> Unit,
     confirmLabel: String = "Save",
+    pending: Boolean = false,
     onSave: suspend (String) -> Unit,
 ) {
-    var text by rememberSaveable(initial) { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
-    var invalid by rememberSaveable { mutableStateOf(false) }
+    var invalid by remember { mutableStateOf(false) }
     ActionDialog(
         title,
         onDismiss,
         label = confirmLabel,
+        pending = pending,
         onConfirm = {
             invalid = text.isBlank()
             if (invalid) return@ActionDialog
@@ -172,7 +175,7 @@ fun TextEntryDialog(
         DoopField(
             text,
             {
-                text = it
+                onTextChange(it)
                 invalid = false
             },
             label,

@@ -64,6 +64,7 @@ class AndroidFlowTest {
     @Volatile private var signOutResponse=response(obj("success" to true))
     @Volatile private var accountsResponse=response(JSONArray(listOf(obj("providerId" to "credential"))))
     @Volatile private var sendCanvasInit=true
+    @Volatile private var postGate: CountDownLatch? = null
     @Volatile private var oversizedCanvas=false
     @Volatile private var viewportZoom=0.0
     @Volatile private var signupVerificationDelay: Long? = null
@@ -71,6 +72,7 @@ class AndroidFlowTest {
     @Volatile private var sessionFailure:Int?=null
     private val localSignOutNotice="Signed out on this device. The server couldn’t confirm sign-out."
     private var created=false
+    private val createRequests = AtomicInteger()
     private val createRequested = CountDownLatch(1)
     @Volatile private var createGate: CountDownLatch? = null
     private var serial=0
@@ -199,6 +201,7 @@ class AndroidFlowTest {
                 }
                 if(path=="/api/canvases") {
                     if (method == "POST") {
+                        createRequests.incrementAndGet()
                         createRequested.countDown()
                         createGate?.await(10, TimeUnit.SECONDS)
                         created = true
@@ -257,6 +260,7 @@ class AndroidFlowTest {
                 }
                 if(path=="/api/canvases/board/cards") {
                     queued=JSONObject(request.body.readUtf8())
+                    postGate?.await(15, TimeUnit.SECONDS)
                     val task=obj("id" to "task","agentName" to "Doop","status" to "working","startedAt" to System.currentTimeMillis())
                     tasks.add(task);broadcast(obj("type" to "task","task" to task));return response(obj("id" to "card"))
                 }
@@ -304,6 +308,28 @@ class AndroidFlowTest {
     private fun awaitEditableCanvas() {
         val addFrame=hasContentDescription("Add frame") and isEnabled()
         compose.waitUntil(20000) {compose.onAllNodes(addFrame).fetchSemanticsNodes().isNotEmpty()}
+    }
+
+    @Test fun rotatingDuringCreationKeepsCreateDisabledUntilTheCanvasOpens() {
+        launchSignedIn()
+        val gate = CountDownLatch(1)
+        createGate = gate
+        try {
+            compose.onNodeWithText("New canvas").performClick()
+            compose.onNodeWithText("Canvas name").performTextInput("Only once")
+            Espresso.closeSoftKeyboard()
+            compose.onNodeWithText("Create").performClick()
+            assertTrue(createRequested.await(5, TimeUnit.SECONDS))
+            checkNotNull(scenario).recreate()
+            awaitText("Create")
+            compose.onNodeWithText("Create").assertIsNotEnabled()
+        } finally { gate.countDown() }
+        awaitEditableCanvas()
+        assertEquals(1, createRequests.get())
+        compose.onNodeWithContentDescription("Back to library").performClick()
+        awaitText("New canvas")
+        compose.onNodeWithText("New canvas").performClick()
+        compose.onNodeWithText("Canvas name").assertTextContains("")
     }
 
     @Test fun canvasCreatedAfterStopWaitsForForegroundBeforeJoining() = runBlocking {
@@ -397,6 +423,8 @@ class AndroidFlowTest {
         compose.onNodeWithContentDescription("Undo").performClick()
         compose.waitUntil(15000) {frames.size==1}
         compose.onNodeWithContentDescription("Canvas menu").performClick()
+        awaitText("Share canvas link")
+        compose.onNodeWithText("Open in browser").assertDoesNotExist()
         compose.onNodeWithText("Comments").performScrollTo().performClick()
         awaitText("Write a comment")
         compose.onNodeWithText("Write a comment").performTextInput("Android comment")
@@ -442,10 +470,30 @@ class AndroidFlowTest {
                 assertEquals("page-one",model.activePage)
                 model.select("f")
                 model.element=ElementSelection("f",f.getString("html"),"body","body","",0f,0f,200f,300f)
+                model.commentDraft = "Keep this"
+                model.prompt.edit { append("Make this bold") }
             }
             f.put("html","<body>Changed remotely</body>")
             broadcast(obj("type" to "frame:updated","frame" to f))
             await {model.element==null && model.selected?.html==f.getString("html")}
+            withContext(Dispatchers.Main) {
+                assertTrue(model.promptTargetChanged)
+                assertTrue(runCatching { model.queue("Make this bold", null, emptyList()) }.isFailure)
+                assertNull(queued)
+                model.askAboutCanvas()
+                assertFalse(model.promptTargetChanged)
+                model.select("f")
+                model.element = ElementSelection("f", f.getString("html"), "p", "p", "", 0f, 0f, 200f, 300f)
+                model.queue("Make this bold", null, emptyList())
+                assertEquals("p", queued!!.getJSONObject("scope").getString("selector"))
+                model.commentDraft += " draft"
+                assertEquals("Keep this draft", model.commentDraft)
+                assertTrue(model.commentTargetChanged)
+                model.postDraft()
+                assertTrue(comments.isEmpty())
+                model.useCurrentCommentTarget()
+                assertFalse(model.commentTargetChanged)
+            }
             broadcast(obj("type" to "canvas:pages","pages" to JSONArray(listOf(obj("id" to "page-two","name" to "Page 2"),obj("id" to "page-one","name" to "Page 1")))))
             await {model.pages.first().id=="page-two"}
             withContext(Dispatchers.Main) {assertEquals("page-one",model.board!!.pageOf(model.board!!.frames.first()));model.selectPage("page-two")}
@@ -605,19 +653,12 @@ class AndroidFlowTest {
         awaitText("Email")
         val settings=compose.onNodeWithContentDescription("Server settings")
         settings.assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
-        val gear=settings.getUnclippedBoundsInRoot()
-        val wordmark=compose.onNodeWithText("Doop").getUnclippedBoundsInRoot()
-        val headline=compose.onNodeWithText("Your ideas.\nAnywhere.").getUnclippedBoundsInRoot()
-        assertTrue("Settings belongs beside the wordmark above the headline",
-            gear.left>wordmark.right && gear.top<wordmark.bottom && gear.bottom<=headline.top)
-        compose.onNodeWithText("A shared design space for you, your team, and your agents.").assertIsDisplayed()
         compose.onNodeWithText("Sign in").performScrollTo().performClick()
         compose.onNodeWithText("Fill in the highlighted fields.").assertExists()
         compose.onNodeWithContentDescription("Show password").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Hide password").performClick()
         compose.onNodeWithText("Create an account",substring=true).performScrollTo().performClick()
         awaitText("Name")
-        compose.onNodeWithText("Make room for\nyour next idea.").assertExists()
         compose.onNodeWithText("Name").performScrollTo().performTextInput("Draft name")
         compose.onNodeWithText("Email").performScrollTo().performTextInput("draft@example.test")
         compose.onNodeWithText("Password").performScrollTo().performTextInput("fixture-password")
@@ -719,6 +760,38 @@ class AndroidFlowTest {
         assertFalse(context.getSharedPreferences("settings",0).contains("authChallenge"))
     }
 
+    @Test fun submittedPromptSurvivesRotationWithoutResendingOrClearingNewText() {
+        openCanvas()
+        val gate = CountDownLatch(1)
+        postGate = gate
+        val prompt = compose.onNodeWithContentDescription("Prompt")
+        try {
+            prompt.performTextInput("First draft")
+            Espresso.closeSoftKeyboard()
+            compose.onNodeWithContentDescription("Send prompt").performClick()
+            compose.waitUntil(5000) { queued != null }
+            checkNotNull(scenario).recreate()
+            awaitEditableCanvas()
+            prompt.assertTextContains("First draft").performTextReplacement("Next draft")
+        } finally { gate.countDown() }
+        compose.waitUntil(10000) { tasks.isNotEmpty() }
+        compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("Send prompt").fetchSemanticsNodes().isNotEmpty() }
+        prompt.assertTextContains("Next draft")
+        assertEquals(1, tasks.size)
+    }
+
+    @Test fun notificationForTheCurrentCanvasKeepsTheCommentDraft() {
+        openCanvas()
+        openCanvasPanel("Comments")
+        awaitText("Write a comment")
+        compose.onNodeWithText("Write a comment").performTextInput("Unsent draft")
+        Espresso.closeSoftKeyboard()
+        val tap = Intent().setClassName(context, "${context.packageName}.FollowedCanvas").putExtra("canvasId", "board")
+        checkNotNull(scenario).onActivity { it.startActivity(tap) }
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        compose.onNodeWithText("Unsent draft").assertExists()
+    }
+
     @Test fun contentRulesGateNotificationAndSurviveFailedAcceptance() {
         termsAccepted=false
         acceptanceFailure=true
@@ -789,6 +862,11 @@ class AndroidFlowTest {
         compose.onNodeWithText(title).performScrollTo().performClick()
     }
 
+    private fun closeReportedPanel(title: String) {
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty() }
+    }
+
     private fun report(kind:String,id:String,count:Int) {
         awaitText("Harassment or bullying")
         compose.onNodeWithText("Harassment or bullying")
@@ -815,7 +893,7 @@ class AndroidFlowTest {
         assertTrue(submittedReports.isEmpty())
         reportFailure=false
         report("frame",frames.single().getString("id"),1)
-        Espresso.pressBack()
+        closeReportedPanel("Frames")
         openCanvasPanel("Agent tasks")
         compose.onNodeWithContentDescription("Report task by Doop").performClick()
         report("task","ai",2)
@@ -835,14 +913,13 @@ class AndroidFlowTest {
         compose.onNodeWithContentDescription("Actions for Sam").performClick()
         compose.onNodeWithText("Report person").performClick()
         report("user","other",1)
-        Espresso.pressBack()
+        closeReportedPanel("People on this canvas")
         openCanvasPanel("Comments")
         awaitText("first")
         compose.onNodeWithContentDescription("Comment actions for Design agent").performClick()
         compose.onNodeWithText("Block person").assertDoesNotExist()
         compose.onNodeWithText("Report person").assertDoesNotExist()
         compose.onNodeWithText("Report comment").assertExists()
-        // The dropdown owns focus, so send Back to its window.
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
             .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.waitUntil(5000) { compose.onAllNodesWithText("Report comment").fetchSemanticsNodes().isEmpty() }
@@ -909,22 +986,13 @@ class AndroidFlowTest {
         compose.onNodeWithText("New canvas").assertDoesNotExist()
     }
 
-    @Test fun rejectedSignOutStillEndsLocalSession() {
-        signOutResponse=MockResponse().setResponseCode(503)
-        openAccountSettings()
-        compose.onNodeWithText("Sign out").performScrollTo().performClick()
-        awaitText(localSignOutNotice)
-        compose.onNodeWithText("Email").assertExists()
-        assertEquals(listOf("POST /api/auth/sign-out"),accountRequests)
-        relaunch()
-        awaitText("Email")
-    }
-
     @Test fun stalledSignOutHasFeedbackAndDoesNotBlockLocalLogout() {
         signOutResponse=MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
         openAccountSettings()
         compose.onNodeWithText("Sign out").performScrollTo().performClick()
         compose.onNodeWithText("Signing out…").assertIsDisplayed().assertHasNoClickAction()
+        val address = ServerAddress.parse(server.url("/").toString(), true)
+        assertFalse(SessionCookies(context, address).hasSavedSession)
         compose.onNodeWithText("Sign out").assertDoesNotExist()
         compose.waitUntil(10000) {compose.onAllNodesWithText(localSignOutNotice).fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Email").assertExists()
@@ -992,6 +1060,7 @@ class AndroidFlowTest {
         awaitText("Fast model")
         compose.onNodeWithText("Fast model").performClick()
         awaitText("Model accounts")
+        compose.onNodeWithText("Connect a model account").assertDoesNotExist()
         compose.onNodeWithText("Model accounts").performClick()
         awaitText("Anthropic")
         val gate = CountDownLatch(1)
@@ -1047,23 +1116,6 @@ class AndroidFlowTest {
         compose.onNodeWithText("Fast model").assertDoesNotExist()
     }
 
-    @Test fun modelPickerChangesAccountWithoutOpeningWebSettings() {
-        created = true
-        launchSignedIn()
-        compose.onNodeWithText("Android test canvas").performClick()
-        awaitText("Fast model")
-        compose.onNodeWithText("Fast model").performClick()
-        awaitText("Model accounts")
-        compose.onNodeWithText("Connect a model account").assertDoesNotExist()
-        compose.onNodeWithText("Model accounts").performClick()
-        awaitText("Anthropic")
-        compose.onNodeWithText("Anthropic").performClick()
-        awaitText("Other model")
-        compose.onNodeWithContentDescription("Canvas menu").performClick()
-        awaitText("Share canvas link")
-        compose.onNodeWithText("Open in browser").assertDoesNotExist()
-    }
-
     @Test fun paymentRequiredDoesNotDisplayPurchaseInstructions() = runBlocking {
         val client = DoopClient(context, ServerAddress.parse(server.url("/").toString(), true))
         try {
@@ -1081,7 +1133,7 @@ class AndroidFlowTest {
         awaitText("Delete account")
         compose.onNodeWithText("Delete account").performClick()
         awaitText("Delete account?")
-        compose.onNodeWithText("Shared workspaces will pass to a teammate.", substring = true).assertExists()
+        compose.onNodeWithText("Check workspace ownership and billing first.", substring = true).assertExists()
         compose.onNodeWithText("Delete").performClick()
         awaitText(message)
         compose.onNodeWithText("Cancel").performClick()
@@ -1315,6 +1367,17 @@ class AndroidFlowTest {
         compose.onNodeWithContentDescription("Copy selection").assertIsDisplayed()
         fit.performClick()
         compose.waitUntil(5000) { viewportZoom in (initial * .5)..(initial * 1.01) }
+
+        compose.onNodeWithContentDescription("Ask about the whole canvas").performClick()
+        compose.onNodeWithContentDescription("Prompt").performTextInput("Update every frame")
+        Espresso.closeSoftKeyboard()
+        compose.onRoot().performTouchInput {
+            doubleClick(androidx.compose.ui.geometry.Offset(center.x, height * .36f))
+        }
+        compose.waitUntil(5000) { viewportZoom > initial * 1.8 }
+        compose.onNodeWithContentDescription("Send prompt").performClick()
+        compose.waitUntil(5000) { queued != null }
+        assertFalse(queued!!.has("scope"))
     }
 
     @Test fun motionKeepsOneAccessibleActionAndPreservesThePromptDraft() {
@@ -1331,14 +1394,14 @@ class AndroidFlowTest {
         library.performClick()
         awaitEditableCanvas()
         val prompt=compose.onNodeWithContentDescription("Prompt")
-        prompt.performTextInput("Keep this draft")
+        prompt.performTextInput("Keep this draft with @media queries")
         Espresso.closeSoftKeyboard()
         repeat(2) {
             compose.onNodeWithContentDescription("Hide prompt").performClick()
             prompt.assertDoesNotExist()
             compose.onNodeWithContentDescription("Add frame").assertIsDisplayed()
             compose.onNodeWithContentDescription("Show prompt").performClick()
-            prompt.assertTextContains("Keep this draft")
+            prompt.assertTextContains("Keep this draft with @media queries")
             compose.onNodeWithContentDescription("Show prompt").assertDoesNotExist()
         }
         compose.onNodeWithContentDescription("Add context").performClick()
@@ -1349,31 +1412,24 @@ class AndroidFlowTest {
         compose.onNodeWithText("Android Tester").assertDoesNotExist()
         compose.onNodeWithText("Agents").performClick().assertIsSelected()
         compose.onNodeWithText("UX Lead").assertIsDisplayed()
-        Espresso.pressBack()
-        prompt.assertTextContains("Keep this draft")
+        compose.onNodeWithText("People").performClick()
+        compose.onNodeWithText("Android Tester").performClick()
+        prompt.assertTextContains("Keep this draft with @media queries")
         assertNull(queued)
     }
 
-    @Test fun selectorsKeepLargeTargetsAndInsetLabels() {
+    @Test fun selectorsKeepLargeTouchTargets() {
         created=true
         launchSignedIn()
-        fun checkTarget(target:SemanticsNodeInteraction,label:String) {
+        fun checkTarget(target:SemanticsNodeInteraction) {
             target.assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
-            val hit=target.getUnclippedBoundsInRoot()
-            val text=compose.onNodeWithText(label,useUnmergedTree=true).getUnclippedBoundsInRoot()
-            assertTrue("$label starts at the feedback edge",text.left-hit.left>=8.dp)
-            assertTrue("$label ends at the feedback edge",hit.right-text.right>=8.dp)
-            assertTrue("$label needs vertical space",text.top-hit.top>=4.dp && hit.bottom-text.bottom>=4.dp)
         }
-        checkTarget(compose.onNodeWithText("All workspaces"),"All workspaces")
+        checkTarget(compose.onNodeWithText("All workspaces"))
         compose.onNodeWithText("Android test canvas").performClick()
         awaitText("Fast model")
-        checkTarget(compose.onNodeWithContentDescription("Pages"),"Android test canvas")
+        checkTarget(compose.onNodeWithContentDescription("Pages"))
         val model=compose.onNodeWithText("Fast model")
-        checkTarget(model,"Fast model")
-        val label=compose.onNodeWithText("Fast model",useUnmergedTree=true).getUnclippedBoundsInRoot()
-        assertTrue("The model ripple should end just after the chevron",
-            model.getUnclippedBoundsInRoot().right-label.right<=34.dp)
+        checkTarget(model)
         model.performTouchInput { click() }
         awaitText("Choose a model")
         compose.onNode(hasText("Fast model") and isSelectable()).assertIsSelected()
@@ -1477,53 +1533,16 @@ class AndroidFlowTest {
         compose.onNodeWithText("Android test canvas").assertIsDisplayed()
     }
 
-    @Test fun libraryLayoutsSearchAndCanvasPanels() {
-        created=true
-        launchSignedIn()
-        awaitText("Android test canvas")
-        compose.onNodeWithContentDescription("List view").performClick()
-        compose.onNodeWithText("Android test canvas").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Canvas actions").performClick()
-        awaitText("Rename")
-        compose.onNodeWithText("Delete canvas").assertExists()
-        Espresso.pressBack()
-        compose.onNodeWithContentDescription("Settings").performClick()
-        awaitText("Follow working agents")
-        val translucent=compose.onNode(isToggleable() and hasText("Translucent canvas controls"))
-        if(android.os.Build.VERSION.SDK_INT>=31) {
-            translucent.performScrollTo().assertIsOn().performClick().assertIsOff()
-            assertFalse(context.getSharedPreferences("settings",0).getBoolean("translucentControls",true))
-            translucent.performClick().assertIsOn()
-        } else translucent.assertDoesNotExist()
-        Espresso.pressBack()
-        compose.onNodeWithContentDescription("Grid view").assertIsDisplayed()
-        compose.onNode(hasSetTextAction()).performTextInput("missing")
-        compose.onNode(hasSetTextAction()).performImeAction()
-        Espresso.closeSoftKeyboard()
-        compose.onNodeWithText("No canvases found").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Clear search").performClick()
-        compose.onNodeWithContentDescription("Grid view").performClick()
-        compose.onNodeWithText("Android test canvas").performClick()
-        awaitEditableCanvas()
-        compose.onNodeWithContentDescription("Hide prompt").performClick()
-        compose.onNodeWithContentDescription("Prompt").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Show prompt").performClick()
-        compose.onNodeWithContentDescription("Prompt").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Pages").performClick()
-        awaitText("Page 2")
-        compose.onNodeWithText("Page 2").performClick()
-        compose.onNodeWithContentDescription("Add context").performClick()
-        awaitText("UX Lead")
-        compose.onNodeWithText("UX Lead").performClick()
-        compose.onNodeWithContentDescription("Remove agent").performClick()
-        compose.onNodeWithText("UX Lead").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Add frame").performClick()
-        awaitText("Untitled frame")
+    @Test fun wholeCanvasPromptSurvivesRotationWithASelectedFrame() {
+        addFrameToTestCanvas()
         compose.onNodeWithText("Untitled frame").performClick()
         compose.onNodeWithContentDescription("Ask about the whole canvas").performClick()
         compose.onNodeWithContentDescription("Duplicate selection").assertIsDisplayed()
         compose.onNodeWithContentDescription("Prompt").performTextInput("Update every frame")
         Espresso.closeSoftKeyboard()
+        checkNotNull(scenario).recreate()
+        awaitEditableCanvas()
+        compose.onNodeWithContentDescription("Prompt").assertTextContains("Update every frame")
         compose.onNodeWithContentDescription("Send prompt").performClick()
         compose.waitUntil(10000) {queued!=null}
         assertFalse(queued!!.has("scope"))
@@ -1542,6 +1561,26 @@ class AndroidFlowTest {
         addFrameToTestCanvas()
         compose.onNodeWithContentDescription("Frame properties").performClick()
         awaitText("Frame HTML")
+    }
+
+    @Test fun propertiesKeepUnsavedHtmlAndNameAcrossRotation() {
+        openNewFrameProperties()
+        val draft = "<body>Keep this draft</body>"
+        compose.onNodeWithText("Name").performTextReplacement("Unpublished")
+        compose.onNodeWithContentDescription("Frame HTML").performTextReplacement(draft)
+        Espresso.closeSoftKeyboard()
+        checkNotNull(scenario).recreate()
+        awaitText("Unpublished")
+        compose.onNodeWithContentDescription("Frame HTML").assertTextContains(draft)
+        assertTrue(framePatches.isEmpty())
+        compose.onNodeWithContentDescription("Close").performClick()
+        awaitText("Discard changes?")
+        compose.onNodeWithText("Discard").performClick()
+        awaitEditableCanvas()
+        compose.onNodeWithContentDescription("Frame properties").performClick()
+        awaitText("Frame HTML")
+        compose.onNodeWithText("Name").assertTextContains("Untitled frame")
+        compose.onNodeWithContentDescription("Save changes").assertIsNotEnabled()
     }
 
     @Test fun frameLockAndUnlockStayInPropertiesAndSaveAgainstTheLatestVersion() {

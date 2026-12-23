@@ -472,12 +472,9 @@ private fun ColumnScope.CommentsPanel(
     report: (ReportTarget) -> Unit,
     dismiss: () -> Unit,
 ) {
-    var draft by rememberSaveable { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
+    var draft by model::commentDraft
+    val sending = model.postingComment
     val focus = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
-    val frame = model.selected
-    val element = model.element
     val comments =
         model.pageComments
             .filter {
@@ -486,6 +483,7 @@ private fun ColumnScope.CommentsPanel(
             }
             .sortedByDescending { it.optLong("at") }
     val list = rememberLazyListState()
+    LaunchedEffect(sending) { if (!sending && draft.isEmpty()) list.requestScrollToItem(0) }
     val colors = MaterialTheme.colorScheme
     LazyColumn(
         Modifier.weight(1f, fill = false).fillMaxWidth(),
@@ -555,6 +553,16 @@ private fun ColumnScope.CommentsPanel(
     }
     if (!model.hasCommentAccess) return
     HorizontalDivider(Modifier.padding(vertical = 10.dp))
+    if (model.commentTargetChanged) {
+        Text("Your selection changed. Your draft is still here.", style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = model::useCurrentCommentTarget, enabled = !sending) {
+            Text(when {
+                model.element != null -> "Comment on this element"
+                model.selected != null -> "Comment on this frame"
+                else -> "Comment on this page"
+            })
+        }
+    }
     DoopField(
         draft,
         { draft = it },
@@ -563,26 +571,10 @@ private fun ColumnScope.CommentsPanel(
         trailing = {
             ToolHint("Post comment") {
                 FilledIconButton(
-                    enabled = draft.isNotBlank() && !sending && model.canComment,
+                    enabled = draft.isNotBlank() && !sending && model.canComment && !model.commentTargetChanged,
                     onClick = {
-                        val text = draft
-                        sending = true
-                        scope.launch(Dispatchers.Main.immediate) {
-                            try {
-                                model.comment(text, frame, element)
-                                if (draft == text) {
-                                    draft = ""
-                                    focus.clearFocus()
-                                }
-                                list.requestScrollToItem(0)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                model.error = e.message
-                            } finally {
-                                sending = false
-                            }
-                        }
+                        focus.clearFocus()
+                        app.postComment(model)
                     },
                 ) {
                     if (sending)

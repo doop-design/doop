@@ -66,7 +66,6 @@ class AgentFollowService : Service() {
                 startForeground(NOTIFICATION_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             else startForeground(NOTIFICATION_ID, first)
         } catch (_: RuntimeException) {
-            // Android can revoke permission or exhaust the data-sync quota between tap and start.
             finishRun(request)
             return START_NOT_STICKY
         }
@@ -165,7 +164,7 @@ class AgentFollowService : Service() {
 
         internal fun stop(context: Context) {
             val request = current ?: return
-            // A pending foreground start must promote before it can safely stop.
+            // Android requires foreground promotion before a pending start can safely stop.
             if (!request.started) {
                 request.cancelled = true
                 return

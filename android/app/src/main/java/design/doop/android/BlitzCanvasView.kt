@@ -55,6 +55,10 @@ class BlitzCanvasView(context:Context):View(context) {
             cameraX=detector.focusX-wx*zoom;cameraY=detector.focusY-wy*zoom;invalidate();return true
         }
     })
+    private fun selectIfDifferent(frame: Frame) {
+        val canvas = model ?: return
+        if (canvas.selectedId != frame.id) canvas.select(frame.id)
+    }
     private val taps=GestureDetector(context,object:GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e:MotionEvent)=true
         override fun onSingleTapConfirmed(e:MotionEvent):Boolean {
@@ -67,7 +71,7 @@ class BlitzCanvasView(context:Context):View(context) {
         override fun onDoubleTap(e:MotionEvent):Boolean {
             val frame=frameAt(e.x,e.y)
             if(frame==null) fit(null) else {
-                model?.select(frame.id)
+                selectIfDifferent(frame)
                 val fitScale=fitZoom(frame.layoutWidth,frame.layoutHeight)
                 if(abs(zoom-fitScale)<fitScale*.12f) {
                     val wx=(e.x-cameraX)/zoom;val wy=(e.y-cameraY)/zoom
@@ -321,7 +325,7 @@ class BlitzCanvasView(context:Context):View(context) {
                 down=PointF(event.x,event.y);last=PointF(event.x,event.y);moved=false;pinching=false
                 val frame=frameAt(event.x,event.y)
                 drag=frame?.takeIf { model?.canEdit==true && !it.locked && event.y<bounds(it).top }
-                drag?.let { dragOrigin=PointF(it.x,it.y);dragPosition=PointF(it.x,it.y);model?.select(it.id) }
+                drag?.let { dragOrigin=PointF(it.x,it.y);dragPosition=PointF(it.x,it.y);selectIfDifferent(it) }
             }
             MotionEvent.ACTION_MOVE->if(!zoomGesture.isInProgress && !pinching) {
                 if(hypot(event.x-down.x,event.y-down.y)>ViewConfiguration.get(context).scaledTouchSlop) moved=true

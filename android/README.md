@@ -66,7 +66,8 @@ or production signing credentials are part of this project.
 - Settings and the canvas picker can select the default among enabled model
   accounts. Initial provider setup and plan purchases are outside the Android
   app. Terms and privacy open as native text from the selected server. Serve
-  HTML at `/terms` and `/privacy` with the document in `main` or `article`
+  static HTML (up to 256 KiB, no redirects) at `/terms` and `/privacy`
+  with the document in `main` or `article`
   and the heading “Terms of service” or “Privacy policy” (case insensitive).
 - Community guidelines before contributing, reporting for people, comments,
   frames and agent tasks, and a blocked people list in Settings. The app hides
@@ -148,7 +149,7 @@ The instrumentation suite also covers signup timing, legal documents, native
 profile and model settings, task-bounded notifications, large captures,
 guidelines, reports, blocking, retrying oversized canvases, server capability
 checks on reconnect, Undo across collaborators and clipboard isolation. It covers
-search focus and Back, selector insets and touch sizes, account deletion with and
+search focus and Back, selector touch sizes, account deletion with and
 without a password, permission changes, server switching, failed startup, slow
 sign-out, late session cookies and a live connection missing its initial snapshot.
 

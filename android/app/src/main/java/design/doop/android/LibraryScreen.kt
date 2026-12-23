@@ -58,8 +58,7 @@ internal fun LibraryScreen(app: AppModel, previews: CanvasPreviews) {
     var libraryHeading by remember { mutableStateOf<FocusRequester?>(null) }
     val search = query.text.toString()
     var workspace by rememberSaveable { mutableStateOf<String?>(null) }
-    var newCanvas by remember { mutableStateOf(false) }
-    var rename by remember { mutableStateOf<JSONObject?>(null) }
+    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<JSONObject?>(null) }
     var workspaceMenu by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
@@ -92,7 +91,6 @@ internal fun LibraryScreen(app: AppModel, previews: CanvasPreviews) {
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val emptyWorkspace = visible.isEmpty() && search.isEmpty()
     fun finishEditing() {
-        // Older Android versions can immediately refocus the first text field after clearFocus.
         if (!searching || libraryHeading?.requestFocus() != true) focus.clearFocus()
     }
     fun exitSearch() {
@@ -110,7 +108,7 @@ internal fun LibraryScreen(app: AppModel, previews: CanvasPreviews) {
     }
     fun create() {
         finishEditing()
-        newCanvas = true
+        app.newCanvasName = ""
     }
     fun refresh() {
         if (refreshing) return
@@ -388,7 +386,7 @@ internal fun LibraryScreen(app: AppModel, previews: CanvasPreviews) {
                 ActionGroup {
                     ActionRow("Rename", DoopIcons.Pencil) {
                         actions = null
-                        rename = canvas
+                        renameId = canvas.getString("id")
                     }
                     ActionRow("Duplicate", DoopIcons.CopyAll) {
                         actions = null
@@ -411,22 +409,28 @@ internal fun LibraryScreen(app: AppModel, previews: CanvasPreviews) {
             }
         }
     }
-    if (newCanvas)
+    app.newCanvasName?.let { name ->
         TextEntryDialog(
             "New canvas",
             "Canvas name",
-            "",
-            { newCanvas = false },
+            name,
+            { app.newCanvasName = it },
+            { app.newCanvasName = null },
             confirmLabel = "Create",
+            pending = app.creatingCanvas,
         ) {
-            app.createCanvas(it, spaceId)
-            newCanvas = false
+            app.submitCanvas(it, spaceId)
         }
-    rename?.let { c ->
-        TextEntryDialog("Rename canvas", "Canvas name", c.optString("name"), { rename = null }) {
-            app.client.data("/api/canvases/${c.getString("id")}", "PATCH", obj("name" to it))
-            rename = null
-            refreshAfterSave("Canvas renamed")
+    }
+    renameId?.let { id ->
+        val canvas = app.canvases.find { it.string("id") == id } ?: return@let
+        key(id) {
+            var name by rememberSaveable { mutableStateOf(canvas.optString("name")) }
+            TextEntryDialog("Rename canvas", "Canvas name", name, { name = it }, { renameId = null }) {
+                app.client.data("/api/canvases/$id", "PATCH", obj("name" to it))
+                renameId = null
+                refreshAfterSave("Canvas renamed")
+            }
         }
     }
     deleting?.let { c ->

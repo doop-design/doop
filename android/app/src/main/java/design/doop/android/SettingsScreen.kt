@@ -356,7 +356,7 @@ private fun DeleteAccountDialog(
             if (!compact && server.origin != "https://doop.design")
                 Text(server.url.host, style = MaterialTheme.typography.bodySmall)
             Text(
-                "Your account and private canvases will be deleted permanently. Plans for workspaces you own will end. Shared workspaces will pass to a teammate.",
+                "This permanently deletes your account and any canvases you own that have neither a workspace nor other members. Sharing a link alone won’t keep them. Check workspace ownership and billing first.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

@@ -98,14 +98,14 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
     val scope = rememberCoroutineScope()
     var panel by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
-    val draft = key(model.id) { rememberTextFieldState() }
-    var assignment by rememberSaveable(model.id) { mutableStateOf<String?>(null) }
-    var references by rememberSaveable(model.id) { mutableStateOf(listOf<String>()) }
-    var sending by remember { mutableStateOf(false) }
+    val draft = model.prompt
+    var assignment by model::assignment
+    var references by model::references
+    val sending = model.sendingPrompt
     var actionBusy by remember { mutableStateOf(false) }
     var deleting by remember(readOnly) { mutableStateOf<Pair<Frame, ElementSelection?>?>(null) }
-    var inspector by remember { mutableStateOf<InspectorTarget?>(null) }
-    var scoped by remember(model.selectedId, model.element?.selector) { mutableStateOf(true) }
+    var inspector by model::inspector
+    val scoped = model.promptUsesSelection
     var modelAccounts by remember(readOnly) { mutableStateOf(false) }
     var modelMenu by remember(readOnly) { mutableStateOf(false) }
     var minimized by rememberSaveable(model.id) { mutableStateOf(false) }
@@ -142,7 +142,6 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
             copied = false
         }
     }
-    // An edit can reload the document. Announce only a wait long enough to notice.
     var slowDocument by remember(selection?.id, selection?.content) { mutableStateOf(false) }
     LaunchedEffect(selection?.id, selection?.content) {
         if (selection?.content == FrameContent.Pending) {
@@ -315,6 +314,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             TextButton(
+                                enabled = !model.connecting,
                                 onClick = {
                                     if (model.connectionError != null) model.retryConnection()
                                     else view.retryPreviews()
@@ -454,6 +454,14 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                             .padding(6.dp)
                     ) {
                         if (!minimized) {
+                            if (model.promptTargetChanged) {
+                                TextButton(onClick = model::useCurrentPromptTarget, enabled = !sending) {
+                                    Text(
+                                        if (selection == null) "Selection changed. Use the whole canvas"
+                                        else "Selection changed. Use this frame"
+                                    )
+                                }
+                            }
                             if (
                                 (selection != null && scoped) ||
                                     references.isNotEmpty() ||
@@ -469,7 +477,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                                         SelectionScope(
                                             model.element?.label ?: selection.name,
                                             fit = { view.fit(selection) },
-                                            remove = { scoped = false },
+                                            remove = model::askAboutCanvas,
                                         )
                                     }
                                     assignment?.let { a ->
@@ -641,26 +649,8 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                                 }
                                 FilledIconButton(
                                     onClick = {
-                                        sending = true
-                                        val prompt = draft.text.toString()
-                                        val refs = references
-                                        val agent = assignment
-                                        val useScope = scoped
-                                        scope.launch {
-                                            try {
-                                                model.queue(prompt, agent, refs, useScope)
-                                                if (draft.text.toString() == prompt) {
-                                                    draft.clearText()
-                                                    focus.clearFocus()
-                                                }
-                                                references = emptyList()
-                                                assignment = null
-                                            } catch (e: Exception) {
-                                                model.error = e.message
-                                            } finally {
-                                                sending = false
-                                            }
-                                        }
+                                        focus.clearFocus()
+                                        app.sendPrompt(model)
                                     },
                                     shapes = IconButtonDefaults.shapes(),
                                     colors =
@@ -668,7 +658,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                                             containerColor = MaterialTheme.colorScheme.primary,
                                             contentColor = MaterialTheme.colorScheme.onPrimary,
                                         ),
-                                    enabled = draft.text.isNotBlank() && model.canEdit && !sending && !app.switchingModelAccount,
+                                    enabled = draft.text.isNotBlank() && model.canEdit && !model.promptTargetChanged && !sending && !app.switchingModelAccount,
                                 ) {
                                     if (sending)
                                         CircularProgressIndicator(
@@ -779,12 +769,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
             view,
             assignment,
             { assignment = it },
-            { ref ->
-                references = (references + ref).distinct()
-                draft.setTextAndPlaceCursorAtEnd(
-                    draft.text.toString().replace(Regex("(^|\\s)@[^\\n]*$"), "$1")
-                )
-            },
+            { ref -> references = (references + ref).distinct() },
             { inspector = InspectorTarget(it) },
             ::runAction,
             { panel = null },

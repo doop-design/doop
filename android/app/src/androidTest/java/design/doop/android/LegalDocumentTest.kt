@@ -81,6 +81,7 @@ class LegalDocumentTest {
                     compose.waitUntil(10_000) {
                         requests.size == it + 1 && compose.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
                     }
+                    compose.onNodeWithText(server.url("/privacy").toString()).assertExists()
                     compose.onNodeWithText("Retry").performClick()
                 }
                 await("Last updated yesterday")

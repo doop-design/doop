@@ -35,7 +35,7 @@ class CanvasSocketLimitTest {
             assertTrue(model.canEdit)
             assertEquals(listOf("room:limits", "join"), messages.map { it.getString("type") })
             assertEquals(1, messages.first().length())
-            assertEquals(canvasEventBudget(Runtime.getRuntime().maxMemory()), messages.last().getInt("maxEventBytes"))
+            assertEquals(maxEventBytes, messages.last().getInt("maxEventBytes"))
         }
     }
 

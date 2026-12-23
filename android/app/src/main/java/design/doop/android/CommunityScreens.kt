@@ -147,7 +147,7 @@ internal fun ReportDialog(
     target: ReportTarget,
     dismiss: () -> Unit,
 ) {
-    var reason by rememberSaveable(target) { mutableStateOf<String?>(null) }
+    var reason by remember(target) { mutableStateOf<String?>(null) }
     var details by remember(target) { mutableStateOf("") }
     val context = LocalContext.current
     ActionDialog(

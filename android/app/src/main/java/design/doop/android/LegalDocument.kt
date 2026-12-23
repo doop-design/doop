@@ -55,7 +55,6 @@ internal fun legalParagraphs(source: String, title: String): List<LegalParagraph
         val bullet = body.getSpans(from, until, BulletSpan::class.java).isNotEmpty()
         LegalParagraph(if (bullet) "• $text" else text, heading)
     }
-    // A self-hosted server may return its regular application shell with HTTP 200.
     require(paragraphs.size > 1 && paragraphs.first().text.equals(title, ignoreCase = true))
     return paragraphs.drop(1)
 }
@@ -80,10 +79,11 @@ internal fun LegalDocument(client: DoopClient, title: String, path: String, dism
             body == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(16.dp))
             body.isEmpty() -> {
                 Text(
-                    "Couldn’t load this document. Try again or ask the server administrator for a copy.",
+                    "Couldn’t load this document. Try again or copy the address to open it in your browser.",
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                SelectionContainer { Text(client.server.api(path).toString()) }
                 TextButton(onClick = { retry++ }) { Text("Retry") }
             }
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {

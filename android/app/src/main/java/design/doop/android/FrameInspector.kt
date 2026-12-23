@@ -10,7 +10,6 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +38,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-internal data class InspectorTarget(val frame: Frame, val element: ElementSelection? = null)
+internal class InspectorTarget(initial: Frame, val element: ElementSelection? = null) {
+    var frame by mutableStateOf(initial)
+    var name by mutableStateOf(initial.name)
+    var width by mutableStateOf(initial.width.asPixels())
+    var height by mutableStateOf(initial.height.asPixels())
+    val html = TextFieldState(initial.html)
+    var expanded by mutableStateOf(false)
+    var saving by mutableStateOf(false)
+    var pendingLock by mutableStateOf<Boolean?>(null)
+    var failure by mutableStateOf<String?>(null)
+}
 
 private fun Float.asPixels() = toString().removeSuffix(".0")
 
@@ -50,18 +59,18 @@ private fun String.pixelValue(original: Float) =
 
 @Composable
 internal fun FrameInspector(model: CanvasModel, target: InspectorTarget, onDismiss: () -> Unit) {
-    var frame by remember(target) { mutableStateOf(target.frame) }
+    var frame by target::frame
     val element = target.element?.takeIf { it.frameId == frame.id && it.html == frame.html }
-    var name by rememberSaveable(frame.id) { mutableStateOf(frame.name) }
-    var width by rememberSaveable(frame.id) { mutableStateOf(frame.width.asPixels()) }
-    var height by rememberSaveable(frame.id) { mutableStateOf(frame.height.asPixels()) }
-    val html = remember(frame.id) { TextFieldState(frame.html) }
+    var name by target::name
+    var width by target::width
+    var height by target::height
+    val html = target.html
     val htmlChanged by remember(html) { derivedStateOf { !frame.html.contentEquals(html.text) } }
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by target::expanded
     var attempted by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var pendingLock by remember { mutableStateOf<Boolean?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var saving by target::saving
+    var pendingLock by target::pendingLock
+    var failure by target::failure
     var discard by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
@@ -96,10 +105,10 @@ internal fun FrameInspector(model: CanvasModel, target: InspectorTarget, onDismi
         failure = null
         saving = lock == null
         pendingLock = lock
-        scope.launch {
+        model.action {
             try {
                 val saved = model.patchFrame(frame, patch)
-                if (lock == null) onDismiss() else frame = saved
+                if (lock == null) model.inspector = null else frame = saved
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -292,7 +301,6 @@ private fun InspectorBar(
                     compact || hasElement -> "Properties"
                     else -> "Frame properties"
                 },
-                // Android 8 otherwise gives focus to the first text input and opens the IME.
                 Modifier.focusable().semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,

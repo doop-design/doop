@@ -31,7 +31,6 @@ class SessionCookies(context: Context, private val server: ServerAddress) : Cook
     private val prefs = context.getSharedPreferences("sessions", Context.MODE_PRIVATE)
     private val storageKey = MessageDigest.getInstance("SHA-256").digest(server.origin.toByteArray()).joinToString("") { "%02x".format(it) }
     private val stored = mutableListOf<Cookie>()
-    // A late foreground-service cookie write must not restore a signed-out session.
     private companion object {
         val sessions = mutableMapOf<String, Any>()
     }
@@ -80,7 +79,7 @@ class SessionCookies(context: Context, private val server: ServerAddress) : Cook
 
 class DoopClient(context: Context, val server: ServerAddress) {
     val cookies = SessionCookies(context, server)
-    // OkHttp cancellation and eviction can close TLS sockets, which Android forbids on the main thread.
+    // OkHttp can close TLS sockets during cancellation or eviction, which Android forbids on the main thread.
     private val cleanup = Dispatchers.IO.asExecutor()
     val http = OkHttpClient.Builder().cookieJar(cookies).connectTimeout(20,TimeUnit.SECONDS)
         .readTimeout(30,TimeUnit.SECONDS).callTimeout(40,TimeUnit.SECONDS).pingInterval(20,TimeUnit.SECONDS)
@@ -92,10 +91,22 @@ class DoopClient(context: Context, val server: ServerAddress) {
 
     suspend fun data(
         path: String, method: String = "GET", body: JSONObject? = null,
-        accept: String = "application/json", maxBytes: Int = 64 * 1024 * 1024,
+        accept: String = "application/json", maxBytes: Int = maxEventBytes,
         discardSuccessBody: Boolean = false,
+    ): String = execute(request(path, method, body).newBuilder().header("Accept", accept).build(), maxBytes, discardSuccessBody)
+
+    internal suspend fun signOut() {
+        val revoke = request("/api/auth/sign-out", "POST")
+        val header = cookies.loadForRequest(revoke.url).joinToString("; ") { "${it.name}=${it.value}" }
+        cookies.clear()
+        val request = if (header.isEmpty()) revoke else revoke.newBuilder().header("Cookie", header).build()
+        execute(request, maxBytes = 64 * 1024, discardSuccessBody = true)
+    }
+
+    private suspend fun execute(
+        request: Request, maxBytes: Int, discardSuccessBody: Boolean,
     ): String = suspendCancellableCoroutine { continuation ->
-        val call = http.newCall(request(path, method, body).newBuilder().header("Accept", accept).build())
+        val call = http.newCall(request)
         continuation.invokeOnCancellation { cleanup.execute { call.cancel() } }
         call.enqueue(object: Callback {
             override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resumeWithException(e) }
