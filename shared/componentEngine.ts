@@ -27,6 +27,7 @@ import {
   parseBindings,
   parseCondition,
   parseStyle,
+  rootVariantAttribute,
   serializeStyle,
   stableJson,
   toPropName,
@@ -621,9 +622,10 @@ function markRoot(root: Element, def: Revision, instanceId: string, overrides: I
   setAttr(root, DOOP_ATTR.rev, String(renderRevOf(def)))
   setAttr(root, DOOP_ATTR.id, instanceId)
   for (const prop of def.props) {
-    if (prop.type !== 'enum') continue
+    const attr = rootVariantAttribute(prop)
+    if (!attr) continue
     const value = propValue(def, overrides, prop.name)
-    if (value !== undefined) setAttr(root, `data-${prop.name}`, value)
+    if (value !== undefined) setAttr(root, attr, value)
   }
   const props = overrides.props ?? {}
   setAttr(root, DOOP_ATTR.props, Object.keys(props).length ? stableJson(props) : null)
@@ -1020,12 +1022,15 @@ function diffAttrs(
     const before = attrOf(base, name)
     const after = attrOf(incoming, name)
     if (before === after) continue
-    const enumProp =
-      isRoot && name.startsWith('data-')
-        ? def.props.find((prop) => prop.type === 'enum' && `data-${prop.name}` === name)
-        : undefined
-    if (enumProp && after !== undefined) (state.props ??= {})[enumProp.name] = after
-    else if (info?.attrProps.has(name) && after !== undefined) (state.props ??= {})[info.attrProps.get(name)!] = after
+    const variantProp =
+      isRoot && name.startsWith('data-') ? def.props.find((prop) => rootVariantAttribute(prop) === name) : undefined
+    if (variantProp && after !== undefined) {
+      ;(state.props ??= {})[variantProp.name] = after
+      continue
+    }
+    // Older expanded instances lack the boolean attribute. Recover it from the prop on render.
+    if (variantProp?.type === 'boolean') continue
+    if (info?.attrProps.has(name) && after !== undefined) (state.props ??= {})[info.attrProps.get(name)!] = after
     else (into.attrs ??= {})[name] = after ?? null
   }
 }
@@ -2320,7 +2325,7 @@ export function carryBindings(next: Element, previous: Element | undefined, keep
 const declaredOf = (declared: ComponentProp[], name: string) => declared.find((prop) => prop.name === name)
 
 /** The props a template actually uses, with what was declared about them.
- *  Enum props live only in the declaration: their effect is `data-<name>` on the root. */
+ *  Enum and boolean props can also be used from CSS through `data-<name>` on the root. */
 export function derivePropsAndSlots(
   template: string,
   declared: ComponentProp[],
@@ -2329,8 +2334,7 @@ export function derivePropsAndSlots(
   const props = new Map<string, ComponentProp>()
   for (const prop of declared) if (prop.type === 'enum' && isPropName(prop.name)) props.set(prop.name, prop)
   const slots: ComponentSlot[] = []
-  if (!root) return { props: [...props.values()], slots }
-  const stack: Element[] = [root]
+  const stack: Element[] = root ? [root] : []
   const order: Element[] = []
   for (let el = stack.pop(); el; el = stack.pop()) {
     order.push(el)
@@ -2369,6 +2373,17 @@ export function derivePropsAndSlots(
           .map((name) => name.trim())
           .filter(Boolean),
       })
+    }
+  }
+  // Keep the defaults derived from existing bindings and conditions above.
+  for (const prop of declared) {
+    if (prop.type !== 'boolean' || !rootVariantAttribute(prop)) continue
+    const existing = props.get(prop.name)
+    if (!existing) {
+      const { name, type, default: fallback, ...metadata } = prop
+      props.set(name, { name, type, default: fallback ?? 'false', ...metadata })
+    } else if (existing.type === 'boolean' && existing.default === undefined) {
+      props.set(prop.name, { ...existing, default: prop.default ?? 'false' })
     }
   }
   return { props: [...props.values()], slots }

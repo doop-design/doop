@@ -988,6 +988,78 @@ describe('setting up a component system in one call', () => {
   const kit = (canvasId: string, components: Record<string, unknown>[]) =>
     call('create_components', { canvas_id: canvasId, components })
 
+  it('names unbound declarations when creating a component alone or in a batch', async () => {
+    const canvas = newCanvas()
+    const entry = { html: '<div></div>', props: [{ name: 'caption', type: 'text' }] }
+    const single = await call('create_component', { canvas_id: canvas.id, name: 'Tile', ...entry })
+    const batch = await kit(canvas.id, [{ name: 'Card', ...entry }])
+    const fromElement = await call('create_component', {
+      canvas_id: canvas.id,
+      name: 'Panel',
+      frame_id: await framed(canvas.id, '<div data-doop-id="abc123"></div>'),
+      element: 'abc123',
+      props: entry.props,
+    })
+    expect.soft(single.text).toContain('“Tile” has no prop “caption”')
+    expect.soft(batch.text).toContain('“Card” has no prop “caption”')
+    expect.soft(fromElement.text).toContain('“Panel” has no prop “caption”')
+    expect(batch.text).toContain('data-doop-prop="caption"')
+  })
+
+  it('keeps a boolean CSS variant through creation, use and update', async () => {
+    const canvas = newCanvas()
+    const made = await kit(canvas.id, [
+      {
+        name: 'NavItem',
+        html: '<a class="item" data-doop-prop="label">Home</a>',
+        css: '[data-active="true"] { font-weight: bold }',
+        props: [{ name: 'active', type: 'boolean' }],
+      },
+    ])
+    const placed = await call('create_frame', {
+      canvas_id: canvas.id,
+      name: 'Screen',
+      html: '<html><body><doop-use component="NavItem" active="true"></doop-use></body></html>',
+    })
+    expect.soft(made.data.results[0].component.signature).toContain('active: boolean')
+    expect.soft(placed.text).not.toContain('has no prop “active”')
+    expect(made.text).not.toContain('were not kept')
+    const frameId = placed.data.frame.id
+    expect(renderedHtml(frameId)).toMatch(/<a [^>]*data-active="true"/)
+    expect(renderedHtml(frameId)).toContain('font-weight: bold')
+    const read = await call('get_frame', { frame_id: frameId })
+    expect(read.data.html).toMatch(/<doop-use [^>]* active="true"/)
+
+    const updated = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'NavItem',
+      css: '[data-active="false"] { opacity: 0.5 }',
+    })
+    expect(updated.data.component.signature).toContain('active: boolean')
+    expect(updated.text).not.toContain('were not kept')
+    expect(renderedHtml(frameId)).toContain('opacity: 0.5')
+    const inactive = await framed(canvas.id, '<doop-use component="NavItem"></doop-use>', 'Inactive')
+    expect(renderedHtml(inactive)).toMatch(/<a [^>]*data-active="false"/)
+  })
+
+  it('gives a bound boolean prop its default root data attribute', async () => {
+    const canvas = newCanvas()
+    const made = await call('create_component', {
+      canvas_id: canvas.id,
+      name: 'Toggle',
+      html: '<button aria-pressed="false" data-doop-prop="aria-pressed:active">Mute</button>',
+      css: '[data-active="false"] { opacity: 0.6 } [data-active="true"] { opacity: 1 }',
+      props: [{ name: 'active', type: 'boolean' }],
+    })
+    expect(made.text).not.toContain('were not kept')
+    const inactive = await framed(canvas.id, '<doop-use component="Toggle"></doop-use>', 'InactiveToggle')
+    expect(renderedHtml(inactive)).toMatch(/<button [^>]*data-active="false"/)
+    expect(renderedHtml(inactive)).toMatch(/<button [^>]*aria-pressed="false"/)
+    const active = await framed(canvas.id, '<doop-use component="Toggle" active="true"></doop-use>', 'ActiveToggle')
+    expect(renderedHtml(active)).toMatch(/<button [^>]*data-active="true"/)
+    expect(renderedHtml(active)).toMatch(/<button [^>]*aria-pressed="true"/)
+  })
+
   /* the main's frame pads its component 24px each side: a frame of the size the agent gave cut
      a 64px icon or a 360px card off at the right and the bottom */
   it('sizes each main around the component, the size given being the component’s own', async () => {

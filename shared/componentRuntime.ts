@@ -19,7 +19,7 @@ export interface RegisteredComponent {
   revision: number
   props: readonly ComponentProp[]
   slots: readonly ComponentSlot[]
-  /** Variants select one of the declared enum options. */
+  /** Enum and boolean props that select a variant. */
   variants: readonly ComponentProp[]
   parts: readonly { key: string; slot?: string; component?: string }[]
   implementation: Implementation

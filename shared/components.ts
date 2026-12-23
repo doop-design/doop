@@ -346,6 +346,16 @@ export function isPropName(value: unknown): value is string {
   )
 }
 
+export function rootVariantAttribute(prop: ComponentProp): string | undefined {
+  if (prop.type !== 'enum' && prop.type !== 'boolean') return
+  const attr = `data-${prop.name}`
+  if (prop.type === 'enum' || (isPropName(prop.name) && !attr.startsWith(DOOP_ATTR_PREFIX))) return attr
+}
+
+export function rootVariantAttributes(props: readonly ComponentProp[]): string[] {
+  return props.flatMap((prop) => rootVariantAttribute(prop) ?? [])
+}
+
 /** `Primary Button!` → `primary-button`: what a label becomes as a prop. */
 export function toPropName(value: string): string {
   const slug = value

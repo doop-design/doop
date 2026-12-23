@@ -25,6 +25,7 @@ import {
   isDeleted,
   isHollow,
   isPropName,
+  rootVariantAttribute,
   stableJson,
   type ComponentDef,
 } from './components.ts'
@@ -249,7 +250,7 @@ export const htmlComponentRuntime = {
       revision: def.rev,
       props: def.props,
       slots: def.slots,
-      variants: def.props.filter((prop) => prop.type === 'enum'),
+      variants: def.props.filter((prop) => rootVariantAttribute(prop) !== undefined),
       parts,
       implementation: { runtime: 'html', template: def.template, css: def.rawCss },
     }

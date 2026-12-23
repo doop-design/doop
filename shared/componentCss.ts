@@ -646,7 +646,7 @@ export interface ExtractedCss {
   rawCss: string
 }
 
-/** `variantAttrs` are attributes instances wear and the main need not: `data-<enum prop>` on the root.
+/** `variantAttrs` are attributes instances wear and the main need not: `data-<enum or boolean prop>` on the root.
  *  `sheet` is the frame's own CSS (`frameStylesheets`, no component's source block in it): its rules are
  *  taken when their selectors name something in the main. `own` is the CSS written for this component
  *  (its `data-doop-component-source` block): every rule of it is the component's, whatever it names. */

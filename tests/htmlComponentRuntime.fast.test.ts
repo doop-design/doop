@@ -49,6 +49,19 @@ it('resolves references and legacy expanded instances before composing shared CS
   expectTypeOf(expanded).not.toExtend<Parameters<typeof runtime.resolve>[0]>()
 })
 
+it('round-trips an explicit false variant without overwriting instance markers', () => {
+  const active = { name: 'active', type: 'boolean' as const, default: 'true' }
+  const reserved = { name: 'doop-instance', type: 'boolean' as const, default: 'false' }
+  const def = { ...button, props: [active, reserved] }
+  expect(runtime.inspect(def).variants).toEqual([active])
+  const html = '<doop-use component="cbutton001" id="abc123" active="false"></doop-use>'
+  const source = restingHtml(html, [def])
+  const expanded = runtime.resolve(source, { ...resources, components: [def] }, 'button')
+  expect(expanded).toContain('data-active="false"')
+  expect(expanded).toContain('data-doop-instance="cbutton001"')
+  expect(restingHtml(expanded, [def])).toBe(source)
+})
+
 const edit = {
   componentId: button.id,
   instanceId: 'abc123',

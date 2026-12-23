@@ -24,6 +24,7 @@ import {
   findComponent,
   isDeleted,
   isHollow,
+  rootVariantAttributes,
   type ComponentDef,
   type ComponentIssue,
   type ComponentProp,
@@ -237,12 +238,12 @@ function prepareMains(
       })
       continue
     }
-    const variants = def.props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
+    const { props, slots } = derivePropsAndSlots(template, def.props)
+    const variants = rootVariantAttributes(props)
     const extracted = extractComponentCss(sheet(), found.el, id, variants, sources().get(id))
     const css = hosted(extracted.css)
     const rawCss = hosted(extracted.rawCss)
     const head = headTags()
-    const { props, slots } = derivePropsAndSlots(template, def.props)
     const same =
       /* a definition saved before frames were rehosted still holds Iconify hotlinks: the same icons.
          And one saved by an older serializer writes `<` and `>` in attribute values its own way

@@ -16,7 +16,7 @@ through tools, and read them back in a short form.
 | Inferred props named `text`, `text-2`               | Named by what the element is, and listed in `create_component`'s result        |
 | Edits break the link, or get thrown away            | Any edit becomes the narrowest override that holds it; no detach needed        |
 | Sweeping edits have unknown blast radius            | `get_component` shows usage; `update_component` reports impact                 |
-| Variant explosion                                   | An enum prop is `data-<name>` on the root, and variants are CSS                |
+| Variant explosion                                   | Enum and boolean props set `data-<name>` on the root for CSS variants          |
 | Canvases that grew without components               | One copy made a component in place, the rest replaced with `<doop-use>`        |
 | Components disconnected from code                   | Optional `code` mapping; compact form reads like JSX                           |
 | Libraries silently change consumers, or are one-way | Linked copies; updates shown, pulled on request                                |
@@ -121,7 +121,7 @@ back to storing them.
   on the root and a frozen copy of the component's CSS scoped to it, one per revision per frame.
 - **Template markup**: `data-doop-prop` binds text, attributes, styles and custom properties;
   `data-doop-if` makes elements conditional; `data-doop-slot` / `data-doop-slot-suggest` declare slots.
-  Enum props exist only in the definition and set `data-<name>` on the root. Nested components are
+  Enum and boolean props set `data-<name>` on the instance root even without a binding. Nested components are
   `<doop-use>` by id, so a rename cannot break them. The template attributes mean nothing on a
   `<doop-use>`: they are dropped with an `ignored_attribute` issue that says what to write instead.
 - **Inferred props** (`inferBindings`, only for markup with no `data-doop-prop` of its own): leaf text,

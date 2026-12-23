@@ -44,6 +44,7 @@ import {
   isDeleted,
   isPropName,
   renderRevOf,
+  rootVariantAttributes,
   type ComponentCode,
   type ComponentDef,
   type ComponentIssue,
@@ -625,7 +626,9 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
     store.log(`made “${requireComponent(store, def.id).name}” a component`)
     return bound
   })
-  return { component: requireComponent(store, def.id), inferred }
+  const component = requireComponent(store, def.id)
+  store.optional(() => reportBindings(store, component, { wanted: props.map((prop) => prop.name) }))
+  return { component, inferred }
 }
 
 const clip = (text: string | undefined) => text?.slice(0, MAX_COMPONENT_DESCRIPTION)
@@ -702,6 +705,7 @@ export function createFromHtml(store: ComponentCommandStore, input: CreateFromHt
   writeNewMain(store, def, serializeOuter(root), input.css ?? '', input.width, input.height)
   const component = requireComponent(store, def.id)
   /* the component is made: a note that cannot be worked out within budget is left out */
+  store.optional(() => reportBindings(store, component, { wanted: def.props.map((prop) => prop.name) }))
   if (input.css) store.optional(() => reportUnmatchedCss(store, component, input.css!))
   store.log(`created component “${name}”`)
   return { component, inferred }
@@ -797,7 +801,7 @@ function reportUnmatchedCss(store: ComponentCommandStore, def: ComponentDef, css
       message: `the CSS for “${def.name}” could not be read past: ${unread}. Rules from there on may be missing or wrong. Look for a quote, brace, bracket or comment that is not closed or not escaped, or text outside a rule; get_component shows the CSS as stored.`,
     })
   }
-  const variants = def.props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
+  const variants = rootVariantAttributes(def.props)
   const { kept, dropped } = sortUnmatched(unmatchedSelectors(css, main.el, variants), main.el, variants)
   const listed = (selectors: string[]) => {
     const more = selectors.length - MAX_SELECTORS_NAMED
@@ -987,9 +991,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   store.optional(() =>
     reportBindings(store, requireComponent(store, def.id), {
       carried,
-      wanted: nextProps
-        ? nextProps.filter((prop) => BOUND_TYPES.has(prop.type)).map((prop) => prop.name)
-        : boundProps(previousRoot),
+      wanted: nextProps?.map((prop) => prop.name) ?? boundProps(previousRoot),
       instances: usage.instances,
     }),
   )
@@ -1001,13 +1003,10 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   }
 }
 
-/* the prop types a data-doop-prop fills; an enum lives on the root, a boolean in data-doop-if */
-const BOUND_TYPES = new Set<string>(['text', 'image', 'link'])
-
 const quotedList = (names: readonly string[]) => names.map((name) => `“${name}”`).join(', ')
 
 /**
- * What a rewrite did to the props its instances fill, said in the result of the call: the bindings
+ * What creation or a rewrite did to the props its instances fill, said in the result of the call: the bindings
  * carried over from the old main (`carryBindings`), and the props that are bound to nothing now,
  * from those `props` lists or, with no `props`, those the old main bound. An unbound prop is dropped
  * from the definition, so every instance shows the main's own content there; its value stays on the
@@ -1016,7 +1015,7 @@ const quotedList = (names: readonly string[]) => names.map((name) => `“${name}
 function reportBindings(
   store: ComponentCommandStore,
   def: ComponentDef,
-  { carried, wanted, instances }: { carried: string[]; wanted: string[]; instances: number },
+  { carried = [], wanted, instances }: { carried?: string[]; wanted: string[]; instances?: number },
 ) {
   if (!def.mainFrameId) return
   if (carried.length) {
@@ -1034,7 +1033,7 @@ function reportBindings(
     : ''
   store.issue(def.mainFrameId, {
     code: 'prop_unbound',
-    message: `“${def.name}” has no ${one ? 'prop' : 'props'} ${quotedList(lost)} after this update: no element of its markup binds ${one ? 'it' : 'them'} with data-doop-prop (data-doop-if only shows or hides an element)${used}. Values instances set are kept and come back once bound again: put data-doop-prop="${lost[0]}" on the element that shows it and update_component again, or leave ${one ? 'it' : 'them'} out of props to drop ${one ? 'it' : 'them'} for good.`,
+    message: `“${def.name}” has no ${one ? 'prop' : 'props'} ${quotedList(lost)}${instances === undefined ? '' : ' after this update'}. No element binds ${one ? 'it' : 'them'} with data-doop-prop${used}. Use update_component to add data-doop-prop="${lost[0]}" to the element that shows it.${instances ? ' Existing instance values come back once bound again.' : ''}`,
   })
 }
 

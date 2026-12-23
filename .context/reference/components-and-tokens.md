@@ -118,6 +118,14 @@ page: [INDEX.md](INDEX.md).
   its subject, when it is anchored to the component (a state, a script-added element), and left out
   as `css_not_kept` when not (`extractComponentCss`'s `own`, `sortUnmatched`, #517). Tests: `componentCssEscapes.fast.test.ts`,
   the state and script-added cases in `componentTools.chrome.test.ts`.
+- Enum and boolean props set `data-<name>` on the instance root. For example, declaring
+  `active` as a boolean lets `<doop-use component="NavItem" active="true">` match
+  `[data-active="true"]` without a template binding. A boolean declared only as a variant
+  defaults to `"false"`. A flag inferred from `data-doop-if` still defaults to `"true"`.
+  An explicit default wins. Compare the value in CSS since both states have the attribute.
+  Boolean props never write reserved `data-doop-*` markers. Editing a variant attribute
+  on an expanded instance updates the prop. `create_component`, `create_components` and
+  `update_component` report unbound declarations as `prop_unbound` with a suggested binding.
 - Rewriting a main (`update_component` html, `updateComponentIn`): `alignParts` carries old part keys
   onto the new markup where tag and place line up, then `carryBindings` gives an element that took an
   old key and has no `data-doop-prop` of its own the old element's bindings back (create's inferred

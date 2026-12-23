@@ -298,6 +298,19 @@ describe('edits inside an instance', () => {
     expect(framed(page.id)).toMatch(/data-doop-props="[^"]*tone[^"]*ghost/)
   })
 
+  it('round-trips a boolean root edit through the prop and its conditional content', () => {
+    const { page } = placed()
+    const html = framed(page.id)
+    expect(html).toContain('data-icon="true"')
+    /* Older expanded instances have no boolean root attributes. */
+    actions.updateFrame(page.id, { html: html.replace(' data-icon="true"', '') }, actor)
+    expect(framed(page.id)).not.toContain('data-doop-overrides')
+    actions.updateFrame(page.id, { html: framed(page.id).replace('data-icon="true"', 'data-icon="false"') }, actor)
+    expect(instancesIn(store.getFrame(page.id)!)[0]?.props).toEqual({ icon: 'false' })
+    expect(framed(page.id)).not.toContain('★')
+    expect(framed(page.id)).toContain('data-icon="false"')
+  })
+
   it('keep style changes per property and drop one set back to the template', () => {
     const { page } = placed()
     const styled = framed(page.id).replace('<button class="btn"', '<button style="color: red; margin: 2px" class="btn"')

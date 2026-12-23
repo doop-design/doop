@@ -305,9 +305,8 @@ needs a reusable piece the system lacks, add it, then use it.
   may restyle the nested one from its own element (.card .btn { width: 100% }), inside it only.
 - Write a description saying when to use it. Set code (file and export name) when the component
   exists in the human's repo: that is what makes the design implementable with their real code.
-- Vary with props, not copies. An enum prop sets data-<name> on the root, so a variant is plain
-  CSS: .btn[data-tone="ghost"] { … }. Hover and focus are ordinary CSS too. You do not need a
-  component per state, or per size.
+- Enum and boolean props set data-<name> on the instance root. Style variants with CSS like
+  .btn[data-tone="ghost"] or [data-active="true"]. Use ordinary CSS for hover and focus too.
 - Use declared props for bound content and slots for replaceable regions. Edit unbound text and local
   styles by stable part key, including the root key from get_component. Edit the main for shared changes.
   Detach only when the user wants independent structure. Keep unrelated overrides intact.
