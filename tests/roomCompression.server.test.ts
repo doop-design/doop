@@ -165,6 +165,11 @@ it.each([
   ['source', 2, 'fallback'],
   ['composed', 2, 'fallback'],
 ] as const)('opens %s v%s as metadata only, with the same negotiation as REST', async (mode, version, expected) => {
+  // Each case needs its own room so a previous viewer's departure cannot precede the page reply.
+  const { id: canvasId } = await (await owner.post('/api/canvases', { name: 'Frame views' })).json()
+  const frame = await (
+    await owner.post(`/api/canvases/${canvasId}/frames`, { name: 'Article', html: '<p>Original</p>' })
+  ).json()
   const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
   try {
     await once(ws, 'open')
