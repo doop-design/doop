@@ -574,3 +574,61 @@ fn pick_selects_the_text_layer_not_its_inline_runs() {
         doopblitz_doc_free(doc);
     }
 }
+
+#[test]
+fn node_info_exposes_prototype_attributes() {
+    let base = CString::new("https://doop.design/").unwrap();
+    let html = CString::new(r#"<!doctype html><html><body><button id="next" data-doop-on="click" data-doop-action="navigate:screen2" data-doop-transition="dissolve" data-doop-duration="250"><span>Next</span></button><div data-doop-interactions='[{"on":"key:Escape","action":"back"}]'></div></body></html>"#).unwrap();
+    unsafe {
+        let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
+        assert!(!doc.is_null());
+        let button = doopblitz_doc_query_selector(doc, CString::new("#next").unwrap().as_ptr());
+        assert_ne!(button, 0);
+        let info = doopblitz_node_info(doc, button);
+        let json = CStr::from_ptr(info).to_str().unwrap().to_string();
+        doopblitz_string_free(info);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["protoOn"], "click");
+        assert_eq!(value["protoAction"], "navigate:screen2");
+        assert_eq!(value["protoTransition"], "dissolve");
+        assert_eq!(value["protoDuration"], "250");
+
+        let list = doopblitz_doc_query_selector(doc, CString::new("[data-doop-interactions]").unwrap().as_ptr());
+        assert_ne!(list, 0);
+        let info = doopblitz_node_info(doc, list);
+        let json = CStr::from_ptr(info).to_str().unwrap().to_string();
+        doopblitz_string_free(info);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(value["protoInteractions"].as_str().unwrap().contains("key:Escape"), "{json}");
+        doopblitz_doc_free(doc);
+    }
+}
+
+#[test]
+fn hit_test_walks_to_a_prototype_trigger_ancestor() {
+    let base = CString::new("https://doop.design/").unwrap();
+    let html = CString::new(r#"<!doctype html><html><body style="margin:0"><button id="next" style="position:absolute;left:10px;top:10px;width:120px;height:40px" data-doop-on="click" data-doop-action="navigate:screen2"><span>Next</span></button></body></html>"#).unwrap();
+    unsafe {
+        let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
+        assert!(!doc.is_null());
+        let hit = doopblitz_doc_element_from_point(doc, 20.0, 20.0);
+        assert_ne!(hit, 0);
+        let mut current = hit;
+        let mut found = false;
+        for _ in 0..8 {
+            let info = doopblitz_node_info(doc, current);
+            assert!(!info.is_null());
+            let json = CStr::from_ptr(info).to_str().unwrap().to_string();
+            doopblitz_string_free(info);
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            if value["protoOn"] == "click" && value["protoAction"] == "navigate:screen2" {
+                found = true;
+                break;
+            }
+            current = value["parent"].as_u64().unwrap_or(0);
+            if current == 0 { break; }
+        }
+        assert!(found, "no prototype trigger above hit {hit}");
+        doopblitz_doc_free(doc);
+    }
+}

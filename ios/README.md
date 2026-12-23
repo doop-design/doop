@@ -86,6 +86,17 @@ HTML/CSS engine (Stylo + Taffy + Parley), compiled into the app as a static libr
   keep theirs, so zooming into a fitted board never waits on a re-parse. Google
   Fonts via `<link>` and network images work; scripts do not run (frames show their
   static HTML).
+- **Prototype playback** (`Doop/PrototypePlayer.swift`): Canvas actions contains
+  Play prototype. It starts on the selected frame, else the page's flow start
+  (`startFrameId`) or first visible frame, and presents the flow full screen. The
+  player is native Blitz, not WebKit: `node_info` exposes the interaction data
+  attributes, a tap hit-tests the document and walks up the element chain, and
+  click interactions navigate, go back, or open external URLs. Screens outside
+  the canvas's resident HTML window are fetched through `frame-views` on demand.
+  Dissolve and slide/push transitions play as native view transitions. This is a
+  spike: overlays, scroll-to, hover/press/key/delay triggers, in-frame scrolling,
+  browser-history integration and script-dependent dynamic content are not
+  implemented yet.
 - **Deep zoom tiles**: a base bitmap is capped at 3 bitmap pixels per CSS pixel and
   about two screens of pixels. When the screen density exceeds what the base bitmap
   holds, the part of the frame on screen (plus a 30% margin) is painted as a tile at

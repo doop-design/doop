@@ -38,6 +38,13 @@ public struct CanvasDocument: Codable, Identifiable {
 public struct CanvasPage: Codable, Identifiable, Equatable {
     public var id: String
     public var name: String
+    public var startFrameId: String?
+
+    public init(id: String, name: String, startFrameId: String? = nil) {
+        self.id = id
+        self.name = name
+        self.startFrameId = startFrameId
+    }
 }
 
 struct APIError: LocalizedError {

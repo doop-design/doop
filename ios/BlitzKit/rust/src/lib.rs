@@ -686,6 +686,16 @@ pub extern "C" fn doopblitz_node_info(doc: *const Doc, node: u64) -> *mut c_char
     let classes: Vec<&str> = element.attr(local_name!("class")).map(|c| c.split_whitespace().collect()).unwrap_or_default();
     let text: String = base.get_node(id).map(|n| n.text_content()).unwrap_or_default();
     let snippet: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    // Prototype interactions live as data attributes on the triggering element.
+    // Expose them with the hit-tested node so the native player can apply the
+    // same parser model as the web without executing frame JavaScript.
+    let attr = |name: &str| {
+        element
+            .attrs()
+            .iter()
+            .find(|a| &*a.name.local == name)
+            .map(|a| a.value.to_string())
+    };
     let info = serde_json::json!({
         "id": node,
         "tag": element.name.local.to_string(),
@@ -695,6 +705,11 @@ pub extern "C" fn doopblitz_node_info(doc: *const Doc, node: u64) -> *mut c_char
         "text": snippet,
         "parent": raw(element_parent(base, id)),
         "rect": node_rect(base, id),
+        "protoOn": attr("data-doop-on"),
+        "protoAction": attr("data-doop-action"),
+        "protoTransition": attr("data-doop-transition"),
+        "protoDuration": attr("data-doop-duration"),
+        "protoInteractions": attr("data-doop-interactions"),
     });
     into_c_string(info.to_string())
 }

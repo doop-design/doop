@@ -19,6 +19,11 @@ final class BlitzDocument: @unchecked Sendable {
         var text: String
         var parent: UInt64
         var rect: [Double]?
+        var protoOn: String?
+        var protoAction: String?
+        var protoTransition: String?
+        var protoDuration: String?
+        var protoInteractions: String?
 
         var frameRect: CGRect? {
             guard let rect, rect.count == 4 else { return nil }

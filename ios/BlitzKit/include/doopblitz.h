@@ -50,7 +50,7 @@ uint64_t doopblitz_doc_query_selector(const DoopBlitzDoc *doc, const char *selec
 uint64_t doopblitz_node_parent(const DoopBlitzDoc *doc, uint64_t node);
 /// out receives x, y, width, height in CSS pixels.
 bool doopblitz_node_rect(const DoopBlitzDoc *doc, uint64_t node, float *out);
-/// JSON: {id, tag, idAttr, classes, selector, text, parent, rect}. Free with doopblitz_string_free.
+/// JSON: {id, tag, idAttr, classes, selector, text, parent, rect, prototype attrs}. Free with doopblitz_string_free.
 char *doopblitz_node_info(const DoopBlitzDoc *doc, uint64_t node);
 void doopblitz_string_free(char *ptr);
 
