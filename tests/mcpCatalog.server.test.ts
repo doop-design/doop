@@ -7,11 +7,11 @@ beforeAll(async () => {
 }, 70000)
 afterAll(() => server?.stop())
 
-it('keeps list replies stateless and rechecks credentials before every hit', async () => {
-  for (const name of ['Plain', 'ChatGPT']) {
+it('keeps concurrent list replies stateless and rechecks credentials before every hit', async () => {
+  async function connect(name: string) {
     const owner = await new Client(server).signUp(`catalog-${name}@test.dev`, name)
     const { secret, id } = await (await owner.post('/api/agent-keys', { name: 'catalog' })).json()
-    const post = (method: string, id: number, params: object) =>
+    const post = (method: string, id: number, params?: object) =>
       fetch(server.base + '/mcp', {
         method: 'POST',
         headers: {
@@ -27,8 +27,13 @@ it('keeps list replies stateless and rechecks credentials before every hit', asy
       clientInfo: { name, version: '1' },
     })
     expect((await init.json()).result.protocolVersion).toBe('2025-11-25')
+    return { name, owner, id, post }
+  }
+
+  const clients = await Promise.all(['Plain', 'ChatGPT', 'Codex'].map(connect))
+  async function check({ name, owner, id, post }: (typeof clients)[number]) {
     for (const requestId of [1, 2]) {
-      const response = await post('tools/list', requestId, {})
+      const response = await post('tools/list', requestId, requestId === 1 ? undefined : {})
       expect(response.headers.get('mcp-session-id')).toBeNull()
       expect(response.headers.get('content-type')).toContain('application/json')
       const reply = await response.json()
@@ -42,4 +47,5 @@ it('keeps list replies stateless and rechecks credentials before every hit', asy
     await owner.delete('/api/agent-keys/' + id)
     expect((await post('tools/list', 4, {})).status).toBe(401)
   }
+  await Promise.all(clients.map(check))
 })

@@ -8,6 +8,13 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import * as glassray from '../server/glassray.ts'
 import { extensions } from '../server/extensions.ts'
 
+// Exercise the core registry even in checkouts with optional integrations.
+vi.mock('../server/optionalExtensions.ts', () => ({
+  optionalExtensions: [],
+  optionalFileExtensions: [],
+  optionalMcpTools: [],
+}))
+
 const version = '2025-11-25'
 const message = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }
 
@@ -86,6 +93,11 @@ it('passes through non-standard requests and dynamic extensions', () => {
     [message],
     null,
     {},
+    { jsonrpc: '2.0', method: 'tools/list' },
+    { ...message, jsonrpc: '1.0' },
+    { ...message, id: null },
+    { ...message, id: false },
+    { ...message, params: null },
     { ...message, method: 'tools/call' },
     { ...message, params: { cursor: 'page' } },
     { ...message, params: { _meta: {} } },
@@ -99,6 +111,21 @@ it('passes through non-standard requests and dynamic extensions', () => {
   } finally {
     extensions.pop()
   }
+})
+
+it('invalidates a warm list when a built-in registrar is replaced', async () => {
+  const build = vi.fn(buildMcpServer)
+  const make = () => catalogServer(message, version, undefined, build)
+  const first = await list(make()!, 0)
+  const original = extensions[0]!
+  extensions[0] = { ...original, registerMcpTools: () => {} }
+  try {
+    expect(make()).toBeUndefined()
+  } finally {
+    extensions[0] = original
+  }
+  expect((await list(make()!, 1)).result).toEqual(first.result)
+  expect(build).toHaveBeenCalledTimes(2)
 })
 
 it('never publishes a dynamic registration introduced between construction and dispatch', async () => {

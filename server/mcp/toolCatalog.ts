@@ -13,6 +13,10 @@ type Builder = (owner?: string, ownerId?: string, clientName?: string) => McpSer
 const revisions = new Set(['2025-03-26', '2025-06-18', '2025-11-25'])
 const lists = new Map<string, ListToolsResult | Promise<ListToolsResult>>()
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function eligible() {
   if (hasStaticMcpTools() && !signalsEnabled()) return true
   lists.clear()
@@ -52,21 +56,10 @@ async function generate(build: Builder, preview: boolean) {
 /** Only for authenticated, single tools/list requests. Each response still
  * gets the SDK's own validation, ID handling and transport lifecycle. */
 export function catalogServer(body: unknown, version = '2025-03-26', clientName: string | undefined, build: Builder) {
-  if (!body || typeof body !== 'object' || !('method' in body) || body.method !== 'tools/list') return
-  if (!eligible()) return
-  if (
-    !revisions.has(version) ||
-    !('id' in body) ||
-    (typeof body.id !== 'string' && typeof body.id !== 'number') ||
-    !('jsonrpc' in body) ||
-    body.jsonrpc !== '2.0'
-  )
-    return
-  if (
-    'params' in body &&
-    (!body.params || typeof body.params !== 'object' || Array.isArray(body.params) || Object.keys(body.params).length)
-  )
-    return
+  if (!isRecord(body) || body.method !== 'tools/list' || !eligible()) return
+  if (!revisions.has(version) || body.jsonrpc !== '2.0') return
+  if (typeof body.id !== 'string' && typeof body.id !== 'number') return
+  if ('params' in body && (!isRecord(body.params) || Object.keys(body.params).length)) return
   const preview = embedsPreview(clientName)
   const key = version + (preview ? ':preview' : ':plain')
   const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { capabilities: { tools: {} } })
