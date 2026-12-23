@@ -38,6 +38,7 @@ import { wakingHtml } from '../shared/frameWake.ts'
 import { refreshResident, retainCompactRead } from '../server/compactResident.ts'
 import { currentFrameMap, frameMapOf, keepFrameMap } from '../server/frameMaps.ts'
 import { restingMap } from '../shared/frameLift.ts'
+import { withoutSlotKeys } from '../shared/slotKeys.ts'
 import { residentDigest, residentSource, residentOverview } from '../server/frameHtml.ts'
 import { transaction } from '../server/journal.ts'
 import { store } from '../server/store.ts'
@@ -250,6 +251,71 @@ describe('the propagation queue', () => {
     expect(residentDigest(first)).toBe(prior)
     expect(frameSummary(first).htmlBytes).toBe(length)
     expect(first.html).toContain('btn fresh')
+  })
+
+  it.each([
+    ['small', 1],
+    ['large', 400],
+  ])(
+    'writes a %s frame in memory when a slot it fills is renamed, and not when the slot is restyled',
+    async (_size, count) => {
+      const canvas = store.createCanvas('slots')
+      const panel = blankComponent({ name: 'Panel', by: 'Tester' })
+      store.saveComponent(canvas.id, panel)
+      const main = actions.createFrame(canvas.id, { name: 'Panel main', html: '' }, actor)!
+      const html = doc(
+        `<section ${DOOP_ATTR.component}="${panel.id}"><header data-doop-slot="top"></header><div data-doop-slot="body"></div></section>`,
+      )
+      actions.updateFrame(main.id, { html }, actor)
+      const frame = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
+      const use = `<doop-use component="Panel"><template slot="top"><i>My top</i></template><template slot="body"><i>My body</i></template></doop-use>`
+      actions.updateFrame(frame.id, { html: doc(use.repeat(count)) }, actor)
+      await propagation.whenIdle()
+      /* read from a row stored before slot content had keys */
+      const defs = store.getComponents(canvas.id)
+      const stored = withoutSlotKeys(restingHtml(frame.html, defs))
+      expect(stored).not.toBe(restingHtml(frame.html, defs))
+      retainCompactRead(frame, stored, frame.html, defs)
+      if (count === 1) expect(residentSource(frame)).toBe(stored)
+
+      const written = vi.spyOn(store, 'updateFrame')
+      const writes = () => written.mock.calls.filter(([id]) => id === frame.id).length
+      const edit = async (from: string, to: string) => {
+        actions.updateFrame(main.id, { html: framed(main.id).replace(from, to) }, actor)
+        await propagation.whenIdle()
+      }
+      await edit('<header', '<header class="tall"')
+      expect(frame.html).toContain('class="tall"')
+      expect(writes()).toBe(0)
+      await edit('data-doop-slot="top"', 'data-doop-slot="head"')
+      expect(writes()).toBe(1)
+      expect(frame.html.match(/<header[^>]*><i>My top<\/i><\/header><div[^>]*><i>My body<\/i><\/div>/g)).toHaveLength(
+        count,
+      )
+      expect(restingHtml(frame.html, store.getComponents(canvas.id))).toContain('<template slot="head"')
+    },
+  )
+
+  it('moves content a component puts in a slot when its template is edited to name another', async () => {
+    const canvas = store.createCanvas('slots')
+    const make = (name: string, html: string) => {
+      const def = blankComponent({ name, by: 'Tester' })
+      store.saveComponent(canvas.id, def)
+      const main = actions.createFrame(canvas.id, { name, html: '' }, actor)!
+      const root = html.replace(/^<(\w+)/, `<$1 ${DOOP_ATTR.component}="${def.id}"`)
+      actions.updateFrame(main.id, { html: doc(root) }, actor)
+      return def.id
+    }
+    make('Panel', '<section><header data-doop-slot="top"></header><div data-doop-slot="body"></div></section>')
+    const use = '<doop-use component="Panel"><template slot="top"><b>Mine</b></template></doop-use>'
+    const shell = make('Shell', `<main>${use}</main>`)
+    const frame = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
+    actions.updateFrame(frame.id, { html: doc('<doop-use component="Shell"></doop-use>') }, actor)
+    expect(frame.html).toMatch(/<header[^>]*><b>Mine<\/b><\/header><div[^>]*><\/div>/)
+    expect(current(canvas.id, shell).template).toContain('<template slot="top" data-doop-slot-key=')
+    updateComponent(canvas.id, shell, { find: 'slot="top"', replace: 'slot="body"' }, actor)
+    await propagation.whenIdle()
+    expect(frame.html).toMatch(/<header[^>]*><\/header><div[^>]*><b>Mine<\/b><\/div>/)
   })
 
   it('returns from a main edit without touching any other frame, then reaches them all', async () => {

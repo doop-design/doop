@@ -1,5 +1,6 @@
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { htmlTokens } from './htmlTokens.ts'
+import { withoutSlotKeys } from './slotKeys.ts'
 
 /**
  * `<` and `>` inside an attribute's value, the one thing two serializers of the same DOM write
@@ -143,12 +144,13 @@ function comparableOverridesValue(raw: string, quote: string): string | undefine
 
 /**
  * Markup in the one form it is compared in: every `&lt;` and `&gt;` of a quoted attribute value as
- * the character itself, in the markup an overrides attribute holds too, and nothing else touched.
- * Two serializations of one DOM that differ only in that escaping give the same text. It is what
- * parse5 wrote up to 8.0, so a fingerprint taken of it equals one kept from then. For comparing
- * and fingerprinting only: never stored.
+ * the character itself, and slot content without the key of its slot (shared/slotKeys.ts), in the
+ * markup an overrides attribute holds too, and nothing else touched. Two serializations of one DOM
+ * that differ only in that give the same text. It is what parse5 wrote up to 8.0, so a fingerprint
+ * taken of it equals one kept from then. For comparing and fingerprinting only: never stored.
  */
-export function comparableMarkup(html: string): string {
+export function comparableMarkup(markup: string): string {
+  const html = withoutSlotKeys(markup)
   let out = ''
   let from = 0
   for (const value of valuesWithEscapes(html)) {

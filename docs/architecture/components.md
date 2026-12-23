@@ -195,6 +195,8 @@ A slot is a spot each instance fills with its own markup. Mark it with `data-doo
 - `<template slot="actions">…</template>` fills a named slot.
 - A plain child of `<doop-use>` goes to the first slot; `<doop-use slot="actions" …>` names one directly.
 - Slot content is part of the instance, not the definition: changing the main never touches it.
+- It is stored under the slot's part key as well as its name, so it stays in its slot when slots are renamed or
+  swapped, and is not shown while its slot is gone.
 
 ## Nesting
 

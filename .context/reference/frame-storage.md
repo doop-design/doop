@@ -18,8 +18,16 @@ page: [INDEX.md](INDEX.md).
 - Compact frame storage (`shared/frameRest.ts` and `shared/frameWake.ts`, the server's entry `server/frameRest.ts`; spec `.context/specs/components.md`, Model): the compatibility view
   holds each component instance written out. At rest
   (`frames.html`, `frame_versions.html`) an instance is a reference,
-  `<doop-use component="<id>" id="…" …>` with its props, overrides and slot content. `restingHtml` makes
-  the references where `server/db/persist.ts` writes a frame row or a version (a canvas or page
+  `<doop-use component="<id>" id="…" …>` with its props, overrides and slot content. The content of a slot is a
+  `<template slot="<name>" data-doop-slot-key="<part key>">`: read back it goes to the slot with that key, else to the
+  one with that name, and is shown nowhere while the component has neither, so renaming, swapping or removing slots
+  moves no content (`assignSlots` in `shared/componentEngine.ts`). Content stored before the keys goes by name, or to
+  the first slot, until the frame is next saved: stored text is compared through `sameStored`
+  (`shared/slotKeys.ts`), which takes either form for the other, so those rows stay editable and none is rewritten
+  for its keys. A frame in memory when a slot it fills is renamed is written with the new name. A component's
+  template names the slots it fills the same way. Agents write names: frame text for them has no keys, and content
+  given another slot's name in an edited template loses its key (`slotsAsEdited`). Tests: `slotKeys.fast.test.ts`.
+  `restingHtml` makes the references where `server/db/persist.ts` writes a frame row or a version (a canvas or page
   copy is stored written out and goes compact frame by frame; `persist.restFramesThrough`, wired in `server/wiring.ts`, hands it the canvas's components), and
   only for an instance whose reference, expanded there and then, gives exactly the markup the write
   pipeline would hold for it; an instance of an unknown, deleted, hollow or not-yet-stored definition

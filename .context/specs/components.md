@@ -31,7 +31,8 @@ deleted component loses nothing visually: deleting changes no frame's markup (se
 and `frame_versions.html` columns hold each outermost instance as
 `<doop-use component="<id>" id="<element id>" …>` with its props, part overrides and slot content, the
 form agents read, named by id so a rename cannot break it; an instance inside a main keeps its part key
-too. The rest of the document is stored byte for byte.
+too, and slot content the part key of its slot beside the slot's name. The rest of the document is stored byte
+for byte.
 
 - **Storing** (`restingHtml`, or for a large frame the same answer from what changed, `shared/frameMap.ts`; called by `server/db/persist.ts` where a frame row or a version is
   written; the debounced row write reads the frame as it stands then, and a write that changed no HTML

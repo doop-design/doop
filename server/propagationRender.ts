@@ -1,4 +1,5 @@
 import { type ComponentDef, markRenderRev } from '../shared/components.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { withCanvasSupplies, type CanvasSupplies } from '../shared/frameCommands.ts'
 import { sameSource, storedForm } from '../shared/frameCompose.ts'
 import { restingMap } from '../shared/frameLift.ts'
@@ -24,6 +25,23 @@ export type FinishedRender =
   | { kind: 'unchanged'; icons?: string; map?: undefined }
   | { kind: 'rerender' | 'write'; html: string; icons?: string; map?: FrameMap }
 
+const SLOT_TAGS = new RegExp(`<[^<>]* ${DOOP_ATTR.slot}="([^"]*)"[^<>]*>`, 'g')
+const PART_KEY = new RegExp(` ${DOOP_ATTR.part}="([^"]*)"`)
+
+/* every slot of the instances in a document, as `<part key> <name>` */
+function slotsIn(html: string): Set<string> {
+  const slots = new Set<string>()
+  for (const [tag, name] of html.matchAll(SLOT_TAGS)) slots.add(`${PART_KEY.exec(tag)?.[1]} ${name}`)
+  return slots
+}
+
+/** Both documents compact with the names slots have now. The row may have content under the
+ *  earlier name alone, stored before slot content had keys: it is written with the new one. */
+function renamesSlot(prior: string, html: string): boolean {
+  const now = slotsIn(html)
+  return [...slotsIn(prior)].some((slot) => !now.has(slot))
+}
+
 /** Identical finishing and comparison for a small frame here and a large one in the worker. */
 export function finishRender(
   prepared: string,
@@ -40,7 +58,8 @@ export function finishRender(
   if (env.DOOP_COMPACT_FRAME_STORAGE) {
     try {
       const { source, map } = restingMap(html, defs)
-      const kind = source === priorSource || source === restingHtml(prior, defs) ? 'rerender' : 'write'
+      const same = source === priorSource || (source === restingHtml(prior, defs) && !renamesSlot(prior, html))
+      const kind = same ? 'rerender' : 'write'
       return { kind, html, icons, map }
     } catch (error) {
       if (!(error instanceof WorkBudgetError)) console.error('[frames] comparing a frame at rest failed', error)
