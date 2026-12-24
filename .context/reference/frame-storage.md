@@ -88,8 +88,9 @@ page: [INDEX.md](INDEX.md).
   work. `init`, `page:frames`, page and canvas copies and the saves after a component change go through it; an older
   client's restyle hands its worker the references. `server/writeOutGuard.ts` watches for a pass that does not:
   over 4M characters of several frames written out in one turn of the event loop is logged once per place, and
-  refused in the server tests (`DOOP_WRITE_OUT_GUARD`). Tests: `writeOut.test.ts`,
-  `largeCanvasOpen.server.test.ts`.
+  refused in the server tests (`DOOP_WRITE_OUT_GUARD`). So is a single frame over 128K characters written out or
+  parsed on the request thread by an operation that leaves those to a worker (`ON_WORKERS` there lists them).
+  Tests: `writeOut.test.ts`, `largeCanvasOpen.server.test.ts`, `largeFrameSaves.server.test.ts`.
 - For direct edits to compact HTML, `server/db/writes/componentTransaction.ts` provides a
   transaction for the server writer. The writer supplies all
   definitions needed by the frame and its history, including nested ones, and checks the
