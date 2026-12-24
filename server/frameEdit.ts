@@ -1,5 +1,4 @@
-import { findComponent, USE_TAG, type ComponentDef } from '../shared/components.ts'
-import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { findComponent, USE_TAG } from '../shared/components.ts'
 import { repairEscapedHtml } from '../shared/escapedHtml.ts'
 import { newInlineData, type InlineData, type Surface } from '../shared/inlineData.ts'
 import { nestedRefs } from '../shared/libraryCommands.ts'
@@ -13,6 +12,7 @@ import type {
   WriteFrameCommand,
 } from './canvasWrites.ts'
 import { findInLibraries } from './componentLibrary.ts'
+import { writeStoreFor } from './components.ts'
 import { changeFrames, type Basis } from './frameChange/change.ts'
 import type { EditInput } from './frameChange/editFrame.ts'
 import type { JobOutput } from './frameChange/jobs.ts'
@@ -25,7 +25,6 @@ import { WORKER_THRESHOLD } from './frameThread.ts'
 import { describeInlineData } from './inlineData.ts'
 import { withLibraryAttached } from './libraryAttachment.ts'
 import { store } from './store.ts'
-import { holdsMain } from './storedText.ts'
 import { noteCanvas } from './workBudget.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 
@@ -146,7 +145,7 @@ function rewrite<Result>(write: Rewrite<Result>): Result | Promise<Result> {
     job: 'editFrame',
     lane: write.lane,
     input: (basis) => editInput(basis, change, actor.name, refuseUnclosed()),
-    complete: ({ needs }, input) => needs && withLibraryAttached(canvasId, input, needs),
+    complete: ({ needs }, input) => needs && answered(input, needs),
     commit({ edited, prior }, { frame: current }) {
       if (!edited) throw new Error('A frame edit was committed before it was complete')
       if (!edited.ok) {
@@ -183,32 +182,28 @@ function editInput(
   by: string,
   refuseUnclosed: boolean,
 ): EditInput {
-  const document = frame ? frameSnapshots()(frame) : { html: '' }
-  const held = 'html' in document ? document.html : document.source
   return {
     canvasId: canvas.id,
     frameId: frame?.id ?? '',
-    document,
+    document: frame ? frameSnapshots()(frame) : { html: '' },
     by,
     change,
     refuseUnclosed,
     defs,
     supplies,
-    mainsElsewhere: mainsElsewhere(defs, frame, 'find' in change ? [held, change.replace] : [change.incoming]),
   }
 }
 
-const MAIN_ID = new RegExp(`${DOOP_ATTR.component}="([^"]*)"`, 'g')
+type Needs = NonNullable<JobOutput<'editFrame'>['needs']>
 
-/** Of the mains these texts carry, the ones another frame holds. */
-function mainsElsewhere(defs: readonly ComponentDef[], frame: Frame | undefined, texts: readonly string[]): string[] {
-  const marked = new Set(texts.flatMap((text) => Array.from(text.matchAll(MAIN_ID), (match) => match[1])))
-  return defs
-    .filter(({ id, mainFrameId }) => {
-      const home = marked.has(id) && mainFrameId !== frame?.id ? store.getFrame(mainFrameId ?? '') : undefined
-      return home && holdsMain(home, id)
-    })
-    .map(({ id }) => id)
+/** The input again, with the answers to what the job asked of the rest of the canvas and its libraries. */
+function answered(input: EditInput, { mains, names }: Needs): EditInput {
+  const { canvasId, defs } = input
+  const live = writeStoreFor(canvasId)
+  const homes = new Map(defs.map(({ id, mainFrameId }) => [id, mainFrameId]))
+  const asked = mains.map((id) => [id, live.frameHoldsMain(homes.get(id) ?? '', id)] as const)
+  const known = { ...input, mains: new Map([...(input.mains ?? []), ...asked]) }
+  return names.length ? withLibraryAttached(canvasId, known, names) : known
 }
 
 function isLarge(canvas: Canvas, frame: Frame | undefined, change: EditInput['change']): boolean {

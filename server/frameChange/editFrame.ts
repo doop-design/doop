@@ -32,22 +32,23 @@ export interface EditInput {
   refuseUnclosed: boolean
   defs: ComponentDef[]
   supplies: CanvasSupplies
-  mainsElsewhere: readonly string[]
+  /** what the job asked for before (`needs`), answered */
+  mains?: ReadonlyMap<string, boolean>
   library?: LibraryAttachment
 }
 
 /** Prepare a write of a frame, as `prepareWrite` (server/actions/components.ts) does over the live store. */
 export function editFrame(input: EditInput) {
-  const { canvasId, document, defs, supplies, mainsElsewhere, library } = input
+  const { canvasId, document, defs, supplies, mains = new Map(), library } = input
   return workerOperation('edit frame HTML', canvasId, () => {
     const html = documentOf(canvasId, document)
-    const needs = new Set<string>()
+    const needs = { mains: new Set<string>(), names: new Set<string>() }
     const edited = inFrameSnapshot(
       { canvasId, defs, supplies },
       (snapshot, saved) => prepare(input, html, snapshot, saved),
-      { mainsElsewhere, library, needs },
+      { mains, library, needs },
     )
-    if (needs.size) return { needs: [...needs] }
+    if (needs.mains.size || needs.names.size) return { needs: { mains: [...needs.mains], names: [...needs.names] } }
     if (!edited) throw new Error('A frame edit asked for something it was not sent')
     /* written out here for a frame held as its references, so the main thread need not */
     return { edited, prior: 'html' in document ? undefined : html }

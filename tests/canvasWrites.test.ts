@@ -280,7 +280,8 @@ describe('a browser save of a large frame of components', () => {
     /* a component's main moves in */
     const main = `<i data-doop-component="${store.getComponents(canvasId)[0]!.id}">Main</i>`
     await save(frame, frame.html.replace('<p>before</p>', `<p>before</p>${main}`))
-    expect(run).toHaveBeenCalledOnce()
+    /* once to learn whether that main still stands where it was, and once with the answer */
+    expect(run).toHaveBeenCalledTimes(2)
   })
 
   it('goes to the worker once the component it was rendered from is another', async () => {
@@ -503,7 +504,12 @@ describe('whole documents from agents and imports', () => {
     expect(frame.html).toMatch(/<p>edited<\/p>.*<b[^>]*>Chip<\/b>/)
   })
 
-  it('leaves a main in its frame when another is sent the same document', async () => {
+  it.each([
+    ['as the frame has it', (html: string) => html],
+    ['in single quotes', (html: string) => html.replace(/component="(\w+)"/, "component='$1'")],
+    ['without quotes', (html: string) => html.replace(/component="(\w+)"/, 'component=$1')],
+    ['escaped', (html: string) => html.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')],
+  ])('leaves a main in its frame when another is sent the same document, its marker %s', async (_how, written) => {
     const def = blankComponent({ name: 'Badge', by: user.name, props: [] })
     store.saveComponent(canvasId, def)
     const marked = (text: string) => large(`<b ${DOOP_ATTR.component}="${def.id}">${text}</b>`)
@@ -512,10 +518,21 @@ describe('whole documents from agents and imports', () => {
     const [saved] = store.getComponents(canvasId)
     expect(saved).toMatchObject({ mainFrameId: home.id, template: expect.stringContaining('Badge') })
     const other = screen()
-    await save(other, marked('Another'))
+    await save(other, written(marked('Another')))
     expect(store.getComponents(canvasId)[0]).toMatchObject({ mainFrameId: home.id, rev: saved!.rev })
     expect(other.html).not.toContain(`${DOOP_ATTR.component}=`)
     expect(home.html).toContain(`${DOOP_ATTR.component}="${def.id}"`)
+    /* a main brought in by an edit, one half of its marker in the frame already */
+    const half = screen(large(`<i>${DOOP_ATTR.component}="${def.id.slice(0, 4)}|</i>`))
+    await runCanvasWrite(canvasId, {
+      type: 'edit-frame-html',
+      frameId: half.id,
+      find: `<i>${DOOP_ATTR.component}="${def.id.slice(0, 4)}|</i>`,
+      replace: `<b ${DOOP_ATTR.component}="${def.id}">Third</b>`,
+      actor: agent,
+      inline: 'mcp',
+    })
+    expect(store.getComponents(canvasId)[0]).toMatchObject({ mainFrameId: home.id, rev: saved!.rev })
   })
 
   it('answers with the frame as it was saved, though the next save lands before the notes are there', async () => {
@@ -528,6 +545,24 @@ describe('whole documents from agents and imports', () => {
     actions.updateFrame(frame.id, { html: large('theirs') }, user)
     expect(frame.updatedAt).toBeGreaterThan(updatedAt)
     expect(saved.ok && (await saved.review)).toEqual({ notes: [], asSent: true })
+  })
+
+  it('is answered before the write waiting behind it changes the frame', async () => {
+    const { saveDocument } = await import('../server/agentDocuments.ts')
+    const frame = screen()
+    const versions: number[] = []
+    const read = () => void versions.push(frame.updatedAt)
+    await Promise.all([
+      saveDocument(frame, { html: large('<p>first</p>'), actor: agent, surface: 'mcp' }).then(read),
+      runCanvasWrite(canvasId, {
+        type: 'write-frame',
+        frameId: frame.id,
+        patch: { name: 'Renamed' },
+        actor: user,
+      }).then(read),
+    ])
+    expect(frame).toMatchObject({ name: 'Renamed', html: large('<p>first</p>') })
+    expect(versions[0]).toBeLessThan(versions[1]!)
   })
 
   it('keeps the save when what to say of it cannot be told', async () => {

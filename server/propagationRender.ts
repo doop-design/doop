@@ -86,12 +86,12 @@ export function finishRender(
 
 /** What the rest of the canvas would answer a write, sent ahead with it. */
 export interface CanvasAnswers {
-  /** components whose main stands in another frame than the one written */
-  mainsElsewhere: readonly string[]
+  /** by component id, of those asked about so far: does the frame its main is said to be in hold it? */
+  mains: ReadonlyMap<string, boolean>
   /** what the workspace's libraries publish under the names asked about so far */
   library: LibraryAttachment | undefined
-  /** filled with the names the canvas lacks and nobody asked its libraries about yet */
-  needs: Set<string>
+  /** filled with what the write asked and nobody answered yet */
+  needs: { mains: Set<string>; names: Set<string> }
 }
 
 /** Each worker sees its own writes to a private copy of the definitions. What it asks of the rest of the canvas
@@ -111,12 +111,17 @@ export function inFrameSnapshot<T>(
     canvasId,
     components: () => defs,
     frameHtml: external,
-    frameHoldsMain: (_frameId, id) => (answers ? answers.mainsElsewhere.includes(id) : external()),
+    frameHoldsMain(_frameId, id) {
+      if (!answers) return external()
+      const held = answers.mains.get(id)
+      if (held === undefined) answers.needs.mains.add(id)
+      return held ?? false
+    },
     missingComponent(ref, adoption, issues) {
       if (!answers) return external()
       const resolved = library.named(ref)
       if (resolved !== 'unasked') return takeUpNamed(snapshot, resolved, adoption, issues, library.origin, Date.now())
-      answers.needs.add(ref)
+      answers.needs.names.add(ref)
       return undefined
     },
     iconOrigin: supplies.iconOrigin,

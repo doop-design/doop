@@ -153,14 +153,15 @@ page: [INDEX.md](INDEX.md).
   `RetryLaterError` is a 503 with `Retry-After` over HTTP (code `busy` on the agent API) and an error message to
   an agent's tool.
   The job matches, checks inline data, refuses an open `<doop-use>` from an agent and prepares the write. What
-  it lacks it asks for (`needs`: components from the workspace library) and is run again with; the mains other
-  frames hold are sent along, read from the frames' own text (`holdsMain`, `server/storedText.ts`).
+  it lacks it asks for (`needs`) and is run again with: components from the workspace library, and whether a main
+  still stands in another frame, read from that frame's own text (`holdsMain`, `server/storedText.ts`).
   Local browser saves (frame PATCH with HTML, marked `browser` on `write-frame`) have a separate worker, so a
   burst of agent saves cannot delay typing. The writes of a frame's HTML land in the order they came
   (`server/frameChange/order.ts`): a small edit, a stream's chunk or an inserted instance waits for the whole save
-  before it. A versioned save checks its version again after waiting. A browser save overtaken by another writer
-  gets a conflict, even without a requested version; an agent's or an import's without one overwrites what is
-  there. The server checks the destination page and commits the HTML and metadata together.
+  before it, and starts a turn of the event loop later, so a save is answered with its own version. A versioned
+  save checks its version again after waiting. A browser save overtaken by another writer gets a conflict, even
+  without a requested version; an agent's or an import's without one overwrites what is there. The server checks
+  the destination page and commits the HTML and metadata together.
   Agents' whole documents are saved by `saveDocument` and `createDocument` (`server/agentDocuments.ts`) for the
   agent API, MCP and the Doop Agent. They answer the frame and a promise of its review (`server/frameReview.ts`):
   what it should have reused, and whether it reads back as it was sent. A large frame is reviewed on the worker
