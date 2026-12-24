@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { countMatches, findInRuns, replaceInHtml, textRuns, type FindOptions } from '../src/lib/actions/findText'
+import { findInRuns, replaceInHtml, textRuns, type FindOptions } from '../src/lib/actions/findText'
 
 const doc = (body: string) =>
   `<!doctype html><html><head><title>Plan</title><style>.plan{}</style></head><body>${body}</body></html>`
@@ -41,10 +41,14 @@ describe('findInRuns', () => {
     expect(hit).toMatchObject({ before: '…needs in one ', text: 'plan', after: '.' })
   })
 
-  it('counts a query in plain text, for what a replacement brings back', () => {
-    expect(countMatches('Plan a plan', 'plan')).toBe(2)
-    expect(countMatches('Plan a plan', 'plan', { matchCase: true })).toBe(1)
-    expect(countMatches('anything', '')).toBe(0)
+  it('numbers the first match after what one replacement put in, as the new text is searched', () => {
+    const next = (body: string, query: string, replacement: string, only: number) =>
+      replaceInHtml(doc(body), query, replacement, { only })!.next
+    expect(next('<p>cat</p><p>cat cat</p>', 'cat', 'dog', 1)).toBe(1)
+    expect(next('<p>cat</p><p>cat cat</p>', 'cat', 'cat cat', 1)).toBe(3)
+    /* the new text and the letter beside it make a match, and the next paragraph's stays the second */
+    expect(next('<p>aaa</p><p>aa</p>', 'aa', 'a', 0)).toBe(1)
+    expect(next('<p data-doop-locked="true">cat</p><p>cat</p>', 'cat', '', 1)).toBe(1)
   })
 })
 
@@ -67,7 +71,7 @@ describe('replaceInHtml', () => {
     const all = replaceInHtml(html, 'price', 'Price')!
     expect(all.count).toBe(1)
     expect(bodyOf(all.html)).toBe('<p>Price Price</p>')
-    expect(replaceInHtml(html, 'price', 'Price', { only: 1 })).toEqual(all)
+    expect(replaceInHtml(html, 'price', 'Price', { only: 1 })).toMatchObject(all)
   })
 
   it('leaves markup that looks like the query alone', () => {

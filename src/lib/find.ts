@@ -51,9 +51,6 @@ export function isResult(row: FindRow): boolean {
   return row.kind === 'layer' || row.kind === 'text' || !!row.match
 }
 
-/** The key of a frame's n-th text match, which a step or a replace names. */
-export const textRowKey = (frameId: string, n: number) => `text:${frameId}:${n}`
-
 /** Each frame's text, read from its HTML once per change of it and kept for as long as the frame is searched. */
 export interface TextIndex {
   runs(frame: Frame): TextRun[]
@@ -209,8 +206,9 @@ export function narrow(rows: FindRow[], keep: (row: FindRow) => boolean): FindRo
   return out
 }
 
-function textRows(frame: Frame, matches: TextMatch[]): TextRow[] {
-  return matches.map((match, n) => ({ kind: 'text', key: textRowKey(frame.id, n), frame, n, match }))
+/** A row for each of a frame's text matches, numbered in reading order. */
+export function textRows(frame: Frame, matches: TextMatch[]): TextRow[] {
+  return matches.map((match, n) => ({ kind: 'text', key: `text:${frame.id}:${n}`, frame, n, match }))
 }
 
 /** The layers whose name matches, and every layer's place in the document. A standalone shape's one layer is its

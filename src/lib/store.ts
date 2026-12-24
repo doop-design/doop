@@ -180,8 +180,8 @@ export interface State {
   } | null
   /** what Find last looked for, so opening it again starts from there */
   findQuery: string
-  /** the Edit menu's Find next / previous; Find watches the stamp */
-  findStep: { dir: 1 | -1; at: number } | null
+  /** the Edit menu's Find next / previous, until Find takes it */
+  findStep: 1 | -1 | null
   connected: boolean
   /** the join for the current canvasId was refused: no such canvas (deleted,
    *  or the id in the URL was never one) — CanvasPage shows a not-found
@@ -1123,12 +1123,14 @@ export const useStore = create<State>((set, get) => ({
   openFind: (mode) =>
     set((s) => ({
       find: { mode, panelWasShut: s.find?.panelWasShut ?? !s.layersOpen },
+      findStep: null,
       layersOpen: true,
       layersTab: 'layers',
     })),
   closeFind: () => set((s) => (s.find ? { find: null, ...(s.find.panelWasShut ? { layersOpen: false } : {}) } : s)),
   setFindQuery: (findQuery) => set({ findQuery }),
-  requestFindStep: (dir) => set({ findStep: { dir, at: Date.now() } }),
+  /* Find steps from the Layers tab, so another tab gives way to it */
+  requestFindStep: (dir) => set({ findStep: dir, layersTab: 'layers' }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
   toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden, ...(s.uiHidden ? {} : { selectedGuideId: null }) })),
   setPrototypeMode: (prototypeMode) => set({ prototypeMode }),

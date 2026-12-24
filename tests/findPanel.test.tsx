@@ -157,6 +157,39 @@ describe('Find in the Layers tab', () => {
     expect(count()).toBe('5 of 5')
   })
 
+  it('brings the Layers tab back to step when Find next is picked from another tab', () => {
+    act(() => store().openFind('find'))
+    type(field(), 'plan')
+    act(() => store().setLayersTab('components'))
+    expect(field()).toBeNull()
+    act(() => store().requestFindStep(1))
+    expect(count()).toBe('1 of 5')
+    act(() => store().requestFindStep(1))
+    expect(count()).toBe('2 of 5')
+  })
+
+  it('draws the rest of a long list as it is scrolled, this page first and then the others', () => {
+    const many = (page: string, n: number) =>
+      Array.from({ length: n }, (_, i) => frame(`${page}-${i}`, `Offer ${page} ${i}`, '', page, i * 200))
+    act(() =>
+      useStore.setState((s) => ({ canvas: { ...s.canvas!, frames: [...many('p1', 250), ...many('p2', 250)] } })),
+    )
+    act(() => store().openFind('find'))
+    type(field(), 'offer')
+    const list = container.querySelector('[data-slot="find"] [data-slot="panel-body"]')!
+    const scroll = () => act(() => void list.dispatchEvent(new Event('scroll')))
+    expect(results()).toHaveLength(200)
+    scroll()
+    /* the other page's heading is a row too */
+    expect(results()).toHaveLength(400)
+    expect(results()).toContain('Offer p1 249')
+    scroll()
+    expect(results()).toHaveLength(501)
+    expect(results().at(-1)).toBe('Offer p2 249')
+    type(field(), 'offer p')
+    expect(results()).toHaveLength(200)
+  })
+
   it('narrows to a kind from the options menu, which counts each on this page', async () => {
     act(() => store().openFind('find'))
     type(field(), 'plan')
@@ -238,6 +271,28 @@ describe('Find in the Layers tab', () => {
     })
     expect(textOf('f1')).toBe('tier a tierOne tier or more tiers')
     expect(document.activeElement === field()).toBe(true)
+  })
+
+  it('goes to the match after the new text, also when that text joins its neighbours into a match', () => {
+    const put = (body: string) =>
+      act(() => useStore.setState((s) => ({ canvas: { ...s.canvas!, frames: [frame('f1', 'Landing', body, 'p1')] } })))
+    put('<p>aaa</p><p>aa</p>')
+    act(() => store().openFind('replace'))
+    type(field(), 'aa')
+    type(field('Replace with'), 'a')
+    const replace = field('Replace with')
+    press(replace, 'Enter')
+    press(replace, 'Enter')
+    expect(count()).toBe('2 of 2')
+    expect(store().selectedElement?.selector).toContain('nth-of-type(2)')
+    press(replace, 'Enter')
+    expect(store().canvas!.frames[0]!.html).toContain('<p>aa</p><p>a</p>')
+    /* the only match left was made by a replacement: it is listed, not gone to */
+    put('<p>aaa</p>')
+    expect(count()).toBe('1 of 1')
+    press(replace, 'Enter')
+    expect(store().canvas!.frames[0]!.html).toContain('<p>aa</p>')
+    expect(count()).toBe('1 result')
   })
 
   it('goes on past a replacement that holds the query itself', () => {

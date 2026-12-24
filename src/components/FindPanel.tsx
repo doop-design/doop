@@ -2,14 +2,14 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardE
 import { actionById } from '../lib/actions/registry'
 import { matchesChord } from '../lib/actions/chords'
 import { saveFramesHtml } from '../lib/actions/edits'
-import { countMatches, replaceInHtml, type FindOptions } from '../lib/actions/findText'
+import { findInRuns, replaceInHtml, textRuns, type FindOptions } from '../lib/actions/findText'
 import {
   FIND_TYPES,
   createTextIndex,
   findInCanvas,
   isResult,
   narrow,
-  textRowKey,
+  textRows,
   typeOf,
   type FindRow,
   type FindType,
@@ -54,8 +54,9 @@ import { PanelBody } from './ui/panel'
 import { Pressable } from './ui/pressable'
 import { SearchField } from './ui/search-field'
 
-/* the rows drawn at once; stepping past them draws more */
+/* the rows drawn at first, and how many more each time the list is scrolled near its end or stepped past it */
 const ROWS = 200
+const NEAR_END = 400
 
 const canReplace = (row: FindRow | undefined): row is TextRow =>
   row?.kind === 'text' && !row.frame.locked && !row.match.locked
@@ -103,6 +104,7 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
   const [replacement, setReplacement] = useState('')
   /* the result last stepped to, none until the first step */
   const [current, setCurrent] = useState<string | null>(null)
+  const [limit, setLimit] = useState(ROWS)
   const [index] = useState(createTextIndex)
   const input = useRef<HTMLInputElement>(null)
   const options = useMemo<FindOptions>(() => ({ matchCase, wholeWords }), [matchCase, wholeWords])
@@ -140,7 +142,9 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
   }, [found, replacing, type])
   const results = useMemo(() => here.filter(isStep), [here])
   const at = current === null ? -1 : results.findIndex((row) => row.key === current)
-  const shown = Math.max(ROWS, here.findIndex((row) => row.key === current) + 50)
+  /* one length for both lists: the other pages' starts once this page's is all there */
+  const shown = Math.max(limit, here.findIndex((row) => row.key === current) + 50)
+  const shownElsewhere = shown - here.length
 
   const go = useCallback((row: FindRow) => {
     setCurrent(row.key)
@@ -153,32 +157,37 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
     if (row) go(row)
   }
 
-  /* the Edit menu's Find next / previous, subscribed anew each render so it steps from what is on screen */
-  useEffect(() =>
-    useStore.subscribe((s, before) => {
-      if (s.findStep && s.findStep !== before.findStep) step(s.findStep.dir)
-    }),
-  )
+  /* the Edit menu's Find next / previous, subscribed anew each render so it steps from what is on screen. One is
+     already waiting when it was picked on another tab, which is what brought Find back */
+  useEffect(() => {
+    const take = () => {
+      const dir = useStore.getState().findStep
+      if (!dir) return
+      useStore.setState({ findStep: null })
+      step(dir)
+    }
+    take()
+    return useStore.subscribe(take)
+  })
 
   /** Replaces the current match and goes to the next one; with none current yet, goes to the first. */
   function replaceOne() {
     const row = results[at]
-    const after = [...results.slice(at + 1), ...results.slice(0, Math.max(at, 0))].find(canReplace)
-    if (!canReplace(row)) {
-      if (after) go(after)
-      return
+    let later = results.slice(at + 1)
+    const earlier = results.slice(0, Math.max(at, 0))
+    if (canReplace(row)) {
+      const replaced = replaceInHtml(row.frame.html, query, replacement, { ...options, only: row.n })
+      if (replaced) {
+        saveFrameHtml(row.frame, replaced.html)
+        /* the frame's matches after the new text are numbered anew, so the next one is looked up, not counted */
+        const now = textRows(row.frame, findInRuns(textRuns(replaced.html), query, options)).slice(replaced.next)
+        later = [...now, ...later.filter((other) => other.kind !== 'page' && other.frame.id !== row.frame.id)]
+      }
     }
-    const replaced = replaceInHtml(row.frame.html, query, replacement, { ...options, only: row.n })
-    if (replaced) saveFrameHtml(row.frame, replaced.html)
-    if (!after) {
-      setCurrent(null)
-      input.current?.focus()
-      return
-    }
-    /* a later match in the same frame counts one fewer before it, and one more for each the new text brings */
-    const moved = replaced && after.frame.id === row.frame.id && after.n > row.n
-    const shift = moved ? countMatches(replacement, query, options) - 1 : 0
-    go({ ...after, key: textRowKey(after.frame.id, after.n + shift) })
+    const next = [...later, ...earlier].find(canReplace)
+    if (next) return go(next)
+    setCurrent(null)
+    input.current?.focus()
   }
 
   function replaceAll() {
@@ -212,11 +221,16 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
     e.stopPropagation()
   }
 
+  function startOver() {
+    setCurrent(null)
+    setLimit(ROWS)
+  }
+
   /** Sets what the search looks for, which starts the steps over. */
   function changing<T>(set: (value: T) => void) {
     return (value: T) => {
       set(value)
-      setCurrent(null)
+      startOver()
     }
   }
 
@@ -239,7 +253,7 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
             aria-label={t('actions.findLabel')}
             onChange={(e) => {
               setQuery(e.target.value)
-              setCurrent(null)
+              startOver()
             }}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
@@ -322,7 +336,13 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
           </span>
         </div>
       )}
-      <PanelBody className="px-2 pb-2">
+      <PanelBody
+        className="px-2 pb-2"
+        onScroll={({ currentTarget: list }) => {
+          const left = list.scrollHeight - list.scrollTop - list.clientHeight
+          if (left < NEAR_END && shown < here.length + elsewhere.length) setLimit(shown + ROWS)
+        }}
+      >
         {asks && !loading && !here.length && !elsewhere.length && (
           <p className="px-3 pt-6 pb-2 text-center text-label text-ink-faint">
             {t('actions.findNone', { query: query.trim() })}
@@ -331,10 +351,10 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
         {here.slice(0, shown).map((row) => (
           <ResultRow key={row.key} row={row} active={row.key === current} replacing={replacing} onPick={go} />
         ))}
-        {elsewhere.length > 0 && (
+        {elsewhere.length > 0 && shownElsewhere > 0 && (
           <>
             <h3 className="px-2.5 pt-4 pb-1 text-caption font-normal text-ink-faint">{t('actions.findElsewhere')}</h3>
-            {elsewhere.slice(0, ROWS).map((row) => (
+            {elsewhere.slice(0, shownElsewhere).map((row) => (
               <ResultRow key={row.key} row={row} active={row.key === current} replacing={false} onPick={go} />
             ))}
           </>

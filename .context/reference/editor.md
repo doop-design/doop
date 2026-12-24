@@ -72,10 +72,10 @@ page: [INDEX.md](INDEX.md).
   search's) and text (`findText.ts`), in document order under each frame. Other pages are searched by page and frame
   name only, since a page not opened yet has no HTML here, and are listed apart. ↩ / ⇧↩, ↓ / ↑ and the Edit menu's
   Find next / previous step through the open page's results, each picked and flown to; ↩ goes to another page only when
-  this one has none. One options button, as in Figma, holds Find / Replace, the kind to narrow to (`typeOf`,
+  this one has none. From another tab they bring the Layers tab back first. A long list draws more as it is scrolled. One options button, as in Figma, holds Find / Replace, the kind to narrow to (`typeOf`,
   `narrow`) with a count of each, Match case and Whole words. Replace is for text: it lists nothing else, and picking
   another kind goes back to Find. It passes over locked layers and linked instances (a lock marks their rows), skips
-  identical matches, and Replace all is one undo step across frames. The state is the store's (`find`, `findQuery`): ⌘F opens a collapsed panel (a phone's
+  identical matches, goes on to the first match after the new text, and Replace all is one undo step across frames. The state is the store's (`find`, `findQuery`): ⌘F opens a collapsed panel (a phone's
   sheet) for as long as Find is open, without changing the saved choice; Esc or ✕ goes back to the lists. Tests:
   `find.test.ts`, `findPanel.test.tsx`, `findText.test.ts`.
 

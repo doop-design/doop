@@ -112,25 +112,22 @@ export function findInRuns(runs: TextRun[], query: string, options: FindOptions 
   )
 }
 
-/** How many times `query` occurs in `text`. */
-export function countMatches(text: string, query: string, options: FindOptions = {}): number {
-  return matchesIn(text, query, options).length
-}
-
 /** The frame's HTML with `query` replaced: every match, or only the
  *  `only`-th (0-based, in the order `findInRuns` lists them). Matches in
  *  protected layers are counted, so the numbering agrees with the search, and
- *  left as they are. Null when nothing was replaced. */
+ *  left as they are. Null when nothing was replaced. With `only`, `next` numbers the first match after the new text
+ *  as the changed frame is searched: what was put in can hold a match, or make one with the text beside it. */
 export function replaceInHtml(
   html: string,
   query: string,
   replacement: string,
   { only, ...options }: FindOptions & { only?: number } = {},
-): { html: string; count: number } | null {
+): { html: string; count: number; next?: number } | null {
   if (!query.trim()) return null
   const doc = parse(html)
   let seen = 0
   let count = 0
+  let next: number | undefined
   for (const node of textNodes(doc)) {
     const offsets = matchesIn(node.data, query, options)
     if (!offsets.length) continue
@@ -148,9 +145,12 @@ export function replaceInHtml(
       if (node.data.slice(at, at + length) === replacement) continue
       node.replaceData(at, length, replacement)
       count++
+      if (only === undefined) continue
+      const upTo = matchesIn(node.data, query, options).filter((m) => m.at < at + replacement.length)
+      next = seen - offsets.length + upTo.length
     }
     if (only !== undefined && seen > only) break
   }
   if (!count) return null
-  return { html: '<!doctype html>\n' + doc.documentElement.outerHTML, count }
+  return { html: '<!doctype html>\n' + doc.documentElement.outerHTML, count, ...(next === undefined ? {} : { next }) }
 }
