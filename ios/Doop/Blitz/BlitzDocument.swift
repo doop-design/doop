@@ -146,9 +146,9 @@ final class BlitzDocument: @unchecked Sendable {
 
     /// Scrollable content bounds in the document's CSS pixels. Unlike the
     /// viewport passed to the engine, this includes content overflowing it.
-    func contentSize() -> CGSize? {
+    func contentSize(time: Double = 0) -> CGSize? {
         var values: [Float] = [0, 0]
-        guard values.withUnsafeMutableBufferPointer({ doopblitz_doc_content_size(handle, $0.baseAddress) }) else { return nil }
+        guard values.withUnsafeMutableBufferPointer({ doopblitz_doc_content_size_at(handle, time, $0.baseAddress) }) else { return nil }
         return CGSize(width: CGFloat(values[0]), height: CGFloat(values[1]))
     }
 

@@ -100,10 +100,11 @@ HTML/CSS engine (Stylo + Taffy + Parley), compiled into the app as a static libr
   fill scaling match the web player, with overflow measured beyond the viewport,
   long screens scrolling and their scroll position restored on Back. Dissolve, slide and push
   transitions play as native view transitions, and screens outside the canvas's
-  resident HTML window are fetched through `frame-views` on demand. Frames remain
-  static Blitz documents: scripts never execute, scrolling inside a nested
-  overflow element is not replayed, and browser-history integration does not
-  apply to the native shell.
+  resident HTML window are fetched through `frame-views` on demand. CSS animations
+  and transitions play through the Blitz animation clock. Frame scripts never
+  execute, scrolling inside a nested overflow element is not replayed, anchored
+  overlays do not follow a trigger moved by animation, and browser-history
+  integration does not apply to the native shell.
 - **Deep zoom tiles**: a base bitmap is capped at 3 bitmap pixels per CSS pixel and
   about two screens of pixels. When the screen density exceeds what the base bitmap
   holds, the part of the frame on screen (plus a 30% margin) is painted as a tile at

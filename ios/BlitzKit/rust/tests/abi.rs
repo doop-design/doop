@@ -623,7 +623,7 @@ fn content_size_includes_viewport_overflow_and_visibility_is_exposed() {
         let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
         assert!(!doc.is_null());
         let mut size = [0.0f32; 2];
-        assert!(doopblitz_doc_content_size(doc, size.as_mut_ptr()));
+        assert!(doopblitz_doc_content_size_at(doc, 0.0, size.as_mut_ptr()));
         assert!(size[1] >= 900.0, "{size:?}");
 
         for (selector, expected) in [("#hidden", false), ("#dim", false), ("#carrier", true)] {
@@ -636,6 +636,24 @@ fn content_size_includes_viewport_overflow_and_visibility_is_exposed() {
             let value: serde_json::Value = serde_json::from_str(&json).unwrap();
             assert_eq!(value["visible"], expected, "{selector}: {json}");
         }
+        doopblitz_doc_free(doc);
+    }
+}
+
+#[test]
+fn region_render_can_paint_document_overflow_outside_the_viewport() {
+    let base = CString::new("https://doop.design/").unwrap();
+    let html = CString::new("<!doctype html><html><body style='margin:0;background:#fff'><div style='position:absolute;left:0;top:850px;width:100px;height:50px;background:#e52d27'></div><div style='height:900px'></div></body></html>").unwrap();
+    unsafe {
+        let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 100, 240, 1.0);
+        assert!(!doc.is_null());
+        let (mut w, mut h, mut len) = (0u32, 0u32, 0usize);
+        let buf = doopblitz_doc_render_region(doc, 1.0, 0.0, 0.0, 100.0, 900.0, &mut w, &mut h, &mut len);
+        assert_eq!((w, h), (100, 900));
+        let pixels = std::slice::from_raw_parts(buf, len);
+        let at = |x: usize, y: usize| pixels[(y * w as usize + x) * 4..][..3].to_vec();
+        assert_eq!(at(50, 875), vec![0xe5, 0x2d, 0x27]);
+        doopblitz_buffer_free(buf, len);
         doopblitz_doc_free(doc);
     }
 }

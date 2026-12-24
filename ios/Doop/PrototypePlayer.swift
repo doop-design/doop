@@ -443,6 +443,12 @@ private struct PrototypeScannedTrigger {
     let rect: CGRect?
 }
 
+private struct PrototypeKeyBinding {
+    let input: String
+    let modifiers: UIKeyModifierFlags
+    var triggers: [PrototypeScannedTrigger]
+}
+
 @MainActor
 final class PrototypeFrameView: UIView {
     private let scrollView = UIScrollView()
@@ -472,11 +478,15 @@ final class PrototypeFrameView: UIView {
     private var renderWork: DispatchWorkItem?
     private var delayWork: [DispatchWorkItem] = []
     private var delaysScheduled = false
-    private var keyTriggers: [String: [PrototypeScannedTrigger]] = [:]
+    private var keyBindings: [PrototypeKeyBinding] = []
     private var hoverElement: UInt64?
     private var pressHitPending = false
     private var pressReleasePending = false
     private var pressActionActive = false
+    private var animationLink: CADisplayLink?
+    private var animationEpoch: CFTimeInterval?
+    private var animationTime: Double = 0
+    private var animating = false
 
     init(
         frame: DesignFrame,
@@ -538,32 +548,41 @@ final class PrototypeFrameView: UIView {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        keyTriggers.keys.sorted().map { input in
-            UIKeyCommand(input: input, modifierFlags: [], action: #selector(keyCommand(_:)))
+        keyBindings.map { binding in
+            UIKeyCommand(input: binding.input, modifierFlags: binding.modifiers, action: #selector(keyCommand(_:)))
         }
     }
 
     @objc private func keyCommand(_ command: UIKeyCommand) {
-        guard let input = command.input, let triggers = keyTriggers[input], !triggers.isEmpty else { return }
-        performFirstVisibleKey(triggers)
+        guard let input = command.input,
+              let binding = keyBindings.first(where: { $0.input == input && $0.modifiers == command.modifierFlags }),
+              !binding.triggers.isEmpty else { return }
+        performFirstVisibleKey(binding.triggers)
     }
 
-    /// The UIKit key input for a web `KeyboardEvent.key` name. Letters are
-    /// lower-case hardware inputs; named keys use their control characters
-    /// where UIKit has no named constant.
-    private func keyboardInput(for key: String) -> String? {
+    /// The UIKit key input and modifiers for a web `KeyboardEvent.key` name.
+    /// Named keys use their control characters where UIKit has no named
+    /// constant; upper-case letters keep Shift significant as the web's exact
+    /// key comparison does.
+    private func keyboardBinding(for key: String) -> (input: String, modifiers: UIKeyModifierFlags)? {
         switch key {
-        case "ArrowUp": return UIKeyCommand.inputUpArrow
-        case "ArrowDown": return UIKeyCommand.inputDownArrow
-        case "ArrowLeft": return UIKeyCommand.inputLeftArrow
-        case "ArrowRight": return UIKeyCommand.inputRightArrow
-        case "Escape": return UIKeyCommand.inputEscape
-        case "Enter": return "\r"
-        case "Tab": return "\t"
-        case "Backspace": return "\u{8}"
-        case "Delete": return "\u{7f}"
-        case " ": return " "
-        default: return key.count == 1 ? key.lowercased() : nil
+        case "ArrowUp": return (UIKeyCommand.inputUpArrow, [])
+        case "ArrowDown": return (UIKeyCommand.inputDownArrow, [])
+        case "ArrowLeft": return (UIKeyCommand.inputLeftArrow, [])
+        case "ArrowRight": return (UIKeyCommand.inputRightArrow, [])
+        case "Escape": return (UIKeyCommand.inputEscape, [])
+        case "Enter": return ("\r", [])
+        case "Tab": return ("\t", [])
+        case "Backspace": return ("\u{8}", [])
+        case "Delete": return ("\u{7f}", [])
+        case " ": return (" ", [])
+        default:
+            guard key.count == 1 else { return nil }
+            let lower = key.lowercased()
+            if key != lower, key.uppercased() == key, lower.rangeOfCharacter(from: .letters) != nil {
+                return (lower, .shift)
+            }
+            return (key, [])
         }
     }
 
@@ -586,15 +605,17 @@ final class PrototypeFrameView: UIView {
         if self.active != active {
             self.active = active
             cancelDelays()
-            keyTriggers = [:]
+            keyBindings = []
             delaysScheduled = false
             if active {
                 scheduleRender()
+                if animating { ensureAnimationLoop() }
                 DispatchQueue.main.async { [weak self] in
                     _ = self?.becomeFirstResponder()
                 }
             } else {
-                resignFirstResponder()
+                _ = resignFirstResponder()
+                stopAnimationLoop()
             }
         }
         let size = documentSize
@@ -615,7 +636,7 @@ final class PrototypeFrameView: UIView {
         bitmap.contents = nil
         cancelDelays()
         delaysScheduled = false
-        keyTriggers = [:]
+        keyBindings = []
         prepareDocument()
     }
 
@@ -623,6 +644,7 @@ final class PrototypeFrameView: UIView {
         generation += 1
         renderWork?.cancel()
         cancelDelays()
+        stopAnimationLoop()
         let old = document
         document = nil
         if let old {
@@ -658,6 +680,10 @@ final class PrototypeFrameView: UIView {
 
     private func prepareDocument() {
         generation += 1
+        stopAnimationLoop()
+        animationEpoch = nil
+        animationTime = 0
+        animating = false
         let expected = generation
         guard let baseURL = serverOrigin, designSize.width > 0, designSize.height > 0 else { return }
         let html = self.html
@@ -704,7 +730,7 @@ final class PrototypeFrameView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
     }
 
-    private func renderNow() {
+    private func renderNow(measureOverflow: Bool = true) {
         guard let document else { return }
         guard !rendering else {
             dirty = true
@@ -715,13 +741,15 @@ final class PrototypeFrameView: UIView {
         let expected = generation
         let scanPassive = active && !delaysScheduled
         let viewportSize = designSize
-        let measureOverflow = layoutScrolls
+        let currentPaintSize = paintedSize.width > 0 && paintedSize.height > 0 ? paintedSize : viewportSize
+        let measureOverflow = measureOverflow && layoutScrolls
+        let time = animationTime
         BlitzDocument.queue.async { [weak self] in
             // Keep the CSS viewport at the player size while measuring the
             // document's scrollable overflow. Painting that overflow as one
             // region is what lets responsive pages scroll beyond 100vh here.
-            var paintSize = viewportSize
-            if measureOverflow, let contentSize = document.contentSize() {
+            var paintSize = measureOverflow ? viewportSize : currentPaintSize
+            if measureOverflow, let contentSize = document.contentSize(time: time) {
                 paintSize = CGSize(
                     width: max(viewportSize.width, contentSize.width),
                     height: max(viewportSize.height, contentSize.height)
@@ -732,8 +760,9 @@ final class PrototypeFrameView: UIView {
                 (10_000_000 / max(paintSize.width * paintSize.height, 1)).squareRoot()
             )
             let density = max(0.05, min(CGFloat(document.scale), densityCap))
-            let image = document.render(region: CGRect(origin: .zero, size: paintSize), density: density)
+            let image = document.render(region: CGRect(origin: .zero, size: paintSize), density: density, time: time)
             let loading = document.isLoading
+            let stillAnimating = document.isAnimating
             let triggers = scanPassive ? Self.scanPassiveTriggers(in: document) : []
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -749,13 +778,23 @@ final class PrototypeFrameView: UIView {
                     self.bitmap.contents = image
                     CATransaction.commit()
                 }
+                self.animating = stillAnimating
+                if stillAnimating, self.active {
+                    self.ensureAnimationLoop()
+                } else {
+                    self.stopAnimationLoop()
+                }
                 if scanPassive {
                     self.delaysScheduled = true
-                    self.keyTriggers = [:]
+                    self.keyBindings = []
                     for trigger in triggers {
                         if case .key(let key) = trigger.interaction.trigger,
-                           let input = self.keyboardInput(for: key) {
-                            self.keyTriggers[input, default: []].append(trigger)
+                           let keyBinding = self.keyboardBinding(for: key) {
+                            if let index = self.keyBindings.firstIndex(where: { $0.input == keyBinding.input && $0.modifiers == keyBinding.modifiers }) {
+                                self.keyBindings[index].triggers.append(trigger)
+                            } else {
+                                self.keyBindings.append(PrototypeKeyBinding(input: keyBinding.input, modifiers: keyBinding.modifiers, triggers: [trigger]))
+                            }
                         }
                     }
                     self.scheduleDelays(triggers, expected: expected)
@@ -765,6 +804,28 @@ final class PrototypeFrameView: UIView {
                 }
             }
         }
+    }
+
+    private func ensureAnimationLoop() {
+        guard animationLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(animationTick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        animationLink = link
+    }
+
+    private func stopAnimationLoop() {
+        animationLink?.invalidate()
+        animationLink = nil
+    }
+
+    @objc private func animationTick(_: CADisplayLink) {
+        guard active, window != nil else { return }
+        if animationEpoch == nil { animationEpoch = CACurrentMediaTime() }
+        if let animationEpoch {
+            animationTime = CACurrentMediaTime() - animationEpoch
+        }
+        renderNow(measureOverflow: false)
     }
 
     nonisolated private static func scanPassiveTriggers(in document: BlitzDocument) -> [PrototypeScannedTrigger] {
@@ -1079,6 +1140,7 @@ struct PrototypePlayerView: View {
                     onRelease: releasePress,
                     onScroll: { offset in baseScrollOffset = offset }
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(currentEntry.key)
                 .transition(activeTransition.playerTransition(reversed: reversingTransition))
             } else {
@@ -1427,7 +1489,7 @@ struct PrototypePlayerView: View {
             let settings = source.overlay ?? PrototypeOverlaySettings()
             sourceScale = overlayScale(for: sourceFrame, settings: settings, baseScale: base.scale, stageSize: stageSize)
             let size = CGSize(width: CGFloat(sourceFrame.width) * sourceScale, height: CGFloat(sourceFrame.height) * sourceScale)
-            sourceOrigin = overlayOrigin(settings: settings, size: size, base: base, stageSize: stageSize, anchor: source.anchorDesignPoint)
+            sourceOrigin = overlayOrigin(settings: settings, size: size, base: base, stageSize: stageSize, anchor: source.anchorDesignPoint, scrollOffset: baseScrollOffset)
         }
         let offsetX = interaction.overlay?.offsetX ?? 0
         let offsetY = interaction.overlay?.offsetY ?? 0

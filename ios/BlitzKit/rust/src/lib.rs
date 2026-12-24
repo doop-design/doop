@@ -669,10 +669,10 @@ pub extern "C" fn doopblitz_doc_query_selector_all(doc: *const Doc, selector: *c
 /// `scrollHeight` on the web: at least the viewport, extended by the bottom and
 /// right of every element. `out` receives width then height.
 #[unsafe(no_mangle)]
-pub extern "C" fn doopblitz_doc_content_size(doc: *mut Doc, out: *mut f32) -> bool {
+pub extern "C" fn doopblitz_doc_content_size_at(doc: *mut Doc, time: f64, out: *mut f32) -> bool {
     let doc = unsafe { &mut *doc };
     let _guard = runtime().enter();
-    doc.base_mut().resolve(0.0);
+    doc.base_mut().resolve(time);
     let mut width = doc.width as f32;
     let mut height = doc.height as f32;
     content_bounds(doc.base(), doc.base().root_node().id, &mut width, &mut height);
@@ -780,6 +780,7 @@ fn is_real_element(base: &BaseDocument, id: NodeId) -> bool {
 /// carrier.
 fn element_visible(base: &BaseDocument, id: NodeId) -> bool {
     let mut current = Some(id);
+    let mut own = true;
     while let Some(node_id) = current {
         let Some(node) = base.get_node(node_id) else { return false };
         if is_real_element(base, node_id) {
@@ -787,13 +788,18 @@ fn element_visible(base: &BaseDocument, id: NodeId) -> bool {
                 return false;
             }
             if let Some(style) = node.primary_styles() {
+                // `visibility` is inherited but a descendant may explicitly
+                // restore `visible`; its computed value on the element itself
+                // already accounts for that. Display and opacity hide the whole
+                // subtree regardless of what a descendant sets.
                 if style.clone_opacity() <= 0.0
-                    || matches!(style.clone_visibility(), CssVisibility::Hidden | CssVisibility::Collapse)
+                    || (own && matches!(style.clone_visibility(), CssVisibility::Hidden | CssVisibility::Collapse))
                 {
                     return false;
                 }
             }
         }
+        own = false;
         current = element_parent(base, node_id);
     }
     true

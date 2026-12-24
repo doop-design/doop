@@ -50,7 +50,7 @@ uint64_t doopblitz_doc_query_selector(const DoopBlitzDoc *doc, const char *selec
 /// JSON array of matching node ids. Free with doopblitz_string_free.
 char *doopblitz_doc_query_selector_all(const DoopBlitzDoc *doc, const char *selector);
 /// Scrollable content size in CSS pixels. out receives width then height.
-bool doopblitz_doc_content_size(DoopBlitzDoc *doc, float *out);
+bool doopblitz_doc_content_size_at(DoopBlitzDoc *doc, double time, float *out);
 uint64_t doopblitz_node_parent(const DoopBlitzDoc *doc, uint64_t node);
 /// out receives x, y, width, height in CSS pixels.
 bool doopblitz_node_rect(const DoopBlitzDoc *doc, uint64_t node, float *out);
