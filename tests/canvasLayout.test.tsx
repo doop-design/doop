@@ -2,7 +2,7 @@
 import { act, createRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useCanvasLayout, useIsMobile } from '../src/hooks/use-mobile'
+import { useCanvasLayout } from '../src/hooks/use-mobile'
 import { ZoomControls } from '../src/components/ZoomControls'
 import { Onboarding } from '../src/components/Onboarding'
 import { useCamera } from '../src/lib/camera'
@@ -19,12 +19,8 @@ function installMatchMedia(initial: MediaState) {
 
   const evaluate = (query: string): boolean => {
     if (query === '(pointer: coarse)') return state.coarse
-    const minPx = query.match(/^\(min-width:\s*(\d+(?:\.\d+)?)px\)$/)
-    if (minPx) return state.width >= Number(minPx[1])
-    const maxPx = query.match(/^\(max-width:\s*(\d+(?:\.\d+)?)px\)$/)
-    if (maxPx) return state.width <= Number(maxPx[1])
-    const minRem = query.match(/^\(min-width:\s*(\d+(?:\.\d+)?)rem\)$/)
-    if (minRem) return state.width >= Number(minRem[1]) * 16
+    const below = query.match(/^\(width < ([\d.]+)rem\)$/)
+    if (below) return state.width < Number(below[1]) * 16
     return false
   }
 
@@ -89,43 +85,26 @@ afterEach(async () => {
 })
 
 function LayoutProbe() {
-  const layout = useCanvasLayout()
-  const mobile = useIsMobile()
-  return <div data-layout={layout} data-mobile={String(mobile)} />
+  return <div data-layout={useCanvasLayout()} />
 }
 
-describe('useCanvasLayout and useIsMobile', () => {
-  it('agrees on the exact 900px boundary and tracks pointer coarseness reactively', async () => {
+describe('useCanvasLayout', () => {
+  it('follows the window and the pointer as they change', async () => {
     await act(async () => root.render(<LayoutProbe />))
-    const probe = () => host.querySelector<HTMLElement>('[data-layout]')!
+    const layout = () => host.querySelector<HTMLElement>('[data-layout]')!.dataset.layout
+    expect(layout()).toBe('wide')
 
-    expect(probe().dataset.layout).toBe('wide')
-    expect(probe().dataset.mobile).toBe('false')
-
-    // Exact 900px fine pointer: desktop md: (>= 56.25rem = 900px) -> not mobile, canvas is narrow
-    await act(async () => media.update({ width: 900, coarse: false }))
-    expect(probe().dataset.layout).toBe('narrow')
-    expect(probe().dataset.mobile).toBe('false')
-
-    // Exact 900px coarse pointer: tablet touch UX -> canvas is phone
-    await act(async () => media.update({ width: 900, coarse: true }))
-    expect(probe().dataset.layout).toBe('phone')
-    expect(probe().dataset.mobile).toBe('false')
-
-    // 899px fine pointer: below md: -> global mobile is true, canvas stays narrow desktop
-    await act(async () => media.update({ width: 899, coarse: false }))
-    expect(probe().dataset.layout).toBe('narrow')
-    expect(probe().dataset.mobile).toBe('true')
-
-    // Below 640px fine pointer -> canvas switches to phone
-    await act(async () => media.update({ width: 639, coarse: false }))
-    expect(probe().dataset.layout).toBe('phone')
-    expect(probe().dataset.mobile).toBe('true')
-
-    // Above 900px coarse pointer (e.g. tablet landscape) -> wide
-    await act(async () => media.update({ width: 901, coarse: true }))
-    expect(probe().dataset.layout).toBe('wide')
-    expect(probe().dataset.mobile).toBe('false')
+    const steps = [
+      { width: 900, coarse: false, expected: 'narrow' },
+      { width: 900, coarse: true, expected: 'phone' },
+      { width: 901, coarse: true, expected: 'wide' },
+      { width: 639, coarse: false, expected: 'phone' },
+      { width: 640, coarse: false, expected: 'narrow' },
+    ]
+    for (const { expected, ...state } of steps) {
+      await act(async () => media.update(state))
+      expect(layout(), `${state.width}px, ${state.coarse ? 'touch' : 'mouse'}`).toBe(expected)
+    }
   })
 })
 

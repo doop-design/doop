@@ -2203,17 +2203,46 @@ function compactKeepingParts(node: Element, ctx: EngineContext) {
   )
 }
 
-/** Carry the old keys onto a rewritten template, element by element where tag and
- *  place line up, so an agent resending a main does not orphan every override. */
+/** Slot fills live under part keys. Reserve explicit keys first, then the keys of
+ *  uniquely named slots, before a sibling at the slot's old position can take them. */
 export function alignParts(next: Element, previous: Element | undefined) {
+  if (!previous) return
+  const elements = templateElements(next)
   const written = new Set<string>()
-  const stack: Element[] = [next]
-  for (let el = stack.pop(); el; el = stack.pop()) {
+  for (const el of elements) {
     const key = attrOf(el, DOOP_ATTR.part)
     if (key) written.add(key)
-    stack.push(...elementKids(el))
+  }
+  const slots = uniqueSlots(elements)
+  if (slots.size) {
+    const oldSlots = uniqueSlots(templateElements(previous))
+    for (const [name, slot] of slots) {
+      const old = oldSlots.get(name)
+      if (slot && old) carryPartKey(slot, old, written)
+    }
   }
   alignWith(next, previous, written)
+}
+
+function isNestedInstance(el: Element) {
+  return el.tagName === USE_TAG || !!attrOf(el, DOOP_ATTR.instance)
+}
+
+function uniqueSlots(elements: Element[]) {
+  const slots = new Map<string, Element | undefined>()
+  for (const el of elements) {
+    const name = attrOf(el, DOOP_ATTR.slot)
+    if (name && !isNestedInstance(el)) slots.set(name, slots.has(name) ? undefined : el)
+  }
+  return slots
+}
+
+function carryPartKey(next: Element, previous: Element, written: Set<string>) {
+  if (attrOf(next, DOOP_ATTR.part)) return
+  const key = attrOf(previous, DOOP_ATTR.part)
+  if (!key || written.has(key)) return
+  setAttr(next, DOOP_ATTR.part, key)
+  written.add(key)
 }
 
 /**
@@ -2225,13 +2254,8 @@ export function alignParts(next: Element, previous: Element | undefined) {
  */
 function alignWith(next: Element, previous: Element | undefined, written: Set<string>) {
   if (!previous || next.tagName !== previous.tagName) return
-  if (!attrOf(next, DOOP_ATTR.part)) {
-    const key = attrOf(previous, DOOP_ATTR.part)
-    if (key && !written.has(key)) {
-      setAttr(next, DOOP_ATTR.part, key)
-      written.add(key)
-    }
-  }
+  carryPartKey(next, previous, written)
+  if (isNestedInstance(next) || isNestedInstance(previous)) return
   const oldKids = elementKids(previous)
   const oldByKey = new Map<string, Element>()
   for (const kid of oldKids) {
@@ -2261,7 +2285,7 @@ export function templateElements(root: Element): Element[] {
   const stack: Element[] = [root]
   for (let el = stack.pop(); el; el = stack.pop()) {
     order.push(el)
-    if (el.tagName !== USE_TAG && !attrOf(el, DOOP_ATTR.instance)) stack.push(...elementKids(el).reverse())
+    if (!isNestedInstance(el)) stack.push(...elementKids(el).reverse())
   }
   return order
 }

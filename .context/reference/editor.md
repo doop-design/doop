@@ -258,6 +258,9 @@ page: [INDEX.md](INDEX.md).
   or drawing canvas stay ordered across visits. Only a visit's own saves block its undo.
   Undo waits for frame deletes, including page loading and paste-to-replace. A refused
   delete leaves the original in place and removes only that frame from the undo step.
+  A frame that undo or redo could not make again (offline, refused) keeps its step for another
+  try, with a notice: until it is made, the step is the only copy of it. The entry's `cameBack` holds the
+  frames of its group that were made without it, so that links between them are renamed once it is.
   See `editorSession.test.ts` and `deletePageLoading.test.ts`.
 - `src/lib/history.ts` records Undo steps and owns the two stacks for the visit.
   `history/replay.ts` dispatches each entry, orders dependent writes and keeps partial

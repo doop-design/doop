@@ -139,5 +139,5 @@ there; only its name goes in the list below.
 
 ## Breakpoints
 
-- `--breakpoint-xs`: `30rem`, `--breakpoint-md`: `56.25rem` - custom additions on top of
+- `--breakpoint-xs`: `30rem`, `--breakpoint-md`: `56.3125rem` (`MOBILE_QUERY` in JS) - custom additions on top of
   Tailwind's defaults.

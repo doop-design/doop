@@ -6,6 +6,20 @@
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant canvas-phone (&:where([data-canvas-layout='phone'], [data-canvas-layout='phone'] *));
 @custom-variant canvas-narrow (&:where([data-canvas-layout='narrow'], [data-canvas-layout='narrow'] *));
+/* Text at its design size: every window but a phone-sized or touch one under
+   `md:`, where a field keeps 16px so iOS does not zoom into it on focus. The
+   canvas's "not a phone" (readCanvasLayout) as a media query, so it holds in
+   menus and modals too, which are drawn outside the canvas. */
+@custom-variant dense {
+  @media (width >= 56.3125rem) {
+    @slot;
+  }
+  @media (width >= 40rem) and (width < 56.3125rem) {
+    @media not (pointer: coarse) {
+      @slot;
+    }
+  }
+}
 
 /* Key symbols (⌘ ⌥ ⇧ ⌃ ⌫ ↩ ⇥ ⎋ and the arrows) cut from the full Inter: the
    Google Fonts builds of Inter and Geist Mono leave them out, so shortcut hints
@@ -75,11 +89,11 @@
   --ease-in-out-quad: var(--ease-in-out-quad);
   --ease-in-out-cubic: var(--ease-in-out-cubic);
   --breakpoint-xs: 30rem;
-  /* App-wide mobile boundary (`md:` is >= 56.25rem / 900px, mirrored by
-     useIsMobile() in JS). The canvas workspace uses its own data-canvas-layout
-     tiers (`phone`, `narrow`, `wide`) so 640–900px desktop split panes keep
-     compact desktop chrome without changing dashboard pages. */
-  --breakpoint-md: 56.25rem;
+  /* The boundary between the dashboard's phone layout and its desktop one:
+     901px, so a 900px window is still a phone. MOBILE_QUERY asks the same in
+     JS — keep the two in step. The canvas has a layout of its own under it
+     (useCanvasLayout: data-canvas-layout, `canvas-phone:`, `canvas-narrow:`). */
+  --breakpoint-md: 56.3125rem;
   --font-heading: var(--font-display);
   --font-sans: var(--font-ui);
   --color-sidebar-ring: var(--sidebar-ring);

@@ -1,15 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { classifyCanvasLayout, readCanvasLayout } from '../src/hooks/use-mobile'
+import { readCanvasLayout } from '../src/hooks/use-mobile'
 import { AGENTS_MIN, LAYERS_MIN, enforceSingleCanvasPanel, fitPanelWidths } from '../src/lib/panelWidths'
 
 function mediaFor(width: number, coarse: boolean) {
   return (query: string) => {
     if (query === '(pointer: coarse)') return { matches: coarse }
-    const min = query.match(/^\(min-width:\s*(\d+(?:\.\d+)?)px\)$/)
-    if (min) return { matches: width >= Number(min[1]) }
-    const max = query.match(/^\(max-width:\s*(\d+(?:\.\d+)?)px\)$/)
-    if (max) return { matches: width <= Number(max[1]) }
-    return { matches: false }
+    const below = query.match(/^\(width < ([\d.]+)rem\)$/)
+    if (!below) throw new Error(`unexpected media query ${query}`)
+    return { matches: width < Number(below[1]) * 16 }
   }
 }
 
@@ -31,7 +29,6 @@ describe('canvas layout tier classification', () => {
     ]
 
     for (const c of cases) {
-      expect(classifyCanvasLayout({ width: c.width, coarse: c.coarse })).toBe(c.expected)
       expect(readCanvasLayout(mediaFor(c.width, c.coarse))).toBe(c.expected)
     }
   })
