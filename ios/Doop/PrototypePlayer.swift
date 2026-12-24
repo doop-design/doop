@@ -420,16 +420,18 @@ struct PrototypeFrameSurface: UIViewRepresentable {
     let scrolls: Bool
     let active: Bool
     let initialOffset: CGPoint?
+    let closesOverlayOnEscape: Bool
     let onInteraction: (PrototypeActivation) -> Void
     let onRelease: () -> Void
+    let onEscape: () -> Void
     let onScroll: ((CGPoint) -> Void)?
 
     func makeUIView(context: Context) -> PrototypeFrameView {
-        PrototypeFrameView(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
+        PrototypeFrameView(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, closesOverlayOnEscape: closesOverlayOnEscape, onInteraction: onInteraction, onRelease: onRelease, onEscape: onEscape, onScroll: onScroll)
     }
 
     func updateUIView(_ view: PrototypeFrameView, context: Context) {
-        view.configure(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
+        view.configure(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, closesOverlayOnEscape: closesOverlayOnEscape, onInteraction: onInteraction, onRelease: onRelease, onEscape: onEscape, onScroll: onScroll)
     }
 
     static func dismantleUIView(_ view: PrototypeFrameView, coordinator: ()) {
@@ -469,8 +471,10 @@ final class PrototypeFrameView: UIView {
     private var active = true
     private var initialContentOffset: CGPoint?
     private var serverOrigin: URL?
+    private var closesOverlayOnEscape = false
     private var onInteraction: (PrototypeActivation) -> Void
     private var onRelease: () -> Void
+    private var onEscape: () -> Void = {}
     private var onScroll: ((CGPoint) -> Void)?
     private var generation = 0
     private var rendering = false
@@ -496,13 +500,17 @@ final class PrototypeFrameView: UIView {
         scrolls: Bool,
         active: Bool,
         initialOffset: CGPoint?,
+        closesOverlayOnEscape: Bool,
         onInteraction: @escaping (PrototypeActivation) -> Void,
         onRelease: @escaping () -> Void,
+        onEscape: @escaping () -> Void,
         onScroll: ((CGPoint) -> Void)?
     ) {
         self.onInteraction = onInteraction
         self.onRelease = onRelease
+        self.onEscape = onEscape
         self.onScroll = onScroll
+        self.closesOverlayOnEscape = closesOverlayOnEscape
         self.drawScale = scale
         self.layoutScrolls = scrolls
         self.active = active
@@ -530,7 +538,7 @@ final class PrototypeFrameView: UIView {
         addGestureRecognizer(pressGesture)
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         addGestureRecognizer(hover)
-        configure(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
+        configure(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, closesOverlayOnEscape: closesOverlayOnEscape, onInteraction: onInteraction, onRelease: onRelease, onEscape: onEscape, onScroll: onScroll)
     }
 
     required init?(coder: NSCoder) {
@@ -548,9 +556,13 @@ final class PrototypeFrameView: UIView {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        keyBindings.map { binding in
-            UIKeyCommand(input: binding.input, modifierFlags: binding.modifiers, action: #selector(keyCommand(_:)))
-        }
+        var commands = keyBindings
+            .filter { $0.input != UIKeyCommand.inputEscape || $0.modifiers != [] }
+            .map { binding in
+                UIKeyCommand(input: binding.input, modifierFlags: binding.modifiers, action: #selector(keyCommand(_:)))
+            }
+        commands.append(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeCommand)))
+        return commands
     }
 
     @objc private func keyCommand(_ command: UIKeyCommand) {
@@ -558,6 +570,21 @@ final class PrototypeFrameView: UIView {
               let binding = keyBindings.first(where: { $0.input == input && $0.modifiers == command.modifierFlags }),
               !binding.triggers.isEmpty else { return }
         performFirstVisibleKey(binding.triggers)
+    }
+
+    /// Escape first closes an overlay. On the base screen the design's visible
+    /// key:Escape interaction takes it; only an unhandled Escape leaves play.
+    @objc private func escapeCommand(_: UIKeyCommand) {
+        if closesOverlayOnEscape {
+            onEscape()
+            return
+        }
+        guard let binding = keyBindings.first(where: { $0.input == UIKeyCommand.inputEscape && $0.modifiers == [] }),
+              !binding.triggers.isEmpty else {
+            onEscape()
+            return
+        }
+        performFirstVisibleKey(binding.triggers, fallback: onEscape)
     }
 
     /// The UIKit key input and modifiers for a web `KeyboardEvent.key` name.
@@ -594,13 +621,17 @@ final class PrototypeFrameView: UIView {
         scrolls: Bool,
         active: Bool,
         initialOffset: CGPoint?,
+        closesOverlayOnEscape: Bool,
         onInteraction: @escaping (PrototypeActivation) -> Void,
         onRelease: @escaping () -> Void,
+        onEscape: @escaping () -> Void,
         onScroll: ((CGPoint) -> Void)?
     ) {
         self.onInteraction = onInteraction
         self.onRelease = onRelease
+        self.onEscape = onEscape
         self.onScroll = onScroll
+        self.closesOverlayOnEscape = closesOverlayOnEscape
         serverOrigin = baseURL
         if self.active != active {
             self.active = active
@@ -874,8 +905,11 @@ final class PrototypeFrameView: UIView {
 
     /// Keys scan candidates in document order and the first visible one takes
     /// the key, as the web runtime does.
-    private func performFirstVisibleKey(_ triggers: [PrototypeScannedTrigger]) {
-        guard let document else { return }
+    private func performFirstVisibleKey(_ triggers: [PrototypeScannedTrigger], fallback: (() -> Void)? = nil) {
+        guard let document else {
+            fallback?()
+            return
+        }
         let expected = generation
         BlitzDocument.queue.async { [weak self] in
             var chosen: (PrototypeScannedTrigger, CGRect?)?
@@ -885,7 +919,11 @@ final class PrototypeFrameView: UIView {
                 break
             }
             DispatchQueue.main.async {
-                guard let self, expected == self.generation, self.active, let chosen else { return }
+                guard let self, expected == self.generation, self.active else { return }
+                guard let chosen else {
+                    fallback?()
+                    return
+                }
                 self.perform(chosen.0.interaction, rect: chosen.1, press: false)
             }
         }
@@ -1134,10 +1172,12 @@ struct PrototypePlayerView: View {
                     scrolls: layout.scrolls,
                     active: overlays.isEmpty,
                     initialOffset: currentEntry.scrollOffset,
+                    closesOverlayOnEscape: !overlays.isEmpty,
                     onInteraction: { activation in
                         perform(activation, source: currentEntry, stageSize: size)
                     },
                     onRelease: releasePress,
+                    onEscape: escapePressed,
                     onScroll: { offset in baseScrollOffset = offset }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1183,10 +1223,12 @@ struct PrototypePlayerView: View {
                         scrolls: false,
                         active: overlays.last?.key == entry.key,
                         initialOffset: nil,
+                        closesOverlayOnEscape: !overlays.isEmpty,
                         onInteraction: { activation in
                             perform(activation, source: entry, stageSize: stageSize)
                         },
                         onRelease: releasePress,
+                        onEscape: escapePressed,
                         onScroll: nil
                     )
                     .frame(width: overlaySize.width, height: overlaySize.height)
@@ -1569,6 +1611,14 @@ struct PrototypePlayerView: View {
             if overlays.last?.key == revert.key { closeOverlay() }
         case .navigate:
             if overlays.isEmpty, stack.last?.key == revert.key { back() }
+        }
+    }
+
+    private func escapePressed() {
+        if !overlays.isEmpty {
+            closeOverlay()
+        } else {
+            dismiss()
         }
     }
 
