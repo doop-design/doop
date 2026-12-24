@@ -191,6 +191,13 @@ page: [INDEX.md](INDEX.md).
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read
   by `code` (registry actions `pixel-grid`, `comments`, `cursors`). Hidden pins still show under
   the Comment tool and for a thread that is open. Tests: `viewOptions.test.ts`, `zoomMenu.test.tsx`.
+- The canvas's layout follows the window's width and the pointer (`readCanvasLayout` in `src/hooks/use-mobile.ts`,
+  `data-canvas-layout` on the page): `wide` past 900px, on a touch screen too; `narrow` from 640 to 900px with a mouse
+  or trackpad, the desktop editor in a split pane; `phone` under 640px, or up to 900px on a touch screen, with the tool
+  rail along the bottom and panels as sheets. A narrow window keeps one side panel open at a time
+  (`enforceSingleCanvasPanel`), folds Import, Export, Share and Present into the bar's ••• menu, and starts with Layers
+  closed. Opening or closing Layers there is not remembered (`resetLayersOpen`), so a wide window keeps its own choice.
+  Tests: `canvasLayout.browser.test.ts`, `canvasLayout.fast.test.ts`, `canvasToolRail.browser.test.ts`.
 - Canvas panel layout (Settings → Appearance → Canvas panels, `src/lib/panelLayout.ts`, per
   browser under `doop:panel-layout`): `floating` (the default) keeps the islands over a
   full-window stage. On desktop the Layers, Components and Tokens shortcuts sit above the

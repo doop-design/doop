@@ -322,7 +322,8 @@ export function CanvasPage({
   /* In narrow desktop (640–900px), enforce a strict 1-panel cap across Layers,
      Agents, and Inspector — covering store-driven opens (Layers toggle, frame
      pick, element pick, Frame tool) and wide→narrow resizes without touching
-     saved wide-desktop panelWidths. */
+     saved wide-desktop panelWidths. Layers starts closed there, to leave the
+     canvas its room, and is back as it was once the window is wide again. */
   useEffect(() => {
     const readPanels = (s = useStore.getState()): CanvasPanelState => ({
       layers: s.layersOpen,
@@ -348,10 +349,9 @@ export function CanvasPage({
         applying = false
       }
     }
-    if (isNarrowRef.current) {
-      const current = readPanels()
-      applyCap(current, current)
-    }
+    useStore.getState().resetLayersOpen()
+    prev = readPanels()
+    if (isNarrowRef.current) applyCap(prev, prev)
     const unsubStore = useStore.subscribe((s) => {
       if (applying) return
       const next = readPanels(s)
@@ -367,9 +367,9 @@ export function CanvasPage({
     })
     const unsubLayout = subscribeCanvasLayout((layout) => {
       isNarrowRef.current = layout === 'narrow'
-      const current = readPanels()
-      if (layout === 'narrow') applyCap(current, current)
-      else prev = current
+      useStore.getState().resetLayersOpen()
+      prev = readPanels()
+      if (layout === 'narrow') applyCap(prev, prev)
     })
     return () => {
       unsubStore()

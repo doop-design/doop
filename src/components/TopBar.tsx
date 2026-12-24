@@ -87,7 +87,7 @@ export function TopBarTitle({
   const shownPlaceholder = placeholder ?? t('canvas.untitled')
   const [draft, setDraft] = useState<string | null>(null)
   const pillCls =
-    'h-7 rounded-row px-1.5 font-sans text-body font-medium hover:border-transparent hover:bg-paper-deep focus:border-transparent focus:bg-surface focus:shadow-elevation-1-focus md:text-body'
+    'h-7 rounded-row px-1.5 font-sans text-body font-medium hover:border-transparent hover:bg-paper-deep focus:border-transparent focus:bg-surface focus:shadow-elevation-1-focus dense:text-body'
   if (loading)
     return (
       <span

@@ -141,3 +141,7 @@ there; only its name goes in the list below.
 
 - `--breakpoint-xs`: `30rem`, `--breakpoint-md`: `56.3125rem` (`MOBILE_QUERY` in JS) - custom additions on top of
   Tailwind's defaults.
+- The canvas has its own layouts under `md:` ([reference/editor.md](reference/editor.md)): style them with
+  `canvas-phone:` and `canvas-narrow:`, never `md:`.
+- `dense:` - a text field's design size (`text-base dense:text-body`): everywhere but a phone or a small touch window,
+  where a field under 16px makes iOS zoom.

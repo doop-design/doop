@@ -32,6 +32,7 @@ import { isDrawingTool, type Tool } from './tools'
 import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import { useCamera, type Viewport } from './camera'
+import { readCanvasLayout } from '../hooks/use-mobile'
 
 export type PanelTab = 'tasks' | 'comments' | 'activity' | 'memory'
 
@@ -383,6 +384,8 @@ export interface State {
    *  opens and clicks open the slot again */
   openInspector(): void
   setLayersOpen(v: boolean): void
+  /** Layers as the window starts with it: closed in a narrow one, else as last chosen in a window with room */
+  resetLayersOpen(): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
@@ -422,6 +425,14 @@ function writeFlag(key: string, on: boolean): void {
   } catch {
     /* private mode: the choice just doesn't stick */
   }
+}
+
+/* whether Layers is open, as last chosen in a window with room for it: a narrow
+   one starts with it closed, and opening or closing it there is not remembered */
+let layersChoice = readFlag(LAYERS_OPEN_KEY, true)
+
+function layersOpenAtRest(): boolean {
+  return layersChoice && readCanvasLayout() !== 'narrow'
 }
 
 /**
@@ -506,7 +517,7 @@ export const useStore = create<State>((set, get) => ({
   commentDrag: null,
   elementPanelOpen: false,
   propertiesClosed: readFlag(PROPERTIES_CLOSED_KEY, false),
-  layersOpen: readFlag(LAYERS_OPEN_KEY, true),
+  layersOpen: layersOpenAtRest(),
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
@@ -1090,9 +1101,13 @@ export const useStore = create<State>((set, get) => ({
     set({ inspectorOpen: true, propertiesClosed: false })
   },
   setLayersOpen: (layersOpen) => {
-    writeFlag(LAYERS_OPEN_KEY, layersOpen)
+    if (readCanvasLayout() !== 'narrow') {
+      layersChoice = layersOpen
+      writeFlag(LAYERS_OPEN_KEY, layersOpen)
+    }
     set({ layersOpen })
   },
+  resetLayersOpen: () => set({ layersOpen: layersOpenAtRest() }),
   setLayersTab: (layersTab) => set({ layersTab }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
   toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden, ...(s.uiHidden ? {} : { selectedGuideId: null }) })),
