@@ -6,6 +6,8 @@ lists every file in this folder.
 
 ## Active
 
+- [main-thread-frame-html.md](main-thread-frame-html.md) - Large frames must not freeze the server: every save, read and
+  copy of a frame does its heavy HTML work on a worker, through one owner per job. Five steps, not started.
 - [image-descriptions.md](image-descriptions.md) - Three phases, test-first: storage and the
   describer worker, the agent read paths (`get_canvas`, `get_frame`, the resident kickoff), the
   Settings → Agents switch.
