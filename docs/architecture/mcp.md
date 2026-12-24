@@ -10,6 +10,11 @@ its writes end up.
 
 ### Connecting
 
+After authentication, the SDK classifies the parsed POST body. Clients using 2026-07-28 can start
+with `server/discover` or a direct operation and supply client information on each request. Older clients
+keep the stateless JSON transport, including direct CLI calls without initialization. Both transports
+use the same ordered tool registrations and canvas-loading wrappers.
+
 Each HTTP request to `/mcp` builds a fresh server and discards it with the response. Doop remembers the
 client name by a hash of the credential and falls back to the registered OAuth application name.
 When Glassray is enabled, recent calls belong to one server instance. Each call identifies its

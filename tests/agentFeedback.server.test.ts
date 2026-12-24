@@ -11,13 +11,14 @@ let server: Server
 let admin: Client
 let member: Client
 let agent: McpClient
+const clientName = 'http-feedback-client'.padEnd(80, 'x')
 
 beforeAll(async () => {
   server = await startServer({ ADMIN_EMAILS: 'feedback-admin@test.dev' })
   admin = await new Client(server).signUp('feedback-admin@test.dev', 'Feedback Admin')
   member = await new Client(server).signUp('feedback-member@test.dev', 'Feedback Member')
   const { secret } = await (await member.post('/api/agent-keys', { name: 'Feedback agent' })).json()
-  agent = new McpClient({ name: 'http-feedback-client', version: '1.0.0' })
+  agent = new McpClient({ name: `  ${clientName} extra`, version: '1.0.0' })
   await agent.connect(
     new StreamableHTTPClientTransport(new URL('/mcp', server.base), {
       requestInit: { headers: { Authorization: `Bearer ${secret}` } },
@@ -30,7 +31,7 @@ afterAll(async () => {
   await server?.stop()
 })
 
-it('records the client named at initialize on a later tool call, and lists it for admins only', async () => {
+it('remembers the trimmed first 80 characters from initialize and lists feedback for admins only', async () => {
   const result = await agent.callTool({
     name: 'share_feedback',
     arguments: { category: 'improvement', message: 'get_canvas could include frame thumbnails', agent_name: 'Tester' },
@@ -40,7 +41,7 @@ it('records the client named at initialize on a later tool call, and lists it fo
   const page: AdminAgentFeedbackPage = await (await admin.get('/api/admin/agent-feedback')).json()
   expect(page.reports[0]).toMatchObject({
     kind: 'feedback',
-    client: 'http-feedback-client',
+    client: clientName,
     agentName: 'Tester',
     user: { email: 'feedback-member@test.dev' },
   })
