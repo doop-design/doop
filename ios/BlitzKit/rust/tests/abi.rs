@@ -616,6 +616,31 @@ fn node_info_exposes_prototype_attributes() {
 }
 
 #[test]
+fn content_size_includes_viewport_overflow_and_visibility_is_exposed() {
+    let base = CString::new("https://doop.design/").unwrap();
+    let html = CString::new(r#"<!doctype html><html><body><div id="tall" style="height:900px"></div><div id="hidden" data-doop-on="click" data-doop-action="back" style="display:none"></div><div id="dim" data-doop-on="click" data-doop-action="back" style="opacity:0"></div><div id="carrier" data-doop-on="click" data-doop-action="back"></div></body></html>"#).unwrap();
+    unsafe {
+        let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
+        assert!(!doc.is_null());
+        let mut size = [0.0f32; 2];
+        assert!(doopblitz_doc_content_size(doc, size.as_mut_ptr()));
+        assert!(size[1] >= 900.0, "{size:?}");
+
+        for (selector, expected) in [("#hidden", false), ("#dim", false), ("#carrier", true)] {
+            let node = doopblitz_doc_query_selector(doc, CString::new(selector).unwrap().as_ptr());
+            assert_ne!(node, 0, "{selector}");
+            let raw = doopblitz_node_info(doc, node);
+            assert!(!raw.is_null(), "{selector}");
+            let json = CStr::from_ptr(raw).to_str().unwrap().to_string();
+            doopblitz_string_free(raw);
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(value["visible"], expected, "{selector}: {json}");
+        }
+        doopblitz_doc_free(doc);
+    }
+}
+
+#[test]
 fn hit_test_walks_to_a_prototype_trigger_ancestor() {
     let base = CString::new("https://doop.design/").unwrap();
     let html = CString::new(r#"<!doctype html><html><body style="margin:0"><button id="next" style="position:absolute;left:10px;top:10px;width:120px;height:40px" data-doop-on="click" data-doop-action="navigate:screen2"><span>Next</span></button></body></html>"#).unwrap();

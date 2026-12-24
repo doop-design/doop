@@ -408,26 +408,28 @@ struct PrototypeScreenLayout {
 }
 
 /// A frame rendered by Blitz for prototype playback. The view owns one document,
-/// paints it once at the density appropriate to its drawn scale, scrolls that
-/// bitmap when Auto makes a long page larger than the player, and resolves taps,
-/// presses and pointer hovers through Blitz's element hit-test chain.
+/// paints its scrollable document area at the density appropriate to its drawn
+/// scale, and resolves taps, presses and pointer hovers through Blitz's element
+/// hit-test chain. Passive delay/key triggers only run while this screen is on
+/// top, and read CSS visibility when they fire.
 struct PrototypeFrameSurface: UIViewRepresentable {
     let frame: DesignFrame
     let baseURL: URL
     let documentSize: CGSize
     let scale: CGFloat
     let scrolls: Bool
+    let active: Bool
     let initialOffset: CGPoint?
     let onInteraction: (PrototypeActivation) -> Void
     let onRelease: () -> Void
     let onScroll: ((CGPoint) -> Void)?
 
     func makeUIView(context: Context) -> PrototypeFrameView {
-        PrototypeFrameView(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
+        PrototypeFrameView(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
     }
 
     func updateUIView(_ view: PrototypeFrameView, context: Context) {
-        view.configure(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
+        view.configure(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
     }
 
     static func dismantleUIView(_ view: PrototypeFrameView, coordinator: ()) {
@@ -437,6 +439,7 @@ struct PrototypeFrameSurface: UIViewRepresentable {
 
 private struct PrototypeScannedTrigger {
     let interaction: PrototypeInteraction
+    let node: UInt64
     let rect: CGRect?
 }
 
@@ -451,8 +454,13 @@ final class PrototypeFrameView: UIView {
     private var frameID = ""
     private var html = ""
     private var designSize = CGSize.zero
+    /// The scrollable document area actually painted. In responsive mode the
+    /// engine viewport stays the player-sized `designSize` while this can be
+    /// taller, matching a browser document's scroll height.
+    private var paintedSize = CGSize.zero
     private var drawScale: CGFloat = 1
     private var layoutScrolls = false
+    private var active = true
     private var initialContentOffset: CGPoint?
     private var serverOrigin: URL?
     private var onInteraction: (PrototypeActivation) -> Void
@@ -464,7 +472,7 @@ final class PrototypeFrameView: UIView {
     private var renderWork: DispatchWorkItem?
     private var delayWork: [DispatchWorkItem] = []
     private var delaysScheduled = false
-    private var keyTriggers: [String: PrototypeScannedTrigger] = [:]
+    private var keyTriggers: [String: [PrototypeScannedTrigger]] = [:]
     private var hoverElement: UInt64?
     private var pressHitPending = false
     private var pressReleasePending = false
@@ -476,6 +484,7 @@ final class PrototypeFrameView: UIView {
         documentSize: CGSize,
         scale: CGFloat,
         scrolls: Bool,
+        active: Bool,
         initialOffset: CGPoint?,
         onInteraction: @escaping (PrototypeActivation) -> Void,
         onRelease: @escaping () -> Void,
@@ -486,6 +495,7 @@ final class PrototypeFrameView: UIView {
         self.onScroll = onScroll
         self.drawScale = scale
         self.layoutScrolls = scrolls
+        self.active = active
         self.initialContentOffset = initialOffset
         super.init(frame: .zero)
         backgroundColor = .black
@@ -510,7 +520,7 @@ final class PrototypeFrameView: UIView {
         addGestureRecognizer(pressGesture)
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         addGestureRecognizer(hover)
-        configure(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
+        configure(frame: frame, baseURL: baseURL, documentSize: documentSize, scale: scale, scrolls: scrolls, active: active, initialOffset: initialOffset, onInteraction: onInteraction, onRelease: onRelease, onScroll: onScroll)
     }
 
     required init?(coder: NSCoder) {
@@ -528,17 +538,19 @@ final class PrototypeFrameView: UIView {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        keyTriggers.keys.compactMap { key in
-            guard let input = keyboardInput(for: key) else { return nil }
-            return UIKeyCommand(input: input, modifierFlags: [], action: #selector(keyCommand(_:)))
+        keyTriggers.keys.sorted().map { input in
+            UIKeyCommand(input: input, modifierFlags: [], action: #selector(keyCommand(_:)))
         }
     }
 
     @objc private func keyCommand(_ command: UIKeyCommand) {
-        guard let input = command.input, let trigger = keyTriggers[webKey(for: input)] else { return }
-        perform(trigger.interaction, rect: trigger.rect, press: false)
+        guard let input = command.input, let triggers = keyTriggers[input], !triggers.isEmpty else { return }
+        performFirstVisibleKey(triggers)
     }
 
+    /// The UIKit key input for a web `KeyboardEvent.key` name. Letters are
+    /// lower-case hardware inputs; named keys use their control characters
+    /// where UIKit has no named constant.
     private func keyboardInput(for key: String) -> String? {
         switch key {
         case "ArrowUp": return UIKeyCommand.inputUpArrow
@@ -546,20 +558,12 @@ final class PrototypeFrameView: UIView {
         case "ArrowLeft": return UIKeyCommand.inputLeftArrow
         case "ArrowRight": return UIKeyCommand.inputRightArrow
         case "Escape": return UIKeyCommand.inputEscape
+        case "Enter": return "\r"
+        case "Tab": return "\t"
+        case "Backspace": return "\u{8}"
+        case "Delete": return "\u{7f}"
         case " ": return " "
         default: return key.count == 1 ? key.lowercased() : nil
-        }
-    }
-
-    private func webKey(for input: String) -> String {
-        switch input {
-        case UIKeyCommand.inputUpArrow: return "ArrowUp"
-        case UIKeyCommand.inputDownArrow: return "ArrowDown"
-        case UIKeyCommand.inputLeftArrow: return "ArrowLeft"
-        case UIKeyCommand.inputRightArrow: return "ArrowRight"
-        case UIKeyCommand.inputEscape: return "Escape"
-        case " ": return " "
-        default: return input
         }
     }
 
@@ -569,6 +573,7 @@ final class PrototypeFrameView: UIView {
         documentSize: CGSize,
         scale: CGFloat,
         scrolls: Bool,
+        active: Bool,
         initialOffset: CGPoint?,
         onInteraction: @escaping (PrototypeActivation) -> Void,
         onRelease: @escaping () -> Void,
@@ -578,10 +583,25 @@ final class PrototypeFrameView: UIView {
         self.onRelease = onRelease
         self.onScroll = onScroll
         serverOrigin = baseURL
+        if self.active != active {
+            self.active = active
+            cancelDelays()
+            keyTriggers = [:]
+            delaysScheduled = false
+            if active {
+                scheduleRender()
+                DispatchQueue.main.async { [weak self] in
+                    _ = self?.becomeFirstResponder()
+                }
+            } else {
+                resignFirstResponder()
+            }
+        }
         let size = documentSize
         let sizeChanged = designSize != size
         if sizeChanged {
             designSize = size
+            paintedSize = size
             setNeedsLayout()
         }
         let scaleChanged = abs(drawScale - scale) > 0.001
@@ -618,7 +638,8 @@ final class PrototypeFrameView: UIView {
             contentView.frame = .zero
             return
         }
-        let contentSize = CGSize(width: designSize.width * drawScale, height: designSize.height * drawScale)
+        let documentSize = paintedSize.width > 0 && paintedSize.height > 0 ? paintedSize : designSize
+        let contentSize = CGSize(width: documentSize.width * drawScale, height: documentSize.height * drawScale)
         let centredX = (bounds.width - contentSize.width) / 2
         let centredY = (bounds.height - contentSize.height) / 2
         let x = layoutScrolls ? max(0, centredX) : centredX
@@ -626,7 +647,7 @@ final class PrototypeFrameView: UIView {
         contentView.frame = CGRect(x: x, y: y, width: contentSize.width, height: contentSize.height)
         bitmap.frame = CGRect(x: 0, y: 0, width: contentSize.width, height: contentSize.height)
         scrollView.contentSize = CGSize(width: max(bounds.width, x + contentSize.width), height: max(bounds.height, y + contentSize.height))
-        scrollView.isScrollEnabled = contentSize.width > bounds.width + 0.5 || contentSize.height > bounds.height + 0.5
+        scrollView.isScrollEnabled = layoutScrolls && (contentSize.width > bounds.width + 0.5 || contentSize.height > bounds.height + 0.5)
         if let initialContentOffset {
             let maxX = max(0, scrollView.contentSize.width - bounds.width)
             let maxY = max(0, scrollView.contentSize.height - bounds.height)
@@ -692,27 +713,49 @@ final class PrototypeFrameView: UIView {
         rendering = true
         dirty = false
         let expected = generation
-        let scanDelays = !delaysScheduled
+        let scanPassive = active && !delaysScheduled
+        let viewportSize = designSize
+        let measureOverflow = layoutScrolls
         BlitzDocument.queue.async { [weak self] in
-            let image = document.render()
+            // Keep the CSS viewport at the player size while measuring the
+            // document's scrollable overflow. Painting that overflow as one
+            // region is what lets responsive pages scroll beyond 100vh here.
+            var paintSize = viewportSize
+            if measureOverflow, let contentSize = document.contentSize() {
+                paintSize = CGSize(
+                    width: max(viewportSize.width, contentSize.width),
+                    height: max(viewportSize.height, contentSize.height)
+                )
+            }
+            let densityCap = min(
+                4096 / max(max(paintSize.width, paintSize.height), 1),
+                (10_000_000 / max(paintSize.width * paintSize.height, 1)).squareRoot()
+            )
+            let density = max(0.05, min(CGFloat(document.scale), densityCap))
+            let image = document.render(region: CGRect(origin: .zero, size: paintSize), density: density)
             let loading = document.isLoading
-            let triggers = scanDelays ? Self.scanPassiveTriggers(in: document) : []
+            let triggers = scanPassive ? Self.scanPassiveTriggers(in: document) : []
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.rendering = false
                 guard expected == self.generation else { return }
+                if self.paintedSize != paintSize {
+                    self.paintedSize = paintSize
+                    self.setNeedsLayout()
+                }
                 if let image {
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
                     self.bitmap.contents = image
                     CATransaction.commit()
                 }
-                if scanDelays {
+                if scanPassive {
                     self.delaysScheduled = true
                     self.keyTriggers = [:]
                     for trigger in triggers {
-                        if case .key(let key) = trigger.interaction.trigger, self.keyTriggers[key] == nil {
-                            self.keyTriggers[key] = trigger
+                        if case .key(let key) = trigger.interaction.trigger,
+                           let input = self.keyboardInput(for: key) {
+                            self.keyTriggers[input, default: []].append(trigger)
                         }
                     }
                     self.scheduleDelays(triggers, expected: expected)
@@ -724,14 +767,14 @@ final class PrototypeFrameView: UIView {
         }
     }
 
-    private static func scanPassiveTriggers(in document: BlitzDocument) -> [PrototypeScannedTrigger] {
+    nonisolated private static func scanPassiveTriggers(in document: BlitzDocument) -> [PrototypeScannedTrigger] {
         var triggers: [PrototypeScannedTrigger] = []
         for node in document.elements(matching: "[data-doop-on],[data-doop-interactions]") {
             guard let info = document.info(for: node) else { continue }
             for interaction in PrototypeInteraction.parse(info: info) {
                 switch interaction.trigger {
                 case .delay, .key:
-                    triggers.append(PrototypeScannedTrigger(interaction: interaction, rect: info.frameRect))
+                    triggers.append(PrototypeScannedTrigger(interaction: interaction, node: node, rect: info.frameRect))
                 default:
                     break
                 }
@@ -745,11 +788,45 @@ final class PrototypeFrameView: UIView {
         for trigger in triggers {
             guard case .delay(let milliseconds) = trigger.interaction.trigger else { continue }
             let work = DispatchWorkItem { [weak self] in
-                guard let self, expected == self.generation else { return }
-                self.perform(trigger.interaction, rect: trigger.rect, press: false)
+                guard let self, expected == self.generation, self.active else { return }
+                self.performPassiveIfVisible(trigger, expected: expected)
             }
             delayWork.append(work)
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(milliseconds) / 1000, execute: work)
+        }
+    }
+
+    /// Passive triggers read visibility when they fire, not when they were
+    /// scanned: an element whose CSS reveals it before the deadline still
+    /// fires, and one hidden meanwhile does not.
+    private func performPassiveIfVisible(_ trigger: PrototypeScannedTrigger, expected: Int) {
+        guard let document else { return }
+        BlitzDocument.queue.async { [weak self] in
+            guard let info = document.info(for: trigger.node), info.visible ?? true else { return }
+            let rect = info.frameRect ?? trigger.rect
+            DispatchQueue.main.async {
+                guard let self, expected == self.generation, self.active else { return }
+                self.perform(trigger.interaction, rect: rect, press: false)
+            }
+        }
+    }
+
+    /// Keys scan candidates in document order and the first visible one takes
+    /// the key, as the web runtime does.
+    private func performFirstVisibleKey(_ triggers: [PrototypeScannedTrigger]) {
+        guard let document else { return }
+        let expected = generation
+        BlitzDocument.queue.async { [weak self] in
+            var chosen: (PrototypeScannedTrigger, CGRect?)?
+            for trigger in triggers {
+                guard let info = document.info(for: trigger.node), info.visible ?? true else { continue }
+                chosen = (trigger, info.frameRect ?? trigger.rect)
+                break
+            }
+            DispatchQueue.main.async {
+                guard let self, expected == self.generation, self.active, let chosen else { return }
+                self.perform(chosen.0.interaction, rect: chosen.1, press: false)
+            }
         }
     }
 
@@ -789,7 +866,8 @@ final class PrototypeFrameView: UIView {
         }
         let contentPoint = convert(point, to: contentView)
         let designPoint = CGPoint(x: contentPoint.x / drawScale, y: contentPoint.y / drawScale)
-        guard drawScale > 0, designPoint.x >= 0, designPoint.y >= 0, designPoint.x <= designSize.width, designPoint.y <= designSize.height else {
+        let hitSize = paintedSize.width > 0 && paintedSize.height > 0 ? paintedSize : designSize
+        guard drawScale > 0, designPoint.x >= 0, designPoint.y >= 0, designPoint.x <= hitSize.width, designPoint.y <= hitSize.height else {
             completion(nil, nil, nil)
             return
         }
@@ -993,6 +1071,7 @@ struct PrototypePlayerView: View {
                     documentSize: layout.documentSize,
                     scale: layout.scale,
                     scrolls: layout.scrolls,
+                    active: overlays.isEmpty,
                     initialOffset: currentEntry.scrollOffset,
                     onInteraction: { activation in
                         perform(activation, source: currentEntry, stageSize: size)
@@ -1040,6 +1119,7 @@ struct PrototypePlayerView: View {
                         documentSize: designSize(of: frame),
                         scale: scale,
                         scrolls: false,
+                        active: overlays.last?.key == entry.key,
                         initialOffset: nil,
                         onInteraction: { activation in
                             perform(activation, source: entry, stageSize: stageSize)
@@ -1223,8 +1303,10 @@ struct PrototypePlayerView: View {
     }
 
     private func pagerPlace() -> (index: Int, total: Int, prev: String?, next: String?)? {
-        let frames = model.pageFrames
-            .filter { $0.hidden != true && !$0.isCanvasElement }
+        guard let canvas = model.canvas, let shown = frame(currentEntry.frameID), shown.hidden != true, !shown.isCanvasElement else { return nil }
+        let pageID = canvas.pageID(for: shown)
+        let frames = canvas.frames
+            .filter { $0.hidden != true && !$0.isCanvasElement && canvas.pageID(for: $0) == pageID }
             .sorted { lhs, rhs in
                 if lhs.y != rhs.y { return lhs.y < rhs.y }
                 return lhs.x < rhs.x
@@ -1289,7 +1371,15 @@ struct PrototypePlayerView: View {
         .accessibilityLabel(label)
     }
 
+    private func isTop(_ entry: PrototypeEntry) -> Bool {
+        if let top = overlays.last { return top.key == entry.key }
+        return stack.last?.key == entry.key
+    }
+
     private func perform(_ activation: PrototypeActivation, source: PrototypeEntry, stageSize: CGSize) {
+        // Covered screens are inert in the web player: an action already in
+        // flight when another screen covered theirs must not act over the top.
+        guard isTop(source) else { return }
         let interaction = activation.interaction
         var openedKey: UUID?
         var openedKind: PrototypePressRevert.Kind?

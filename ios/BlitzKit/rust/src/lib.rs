@@ -21,6 +21,7 @@ use blitz_paint::paint_scene_region;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, NetWaker, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use peniko::Fill;
+use style::computed_values::visibility::T as CssVisibility;
 use peniko::kurbo::{Affine, Rect};
 
 type WakeCallback = extern "C" fn(doc_id: usize);
@@ -664,6 +665,35 @@ pub extern "C" fn doopblitz_doc_query_selector_all(doc: *const Doc, selector: *c
     into_c_string(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()))
 }
 
+/// The document's scrollable content bounds in CSS pixels, as `scrollWidth` and
+/// `scrollHeight` on the web: at least the viewport, extended by the bottom and
+/// right of every element. `out` receives width then height.
+#[unsafe(no_mangle)]
+pub extern "C" fn doopblitz_doc_content_size(doc: *mut Doc, out: *mut f32) -> bool {
+    let doc = unsafe { &mut *doc };
+    let _guard = runtime().enter();
+    doc.base_mut().resolve(0.0);
+    let mut width = doc.width as f32;
+    let mut height = doc.height as f32;
+    content_bounds(doc.base(), doc.base().root_node().id, &mut width, &mut height);
+    unsafe {
+        *out = width;
+        *out.add(1) = height;
+    }
+    true
+}
+
+fn content_bounds(base: &BaseDocument, id: NodeId, width: &mut f32, height: &mut f32) {
+    let Some(node) = base.get_node(id) else { return };
+    if is_real_element(base, id) && let Some(rect) = node_rect(base, id) {
+        *width = width.max(rect[0] + rect[2]);
+        *height = height.max(rect[1] + rect[3]);
+    }
+    for child in &node.children {
+        content_bounds(base, *child, width, height);
+    }
+}
+
 /// Parent element of a node, or 0 at the root.
 #[unsafe(no_mangle)]
 pub extern "C" fn doopblitz_node_parent(doc: *const Doc, node: u64) -> u64 {
@@ -719,6 +749,7 @@ pub extern "C" fn doopblitz_node_info(doc: *const Doc, node: u64) -> *mut c_char
         "text": snippet,
         "parent": raw(element_parent(base, id)),
         "rect": node_rect(base, id),
+        "visible": element_visible(base, id),
         "protoOn": attr("data-doop-on"),
         "protoAction": attr("data-doop-action"),
         "protoTransition": attr("data-doop-transition"),
@@ -741,6 +772,31 @@ pub extern "C" fn doopblitz_string_free(ptr: *mut c_char) {
 
 fn is_real_element(base: &BaseDocument, id: NodeId) -> bool {
     matches!(base.get_node(id).map(|n| &n.data), Some(NodeData::Element(_)))
+}
+
+/// The web runtime's `checkVisibility` for passive prototype triggers: CSS
+/// display, visibility or opacity hides the element on itself or an ancestor.
+/// Size is deliberately not considered; an empty div is a valid delay/key
+/// carrier.
+fn element_visible(base: &BaseDocument, id: NodeId) -> bool {
+    let mut current = Some(id);
+    while let Some(node_id) = current {
+        let Some(node) = base.get_node(node_id) else { return false };
+        if is_real_element(base, node_id) {
+            if node.taffy_display() == taffy::Display::None {
+                return false;
+            }
+            if let Some(style) = node.primary_styles() {
+                if style.clone_opacity() <= 0.0
+                    || matches!(style.clone_visibility(), CssVisibility::Hidden | CssVisibility::Collapse)
+                {
+                    return false;
+                }
+            }
+        }
+        current = element_parent(base, node_id);
+    }
+    true
 }
 
 fn element_parent(base: &BaseDocument, id: NodeId) -> Option<NodeId> {

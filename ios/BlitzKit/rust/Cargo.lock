@@ -876,6 +876,7 @@ dependencies = [
  "peniko",
  "serde_json",
  "skia-safe",
+ "stylo",
  "taffy",
  "tokio",
  "url",

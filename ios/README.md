@@ -91,12 +91,14 @@ HTML/CSS engine (Stylo + Taffy + Parley), compiled into the app as a static libr
   (`startFrameId`) or first visible frame, and presents the flow full screen. The
   player is native Blitz, not WebKit: `node_info` exposes the interaction data
   attributes, input hit-tests the document and walks up the element chain, and a
-  document scan starts delay triggers. Click, pointer hover, press (with release
-  reversal), delay and hardware-keyboard triggers are recognized; navigation,
-  back, overlays (including anchored overlays and swap-overlay), close-overlay,
-  scroll-to and external URL actions run natively. Auto, actual, responsive,
-  fit-width, fit and fill scaling match the web player, with long screens
-  scrolling and their scroll position restored on Back. Dissolve, slide and push
+  document scan starts delay and keyboard triggers. Only the top screen is
+  active while overlays cover it; passive triggers stop and restart, and CSS-hidden
+  elements do not fire them. Click, pointer hover, press (with release reversal),
+  delay and hardware-keyboard triggers are recognized; navigation, back, overlays
+  (including anchored overlays and swap-overlay), close-overlay, scroll-to and
+  external URL actions run natively. Auto, actual, responsive, fit-width, fit and
+  fill scaling match the web player, with overflow measured beyond the viewport,
+  long screens scrolling and their scroll position restored on Back. Dissolve, slide and push
   transitions play as native view transitions, and screens outside the canvas's
   resident HTML window are fetched through `frame-views` on demand. Frames remain
   static Blitz documents: scripts never execute, scrolling inside a nested
