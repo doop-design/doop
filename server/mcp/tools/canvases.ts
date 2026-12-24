@@ -11,6 +11,11 @@ import { canvasOverview, isCompactCanvasView } from '../../canvasOverview.ts'
 import { text, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
+function liveGuidelineCount(id: string): number | undefined {
+  const canvas = store.canvasIfLoaded(id)
+  return canvas ? (canvas.guidelines?.length ?? 0) : undefined
+}
+
 export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
   const {
     owner,
@@ -37,9 +42,16 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     /* '' matches no ownerId: a session without a user sees nothing */
     async () => {
       const listed = await canvasesFor(ownerId ?? '')
-      /* a canvas not in memory is counted from the table, never opened for a list */
-      const unloaded = listed.filter((m) => !store.canvasIfLoaded(m.id)).map((m) => m.id)
-      const stored = unloaded.length ? await persist.guidelineCounts(unloaded) : new Map<string, number>()
+      /* A canvas can leave memory while we count the others from the table.
+         Keep its count as a fallback, but prefer a live count, even zero. */
+      const loaded = new Map<string, number>()
+      const unloaded: string[] = []
+      for (const { id } of listed) {
+        const count = liveGuidelineCount(id)
+        if (count === undefined) unloaded.push(id)
+        else loaded.set(id, count)
+      }
+      const stored = unloaded.length ? await persist.guidelineCounts(unloaded) : undefined
       return text(
         listed.map((m) => ({
           ...m,
@@ -47,7 +59,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
             ? { workspace_id: m.workspaceId, workspace_name: workspaces.getWorkspace(m.workspaceId)?.name }
             : {}),
           ...(m.folderId ? { folder_id: m.folderId, folder_name: folders.getFolder(m.folderId)?.name } : {}),
-          guidelinesCount: store.canvasIfLoaded(m.id)?.guidelines?.length ?? stored.get(m.id) ?? 0,
+          guidelinesCount: liveGuidelineCount(m.id) ?? loaded.get(m.id) ?? stored?.get(m.id) ?? 0,
         })),
       )
     },
