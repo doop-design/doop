@@ -81,6 +81,8 @@ export interface ToolContext {
   readableCanvases: () => Promise<Pick<Canvas, 'id' | 'name'>[]>
   /** the account acting: the person an agent works for. Publishing is checked against it */
   userId: string | undefined
+  /** An id the server already reserved for this one create from markup. */
+  reservedComponentId?: string
   /** which agent is calling, for the tools a refusal may point it at */
   surface?: Surface
 }
@@ -272,7 +274,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       auto_props: z.boolean().optional().describe('false = do not infer props'),
       code: codeSchema.optional(),
     },
-    async run(input, { canvas, actor }) {
+    async run(input, { canvas, actor, reservedComponentId }) {
       const shared = {
         name: String(input.name ?? ''),
         description: input.description as string | undefined,
@@ -283,6 +285,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       if (typeof input.html === 'string') {
         const created = await runCanvasWrite(canvas.id, {
           type: 'create-component',
+          ...(reservedComponentId ? { ids: { components: [reservedComponentId] } } : {}),
           from: {
             kind: 'html',
             ...shared,
@@ -841,7 +844,7 @@ export async function runComponentTool(
   name: string,
   input: Record<string, unknown>,
   context: ToolContext,
-): Promise<{ ok: true; result: ToolResult } | { ok: false; error: string }> {
+): Promise<{ ok: true; result: ToolResult } | { ok: false; error: string; updateRefused?: boolean }> {
   const tool = COMPONENT_TOOLS.find((candidate) => candidate.name === name)
   if (!tool) return { ok: false, error: `unknown tool ${name}` }
   const inline = inlineDataRefusal(
@@ -849,7 +852,7 @@ export async function runComponentTool(
     () => componentMarkup(context.canvas.id, input.component, input.frame_id),
     context.surface,
   )
-  if (inline) return { ok: false, error: inline }
+  if (inline) return { ok: false, error: inline, updateRefused: name === 'update_component' }
   /* the canvas the tool was called on is loaded by its caller, and the one imported from here:
      nothing to import without it. A tool that reads other canvases' components (a library
      listing, the canvases using a library) loads them itself, leaving out one it cannot read */
@@ -867,8 +870,17 @@ export async function runComponentTool(
        inside, so an async tool's ComponentError is caught like any other */
     return { ok: true, result: await transaction(() => tool.run(input, context)) }
   } catch (error) {
-    if (error instanceof ComponentError || error instanceof WorkBudgetError || error instanceof WriteRefusedError)
-      return { ok: false, error: error.message }
+    if (error instanceof ComponentError || error instanceof WorkBudgetError || error instanceof WriteRefusedError) {
+      // The journal rolled back a local update. An actor commits independently, so only
+      // an explicit refusal proves that its update didn't land.
+      const updateRefused =
+        name === 'update_component' &&
+        (context.canvas.frameStore !== 'actor' ||
+          error instanceof WriteRefusedError ||
+          error instanceof (await import('./actorHost.ts')).ActorBudgetRefusal ||
+          error instanceof (await import('./actorHostCommands.ts')).ActorComponentRefusal)
+      return { ok: false, error: error.message, updateRefused }
+    }
     throw error
   }
 }

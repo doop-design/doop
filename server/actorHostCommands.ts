@@ -305,6 +305,9 @@ function inlineText(refusal: Extract<DryRunRefusal, { kind: 'inline' }>, surface
   return describeInlineData(refusal.found as InlineData[], surface) ?? 'Refused: inline data'
 }
 
+/** The actor explicitly declined the command. Reading a committed answer can also throw a ComponentError. */
+export class ActorComponentRefusal extends ComponentError {}
+
 /** A refusal the actor answered (nothing written), as the local host answers or throws it. */
 export async function refusedAnswer(canvasId: string, command: CanvasWrite, answer: DryRunAnswer): Promise<unknown> {
   if (answer.ok) return undefined
@@ -314,11 +317,11 @@ export async function refusedAnswer(canvasId: string, command: CanvasWrite, answ
     const frame = 'frameId' in command ? store.getFrame(command.frameId) : undefined
     if (frame) throw new FrameVersionConflict(frame)
   }
-  if (refusal.kind === 'component') throw new ComponentError(refusal.message)
+  if (refusal.kind === 'component') throw new ActorComponentRefusal(refusal.message)
   if (refusal.kind === 'refused') throw new WriteRefusedError(refusal.message)
   if (refusal.kind === 'themes') throw new TokenThemesError(refusal.message)
   if (refusal.kind === 'needs')
-    throw new ComponentError(`no component named ${refusal.names.map((name) => `“${name}”`).join(', ')}`)
+    throw new ActorComponentRefusal(`no component named ${refusal.names.map((name) => `“${name}”`).join(', ')}`)
   switch (command.type) {
     case 'create-frame':
     case 'write-frame':

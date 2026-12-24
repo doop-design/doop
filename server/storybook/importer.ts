@@ -17,6 +17,7 @@ import {
 } from '../../shared/storybookSource.ts'
 import { webFontByFamily } from '../../shared/webFonts.ts'
 import { findComponent } from '../componentActions.ts'
+import { newComponentId } from '../components.ts'
 import { store } from '../store.ts'
 import { runOperation } from '../workBudget.ts'
 import { runCanvasWrite } from '../canvasWrites.ts'
@@ -25,7 +26,7 @@ import { addCanvasFont } from '../canvasFontUpload.ts'
 import { createAsset, fetchRemote } from '../assets.ts'
 import { openStoryTab } from './browser.ts'
 import { fidelityOf } from './fidelity.ts'
-import { recordRun, upsertSource, type StorybookSource } from './sources.ts'
+import { recordRun, sourceById, upsertSource, type StorybookSource } from './sources.ts'
 
 /**
  * A Storybook import or sync, end to end: render the picked stories (or take the CLI's
@@ -299,29 +300,41 @@ function notesOf(text: string | undefined): string[] {
     .map((line) => line.replace(/^COMPONENT:\s*/, ''))
 }
 
+/** Source ids never fall back to a component whose name happens to be that id. */
+function definition(canvas: Canvas, id: string | undefined) {
+  return id ? canvas.components?.find((def) => def.id === id) : undefined
+}
+
 async function writeComponent(
   canvas: Canvas,
   built: KitComponent,
   known: StorybookSourceComponent | undefined,
   context: ToolContext,
-): Promise<{ result: StorybookComponentResult; componentId?: string }> {
+  save: (link: StorybookSourceComponent) => Promise<void>,
+  fontRenames: Record<string, string>,
+): Promise<StorybookComponentResult> {
   const base = { title: built.title, name: built.name, notes: [...built.notes] }
-  const mine = known?.componentId ? findComponent(canvas.id, known.componentId) : undefined
+  const mine = definition(canvas, known?.componentId)
   const mineActive = mine && mine.status !== 'deleted' ? mine : undefined
-  if (mineActive && known?.hash === built.hash)
-    return { result: { ...base, outcome: 'unchanged', componentId: mineActive.id }, componentId: mineActive.id }
+  if (mineActive && known?.hash === built.hash) return { ...base, outcome: 'unchanged', componentId: mineActive.id }
   const sameName = findComponent(canvas.id, built.name)
   if (!mineActive && sameName && sameName.status !== 'deleted')
     return {
-      result: {
-        ...base,
-        outcome: 'skipped',
-        notes: [
-          ...base.notes,
-          `this canvas already has a component named “${built.name}” that this Storybook did not make: left alone. Rename it, or import onto another canvas.`,
-        ],
-      },
+      ...base,
+      outcome: 'skipped',
+      notes: [
+        ...base.notes,
+        `this canvas already has a component named “${built.name}” that this Storybook did not make: left alone. Rename it, or import onto another canvas.`,
+      ],
     }
+  // Local rows are queued, and an actor commits independently. Reserve the id before either
+  // can write. Reuse it after an uncertain create, even if the actor's reply was lost.
+  const existing = known?.componentId && mine?.status !== 'deleted' ? known : undefined
+  const componentId = existing?.componentId ?? newComponentId()
+  const link = { ...known, title: built.title, componentId, hash: built.hash, fontRenames }
+  // A different capture may replace either a reservation or a live definition. Until the
+  // write succeeds, neither hash proves what landed. A retry must write again if interrupted.
+  const changing = existing && existing.hash !== built.hash
   const input = mineActive
     ? {
         component: mineActive.id,
@@ -341,20 +354,24 @@ async function writeComponent(
         height: built.height,
         ...(built.code ? { code: built.code } : {}),
       }
+  await save(changing ? { ...existing, hash: undefined } : link)
   const outcome = await runOperation('storybook component', canvas.id, () =>
-    runComponentTool(mineActive ? 'update_component' : 'create_component', input, context),
+    mineActive
+      ? runComponentTool('update_component', input, context)
+      : runComponentTool('create_component', input, { ...context, reservedComponentId: componentId }),
   )
-  if (!outcome.ok) return { result: { ...base, outcome: 'failed', notes: [...base.notes, outcome.error] } }
-  const def = findComponent(canvas.id, mineActive?.id ?? built.name)
+  if (!outcome.ok) {
+    // Keep local edits on replay only when the previous build is still known to be current.
+    if (mineActive && existing?.hash && outcome.updateRefused) await save(existing)
+    return { ...base, outcome: 'failed', notes: [...base.notes, outcome.error] }
+  }
+  if (changing) await save(link)
   const doopNotes = (outcome.result.frames ?? []).flatMap((frame) => componentWriteNotes(frame)).flatMap(notesOf)
   return {
-    result: {
-      ...base,
-      outcome: mineActive ? 'updated' : 'created',
-      ...(def ? { componentId: def.id } : {}),
-      notes: [...base.notes, ...doopNotes],
-    },
-    ...(def ? { componentId: def.id } : {}),
+    ...base,
+    outcome: mineActive ? 'updated' : 'created',
+    componentId,
+    notes: [...base.notes, ...doopNotes],
   }
 }
 
@@ -414,7 +431,10 @@ export async function runStorybookImport(input: StorybookImportInput): Promise<S
   if (!picks.length) throw new StorybookImportError('pick at least one component')
   if (picks.length > MAX_STORYBOOK_COMPONENTS)
     throw new StorybookImportError(`an import takes up to ${MAX_STORYBOOK_COMPONENTS} components at a time`)
-  const source = await upsertSource(canvasId, url, picks, user.id)
+  const source = input.syncSourceId
+    ? await sourceById(canvasId, input.syncSourceId)
+    : await upsertSource(canvasId, url, picks, user.id)
+  if (!source) throw new StorybookImportError('Storybook source not found')
   const known = new Map(source.components.map((component) => [component.title, component]))
   /* a sync of the whole source, or the picks of this run */
   const wantedTitles = new Set(picks.map((pick) => pick.title))
@@ -466,7 +486,7 @@ export async function runStorybookImport(input: StorybookImportInput): Promise<S
     report('Adding fonts', true)
     const changed = kit.components.filter((component) => {
       const prior = known.get(component.title)
-      const def = prior?.componentId && findComponent(canvasId, prior.componentId)
+      const def = definition(canvas, prior?.componentId)
       return !def || def.status === 'deleted' || prior?.hash !== component.hash
     })
     const fonts = await importFonts(canvasId, user, changed)
@@ -485,6 +505,13 @@ export async function runStorybookImport(input: StorybookImportInput): Promise<S
     const tokenResult = await writeTokens(canvasId, tokens, source, actor)
 
     const context = toolContext(canvas, actor, user.id)
+    const fontRenames = Object.fromEntries(fonts.renames)
+    const save = async (link: StorybookSourceComponent) => {
+      known.set(link.title, link)
+      const components = [...known.values()]
+      await recordRun(source.id, { components }, source.components)
+      source.components = components
+    }
     for (const built of kit.components) {
       report(`Writing ${built.name}`)
       const errors = [...tokenResult.errors].filter(([name]) => built.css.includes(name))
@@ -498,19 +525,9 @@ export async function runStorybookImport(input: StorybookImportInput): Promise<S
         report(undefined, true)
         continue
       }
-      const { result, componentId } = await writeComponent(canvas, built, known.get(built.title), context)
-      if (componentId) {
-        if (result.outcome !== 'unchanged') {
-          known.set(built.title, {
-            ...known.get(built.title),
-            title: built.title,
-            componentId,
-            hash: built.hash,
-            fontRenames: Object.fromEntries(fonts.renames),
-          })
-          await recordRun(source.id, { components: [...known.values()] })
-        }
-        const def = findComponent(canvasId, componentId)
+      const result = await writeComponent(canvas, built, known.get(built.title), context, save, fontRenames)
+      if (result.componentId) {
+        const def = definition(canvas, result.componentId)
         const main = def?.mainFrameId ? store.getFrame(def.mainFrameId) : undefined
         if (built.screenshot && main && result.outcome !== 'unchanged') {
           const fidelity = await fidelityOf(main, Buffer.from(built.screenshot, 'base64'))
