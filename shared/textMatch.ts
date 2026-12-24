@@ -31,14 +31,27 @@ export function readableText(doc: Document): Text[][] {
   return runs.filter((run) => run.some((node) => node.data.trim()))
 }
 
-/** Every match of `query` in `text`, left to right, never overlapping, as
- *  offsets and lengths in `text` itself. Matched by a case-insensitive
- *  regular expression rather than by lower-casing both sides: lower-casing
- *  can change a string's length (İ becomes i plus a dot), which would shift
- *  every offset after it. */
-export function matchesIn(text: string, query: string, matchCase: boolean): { at: number; length: number }[] {
+export interface FindOptions {
+  matchCase?: boolean
+  wholeWords?: boolean
+}
+
+const WORD = '[\\p{L}\\p{N}_]'
+const startsWord = new RegExp(`^${WORD}`, 'u')
+const endsWord = new RegExp(`${WORD}$`, 'u')
+
+/** The pattern a query searches with, its characters taken literally. A case-insensitive regular expression rather
+ *  than lower-casing both sides: lower-casing can change a string's length (İ becomes i plus a dot), which would
+ *  shift every offset after it. Whole words are bounded only where the query itself starts or ends in one. */
+export function queryPattern(query: string, { matchCase, wholeWords }: FindOptions, flags = ''): RegExp {
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const before = wholeWords && startsWord.test(query) ? `(?<!${WORD})` : ''
+  const after = wholeWords && endsWord.test(query) ? `(?!${WORD})` : ''
+  return new RegExp(before + literal + after, `${flags}${matchCase ? '' : 'i'}u`)
+}
+
+/** Every match of `query` in `text`, left to right, never overlapping, as offsets and lengths in `text` itself. */
+export function matchesIn(text: string, query: string, options: FindOptions): { at: number; length: number }[] {
   if (!query) return []
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = new RegExp(escaped, matchCase ? 'gu' : 'giu')
-  return [...text.matchAll(pattern)].map((m) => ({ at: m.index, length: m[0].length }))
+  return [...text.matchAll(queryPattern(query, options, 'g'))].map((m) => ({ at: m.index, length: m[0].length }))
 }

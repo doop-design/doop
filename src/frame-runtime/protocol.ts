@@ -14,7 +14,7 @@
 
    Types only: nothing here is in the runtime's bundle. */
 
-import type { TextPlace } from '../../shared/textMatch'
+import type { FindOptions, TextPlace } from '../../shared/textMatch'
 import type { Interaction, SideButtonStep } from '../../shared/prototype'
 import type {
   ElementInfo,
@@ -106,7 +106,7 @@ export interface FrameRequests {
   /** ⌘F's matches highlighted in the frame (the one at `current` set apart), their boxes answered, and
    *  the visible part of the current one's (null when none of it shows); '' clears */
   'doop:find-marks': {
-    send: { query: string; matchCase: boolean; current: TextPlace | null }
+    send: { query: string; options: FindOptions; current: TextPlace | null }
     reply: { rects: Rect[]; current: Rect | null }
   }
   /** what a click at (x, y) picks; `grouped` picks a group as a whole */

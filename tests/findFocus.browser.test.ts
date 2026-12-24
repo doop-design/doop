@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import type { Frame } from '../shared/types'
 import { findBrowserPath } from '../server/screenshot'
 import { editingFrame, pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /* a ⌘F result brings its match to the middle of the open canvas at 100%, not its whole frame into view */
 describe.skipIf(!findBrowserPath())('picking a find result', () => {
@@ -30,14 +32,23 @@ describe.skipIf(!findBrowserPath())('picking a find result', () => {
     await page.keyboard.up('Meta')
     await page.waitForSelector('[role="search"] input')
     await page.type('[role="search"] input', 'needle')
-    await page.waitForFunction((n) => document.querySelectorAll('[role="search"] li button').length === n, {}, results)
+    await page.waitForFunction((n) => document.querySelectorAll('[data-find-row="text"]').length === n, {}, results)
     return page
+  }
+
+  async function openReplace(page: Page) {
+    await page.keyboard.down('Meta')
+    await page.keyboard.down('Alt')
+    await page.keyboard.press('KeyF')
+    await page.keyboard.up('Alt')
+    await page.keyboard.up('Meta')
+    await page.waitForSelector('input[aria-label="Replace with"]')
   }
 
   /** the frame's box on screen once the glide to the n-th result has ended */
   async function pick(page: Page, n: number, name: string) {
-    await (await page.$$('[role="search"] li button'))[n]!.click()
-    await new Promise((r) => setTimeout(r, 1500))
+    await (await page.$$('[data-find-row="text"]'))[n]!.click()
+    await pause(1500)
     return page.$eval(`iframe[title="${name}"]`, (el) => {
       const { width, left, top } = el.getBoundingClientRect()
       return { width, left, top }
@@ -99,6 +110,85 @@ describe.skipIf(!findBrowserPath())('picking a find result', () => {
       expect(width).toBeLessThan(500)
       expect(top).toBeGreaterThanOrEqual(0)
     }
+  })
+
+  it('lands on the next match once a replacement has reached the frame', async () => {
+    const page = await find([frame('replaced', `<p style="${at(900, 200)}">needle needle</p>${needle}`)], 3)
+    await openReplace(page)
+    /* the words put in shift what is left of their own text */
+    await page.type('input[aria-label="Replace with"]', 'a much longer thing')
+    await page.keyboard.press('Enter')
+    await pause(1500)
+    const frameTop = () => page.$eval('iframe[title="replaced"]', (el) => el.getBoundingClientRect().top)
+    for (const [left, top] of [
+      [2, 210],
+      [1, 3010],
+    ] as const) {
+      await page.keyboard.press('Enter')
+      await page.waitForFunction((n) => document.querySelectorAll('[data-find-row="text"]').length === n, {}, left)
+      await pause(1500)
+      expect(Math.abs((await frameTop()) + top - 500)).toBeLessThan(100)
+    }
+  })
+
+  it('lands on text whose element has no box of its own, and past the first 64K characters of one text', async () => {
+    const contents = `<div style="${at(900, 3000)}"><span style="display:contents">needle</span></div>`
+    const long = `<p style="margin:0;height:0;overflow:hidden">${'word '.repeat(14_000)}needle</p>`
+    const page = await find([frame('contents', contents + long)], 2)
+    const { width, top } = await pick(page, 0, 'contents')
+    expect(width).toBeCloseTo(1440, 0)
+    expect(Math.abs(top + 3010 - 500)).toBeLessThan(100)
+  })
+
+  it('leaves nothing over the canvas or in the frames once the UI is hidden or Find is closed', async () => {
+    const page = await find([frame('clean', needle + '<p>needle</p>')], 2)
+    const doc = await (await page.$('iframe[title="clean"]'))!.contentFrame()
+    const lit = () => doc.evaluate(() => CSS.highlights.size)
+    await page.waitForSelector('[data-find-frame="clean"] rect')
+    expect(await lit()).toBe(1)
+    const hideUi = async () => {
+      /* a field keeps ⌘. to itself */
+      await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+      await page.keyboard.down('Meta')
+      await page.keyboard.press('Period')
+      await page.keyboard.up('Meta')
+    }
+    await hideUi()
+    await page.waitForFunction(() => !document.querySelector('[data-find-frame="clean"]'))
+    await vi.waitFor(async () => expect(await lit()).toBe(0))
+    await hideUi()
+    await page.waitForSelector('[data-find-frame="clean"] rect')
+
+    /* the step after a replacement waits for the frame, and Find closes meanwhile */
+    await openReplace(page)
+    await page.type('input[aria-label="Replace with"]', 'pin')
+    await page.keyboard.press('Enter')
+    await pause(1500)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    await pause(600)
+    expect(await page.$('[data-find-frame="clean"]')).toBeNull()
+    expect(await lit()).toBe(0)
+  })
+
+  it('marks whole words alone when asked, and keeps the frame of a layer it is on lit', async () => {
+    const page = await find([frame('words', '<div id="needle"><p style="margin:0">needle needles</p></div>')], 2)
+    const boxes = () =>
+      page.$$eval('[data-find-frame="words"] rect', (els) => els.map((el) => el.getAttribute('width')))
+    await page.waitForFunction(() => document.querySelectorAll('[data-find-frame="words"] rect').length === 2)
+    /* the box is listed too, by its id */
+    await page.click('[data-find-row="layer"]')
+    await page.waitForFunction(() => document.querySelectorAll('[data-find-frame="words"] rect').length === 3)
+    expect((await boxes())[0]).toBe(String(box.width))
+    await page.click('button[aria-label="Find options"]')
+    await page.waitForSelector('[role="menuitemcheckbox"]')
+    await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
+        .find((el) => el.textContent === 'Whole words')!
+        .click(),
+    )
+    await page.waitForFunction(() => document.querySelectorAll('[data-find-frame="words"] rect').length === 1)
+    expect(Number((await boxes())[0])).toBeLessThan(200)
   })
 
   it('moves the cut-out with the match when its frame is resized', async () => {

@@ -1,15 +1,17 @@
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { memo, useEffect, useId, useState, type ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
 import type { Rect } from '../frame-runtime/types'
 import { useCamera } from '../lib/camera'
-import { useFindMarks, type FindMarks } from '../lib/findMarks'
+import type { FindOptions, TextPlace } from '../../shared/textMatch'
+import { useFindMarks } from '../lib/findMarks'
 import { onFrameChange, requestFrame } from '../lib/frameBridge'
 import { usePageCanvas } from '../lib/pages'
+import { useStore } from '../lib/store'
 
 /* room around each match's box, in design px */
 const PAD = 2
 
-/* apart, so a camera step renders this alone and nothing while the find bar is closed */
+/* apart, so a camera step renders this alone and nothing while Find lists no text */
 function WorldGroup({ children }: { children: ReactNode }) {
   const { x, y, zoom } = useCamera((s) => s.viewport)
   return <g transform={`translate(${x} ${y}) scale(${zoom})`}>{children}</g>
@@ -17,16 +19,27 @@ function WorldGroup({ children }: { children: ReactNode }) {
 
 /* One frame's matches, cut out where they are. Asked of the frame again whenever it renders or
    resizes, so an edit to one frame measures that frame alone. */
-function FrameCutOuts({ frame, marks }: { frame: Frame; marks: FindMarks }) {
+const FrameCutOuts = memo(function FrameCutOuts({
+  frame,
+  query,
+  options,
+  current,
+  lit,
+}: {
+  frame: Frame
+  query: string
+  options: FindOptions
+  current: TextPlace | null
+  /** a layer or the frame itself is the result: the whole frame stays lit */
+  lit: boolean
+}) {
   const { id } = frame
-  const { query, matchCase } = marks
-  const current = marks.current?.frameId === id ? marks.current.place : null
   const [boxes, setBoxes] = useState<Rect[]>([])
   useEffect(() => {
     let asked = 0
     const ask = () => {
       const mine = ++asked
-      void requestFrame(id, 'doop:find-marks', { query, matchCase, current }).then((reply) => {
+      void requestFrame(id, 'doop:find-marks', { query, options, current }).then((reply) => {
         if (mine === asked) setBoxes(reply?.rects ?? [])
       })
     }
@@ -36,9 +49,9 @@ function FrameCutOuts({ frame, marks }: { frame: Frame; marks: FindMarks }) {
       asked = -1
       off()
     }
-  }, [id, query, matchCase, current])
+  }, [id, query, options, current])
   /* the search is over: the frame drops its highlights */
-  useEffect(() => () => void requestFrame(id, 'doop:find-marks', { query: '', matchCase: false, current: null }), [id])
+  useEffect(() => () => void requestFrame(id, 'doop:find-marks', { query: '', options: {}, current: null }), [id])
 
   const inFrame = boxes.filter(
     (r) => r.x + r.width > 0 && r.y + r.height > 0 && r.x < frame.width && r.y < frame.height,
@@ -48,6 +61,7 @@ function FrameCutOuts({ frame, marks }: { frame: Frame; marks: FindMarks }) {
     : undefined
   return (
     <g transform={turn} data-find-frame={id}>
+      {lit && <rect x={frame.x} y={frame.y} width={frame.width} height={frame.height} fill="black" />}
       {inFrame.map((r, i) => (
         <rect
           key={i}
@@ -61,20 +75,23 @@ function FrameCutOuts({ frame, marks }: { frame: Frame; marks: FindMarks }) {
       ))}
     </g>
   )
-}
+})
 
 /**
- * While ⌘F has a query, the canvas dims and every match stays lit: each frame
+ * While Find lists text, the canvas dims and every match stays lit: each frame
  * paints its matches (frame-runtime/findMarks.ts) and answers their boxes, and
  * this cuts those boxes out of a dark layer over the stage, in screen px.
  */
 export function FindOverlay() {
   const marks = useFindMarks((s) => s.marks)
+  const uiHidden = useStore((s) => s.uiHidden)
   const page = usePageCanvas()
   /* React's ids carry characters a url(#…) reference would need escaped */
   const maskId = `find-mask-${useId().replace(/[^\w-]/g, '')}`
 
-  if (!marks?.query.trim()) return null
+  /* ⌘. shows the canvas with nothing over it */
+  if (!marks?.query.trim() || uiHidden) return null
+  const { query, options, current } = marks
   return (
     <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden>
       <defs>
@@ -83,9 +100,19 @@ export function FindOverlay() {
           <WorldGroup>
             {(page?.frames ?? [])
               .filter((f) => !f.hidden)
-              .map((f) => (
-                <FrameCutOuts key={f.id} frame={f} marks={marks} />
-              ))}
+              .map((f) => {
+                const picked = current?.frameId === f.id ? current : null
+                return (
+                  <FrameCutOuts
+                    key={f.id}
+                    frame={f}
+                    query={query}
+                    options={options}
+                    current={picked?.place ?? null}
+                    lit={!!picked && !picked.place}
+                  />
+                )
+              })}
           </WorldGroup>
         </mask>
       </defs>

@@ -182,6 +182,7 @@ function morph(html: string): void {
     if (doc) {
       document.documentElement.innerHTML = doc.documentElement.innerHTML
       for (const node of document.head.childNodes) markDesignHeadNode(node)
+      noteDesignText()
     }
   }
   rebaseStyleEdits()

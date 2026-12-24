@@ -2,9 +2,9 @@ import { bleed, frameHeight, frameWidth } from './bleed'
 import { postToEditor } from './channel'
 import { protoShown } from './proto'
 import type { Rect } from './types'
-import { matchesIn, readableText, type TextPlace } from '../../shared/textMatch'
+import { matchesIn, readableText, type FindOptions, type TextPlace } from '../../shared/textMatch'
 
-/* ⌘F's matches painted in the frame (the editor's FindBar and FindOverlay): the
+/* ⌘F's matches painted in the frame (the editor's FindPanel and FindOverlay): the
    browser's own text highlights (CSS Custom Highlight API), so the design's DOM
    is never touched and nothing of them can be saved or exported. The editor dims
    the canvas around the boxes this answers with. */
@@ -77,7 +77,11 @@ function rangeIn(run: Text[], at: number, length: number): Range {
    clips it and by the frame. Null when nothing of it does. */
 function visiblePart(range: Range): Rect | null {
   const parent = range.startContainer.parentElement
-  if (!parent || !protoShown(parent)) return null
+  if (!parent || getComputedStyle(parent).visibility !== 'visible') return null
+  /* a `display: contents` element has no box of its own to show, but its text shows in the box around it */
+  let boxed: Element | null = parent
+  while (boxed && getComputedStyle(boxed).display === 'contents') boxed = boxed.parentElement
+  if (!boxed || !protoShown(boxed)) return null
   let { left, top, right, bottom } = range.getBoundingClientRect()
   /* an absolute or fixed box is clipped only from its containing block up */
   let lifted = ''
@@ -124,7 +128,7 @@ function watchSize(): void {
  *  in design px, with the visible part of the current one's apart; an empty query clears them. */
 export function findMarks(
   query: string,
-  matchCase: boolean,
+  options: FindOptions,
   current: TextPlace | null,
 ): { rects: Rect[]; current: Rect | null } {
   const ranges: Range[] = []
@@ -134,7 +138,7 @@ export function findMarks(
   if (searching) {
     watchSize()
     for (const run of readableText(document)) {
-      for (const { at, length } of matchesIn(run.map((node) => node.data).join(''), query, matchCase)) {
+      for (const { at, length } of matchesIn(run.map((node) => node.data).join(''), query, options)) {
         const range = rangeIn(run, at, length)
         ranges.push(range)
         if (run[0] === currentNode && at === current?.at) picked = range

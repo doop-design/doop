@@ -20,7 +20,14 @@ export type FrameView =
   | { frameId: string; kind: 'missing' | 'unavailable' | 'too-large' }
   | (Stamp &
       (
-        | { kind: 'source'; source: string; digest?: string }
+        | {
+            kind: 'source'
+            source: string
+            digest?: string
+            /** where the source's references stand in what it renders (shared/compactSave.ts
+             *  `packSpans`): given for a frame the server takes compact saves of */
+            spans?: number[]
+          }
         | { kind: 'expanded'; html: string }
         | { kind: 'composed'; html: string }
         | { kind: 'fallback'; html: string; readOnly: true; streaming?: true }

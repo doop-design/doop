@@ -2,6 +2,7 @@ import { atomic } from '../journal.ts'
 import { store } from '../store.ts'
 import * as persist from '../db/persist.ts'
 import { htmlLoaded } from '../frameHtml.ts'
+import { keepFrameMap } from '../frameMaps.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
 import { broadcast, logActivity } from './effects.ts'
 import { recordFrameWork } from './tasks.ts'
@@ -86,6 +87,7 @@ function restoreVersionNow(
   const patch = { html: prepared.html, width: version.width, height: version.height }
   const frame = store.updateFrame(frameId, patch, actor.name)
   if (!frame) return undefined
+  if (prepared.map) keepFrameMap(frame, prepared.map)
   noteHtmlChange(prior, actor, 'replace')
   broadcast(frame.canvasId, { type: 'frame:updated', frame, actor })
   if (prepared.changed.length) propagateFromFrameWrite(frame.canvasId, prepared.changed, actor, frameId)

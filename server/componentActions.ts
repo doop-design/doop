@@ -25,6 +25,7 @@ import {
   type UpdateInput,
   type UpdateResult,
 } from '../shared/componentCommands.ts'
+import { describeInstance, type AgentInstance } from '../shared/agentFrame.ts'
 import { editInForms, frameForms, type FrameEdit, type FrameForms } from '../shared/frameCommands.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
 import { decodeQuotes, familyKey, fontFaceRule, usesFamily, type CustomFont } from '../shared/fonts.ts'
@@ -40,7 +41,6 @@ import {
   isElement,
   kidsOf,
   measureTree,
-  readInstance,
   tagBalance,
   BALANCED_TAGS,
   type BalancedTag,
@@ -66,9 +66,11 @@ import {
 import * as propagation from './propagation.ts'
 import { parse, WorkBudgetError } from './workBudget.ts'
 import { afterCommit, atomic } from './journal.ts'
-import { usageByComponent, usageOf } from './componentUsage.ts'
+import { NOT_PLACED, placementsOf } from './componentPlacements.ts'
+import { usageOf } from './componentUsage.ts'
 import { store } from './store.ts'
 import { sourceHtml } from './frameCompose.ts'
+import { readAgentFrame } from './framePatch.ts'
 import { mayPublishLibrary } from './workspaces.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
@@ -184,27 +186,28 @@ export function usageExample(def: Pick<ComponentDef, 'name' | 'props' | 'slots'>
   return `<${USE_TAG} component="${def.name}"${props}>${slots}</${USE_TAG}>`
 }
 
-/** The catalog of a canvas (or of some of its components): usage for all of them comes from
- *  one pass over the canvas's frames, not one per component (server/componentUsage.ts). */
+/** The catalog of a canvas (or of some of its components): where all of them are used comes from
+ *  one pass over the canvas's frames, not one per component (server/componentPlacements.ts). */
 export function catalog(
   canvas: Canvas,
   defs: ComponentDef[] = activeComponents(canvas.components),
-  usage = usageByComponent(canvas),
+  placements = placementsOf(canvas),
 ) {
-  return defs.map((def) => catalogEntry(canvas, def, usage.get(def.id) ?? { instances: 0, frames: [] }))
+  return defs.map((def) => catalogEntry(canvas, def, placements.get(def.id) ?? NOT_PLACED))
 }
 
 /** Deleted components something on the canvas still shows: their instances keep their look
  *  and follow nothing, until the component is restored or they are detached. */
-export function deletedComponentsInUse(canvas: Canvas, usage = usageByComponent(canvas)) {
+export function deletedComponentsInUse(canvas: Canvas, placements = placementsOf(canvas)) {
   return (canvas.components ?? []).flatMap((def) => {
-    const used = isDeleted(def) ? usage.get(def.id) : undefined
-    return used?.instances
+    const used = isDeleted(def) ? placements.get(def.id) : undefined
+    return used?.inUse
       ? [
           {
             id: def.id,
             name: def.name,
             instances: used.instances,
+            ...(used.inside.length ? { inside: used.inside } : {}),
             frames: used.frames.length,
             deleted_by: def.deletedBy ?? '',
             deleted_at: new Date(def.deletedAt ?? def.updatedAt).toISOString(),
@@ -223,14 +226,20 @@ export function touchedFrames(canvas: Canvas, def: ComponentDef, extra: readonly
 }
 
 /** The one-line catalog entry: little to read, enough to use the component without another call. */
-export function catalogEntry(canvas: Canvas, def: ComponentDef, usage = usageOf(canvas, def.id)) {
+export function catalogEntry(
+  canvas: Canvas,
+  def: ComponentDef,
+  placement = placementsOf(canvas).get(def.id) ?? NOT_PLACED,
+) {
   return {
     id: def.id,
     name: def.name,
     signature: componentSignature(def),
     ...(def.description ? { description: def.description } : {}),
     usage: usageExample(def),
-    instances: usage.instances,
+    /* placed on the canvas: the copies inside other components are those components' */
+    instances: placement.instances,
+    ...(placement.inside.length ? { inside: placement.inside } : {}),
     ...(def.source?.library ? libraryLink(def) : def.mainFrameId ? {} : { main_missing: true }),
     ...(def.code ? { code: def.code } : {}),
     ...updateAvailable(canvas, def),
@@ -274,11 +283,11 @@ function updateAvailable(canvas: Canvas, def: ComponentDef) {
     : {}
 }
 
-export function componentDetail(canvas: Canvas, def: ComponentDef) {
+export function componentDetail(canvas: Canvas, def: ComponentDef, placements = placementsOf(canvas)) {
   const { revision, props, slots, implementation, parts } = htmlComponentRuntime.inspect(def)
-  const usage = usageOf(canvas, def.id)
+  const placement = placements.get(def.id) ?? NOT_PLACED
   return {
-    ...catalogEntry(canvas, def, usage),
+    ...catalogEntry(canvas, def, placement),
     rev: revision,
     props,
     slots,
@@ -288,7 +297,7 @@ export function componentDetail(canvas: Canvas, def: ComponentDef) {
     parts,
     main_frame_id: def.mainFrameId,
     main_image_url: def.mainFrameId ? `/i/${def.mainFrameId}.png?scale=2` : null,
-    usage_by_frame: usage.frames,
+    usage_by_frame: placement.frames,
     versions: def.history.map((entry) => ({ rev: entry.rev, saved_at: entry.savedAt, saved_by: entry.savedBy })),
     updated_by: def.updatedBy,
     updated_at: new Date(def.updatedAt).toISOString(),
@@ -299,7 +308,8 @@ export function componentDetail(canvas: Canvas, def: ComponentDef) {
  *  Nothing the canvas supplies is in it, the token block included (a frame stored before
  *  lean storage still carries one): agents write `var(--name)` and never the block. */
 export function compactFrameHtml(frame: Frame): string {
-  return sourceHtml(frame.canvasId, compactDocument(frame.html, contextFor(frame.canvasId)))
+  const read = readAgentFrame(frame)
+  return read ? read.html : sourceHtml(frame.canvasId, compactDocument(frame.html, contextFor(frame.canvasId)))
 }
 
 /**
@@ -375,25 +385,11 @@ function netWords(net: number): string {
 }
 
 /** Every instance in a frame: what each is, its props, what it overrides. */
-export function instancesIn(frame: Frame) {
+export function instancesIn(frame: Frame): readonly AgentInstance[] {
+  const read = readAgentFrame(frame)
+  if (read) return read.instances
   const ctx = contextFor(frame.canvasId)
-  return findMarked(frame.html, DOOP_ATTR.instance).flatMap((found) => {
-    const id = attrOf(found.el, DOOP_ATTR.instance)!
-    const def = ctx.find(id)
-    const state = readInstance(found.el, def, ctx)
-    if (!state) return []
-    return [
-      {
-        instance_id: state.instanceId,
-        component: def?.name ?? id,
-        /* its component was deleted: it keeps its look, follows nothing and takes no props */
-        ...(isDeleted(def) ? { component_deleted: true } : {}),
-        component_id: id,
-        props: state.overrides.props ?? {},
-        overridden_parts: Object.keys(state.overrides.parts ?? {}),
-      },
-    ]
-  })
+  return findMarked(frame.html, DOOP_ATTR.instance).flatMap(({ el }) => describeInstance(el, ctx) ?? [])
 }
 
 /* ------------------------------------------------------------------ */

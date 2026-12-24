@@ -1,5 +1,7 @@
+import { unpackSpans } from '../../shared/compactSave'
 import type { WireComponentDef } from '../../shared/components'
-import type { FrameViewPage, WorkerFallback } from '../../shared/frameViews'
+import type { MappedText } from '../../shared/frameMap'
+import type { FrameView, FrameViewPage, WorkerFallback } from '../../shared/frameViews'
 import type { Frame } from '../../shared/types'
 import type { Viewport } from './camera'
 import type { FrameRenderer } from './frameRenderer'
@@ -72,7 +74,7 @@ export async function readWindow(
   // unverified entries, and only advance as far as the matching prefix.
   const fallback = missed.length ? await fetchBatch(canvasId, missed, signal, reason) : []
   const canonical = new Map(fallback.map((view) => [view.frameId, view]))
-  const read = []
+  const read: (Extract<FrameView, { kind: 'expanded' | 'fallback' }> & { references?: MappedText })[] = []
   for (const view of views) {
     if (view.kind === 'source') {
       const html = rendered.get(view.frameId)
@@ -83,6 +85,7 @@ export async function readWindow(
           rendered: view.rendered,
           kind: 'expanded' as const,
           html,
+          ...(view.spans ? { references: { source: view.source, view: html, spans: unpackSpans(view.spans) } } : {}),
         })
       } else {
         const server = canonical.get(view.frameId)

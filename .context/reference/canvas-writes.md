@@ -141,7 +141,10 @@ page: [INDEX.md](INDEX.md).
   flight while the others take theirs. For a locally stored canvas, a frame or changed template
   of at least 32,768 UTF-16 code units goes to one reusable worker (`server/propagationThread.ts`).
   Large local `edit-frame-html` commands (frame, find or replacement at least 32,768 UTF-16 code units)
-  use `server/frameEdit.ts` to match, check inline data and prepare the write on a worker. Both matches
+  go through `server/frameEdit.ts`. A frame with a map (Frame maps, [frame-storage.md](frame-storage.md)) is
+  prepared from what the edit changes, on the request thread (`server/framePatch.ts`), as are browser saves,
+  whole-document writes and restores of one. For any other, or an edit the map cannot answer, it matches,
+  checks inline data and prepares the write on a worker. Both matches
   and refusals depend on the original HTML, version, definitions and supplies. If those change, the server
   retries once and then uses the live store. Active streams and external lookups use the live store directly.
   Local browser saves (frame PATCH with HTML, marked `browser` on `write-frame`) use the same preparation code when the

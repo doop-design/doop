@@ -6,6 +6,7 @@ import { inFrameSnapshot, type RenderInput } from './propagationRender.ts'
 import { workerOperation } from './workerOperation.ts'
 
 type EditInput = RenderInput & {
+  html: string
   change: { incoming: string } | { find: string; replace: string; agent: boolean }
 }
 

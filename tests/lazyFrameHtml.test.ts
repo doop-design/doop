@@ -1,5 +1,5 @@
 import { Piscina } from 'piscina'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentDef } from '../shared/components.ts'
 
 /* A canvas read into memory keeps its frames but not frame HTML, which
@@ -14,11 +14,24 @@ vi.mock('../server/db/index.ts', async () => {
 
 const persist = await import('../server/db/persist.ts')
 const { store } = await import('../server/store.ts')
+const { CanvasLoadConflict } = await import('../server/canvasLifecycle.ts')
 const { FrameHtmlNotLoadedError, htmlLoaded } = await import('../server/frameHtml.ts')
 
 const HOUR = 60 * 60_000
 
 beforeEach(() => store.setInUse(() => false))
+
+/** An agent signed in as the canvases' owner. */
+async function mcpClient() {
+  const { buildMcpServer } = await import('../server/mcp.ts')
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
+  const client = new Client({ name: 'cold-test', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await buildMcpServer('Owner', 'owner').connect(b)
+  await client.connect(a)
+  return client
+}
 
 /** A canvas with two frames written to the database, then booted again:
  *  what the store holds after a restart. */
@@ -148,6 +161,81 @@ it('answers compact canvas reads without loading any frame HTML, even for previe
     await client.close()
     await server.close()
   }
+})
+
+it.each([
+  ['get_frame', {}],
+  ['get_frame', { expand_components: true }],
+  ['list_frame_versions', {}],
+  ['edit_frame_html', { old_str: 'first', new_str: 'edited' }],
+  ['set_frame_html', { html: '<p>replaced</p><doop-use component="Badge"></doop-use>' }],
+  ['append_frame_html', { html_chunk: '<p>streamed</p>', start: true, done: true }],
+  ['update_frame', { name: 'Renamed', x: 40 }],
+  ['set_frame_approval', { status: 'Approved' }],
+])('answers %s %o on a cold canvas without reading its other frames', async (name, args) => {
+  const { blankComponent } = await import('../shared/framePipeline.ts')
+  const { canvasId, firstId, secondId } = await bootedCanvas('One frame')
+  const badge = blankComponent(() => 'cbadge0001', { name: 'Badge', by: 'owner', now: 1 })
+  store.getCanvas(canvasId)!.components = [{ ...badge, template: '<b>New</b>' }]
+  const agent = await mcpClient()
+  try {
+    const result = await agent.callTool({ name, arguments: { frame_id: firstId, agent_name: 'Tester', ...args } })
+    expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
+    /* what the write leaves for later has run too: a read of another frame would load its page */
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(htmlLoaded(store.getFrame(firstId)!)).toBe(true)
+    expect(htmlLoaded(store.getFrame(secondId)!)).toBe(false)
+  } finally {
+    await agent.close()
+  }
+})
+
+it('answers get_canvas and the component lists again after a restart without reading a frame', async () => {
+  const { blankComponent } = await import('../shared/framePipeline.ts')
+  const { canvasId, firstId, secondId } = await bootedCanvas('Described')
+  const badge = {
+    ...blankComponent(() => 'cbadge0001', { name: 'Badge', by: 'owner', now: 1 }),
+    template: '<b>New</b>',
+  }
+  const calls = [
+    ['get_canvas', {}],
+    ['list_components', {}],
+    ['get_component', { component: 'Badge' }],
+  ] as const
+  const agent = await mcpClient()
+  const answers = async () => {
+    const said: unknown[] = []
+    for (const [name, args] of calls) {
+      const result = await agent.callTool({ name, arguments: { canvas_id: canvasId, ...args } })
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
+      said.push(result.content)
+    }
+    return said
+  }
+  try {
+    store.getCanvas(canvasId)!.components = [badge]
+    const first = await answers()
+    await persist.settleWrites((id) => store.getFrame(id))
+    store.init([(await persist.readCanvas(canvasId))!])
+    store.getCanvas(canvasId)!.components = [badge]
+    expect(await answers()).toEqual(first)
+    expect([firstId, secondId].map((id) => htmlLoaded(store.getFrame(id)!))).toEqual([false, false])
+  } finally {
+    await agent.close()
+  }
+})
+
+it('reads the component mains for a frame write, and the whole canvas to delete a frame', async () => {
+  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { onHome, onSecond, main } = await bootedPages('Tool scopes')
+  const loaded = () => [onHome, onSecond, main].map((frame) => htmlLoaded(store.getFrame(frame.id)!))
+  await withArgsCanvases({ frame_id: onHome.id }, () => expect(loaded()).toEqual([true, false, false]), 'get_frame')
+  await withArgsCanvases(
+    { frame_id: onHome.id },
+    () => expect(loaded()).toEqual([true, false, true]),
+    'edit_frame_html',
+  )
+  await withArgsCanvases({ frame_id: onHome.id }, () => expect(loaded()).toEqual([true, true, true]), 'delete_frame')
 })
 
 it('opens only metadata before a paged MCP token preview chooses its window', async () => {
@@ -522,4 +610,121 @@ it('reads a warm canvas overview and preview beyond the render cache without exp
   canvas.frames[0]!.html = '   '
   expect(syncedFrameCount(canvas, 'key')).toBe(0)
   expect((await read()).preview.frames[0]?.empty).toBe(true)
+})
+
+describe('component edits during a cold load', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const source = '<doop-use component="cbutton001" id="abc123"></doop-use>'
+
+  async function coldButton(stored = source) {
+    const { canvasId, firstId } = await bootedCanvas('Concurrent component edits')
+    const { blankComponent } = await import('../shared/framePipeline.ts')
+    const button = {
+      ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
+      rev: 1,
+      template: '<button data-doop-part="root">Save</button>',
+    }
+    const other = { ...button, id: 'cother0001', name: 'Cancel', template: button.template.replace('Save', 'Cancel') }
+    const defs = [button, other]
+    store.getCanvas(canvasId)!.components = defs
+    const load = vi.spyOn(persist, 'loadFrameHtml').mockResolvedValue(new Map([[firstId, stored]]))
+    return { button, other, defs, load, canvasId, firstId, read: () => store.loadPages(canvasId, [], [firstId]) }
+  }
+
+  // Dispatch to the real worker, then edit while it holds its own snapshot.
+  function duringRead(edit: (turn: number) => void) {
+    let turn = 0
+    const dispatch = Piscina.prototype.run
+    return vi.spyOn(Piscina.prototype, 'run').mockImplementation(function (this: Piscina, input, options) {
+      const result = dispatch.call(this, input, options)
+      edit(++turn)
+      return result
+    })
+  }
+
+  it('keeps a cold frame readable while an unrelated component changes on every turn', async () => {
+    const { defs, other, load, canvasId, firstId, read } = await coldButton()
+    const run = duringRead((turn) => {
+      defs[1] = { ...other, rev: turn + 1, template: other.template.replace('Cancel', 'Cancel ' + turn) }
+    })
+    const canvas = await read()
+    expect(canvas?.id).toBe(canvasId)
+    expect(store.getFrame(firstId)!.html).toContain('>Save</button>')
+    expect(run).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledOnce()
+  })
+
+  it('maps a large frame to the components it rendered when another is put before them meanwhile', async () => {
+    const { frameMapOf } = await import('../server/frameMaps.ts')
+    const { WORKER_THRESHOLD } = await import('../server/frameThread.ts')
+    const { button, other, defs, firstId, read } = await coldButton(source + `<p>${'x'.repeat(WORKER_THRESHOLD)}</p>`)
+    const run = duringRead(() => defs.unshift({ ...other, id: 'cfirst0001', name: 'First' }))
+    await read()
+    expect(run).toHaveBeenCalledOnce()
+    const frame = store.getFrame(firstId)!
+    expect(frame.html).toContain('>Save</button>')
+    expect(frameMapOf(frame)?.defs).toEqual([button])
+    expect(frameMapOf(frame)!.defs[0]).toBe(button)
+  })
+
+  it('rechecks a missing nested name and then its new winner on the last pass', async () => {
+    const { button, other, defs, firstId, read } = await coldButton()
+    defs[0] = {
+      ...button,
+      template: '<div data-doop-part="root"><doop-use component="Label" data-doop-part="label"></doop-use></div>',
+    }
+    const run = duringRead((turn) => {
+      if (turn === 1) defs.push({ ...other, id: 'clabel0001', name: 'Label' })
+      if (turn === 2) defs[1] = { ...other, name: 'label', template: button.template }
+    })
+    await read()
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(store.getFrame(firstId)!.html).toContain('>Save</button>')
+  })
+
+  it('notices when an already written-out instance now needs a kept revision', async () => {
+    const { wakingHtml } = await import('../shared/frameWake.ts')
+    const { bumpRevision } = await import('../server/components.ts')
+    const { button, other, defs, firstId, load, read } = await coldButton()
+    const written = wakingHtml(source.replace(button.id, other.id).replace('abc123', 'def456'), defs, firstId)
+    load.mockResolvedValue(new Map([[firstId, source + written]]))
+    const save = vi.spyOn(persist, 'saveFrame').mockImplementation(() => {})
+    const run = duringRead((turn) => {
+      if (turn === 1) defs[1] = { ...bumpRevision(other, 'Ada'), template: other.template.replace('Cancel', 'Back') }
+    })
+    await read()
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(store.getFrame(firstId)!.html).toContain('>Back</button>')
+    expect(save).toHaveBeenCalledOnce()
+  })
+
+  it('rejects shared loads after three stale reads and lets the next read retry', async () => {
+    const { button, defs, canvasId, firstId, read } = await coldButton()
+    const run = duringRead((turn) => {
+      defs[0] = { ...button, rev: turn + 1, template: button.template.replace('Save', 'Save ' + turn) }
+    })
+    await Promise.all([
+      expect(read()).rejects.toBeInstanceOf(CanvasLoadConflict),
+      expect(read()).rejects.toBeInstanceOf(CanvasLoadConflict),
+    ])
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(htmlLoaded(store.getFrame(firstId)!)).toBe(false)
+    expect(store.isBusy(canvasId)).toBe(false)
+    run.mockRestore()
+    await read()
+    expect(store.getFrame(firstId)!.html).toContain('>Save 3</button>')
+  })
+
+  it('falls back to the whole snapshot if a lookup exceeds the worker reply bound', async () => {
+    const name = 'Button'.repeat(30)
+    const { button, other, defs, firstId, read } = await coldButton(source.replace('cbutton001', name))
+    defs[0] = { ...button, name }
+    const run = duringRead((turn) => {
+      if (turn === 1) defs[1] = { ...other, rev: 2 }
+    })
+    await read()
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(store.getFrame(firstId)!.html).toContain('>Save</button>')
+  })
 })

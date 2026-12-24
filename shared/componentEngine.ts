@@ -39,6 +39,7 @@ import {
 } from './components.ts'
 import { isElementId, newElementId, randomId, randomBytes } from './elementId.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
+import { withoutSlotKeys } from './slotKeys.ts'
 
 /* Every parse the engine makes goes through these two. The server puts its work budget in
    front of them (server/componentEngine.ts, server/workBudget.ts) and a canvas actor its own
@@ -232,10 +233,16 @@ export function directText(el: Element): string {
     .trim()
 }
 
+/* parse5 serializes an HTML template from its separate content fragment.
+   Read and replace a slot in the same container, leaving nested templates inert. */
+function childContainer(el: Element | Tree.Template) {
+  return el.tagName === 'template' && 'content' in el ? el.content : el
+}
+
 function setChildrenFromHtml(el: Element, markup: string) {
-  const fragment = fragmentIn(markup, el.tagName)
-  el.childNodes = fragment.childNodes
-  for (const child of el.childNodes) child.parentNode = el
+  const parent = childContainer(el)
+  parent.childNodes = fragmentIn(markup, el.tagName).childNodes
+  for (const child of parent.childNodes) child.parentNode = parent
 }
 
 /* A template is parsed once and kept: rendering an instance clones the kept tree, and
@@ -548,7 +555,7 @@ function renderPart(
     return
   }
   if (isSlot) {
-    if (options.shallow) el.childNodes = []
+    if (options.shallow) childContainer(el).childNodes = []
     else if (part?.slot !== undefined) setChildrenFromHtml(el, content(part.slot))
     else renderNode(el, def, overrides, options)
     return
@@ -858,9 +865,16 @@ export function partsOf(template: string): Map<string, PartInfo> {
 }
 
 /** The same, over the kept tree: for reading only (its elements are shared). */
-function partsOfShared(template: string): Map<string, PartInfo> {
+export function partsOfShared(template: string): Map<string, PartInfo> {
   const kept = keptTemplate(template)
   return (kept.parts ??= partsBelow(kept.root))
+}
+
+/** A template's slots in order, each by its part key and its name. */
+export function slotsOf(template: string): [key: string, name: string][] {
+  return [...partsOfShared(template)].flatMap(([key, { el, isSlot }]) =>
+    isSlot ? [[key, attrOf(el, DOOP_ATTR.slot) ?? '']] : [],
+  )
 }
 
 function partsBelow(root: Element | undefined): Map<string, PartInfo> {
@@ -893,7 +907,7 @@ function partsBelow(root: Element | undefined): Map<string, PartInfo> {
 /** A copy of what an element holds, in a fragment of its own. */
 function cloneContent(el: Element): Tree.DocumentFragment {
   const fragment = defaultTreeAdapter.createDocumentFragment()
-  fragment.childNodes = el.childNodes.map((child) => cloneNode(child, fragment))
+  fragment.childNodes = childContainer(el).childNodes.map((child) => cloneNode(child, fragment))
   return fragment
 }
 
@@ -1384,6 +1398,9 @@ function useTagFor(
   return useMarkup(ref, state, revision, inTemplate ? attrOf(el, DOOP_ATTR.part) : undefined, withId)
 }
 
+/** The `<doop-use>` tag of an instance in this state. Named by its component's id it is a stored
+ *  one, and says which slot each content is in by the slot's part key too. Named by the component's
+ *  name it is for people and agents, who write a slot's name: no key is in it, at any depth. */
 export function useMarkup(
   name: string,
   state: InstanceState,
@@ -1398,8 +1415,9 @@ export function useMarkup(
   for (const [key, override] of Object.entries(state.overrides.parts ?? {})) {
     const { slot, ...others } = override
     if (slot !== undefined) {
-      const slotName = attrOf(slotParts.get(key)?.el ?? ({ attrs: [] } as unknown as Element), DOOP_ATTR.slot) ?? key
-      slotChildren.push(`<template slot="${escapeAttr(slotName)}">${slot}</template>`)
+      const el = slotParts.get(key)?.el
+      const slotName = (el && attrOf(el, DOOP_ATTR.slot)) ?? key
+      slotChildren.push(slotFill(slotName, key, slot))
     }
     if (Object.keys(others).length) rest[key] = others
   }
@@ -1409,7 +1427,13 @@ export function useMarkup(
   for (const [prop, value] of Object.entries(state.overrides.props ?? {}).sort(([a], [b]) => a.localeCompare(b)))
     tag += attrText(prop, value)
   if (Object.keys(rest).length) tag += attrText('overrides', stableJson(rest))
-  return `${tag}>${slotChildren.join('')}</${USE_TAG}>`
+  const markup = `${tag}>${slotChildren.join('')}</${USE_TAG}>`
+  return name === state.componentId ? markup : withoutSlotKeys(markup)
+}
+
+/** The content of one slot in a `<doop-use>`: `key` for a stored one. */
+export function slotFill(name: string, key: string | undefined, content: string): string {
+  return `<template${attrText('slot', name)}${key ? attrText(DOOP_ATTR.slotKey, key) : ''}>${content}</template>`
 }
 
 /* Attributes that mean something on a template's own element and nothing on a `<doop-use>`: the
@@ -1506,18 +1530,31 @@ function overridesFromUseAttrs(use: Element, def: Revision, ctx: EngineContext):
   return clean({ props, parts })
 }
 
+/**
+ * Each content to the slot it names. Stored content has the slot's key too, which says which slot
+ * it is whatever has been renamed since (shared/slotKeys.ts). Without that slot it goes by its
+ * name, and with no slot of that name either it is shown in none, rather than in another one.
+ * Content without a key (written by hand, or stored before there were keys) that names no slot
+ * goes to the first.
+ */
 function assignSlots(use: Element, def: Revision, parts: Record<string, PartOverride>) {
-  const slotParts = [...partsOfShared(def.template)].filter(([, info]) => info.isSlot)
-  if (!slotParts.length) return
-  const byName = new Map(slotParts.map(([key, info]) => [attrOf(info.el, DOOP_ATTR.slot) ?? '', key]))
-  const fallback = slotParts[0]![0]
+  const slots = slotsOf(def.template)
+  if (!slots.length) return
+  const byName = new Map(slots.map(([key, name]) => [name, key]))
+  const fallback = slots[0]![0]
+  const keys = new Set(byName.values())
+  const slotOf = (name: string, stored: string | undefined) => {
+    if (stored !== undefined && keys.has(stored)) return stored
+    return byName.get(name) ?? (stored === undefined ? fallback : undefined)
+  }
   const unnamed: string[] = []
   for (const child of use.childNodes) {
     if (isElement(child)) {
       const slotName = attrOf(child, 'slot')
       if (slotName !== undefined) {
-        const key = byName.get(slotName) ?? fallback
-        const content = child.tagName === 'template' ? templateInner(child) : serializeOuterWithoutSlot(child)
+        const key = slotOf(slotName, attrOf(child, DOOP_ATTR.slotKey))
+        if (key === undefined) continue
+        const content = child.tagName === 'template' ? serialize(child) : serializeOuterWithoutSlot(child)
         const existing = parts[key]?.slot
         parts[key] = { ...parts[key], slot: existing ? `${existing}${content}` : content }
         continue
@@ -1531,11 +1568,6 @@ function assignSlots(use: Element, def: Revision, parts: Record<string, PartOver
     const existing = parts[fallback]?.slot
     parts[fallback] = { ...parts[fallback], slot: `${existing ?? ''}${unnamed.join('')}` }
   }
-}
-
-function templateInner(el: Element): string {
-  const content = (el as Tree.Template).content
-  return content ? serialize(content) : serialize(el)
 }
 
 /* a copy without the attribute: the element may be a kept template's (a nested use's child) */
@@ -1792,12 +1824,21 @@ export function tagBalance(html: string): Record<BalancedTag, TagCount> {
   return balance
 }
 
+/** Options of `expandUses`. */
+interface ExpandOptions {
+  final?: boolean
+  maxChars?: number
+  /** told where each use stands in the text it was read from, and where what it became stands
+   *  in the result */
+  onUse?: (use: { start: number; end: number }, rendered: { start: number; end: number }) => void
+}
+
 export function expandUses(
   html: string,
   ctx: EngineContext,
   stack: string[] = [],
   depth = 0,
-  { final = false, maxChars = Infinity }: { final?: boolean; maxChars?: number } = {},
+  { final = false, maxChars = Infinity, onUse }: ExpandOptions = {},
 ): string {
   /* a reference kept as a placeholder is tried again whenever stored HTML is read */
   if (ctx.lost) html = reviveLostUses(html)
@@ -1810,7 +1851,9 @@ export function expandUses(
   for (let span = next(0); span; span = next(cursor)) {
     out += html.slice(cursor, span.start)
     if (span.unclosed) ctx.issues.push(unclosedIssue(componentRefIn(html.slice(span.start, span.openEnd))))
+    const from = out.length
     out += expandOne(html, span, ctx, stack, depth)
+    onUse?.(span, { start: from, end: out.length })
     // A stale browser definition can be much larger than the one which
     // produced the digest. Stop before rendering the remaining placements.
     if (out.length > maxChars) throw new RangeError('Oversized component expansion')
@@ -1953,11 +1996,16 @@ export function withDetachedCss(html: string, def: Pick<ComponentDef, 'id' | 're
   return insertIntoHead(html, `<style ${DOOP_ATTR.detachedCss}="${key}">\n${css}\n</style>`)
 }
 
+/** The document with these ranges replaced, in one pass. The ranges do not overlap. */
 export function splice(html: string, edits: { start: number; end: number; text: string }[]): string {
-  let out = html
-  for (const edit of [...edits].sort((a, b) => b.start - a.start))
-    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end)
-  return out
+  const parts: string[] = []
+  let end = html.length
+  for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
+    parts.push(html.slice(edit.end, end), edit.text)
+    end = edit.start
+  }
+  parts.push(html.slice(0, end))
+  return parts.reverse().join('')
 }
 
 /**
@@ -1966,17 +2014,34 @@ export function splice(html: string, edits: { start: number; end: number; text: 
  * of a component the canvas does not have becomes plain markup, unless `keepUnknown` (stored
  * HTML being read back, where nothing is to be decided about it).
  */
-export function prepareInstances(
+export function prepareInstances(html: string, ctx: EngineContext, options: PrepareInstances = {}): string {
+  const edits = instanceEdits(html, ctx, options)
+  return edits.length ? splice(html, edits) : html
+}
+
+interface PrepareInstances {
+  keepUnknown?: boolean
+  uniqueIds?: boolean
+}
+
+/** What `prepareInstances` puts in place of which instances. `instances`: the document's, where
+ *  the caller has found them. `taken`: ids standing in the frame ahead of any instance here
+ *  that has one of them, which is then the second and gets another. */
+export function instanceEdits(
   html: string,
   ctx: EngineContext,
-  { keepUnknown = false, uniqueIds = false } = {},
-): string {
+  {
+    keepUnknown = false,
+    uniqueIds = false,
+    instances = findMarked(html, DOOP_ATTR.instance),
+    taken = new Set(),
+  }: PrepareInstances & { instances?: Located[]; taken?: ReadonlySet<string> } = {},
+): { start: number; end: number; text: string }[] {
   const edits: { start: number; end: number; text: string }[] = []
-  const instances = findMarked(html, DOOP_ATTR.instance)
   // Only a write can allocate IDs. Keep the first occurrence as the anchor for existing
   // comments. Reserve later IDs too, so allocating a new one cannot steal another anchor.
-  const reserved = uniqueIds ? new Set(instances.map(({ el }) => attrOf(el, DOOP_ATTR.id))) : undefined
-  const seen = new Set<string>()
+  const reserved = uniqueIds ? new Set([...taken, ...instances.map(({ el }) => attrOf(el, DOOP_ATTR.id))]) : undefined
+  const seen = new Set(taken)
   for (const found of instances) {
     const original = attrOf(found.el, DOOP_ATTR.id)
     const duplicate = reserved && original && seen.has(original)
@@ -2020,29 +2085,32 @@ export function prepareInstances(
     const after = serializeOuter(rendered)
     if (after !== before) edits.push({ start: found.start, end: found.end, text: after })
   }
-  return edits.length ? splice(html, edits) : html
+  return edits
 }
 
 /** Short form of a whole document: instances as `<doop-use>`, their CSS copies gone.
  *  What agents read: a screen of 40 buttons costs 40 lines rather than 40 subtrees. */
 export function compactDocument(html: string, ctx: EngineContext): string {
   if (!html.includes(DOOP_ATTR.instance) && !html.includes(DOOP_ATTR.componentCss)) return html
+  return stripComponentHead(splice(html, compactEdits(html, ctx)), hollowIds(html, ctx))
+}
+
+/** Each instance `compactDocument` puts in short form, and that form. */
+export function compactEdits(html: string, ctx: EngineContext): (Located & { text: string })[] {
+  if (!html.includes(DOOP_ATTR.instance)) return []
   /* an instance of a deleted component stays written out: as <doop-use> it would be a new
      use of it when the frame is written back, and those are refused. One of a hollow
      component too, with its stylesheet: written back as <doop-use> it would render nothing */
-  const hollow = hollowIds(html, ctx)
   const instances = findInstancesEverywhere(html).filter(
     (found) => !isDeleted(ctx.find(attrOf(found.el, DOOP_ATTR.instance) ?? '')) && !holdsHollow(found.el, ctx),
   )
   /* one inside a main keeps the key the main gave it (its place there, which the main's
      instances' overrides name) and its element id (what comments and links name): saved back
      without them, it would get new ones */
-  const edits = instances.map((found) => ({
-    start: found.start,
-    end: found.end,
+  return instances.map((found) => ({
+    ...found,
     text: insideMain(found.el) ? useTagFor(found.el, ctx, true, false, false, true) : useTagFor(found.el, ctx),
   }))
-  return stripComponentHead(splice(html, edits), hollow)
 }
 
 /** Outermost instances, also those below a main: the main itself is not an instance. */
@@ -2136,17 +2204,46 @@ function compactKeepingParts(node: Element, ctx: EngineContext) {
   )
 }
 
-/** Carry the old keys onto a rewritten template, element by element where tag and
- *  place line up, so an agent resending a main does not orphan every override. */
+/** Slot fills live under part keys. Reserve explicit keys first, then the keys of
+ *  uniquely named slots, before a sibling at the slot's old position can take them. */
 export function alignParts(next: Element, previous: Element | undefined) {
+  if (!previous) return
+  const elements = templateElements(next)
   const written = new Set<string>()
-  const stack: Element[] = [next]
-  for (let el = stack.pop(); el; el = stack.pop()) {
+  for (const el of elements) {
     const key = attrOf(el, DOOP_ATTR.part)
     if (key) written.add(key)
-    stack.push(...elementKids(el))
+  }
+  const slots = uniqueSlots(elements)
+  if (slots.size) {
+    const oldSlots = uniqueSlots(templateElements(previous))
+    for (const [name, slot] of slots) {
+      const old = oldSlots.get(name)
+      if (slot && old) carryPartKey(slot, old, written)
+    }
   }
   alignWith(next, previous, written)
+}
+
+function isNestedInstance(el: Element) {
+  return el.tagName === USE_TAG || !!attrOf(el, DOOP_ATTR.instance)
+}
+
+function uniqueSlots(elements: Element[]) {
+  const slots = new Map<string, Element | undefined>()
+  for (const el of elements) {
+    const name = attrOf(el, DOOP_ATTR.slot)
+    if (name && !isNestedInstance(el)) slots.set(name, slots.has(name) ? undefined : el)
+  }
+  return slots
+}
+
+function carryPartKey(next: Element, previous: Element, written: Set<string>) {
+  if (attrOf(next, DOOP_ATTR.part)) return
+  const key = attrOf(previous, DOOP_ATTR.part)
+  if (!key || written.has(key)) return
+  setAttr(next, DOOP_ATTR.part, key)
+  written.add(key)
 }
 
 /**
@@ -2158,13 +2255,8 @@ export function alignParts(next: Element, previous: Element | undefined) {
  */
 function alignWith(next: Element, previous: Element | undefined, written: Set<string>) {
   if (!previous || next.tagName !== previous.tagName) return
-  if (!attrOf(next, DOOP_ATTR.part)) {
-    const key = attrOf(previous, DOOP_ATTR.part)
-    if (key && !written.has(key)) {
-      setAttr(next, DOOP_ATTR.part, key)
-      written.add(key)
-    }
-  }
+  carryPartKey(next, previous, written)
+  if (isNestedInstance(next) || isNestedInstance(previous)) return
   const oldKids = elementKids(previous)
   const oldByKey = new Map<string, Element>()
   for (const kid of oldKids) {
@@ -2194,7 +2286,7 @@ export function templateElements(root: Element): Element[] {
   const stack: Element[] = [root]
   for (let el = stack.pop(); el; el = stack.pop()) {
     order.push(el)
-    if (el.tagName !== USE_TAG && !attrOf(el, DOOP_ATTR.instance)) stack.push(...elementKids(el).reverse())
+    if (!isNestedInstance(el)) stack.push(...elementKids(el).reverse())
   }
   return order
 }
