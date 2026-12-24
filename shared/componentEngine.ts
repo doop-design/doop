@@ -233,10 +233,16 @@ export function directText(el: Element): string {
     .trim()
 }
 
+/* parse5 serializes an HTML template from its separate content fragment.
+   Read and replace a slot in the same container, leaving nested templates inert. */
+function childContainer(el: Element | Tree.Template) {
+  return el.tagName === 'template' && 'content' in el ? el.content : el
+}
+
 function setChildrenFromHtml(el: Element, markup: string) {
-  const fragment = fragmentIn(markup, el.tagName)
-  el.childNodes = fragment.childNodes
-  for (const child of el.childNodes) child.parentNode = el
+  const parent = childContainer(el)
+  parent.childNodes = fragmentIn(markup, el.tagName).childNodes
+  for (const child of parent.childNodes) child.parentNode = parent
 }
 
 /* A template is parsed once and kept: rendering an instance clones the kept tree, and
@@ -549,7 +555,7 @@ function renderPart(
     return
   }
   if (isSlot) {
-    if (options.shallow) el.childNodes = []
+    if (options.shallow) childContainer(el).childNodes = []
     else if (part?.slot !== undefined) setChildrenFromHtml(el, content(part.slot))
     else renderNode(el, def, overrides, options)
     return
@@ -901,7 +907,7 @@ function partsBelow(root: Element | undefined): Map<string, PartInfo> {
 /** A copy of what an element holds, in a fragment of its own. */
 function cloneContent(el: Element): Tree.DocumentFragment {
   const fragment = defaultTreeAdapter.createDocumentFragment()
-  fragment.childNodes = el.childNodes.map((child) => cloneNode(child, fragment))
+  fragment.childNodes = childContainer(el).childNodes.map((child) => cloneNode(child, fragment))
   return fragment
 }
 
@@ -1548,7 +1554,7 @@ function assignSlots(use: Element, def: Revision, parts: Record<string, PartOver
       if (slotName !== undefined) {
         const key = slotOf(slotName, attrOf(child, DOOP_ATTR.slotKey))
         if (key === undefined) continue
-        const content = child.tagName === 'template' ? templateInner(child) : serializeOuterWithoutSlot(child)
+        const content = child.tagName === 'template' ? serialize(child) : serializeOuterWithoutSlot(child)
         const existing = parts[key]?.slot
         parts[key] = { ...parts[key], slot: existing ? `${existing}${content}` : content }
         continue
@@ -1562,11 +1568,6 @@ function assignSlots(use: Element, def: Revision, parts: Record<string, PartOver
     const existing = parts[fallback]?.slot
     parts[fallback] = { ...parts[fallback], slot: `${existing ?? ''}${unnamed.join('')}` }
   }
-}
-
-function templateInner(el: Element): string {
-  const content = (el as Tree.Template).content
-  return content ? serialize(content) : serialize(el)
 }
 
 /* a copy without the attribute: the element may be a kept template's (a nested use's child) */
