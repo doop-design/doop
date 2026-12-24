@@ -61,7 +61,8 @@ Where code goes, when to share it and how to fix a bug for good: [STRUCTURE.md](
 - Entry points (routes, MCP tools, Doop Agent tools, the API) check access, read input and word the answer. The work is
   one operation they all call; the rules it applies are plain functions in `shared/`.
 - One owner per job: the second caller reuses or reshapes the first one's function, never copies it.
-- Work that grows with a frame or canvas is an async function named with a verb, never behind a getter or field.
+- Work that grows with a frame or canvas is never behind a getter or field. New server operations run it on a worker;
+  the rules in `shared/` stay synchronous.
 - New server modules go in their area's folder, not directly in `server/`.
 - Fix the cause in its owner, then add a check (type, lint rule, guard, test) that fails if it comes back.
 

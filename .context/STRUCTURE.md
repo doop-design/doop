@@ -3,6 +3,8 @@
 Where code goes, when to share it, and how to fix a bug so it stays fixed. Read it before adding a module, a worker, a
 cache or a second way to do something. The short version is in [CODESTYLE.md](CODESTYLE.md#structure).
 
+These rules are for new code and for code a change already reworks. Nothing is moved just to match them.
+
 ## The three parts of a server feature
 
 1. **Entry points** receive a request: `server/routes/`, `server/mcp/tools/`, `server/resident/toolHandlers.ts`,
@@ -27,8 +29,11 @@ operation.
   full of flags.
 - **A new mechanism explains itself.** A new worker, cache, queue or registry says in its header comment which existing
   one it could not use, and why.
-- **Slow work looks slow.** Work that grows with the size of a frame or a canvas is an async function named with a
-  verb. It never hides behind a getter or a field.
+- **Slow work looks slow.** Work that grows with the size of a frame or a canvas is a function named with a verb, never
+  a getter or a field. On the server, a new operation calls it through an async function that runs it on a worker.
+- **The rules in `shared/` stay synchronous.** A component command reads and writes in one step that nothing may
+  interrupt (`ComponentCommandStore`, `withinRevision`), and the worker, the browser and the canvas actor call the same
+  functions directly.
 
 ## Where a file goes
 
