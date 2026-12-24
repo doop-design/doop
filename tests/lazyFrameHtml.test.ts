@@ -655,6 +655,19 @@ describe('component edits during a cold load', () => {
     expect(load).toHaveBeenCalledOnce()
   })
 
+  it('maps a large frame to the components it rendered when another is put before them meanwhile', async () => {
+    const { frameMapOf } = await import('../server/frameMaps.ts')
+    const { WORKER_THRESHOLD } = await import('../server/frameThread.ts')
+    const { button, other, defs, firstId, read } = await coldButton(source + `<p>${'x'.repeat(WORKER_THRESHOLD)}</p>`)
+    const run = duringRead(() => defs.unshift({ ...other, id: 'cfirst0001', name: 'First' }))
+    await read()
+    expect(run).toHaveBeenCalledOnce()
+    const frame = store.getFrame(firstId)!
+    expect(frame.html).toContain('>Save</button>')
+    expect(frameMapOf(frame)?.defs).toEqual([button])
+    expect(frameMapOf(frame)!.defs[0]).toBe(button)
+  })
+
   it('rechecks a missing nested name and then its new winner on the last pass', async () => {
     const { button, other, defs, firstId, read } = await coldButton()
     defs[0] = {
