@@ -84,7 +84,7 @@
     "@radix-ui/react-tooltip": "^1.5.1",
     "ag-psd": "34.2.8",
     "better-auth": "1.7.31",
-    "better-call": "1.4.9",
+    "better-call": "1.4.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
