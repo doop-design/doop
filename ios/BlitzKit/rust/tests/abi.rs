@@ -618,7 +618,7 @@ fn node_info_exposes_prototype_attributes() {
 #[test]
 fn content_size_includes_viewport_overflow_and_visibility_is_exposed() {
     let base = CString::new("https://doop.design/").unwrap();
-    let html = CString::new(r#"<!doctype html><html><body><div id="tall" style="height:900px"></div><div id="hidden" data-doop-on="click" data-doop-action="back" style="display:none"></div><div id="dim" data-doop-on="click" data-doop-action="back" style="opacity:0"></div><div id="carrier" data-doop-on="click" data-doop-action="back"></div></body></html>"#).unwrap();
+    let html = CString::new(r#"<!doctype html><html><body><div id="tall" style="height:900px"></div><div id="hidden" data-doop-on="click" data-doop-action="back" style="display:none"></div><div id="dim" data-doop-on="click" data-doop-action="back" style="opacity:0"></div><div id="vparent" style="visibility:hidden"><div id="vchild" data-doop-on="click" data-doop-action="back" style="visibility:visible"></div><div id="vinherit" data-doop-on="click" data-doop-action="back"></div></div><div id="carrier" data-doop-on="click" data-doop-action="back"></div></body></html>"#).unwrap();
     unsafe {
         let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
         assert!(!doc.is_null());
@@ -626,7 +626,7 @@ fn content_size_includes_viewport_overflow_and_visibility_is_exposed() {
         assert!(doopblitz_doc_content_size_at(doc, 0.0, size.as_mut_ptr()));
         assert!(size[1] >= 900.0, "{size:?}");
 
-        for (selector, expected) in [("#hidden", false), ("#dim", false), ("#carrier", true)] {
+        for (selector, expected) in [("#hidden", false), ("#dim", false), ("#vchild", true), ("#vinherit", false), ("#carrier", true)] {
             let node = doopblitz_doc_query_selector(doc, CString::new(selector).unwrap().as_ptr());
             assert_ne!(node, 0, "{selector}");
             let raw = doopblitz_node_info(doc, node);

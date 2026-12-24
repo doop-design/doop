@@ -1057,8 +1057,8 @@ private struct PrototypePressRevert {
 /// The native prototype player. Unlike the web player it does not execute frame
 /// scripts: Blitz paints the current frame, and input hit-tests interaction
 /// attributes in that document. Navigation, overlays, press reversal, delays,
-/// scrolling and external URLs run natively; hardware-keyboard triggers and
-/// script-driven dynamic content remain outside Blitz's static rendering model.
+/// hardware-keyboard triggers, scrolling and external URLs run natively;
+/// script-driven dynamic content remains outside Blitz's rendering model.
 struct PrototypePlayerView: View {
     @ObservedObject var model: CanvasModel
     let startFrameID: String
