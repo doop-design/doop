@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { isCanvasElementHtml, previewFrameOf } from '../shared/canvasPreview'
+import { isCanvasElementHtml, pickPreviewFrame, preferredPreview, previewFrameOf } from '../shared/canvasPreview'
+import { readingOrder } from '../shared/frameOrder'
 import type { Canvas, Frame } from '../shared/types'
 
 const STANDALONE = '<html><body data-doop-canvas-element="rect"><svg></svg></body></html>'
@@ -93,4 +94,43 @@ it('prefers a screen to banners, tiny annotations and tall strips on the same pa
   expect(preview(canvas(frames))).toBe('screen')
   expect(preview(canvas(frames, { thumbnailFrameId: 'banner' }))).toBe('banner')
   expect(preview(canvas(frames.slice(0, 3)))).toBe('banner')
+})
+
+it('picks what sorting every page into reading order picks', () => {
+  let seed = 7
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+  const sorted = (c: Canvas, standalone: (f: Frame) => boolean | undefined) => {
+    const pageOf = (f: Frame) =>
+      Math.max(
+        0,
+        c.pages!.findIndex((page) => page.id === f.pageId),
+      )
+    const visible = c.frames.filter((f) => !f.hidden)
+    for (const pool of [visible.filter((f) => !f.demo), visible])
+      for (const page of [...new Set(pool.map(pageOf))].sort((a, b) => a - b)) {
+        const onPage = pool.filter((f) => pageOf(f) === page)
+        const unknown = onPage.filter((f) => standalone(f) === undefined)
+        if (unknown.length) return { unknown }
+        const ordered = readingOrder(onPage.filter((f) => !standalone(f)))
+        if (ordered.length) return { frameId: (ordered.find(preferredPreview) ?? ordered[0]!).id }
+      }
+    return { frameId: undefined }
+  }
+  for (let round = 0; round < 3000; round++) {
+    const frames = Array.from({ length: random(9) }, (_, i) =>
+      frame(`f${i}`, {
+        pageId: [undefined, 'p1', 'p2', 'gone'][random(4)],
+        x: random(4) * 50,
+        y: random(6) * 60,
+        width: [0, 100, 300, 2000][random(4)],
+        height: [0, 100, 300, 2000][random(4)],
+        hidden: random(5) === 0,
+        demo: random(3) === 0,
+        html: ['shape', 'unread', 'frame', 'frame', 'frame'][random(5)],
+      }),
+    )
+    const standalone = (f: Frame) => (f.html === 'unread' ? undefined : f.html === 'shape')
+    const c = canvas(frames)
+    expect(pickPreviewFrame(c, standalone)).toEqual(sorted(c, standalone))
+  }
 })

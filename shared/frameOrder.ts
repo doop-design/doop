@@ -20,3 +20,15 @@ export function readingOrder<T extends Placed>(frames: readonly T[]): T[] {
   }
   return rows.flatMap((row) => row.sort((a, b) => a.x - b.x))
 }
+
+/** The first row of `readingOrder`, in no order: found without sorting. */
+export function topRow<T extends Placed>(frames: readonly T[]): T[] {
+  let lead = frames[0]
+  for (const frame of frames) if (lead && frame.y < lead.y) lead = frame
+  return frames.filter((frame) => lead && (frame === lead || frame.y < lead.y + lead.height / 2))
+}
+
+/** The frame of a row that `readingOrder` puts first. */
+export function leftmost<T extends Placed>(row: readonly T[]): T {
+  return row.reduce((first, frame) => (frame.x < first.x || (frame.x === first.x && frame.y < first.y) ? frame : first))
+}

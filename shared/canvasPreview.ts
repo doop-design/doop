@@ -1,5 +1,5 @@
 import { DOOP_ATTR } from './doopAttrs.ts'
-import { readingOrder } from './frameOrder.ts'
+import { leftmost, readingOrder, topRow } from './frameOrder.ts'
 import type { Canvas, Frame } from './types.ts'
 
 const CANVAS_ELEMENT = new RegExp(`\\b${DOOP_ATTR.canvasElement}=`, 'i')
@@ -54,24 +54,46 @@ export function pickPreviewFrame(
 ): PreviewPick {
   const picked = canvas.thumbnailFrameId && canvas.frames.find((frame) => frame.id === canvas.thumbnailFrameId)
   if (picked) return { frameId: picked.id }
-  const pageIds = (canvas.pages ?? []).map((page) => page.id)
-  const pageOf = (frame: Frame) => {
-    const at = frame.pageId ? pageIds.indexOf(frame.pageId) : -1
-    return at === -1 ? 0 : at
-  }
-  const visible = canvas.frames.filter((frame) => !frame.hidden)
-  for (const pool of [visible.filter((frame) => !frame.demo), visible]) {
-    const pages = [...new Set(pool.map(pageOf))].sort((a, b) => a - b)
-    for (const page of pages) {
-      const onPage = pool.filter((frame) => pageOf(frame) === page)
-      const unknown = onPage.filter((frame) => standalone(frame) === undefined)
-      if (unknown.length) return { unknown }
-      const shown = onPage.filter((frame) => !standalone(frame))
-      if (shown.length) {
-        const ordered = readingOrder(shown)
-        return { frameId: (ordered.find(preferredPreview) ?? ordered[0])?.id }
+  const pageAt = new Map<string, number>()
+  canvas.pages?.forEach((page, at) => {
+    if (!pageAt.has(page.id)) pageAt.set(page.id, at)
+  })
+  for (const demos of [false, true]) {
+    for (let after = -1; ;) {
+      /* the frames of the first page past `after` that has any */
+      let page = Infinity
+      let onPage: Frame[] = []
+      for (const frame of canvas.frames) {
+        if (frame.hidden || (frame.demo && !demos)) continue
+        const at = (frame.pageId && pageAt.get(frame.pageId)) || 0
+        if (at <= after || at > page) continue
+        if (at < page) {
+          page = at
+          onPage = []
+        }
+        onPage.push(frame)
       }
+      if (!onPage.length) break
+      const unknown: Frame[] = []
+      const shown: Frame[] = []
+      for (const frame of onPage) {
+        const alone = standalone(frame)
+        if (alone === undefined) unknown.push(frame)
+        else if (!alone) shown.push(frame)
+      }
+      if (unknown.length) return { unknown }
+      if (shown.length) return { frameId: firstPreferred(shown).id }
+      after = page
     }
   }
   return { frameId: undefined }
+}
+
+/** The first suitable frame in reading order, else the first of all. Asked after each write to a
+ *  canvas, so the frames are only put in order when the top row has no suitable one. */
+function firstPreferred(frames: readonly Frame[]): Frame {
+  const row = topRow(frames)
+  const suitable = row.filter(preferredPreview)
+  if (suitable.length) return leftmost(suitable)
+  return readingOrder(frames).find(preferredPreview) ?? leftmost(row)
 }
