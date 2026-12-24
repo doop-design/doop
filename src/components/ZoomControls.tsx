@@ -69,16 +69,12 @@ export function ZoomControls({
   return (
     <Toolbar
       className={cn(
-        'absolute z-[35] h-9 gap-0.5 py-0 transition-[right] duration-150 ease-[ease] canvas-phone:py-0',
-        isPhone
-          ? cn(
-              'bottom-[calc(50px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 px-0.5 canvas-phone:px-0.5',
-              /* on phones the tool strip runs along the bottom, with its drawing hint above it */
-              drawing && 'bottom-[calc(110px+env(safe-area-inset-bottom))]',
-            )
-          : /* beside the account island and whatever panels are open — the page
-               sets --chrome-right as they come and go */
-            'right-[var(--chrome-right,12px)] bottom-3.5 px-1',
+        'absolute bottom-[calc(50px+env(safe-area-inset-bottom))] z-[35] h-9 gap-0.5 px-0.5 py-0 desktop:px-1 desktop:py-0 transition-[right] duration-150 ease-[ease] desktop:bottom-3.5',
+        /* on phones the tool strip runs along the bottom, with its drawing hint above it */
+        drawing && 'phone:bottom-[calc(110px+env(safe-area-inset-bottom))]',
+        /* beside the account island and whatever panels are open — the page
+           sets --chrome-right as they come and go */
+        isPhone ? 'left-1/2 -translate-x-1/2' : 'right-[var(--chrome-right,12px)]',
         hidden && 'hidden',
       )}
     >
@@ -92,7 +88,7 @@ export function ZoomControls({
         <DropdownMenuTrigger asChild>
           <ToolbarButton
             aria-label={t('canvas.zoomLevel')}
-            className="w-auto min-w-[48px] px-1.5 font-mono text-label text-ink canvas-phone:w-auto canvas-phone:px-1.5"
+            className="w-auto min-w-[48px] px-1.5 font-mono text-label text-ink desktop:w-auto desktop:px-1.5"
           >
             {/* Keep the changing digits off the tiles shared by the floating controls. */}
             <span ref={labelRef} className="will-change-transform">

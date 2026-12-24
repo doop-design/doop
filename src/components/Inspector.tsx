@@ -65,10 +65,12 @@ import { isCanvasElement } from '../lib/drawing'
 import { SlotDraftRecovery } from './ComponentSection'
 import { FillSection } from './ElementPanel'
 
-/* the rail's filled buttons: a grey well, 28px, tall enough to hit in the phone sheet */
-const fillBtnBase = 'h-7 rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep'
+/* the rail's filled buttons: a grey well, 28px, tall enough to hit on a phone */
+const fillBtn = 'h-7 rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep phone:min-h-10'
 /* half the row less half the gap; a label wider than that wraps the button onto a line of its own */
 const codeBtn = 'grow basis-[calc(50%_-_0.1875rem)] gap-1.5'
+/* the position and size fields, tall enough to hit on a phone */
+const boxField = 'phone:h-10 phone:min-h-10'
 
 type BoxKey = 'x' | 'y' | 'width' | 'height' | 'rotation'
 type FrameBox = Pick<Frame, BoxKey>
@@ -91,9 +93,6 @@ export function Inspector({
   style?: CSSProperties
 }) {
   const t = useT()
-  const inline = surface === 'inline'
-  const fillBtn = cn(fillBtnBase, inline && 'min-h-10')
-  const boxField = inline ? 'h-10 min-h-10' : undefined
   const { draft, saveState, htmlReady, onHtmlChange, setEditing } = useFrameHtmlEditor(frame)
   const [copiedUrl, setCopiedUrl] = useState(false)
   /* a PDF can take a while, and the button is where the person is looking,
@@ -188,7 +187,7 @@ export function Inspector({
       className={cn(
         surface === 'floating' && 'top-2.5 bottom-3.5 w-[244px] transition-[right] duration-150',
         surface === 'docked' && 'w-[244px] border-l',
-        inline && 'overflow-y-auto overscroll-contain',
+        'phone:overflow-y-auto phone:overscroll-contain',
         className,
       )}
       style={style}
@@ -196,12 +195,7 @@ export function Inspector({
       <PanelHeader className="pl-2.5">
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <FrameIcon className="size-3.5 flex-none text-ink-faint" />
-          <NameInput
-            key={frame.id}
-            value={frame.name}
-            inline={inline}
-            onCommit={(v) => v.trim() && commitMeta({ name: v.trim() })}
-          />
+          <NameInput key={frame.id} value={frame.name} onCommit={(v) => v.trim() && commitMeta({ name: v.trim() })} />
         </span>
         {/* closing keeps the frame selected and the slot shut: the next
             frame's name does not bring it back until the rail opens it */}
@@ -373,7 +367,7 @@ export function Inspector({
               ref={textareaRef}
               aria-label={t('inspector.editHtml')}
               variant="code"
-              className={cn('h-[320px] flex-none', inline && 'h-auto min-h-[160px] flex-1')}
+              className="h-[320px] flex-none phone:h-auto phone:min-h-[160px] phone:flex-1"
               value={htmlReady ? draft : ''}
               readOnly={!htmlReady}
               spellCheck={false}
@@ -506,7 +500,7 @@ function InspectorGroup({ title, action, children }: { title: string; action?: R
 }
 
 /** The frame's name, edited in place in the panel header. */
-function NameInput({ value, inline, onCommit }: { value: string; inline: boolean; onCommit: (v: string) => void }) {
+function NameInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
   const t = useT()
   const [draft, setDraft] = useState(value)
   /* a committed or remote value replaces whatever was being typed */
@@ -520,10 +514,7 @@ function NameInput({ value, inline, onCommit }: { value: string; inline: boolean
       variant="bare"
       inputSize="auto"
       aria-label={t('inspector.frameName')}
-      className={cn(
-        'h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus',
-        inline && 'min-h-10',
-      )}
+      className="h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body phone:min-h-10"
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => draft !== value && onCommit(draft)}

@@ -51,36 +51,3 @@ export function fitPanelWidths({ saved, viewport, reserved, layersOpen, agentsOp
     agentsMax: clamp(budget - (layersOpen ? layers : 0), AGENTS_MIN, Math.max(AGENTS_MIN, cap)),
   }
 }
-
-type CanvasPanelSlot = 'layers' | 'agents' | 'inspector'
-
-export interface CanvasPanelState {
-  layers: boolean
-  agents: boolean
-  inspector: boolean
-}
-
-/**
- * In narrow desktop split panes (640–900px), keep at most one side panel slot
- * open across Layers, Agents, and Inspector so the canvas never collapses.
- * Opening a slot closes the other two; entering narrow with several open keeps
- * one by priority (inspector > agents > layers).
- */
-export function enforceSingleCanvasPanel(prev: CanvasPanelState, next: CanvasPanelState): CanvasPanelState {
-  const openCount = Number(next.layers) + Number(next.agents) + Number(next.inspector)
-  if (openCount <= 1) return next
-
-  let winner: CanvasPanelSlot
-  if (next.inspector && !prev.inspector) winner = 'inspector'
-  else if (next.agents && !prev.agents) winner = 'agents'
-  else if (next.layers && !prev.layers) winner = 'layers'
-  else if (next.inspector) winner = 'inspector'
-  else if (next.agents) winner = 'agents'
-  else winner = 'layers'
-
-  return {
-    layers: winner === 'layers',
-    agents: winner === 'agents',
-    inspector: winner === 'inspector',
-  }
-}

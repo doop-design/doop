@@ -1132,10 +1132,8 @@ export function Stage({
             working-now line and the access banner stack from its 44px top */}
       <div
         className={cn(
-          'absolute z-[35]',
-          isPhone
-            ? 'bottom-[calc(8px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2'
-            : 'pointer-events-none top-[var(--chrome-top,0px)] bottom-0 left-[var(--rail-left,14px)] w-10',
+          'absolute bottom-[calc(8px+env(safe-area-inset-bottom))] left-1/2 z-[35] -translate-x-1/2',
+          'desktop:pointer-events-none desktop:top-[var(--chrome-top,0px)] desktop:bottom-0 desktop:left-[var(--rail-left,14px)] desktop:w-10 desktop:translate-x-0',
           (uiHidden || hideTools) && 'hidden',
         )}
       >
@@ -1143,10 +1141,8 @@ export function Stage({
           <div
             data-drawing-hint
             className={cn(
-              'pointer-events-auto absolute flex w-max max-w-[min(340px,90vw)] flex-wrap items-center gap-2 rounded-pill bg-surface px-3 py-2 text-label text-ink-soft shadow-pop',
-              isPhone
-                ? 'bottom-full left-1/2 mb-2 -translate-x-1/2 justify-center text-center'
-                : cn('top-0 left-full ml-2.5 justify-start text-left', !docked && 'mt-2.5'),
+              'pointer-events-auto absolute bottom-full left-1/2 mb-2 flex w-max max-w-[min(340px,90vw)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-pill bg-surface px-3 py-2 text-center text-label text-ink-soft shadow-pop desktop:top-0 desktop:bottom-auto desktop:left-full desktop:mb-0 desktop:ml-2.5 desktop:translate-x-0 desktop:justify-start desktop:text-left',
+              !docked && 'desktop:mt-2.5',
             )}
           >
             <span>
@@ -1180,8 +1176,8 @@ export function Stage({
             The padding gives the floating islands room to cast their shadows. */}
         <div
           className={cn(
-            !isPhone && 'h-full overflow-y-auto [scrollbar-width:none]',
-            !isPhone && !docked && '-mx-10 scroll-py-4 px-10 py-2.5',
+            'desktop:h-full desktop:overflow-y-auto desktop:[scrollbar-width:none]',
+            !docked && 'desktop:-mx-10 desktop:scroll-py-4 desktop:px-10 desktop:py-2.5',
           )}
         >
           <div
@@ -1194,10 +1190,10 @@ export function Stage({
               inert={pageLoading}
               aria-orientation={isPhone ? 'horizontal' : 'vertical'}
               className={cn(
-                'shrink-0',
-                !isPhone && 'w-10 flex-col',
+                'shrink-0 desktop:w-10 desktop:flex-col',
                 pageLoading && 'opacity-40',
-                !isPhone && docked && 'grow rounded-none border-r border-line-soft shadow-none',
+                docked &&
+                  'desktop:grow desktop:rounded-none desktop:border-r desktop:border-line-soft desktop:shadow-none',
               )}
             >
               {/* one fill slides between tools; the buttons themselves stay
@@ -1221,8 +1217,8 @@ export function Stage({
                   </ToolbarButton>
                 </Tooltip>
               ))}
-              <ToolbarDivider className={cn(!isPhone && 'mx-0 my-1 h-px w-[18px]')} />
-              <ModeSwitch canComment={toolAllowed('comment', role)} isPhone={isPhone} />
+              <ToolbarDivider className="desktop:mx-0 desktop:my-1 desktop:h-px desktop:w-[18px]" />
+              <ModeSwitch canComment={toolAllowed('comment', role)} />
             </Toolbar>
           </div>
         </div>
@@ -1269,7 +1265,7 @@ const MODES: { id: Mode; label: PlainMessageKey; icon: React.ReactNode }[] = [
  *  group it is one tab stop, and the arrow keys move and pick. The phone
  *  strip has no room for all three at touch size, so it keeps Comment only
  *  (any tool leaves it; Prototype mode moves to the canvas actions sheet). */
-function ModeSwitch({ canComment, isPhone }: { canComment: boolean; isPhone: boolean }) {
+function ModeSwitch({ canComment }: { canComment: boolean }) {
   const t = useT()
   const mode = useStore((s): Mode => (s.tool === 'comment' ? 'comment' : s.prototypeMode ? 'prototype' : 'edit'))
   const pick = (next: Mode) => {
@@ -1295,7 +1291,7 @@ function ModeSwitch({ canComment, isPhone }: { canComment: boolean; isPhone: boo
     <div
       role="radiogroup"
       aria-label={t('stage.canvasMode')}
-      className={cn('flex items-center gap-0.5', !isPhone && 'flex-col')}
+      className="flex items-center gap-0.5 desktop:flex-col"
       onKeyDown={onKeyDown}
     >
       {modes.map((m) => (
@@ -1307,7 +1303,7 @@ function ModeSwitch({ canComment, isPhone }: { canComment: boolean; isPhone: boo
             tabIndex={mode === m.id ? 0 : -1}
             className={cn(
               'aria-checked:bg-surface aria-checked:text-ink aria-checked:shadow-ring',
-              m.id !== 'comment' && isPhone && 'max-sm:hidden',
+              m.id !== 'comment' && 'max-sm:hidden',
             )}
             onClick={() => pick(m.id)}
           >

@@ -2,7 +2,7 @@ import { useCanvasKeyboard } from '../hooks/use-canvas-keyboard'
 import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
 import { useCanvasDrop } from '../hooks/use-canvas-drop'
 import { clearCaptureStyles } from '../lib/captureStyleAssets'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { canEditOpenCanvas, roleOf, useStore } from '../lib/store'
 import { followPageInUrl } from '../lib/pageUrl'
 import { useCanvasDocumentTitle } from '../lib/canvasDocumentTitle'
@@ -103,13 +103,7 @@ import { Modal, ModalActions, ModalLede, ModalTitle } from '../components/ui/mod
 import { createCenteredFrame } from '../lib/framePlacement'
 import { RULER_PX } from '../components/Rulers'
 import { NO_CANVAS, onViewCommand, syncViewMenu } from '../lib/viewMenu'
-import {
-  AGENTS_MIN,
-  LAYERS_MIN,
-  enforceSingleCanvasPanel,
-  fitPanelWidths,
-  type CanvasPanelState,
-} from '../lib/panelWidths'
+import { AGENTS_MIN, LAYERS_MIN, fitPanelWidths } from '../lib/panelWidths'
 import { loadCanvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
 import { NO_INSETS, type StageInsets } from '../lib/viewFit'
@@ -182,31 +176,6 @@ function chromeLayout({
   const properties = agentsOpen ? EDGE + agentsWidth + 8 : EDGE
   const island = propertiesShown ? properties + INSPECTOR_W + 10 : agentsOpen ? EDGE + agentsWidth + 10 : EDGE
   return { toolRail, properties, island, left: toolRail + RAIL_W + 16, right: island + RAIL_W + 10 }
-}
-
-function isInspectorSlotOpen(
-  s: ReturnType<typeof useStore.getState>,
-  { guest, canvasId }: { guest: boolean; canvasId: string },
-): boolean {
-  const readOnly = guest || !canEditOpenCanvas(s)
-  if (readOnly) return false
-  if (s.canvas?.id === canvasId && s.tool === 'frame') return true
-  if (s.ctxMenu?.deferPanel) return false
-  const frameSelected = !!s.selectedId && !!s.canvas?.frames.some((f) => f.id === s.selectedId)
-  if (!frameSelected) return s.pagePanelOpen
-  const elementPicked = s.selectedElement?.frameId === s.selectedId
-  return (s.elementPanelOpen && elementPicked) || s.inspectorOpen
-}
-
-function closeInspectorSlot() {
-  useStore.setState((s) => {
-    const patch: Partial<ReturnType<typeof useStore.getState>> = {}
-    if (s.tool === 'frame') patch.tool = 'select'
-    if (s.inspectorOpen) patch.inspectorOpen = false
-    if (s.elementPanelOpen) patch.elementPanelOpen = false
-    if (s.pagePanelOpen) patch.pagePanelOpen = false
-    return patch
-  })
 }
 
 const STARTER_HTML = `<!doctype html>
@@ -288,94 +257,18 @@ export function CanvasPage({
       /* Resizing still works when preferences cannot be saved. */
     }
   }, [panelWidths])
-  /* open on wide desktop for anyone signed in: an editor gets the Agents panel,
-     a viewer or commenter its Comments tab alone (ActivityPanel). Narrow split
-     panes start with it closed so the 1-panel cap leaves room for Layers or the
-     canvas. A guest has no panel at all. */
-  const [showActivity, setShowActivity] = useState(() => !guest && readCanvasLayout() === 'wide')
-  const showActivityRef = useRef(showActivity)
-  const isNarrowRef = useRef(isNarrow)
-  useEffect(() => {
-    showActivityRef.current = showActivity
-    isNarrowRef.current = isNarrow
-  }, [showActivity, isNarrow])
-
-  function openAgentsPanel() {
-    if (isNarrowRef.current) {
-      if (useStore.getState().layersOpen) useStore.setState({ layersOpen: false })
-      closeInspectorSlot()
-    }
-    showActivityRef.current = true
-    setShowActivity(true)
-  }
-
-  function closeAgentsPanel() {
-    showActivityRef.current = false
-    setShowActivity(false)
-  }
-
-  function toggleAgentsPanel() {
-    if (showActivityRef.current) closeAgentsPanel()
-    else openAgentsPanel()
-  }
-
-  /* In narrow desktop (640–900px), enforce a strict 1-panel cap across Layers,
-     Agents, and Inspector — covering store-driven opens (Layers toggle, frame
-     pick, element pick, Frame tool) and wide→narrow resizes without touching
-     saved wide-desktop panelWidths. Layers starts closed there, to leave the
-     canvas its room, and is back as it was once the window is wide again. */
-  useEffect(() => {
-    const readPanels = (s = useStore.getState()): CanvasPanelState => ({
-      layers: s.layersOpen,
-      agents: showActivityRef.current,
-      inspector: isInspectorSlotOpen(s, { guest, canvasId }),
-    })
-    let prev = readPanels()
-    let applying = false
-    const applyCap = (before: CanvasPanelState, current: CanvasPanelState) => {
-      if (applying) return
-      applying = true
-      try {
-        const resolved = enforceSingleCanvasPanel(before, current)
-        prev = resolved
-        if (!resolved.layers && current.layers) useStore.setState({ layersOpen: false })
-        if (!resolved.inspector && current.inspector) closeInspectorSlot()
-        if (!resolved.agents && current.agents) {
-          showActivityRef.current = false
-          setShowActivity(false)
-        }
-      } finally {
-        prev = readPanels()
-        applying = false
-      }
-    }
-    useStore.getState().resetLayersOpen()
-    prev = readPanels()
-    if (isNarrowRef.current) applyCap(prev, prev)
-    const unsubStore = useStore.subscribe((s) => {
-      if (applying) return
-      const next = readPanels(s)
-      if (!isNarrowRef.current) {
-        prev = next
-        return
-      }
-      if (next.layers === prev.layers && next.inspector === prev.inspector) {
-        prev = next
-        return
-      }
-      applyCap(prev, next)
-    })
-    const unsubLayout = subscribeCanvasLayout((layout) => {
-      isNarrowRef.current = layout === 'narrow'
-      useStore.getState().resetLayersOpen()
-      prev = readPanels()
-      if (layout === 'narrow') applyCap(prev, prev)
-    })
-    return () => {
-      unsubStore()
-      unsubLayout()
-    }
-  }, [canvasId, guest])
+  /* Agents is open on arrival in a wide window for anyone signed in: an editor
+     gets the whole panel, a viewer or commenter its Comments tab alone
+     (ActivityPanel). A guest has no panel at all. Layers starts as last chosen,
+     or closed in a narrow window, and again each time the layout changes. */
+  const agentsOpen = useStore((s) => s.agentsOpen) && !guest
+  const setAgentsOpen = useStore((s) => s.setAgentsOpen)
+  useLayoutEffect(() => {
+    const s = useStore.getState()
+    s.setAgentsOpen(readCanvasLayout() === 'wide')
+    s.resetLayersOpen()
+    return subscribeCanvasLayout(s.resetLayersOpen)
+  }, [])
   /* ?connect=1 (the "connect your agent" email) lands on the Connect AI
      modal; the flag comes off the URL once the page is up so a reload or a
      copied link does not reopen it */
@@ -555,7 +448,7 @@ export function CanvasPage({
     const state = useStore.getState()
     /* the composer is an editor's: readers (and guests) have none */
     if (guest || !state.canvas || !canEditOpenCanvas(state)) return
-    openAgentsPanel()
+    state.setAgentsOpen(true)
     if (state.uiHidden) state.toggleUiHidden()
     state.setPanelTab('tasks')
     state.requestComposerFocus()
@@ -568,7 +461,6 @@ export function CanvasPage({
       guest,
       presenting: !!presenting,
       hideUiActive,
-      agentsOpen: showActivity,
       openPalette: () => setPaletteOpen(true),
       openAgent,
       openShortcuts: () => setShortcutsOpen(true),
@@ -600,7 +492,6 @@ export function CanvasPage({
       },
       present,
       toggleHideUi,
-      toggleAgents: toggleAgentsPanel,
     }
     setActionHost(host)
   })
@@ -671,10 +562,14 @@ export function CanvasPage({
   /* the panel only shows when a frame-name click (or deep link) opened it —
      selecting a frame by clicking its surface must not slide it in */
   const inspectorOpen = useStore((s) => s.inspectorOpen)
+  const layersOpen = useStore((s) => s.layersOpen)
+  /* a narrow window has room for one side panel: the properties wait while
+     Layers or Agents is open, and opening them from the rail closes those (the
+     store's roomForPanel) */
+  const propertiesFit = !isNarrow || (!layersOpen && !agentsOpen)
   /* a right-click that selected the frame keeps the Inspector out until the
      context menu closes — it would slide in right under the open menu */
-  const deferPanel = useStore((s) => !!s.ctxMenu?.deferPanel)
-  const layersOpen = useStore((s) => s.layersOpen)
+  const deferPanel = useStore((s) => !!s.ctxMenu?.deferPanel) || !propertiesFit
   /* ⌘. — the canvas view with nothing over it; the board and PresentMode keep their chrome */
   const uiHidden = useStore((s) => s.uiHidden) && hideUiActive
   /* the element panel takes the frame inspector's spot once a pick opens
@@ -688,7 +583,7 @@ export function CanvasPage({
      from the rail, until closed */
   const pagePanelOpen = useStore((s) => s.pagePanelOpen)
   const frameToolActive = useStore((s) => s.tool === 'frame')
-  const templatesShown = editorReady && frameToolActive
+  const templatesShown = editorReady && frameToolActive && propertiesFit
   const pageShown = !templatesShown && !readOnly && !frameSelected && pagePanelOpen && !deferPanel
   /* the frame Inspector, the element panel or the Page panel, whichever has the slot */
   const propertiesShown =
@@ -709,7 +604,7 @@ export function CanvasPage({
   const fixedChrome = chromeLayout({
     layersOpen,
     propertiesShown,
-    agentsOpen: showActivity,
+    agentsOpen,
     layersWidth: 0,
     agentsWidth: 0,
     docked,
@@ -720,14 +615,14 @@ export function CanvasPage({
     /* docked, the panels squeeze the stage itself, so it keeps a usable width */
     reserved: fixedChrome.left + fixedChrome.right + rulerInset + (docked ? DOCKED_STAGE_MIN : 0),
     layersOpen,
-    agentsOpen: showActivity,
+    agentsOpen,
   })
   const layersWidth = panels.layers
   const agentsWidth = panels.agents
   const chrome = chromeLayout({
     layersOpen,
     propertiesShown,
-    agentsOpen: showActivity,
+    agentsOpen,
     layersWidth,
     agentsWidth,
     docked,
@@ -742,7 +637,7 @@ export function CanvasPage({
         if (command === 'rulers') s.toggleRulers()
         else if (command === 'ui' && hideUiActive) toggleHideUi()
         else if (command === 'layers') s.setLayersOpen(!s.layersOpen)
-        else if (command === 'agents') toggleAgentsPanel()
+        else if (command === 'agents') s.setAgentsOpen(!s.agentsOpen)
       }),
     [hideUiActive],
   )
@@ -753,10 +648,10 @@ export function CanvasPage({
       ui: !uiHidden,
       uiToggle: hideUiActive,
       layers: layersOpen,
-      agents: showActivity,
+      agents: agentsOpen,
       selection: hasSelection,
     })
-  }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity, hasSelection])
+  }, [rulers, uiHidden, hideUiActive, layersOpen, agentsOpen, hasSelection])
   useEffect(() => () => syncViewMenu(NO_CANVAS), [])
   const chromeVars = {
     '--chrome-top': isPhone ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset}px`,
@@ -809,7 +704,6 @@ export function CanvasPage({
     /* --app-inset is 0 normally; the impersonation shell raises it so this
        fixed layer starts below the banner instead of under it */
     <div
-      data-canvas-layout={canvasLayout}
       className={cn('fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] bg-canvas', mobileGuest && 'flex flex-col')}
     >
       {/* Floating pills over the canvas, which shows through the transparent
@@ -1033,14 +927,14 @@ export function CanvasPage({
                 isPhone ? 'top-[56px] right-2 left-2' : 'top-3.5 right-[var(--chrome-right)]',
               )}
             >
-              {pendingProposal && mutedProposal !== pendingProposal.id && !(showActivity && panelTab === 'memory') && (
+              {pendingProposal && mutedProposal !== pendingProposal.id && !(agentsOpen && panelTab === 'memory') && (
                 <div className="flex items-center rounded-pill bg-surface shadow-ring">
                   <Button
                     variant="bare"
                     className="h-8 pr-1 pl-3 text-label font-medium text-ink hover:bg-transparent hover:text-ink"
                     onClick={() => {
                       useStore.getState().setPanelTab('memory')
-                      openAgentsPanel()
+                      setAgentsOpen(true)
                     }}
                   >
                     <DoopMark size={12} /> {t('canvas.memorySuggestionReview')}
@@ -1064,7 +958,7 @@ export function CanvasPage({
                   title={t('canvas.openMemory')}
                   onClick={() => {
                     useStore.getState().setPanelTab('memory')
-                    openAgentsPanel()
+                    setAgentsOpen(true)
                     setDecisionToast(null)
                   }}
                 >
@@ -1099,15 +993,15 @@ export function CanvasPage({
                   /* the other panel keeps the width it shows, not a larger saved
                        one the window had squeezed */
                   onResize: (layers) =>
-                    setPanelWidths((widths) => ({ layers, agents: showActivity ? panels.agents : widths.agents })),
+                    setPanelWidths((widths) => ({ layers, agents: agentsOpen ? panels.agents : widths.agents })),
                 }}
               />
             )}
-            {isPhone && !showActivity && !guest && (
+            {isPhone && !agentsOpen && !guest && (
               <MobilePanelTabs
                 onOpen={(tab) => {
                   useStore.getState().setPanelTab(tab)
-                  openAgentsPanel()
+                  setAgentsOpen(true)
                 }}
               />
             )}
@@ -1138,10 +1032,10 @@ export function CanvasPage({
               </SelectedFrame>
             )}
             {!isPhone && pageShown && <PagePanel surface={panelSurface} style={{ right: chrome.properties }} />}
-            {!isPhone && showActivity && (
+            {!isPhone && agentsOpen && (
               <ActivityPanel
                 canvasId={canvasId}
-                onClose={closeAgentsPanel}
+                onClose={() => setAgentsOpen(false)}
                 surface={panelSurface}
                 style={{ right: docked ? 0 : EDGE }}
                 resize={{
@@ -1159,15 +1053,15 @@ export function CanvasPage({
               <SideRail
                 style={{ right: chrome.island }}
                 docked={docked}
-                agentsOpen={showActivity}
-                onToggleAgents={toggleAgentsPanel}
+                agentsOpen={agentsOpen}
+                onToggleAgents={() => setAgentsOpen(!agentsOpen)}
                 inspectorOpen={propertiesShown}
                 inspectorAvailable={!readOnly}
                 inspectTarget={frameSelected ? (elementPicked ? 'element' : 'frame') : 'page'}
                 onToggleInspector={() => {
                   const s = useStore.getState()
                   if (!frameSelected) {
-                    s.setPagePanelOpen(!s.pagePanelOpen)
+                    s.setPagePanelOpen(!pageShown)
                     return
                   }
                   if (propertiesShown) {
@@ -1327,10 +1221,7 @@ export function CanvasPage({
               <SelectedFrame>{(frame) => <Inspector frame={frame} surface="inline" />}</SelectedFrame>
             </SheetContent>
           </Sheet>
-          <Sheet
-            open={showActivity && !uiHidden}
-            onOpenChange={(open) => (open ? openAgentsPanel() : closeAgentsPanel())}
-          >
+          <Sheet open={agentsOpen && !uiHidden} onOpenChange={setAgentsOpen}>
             <SheetContent
               side="bottom"
               showCloseButton={false}
@@ -1340,7 +1231,7 @@ export function CanvasPage({
               className="max-h-[calc(100svh-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.canvasActivity')}</SheetTitle>
-              <ActivityPanel canvasId={canvasId} onClose={closeAgentsPanel} surface="inline" />
+              <ActivityPanel canvasId={canvasId} onClose={() => setAgentsOpen(false)} surface="inline" />
             </SheetContent>
           </Sheet>
         </>
@@ -1536,10 +1427,7 @@ function CanvasIdMenu({ canvasId, onCopied }: { canvasId: string; onCopied: (msg
           focus="ring"
           aria-label={t('canvas.canvasIdMenu')}
           title={t('canvas.canvasIdTitle')}
-          className={cn(
-            badgeVariants({ interactive: true }),
-            'canvas-phone:hidden canvas-narrow:hidden data-[state=open]:bg-current/10',
-          )}
+          className={cn(badgeVariants({ interactive: true }), 'max-md:hidden data-[state=open]:bg-current/10')}
         >
           {canvasId}
         </Pressable>

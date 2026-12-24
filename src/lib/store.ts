@@ -152,6 +152,8 @@ export interface State {
   propertiesClosed: boolean
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
+  /** the Agents panel is showing; each canvas opens with it in a wide window (CanvasPage) */
+  agentsOpen: boolean
   /** which face the Layers panel shows: the layer tree, or the design tokens */
   layersTab: 'layers' | 'components' | 'tokens'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
@@ -386,6 +388,7 @@ export interface State {
   setLayersOpen(v: boolean): void
   /** Layers as the window starts with it: closed in a narrow one, else as last chosen in a window with room */
   resetLayersOpen(): void
+  setAgentsOpen(v: boolean): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
@@ -433,6 +436,13 @@ let layersChoice = readFlag(LAYERS_OPEN_KEY, true)
 
 function layersOpenAtRest(): boolean {
   return layersChoice && readCanvasLayout() !== 'narrow'
+}
+
+/** What opening a side panel closes: a narrow window has room for one. The
+ *  properties are not closed but wait behind Layers and Agents (CanvasPage's
+ *  `propertiesFit`), so a pick made in Layers leaves Layers open. */
+function roomForPanel(): Partial<State> {
+  return readCanvasLayout() === 'narrow' ? { layersOpen: false, agentsOpen: false } : {}
 }
 
 /**
@@ -518,6 +528,7 @@ export const useStore = create<State>((set, get) => ({
   elementPanelOpen: false,
   propertiesClosed: readFlag(PROPERTIES_CLOSED_KEY, false),
   layersOpen: layersOpenAtRest(),
+  agentsOpen: false,
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
@@ -1010,7 +1021,9 @@ export const useStore = create<State>((set, get) => ({
     if (frame && state.canvas) state.setActivePage(framePageId(state.canvas, frame))
     set((s) => frameSelection(s, ids, opts))
   },
-  setTool: (tool) => set((s) => (toolAllowed(tool, roleOf(s)) ? { tool } : {})),
+  /* the Frame tool opens its templates in the properties slot */
+  setTool: (tool) =>
+    set((s) => (toolAllowed(tool, roleOf(s)) ? { ...(tool === 'frame' && roomForPanel()), tool } : {})),
   setRole: (role, approver) =>
     set((s) => {
       if (!s.canvas) return {}
@@ -1025,8 +1038,8 @@ export const useStore = create<State>((set, get) => ({
   setPanMode: (panMode) => set({ panMode }),
   setFileDragging: (fileDragging) => set({ fileDragging }),
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
-  showInspector: () => set((s) => (s.propertiesClosed || s.inspectorOpen ? s : { inspectorOpen: true })),
-  setPagePanelOpen: (pagePanelOpen) => set({ pagePanelOpen }),
+  showInspector: () => set((s) => (s.propertiesClosed ? s : { ...roomForPanel(), inspectorOpen: true })),
+  setPagePanelOpen: (pagePanelOpen) => set({ ...(pagePanelOpen && roomForPanel()), pagePanelOpen }),
   openCtxMenu: (ctxMenu) => set({ ctxMenu }),
   closeCtxMenu: () => set({ ctxMenu: null }),
   setCommentDrag: (commentDrag) => set({ commentDrag }),
@@ -1094,20 +1107,21 @@ export const useStore = create<State>((set, get) => ({
   },
   openElementPanel: () => {
     writeFlag(PROPERTIES_CLOSED_KEY, false)
-    set({ elementPanelOpen: true, propertiesClosed: false })
+    set({ ...roomForPanel(), elementPanelOpen: true, propertiesClosed: false })
   },
   openInspector: () => {
     writeFlag(PROPERTIES_CLOSED_KEY, false)
-    set({ inspectorOpen: true, propertiesClosed: false })
+    set({ ...roomForPanel(), inspectorOpen: true, propertiesClosed: false })
   },
   setLayersOpen: (layersOpen) => {
     if (readCanvasLayout() !== 'narrow') {
       layersChoice = layersOpen
       writeFlag(LAYERS_OPEN_KEY, layersOpen)
     }
-    set({ layersOpen })
+    set({ ...(layersOpen && roomForPanel()), layersOpen })
   },
   resetLayersOpen: () => set({ layersOpen: layersOpenAtRest() }),
+  setAgentsOpen: (agentsOpen) => set({ ...(agentsOpen && roomForPanel()), agentsOpen }),
   setLayersTab: (layersTab) => set({ layersTab }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
   toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden, ...(s.uiHidden ? {} : { selectedGuideId: null }) })),

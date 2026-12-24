@@ -6,6 +6,8 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 
 const board = canvasFrame({ id: 'board', name: 'Board', x: 0, y: 0, width: 294, height: 256 })
 const LAYERS = '[data-slot="panel"]:has([aria-label="Resize Layers panel"])'
+const AGENTS = '[data-slot="panel"]:has([aria-label="Resize Agents panel"])'
+const INSPECT_ELEMENT = '[role="toolbar"] button[aria-label="Element properties"]'
 const LAYERS_BUTTON = '[role="toolbar"][aria-label="Layers panel"] button[aria-label^="Layers"]'
 
 /* The layout is the window's width and its pointer together (readCanvasLayout), and part of what follows it is CSS. */
@@ -80,5 +82,39 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     expect(await page.$eval(`${LAYERS} [data-slot="panel-search"] input`, (el) => getComputedStyle(el).fontSize)).toBe(
       size,
     )
+  })
+
+  it('keeps Layers open while its rows are picked in a narrow window, until the properties are asked for', async () => {
+    const page = await pages.open()
+    await resize(page, 760, 'mouse')
+    const html = '<body><p id="one">One</p><p id="two">Two</p></body>'
+    await openCanvasPage(page, [{ ...board, html }])
+    await page.click(LAYERS_BUTTON)
+    await page.waitForSelector('[role="treeitem"][data-row-key="board"]')
+    await page.click('[role="treeitem"][data-row-key="board"]')
+    await page.waitForSelector('[role="treeitem"][data-row-key="board|#one"]')
+    for (const id of ['one', 'two']) {
+      await page.keyboard.press('ArrowDown')
+      await page.waitForSelector(`[role="treeitem"][data-row-key="board|#${id}"][aria-selected="true"]`)
+    }
+
+    await page.click(INSPECT_ELEMENT)
+    await page.waitForSelector(LAYERS, { hidden: true })
+    expect(await page.$(INSPECT_ELEMENT)).toBeNull()
+  })
+
+  it('opens with Agents in a wide window only, and keeps it when that window is narrowed', async () => {
+    const page = await pages.open()
+    await resize(page, 760, 'mouse')
+    await openCanvasPage(page, [board])
+    expect(await page.$(AGENTS)).toBeNull()
+
+    await resize(page, 1440, 'mouse')
+    await page.reload()
+    await page.waitForFunction(() => 'canvasPageHarness' in window)
+    await page.waitForSelector(AGENTS)
+    await resize(page, 760, 'mouse')
+    await page.waitForSelector(LAYERS, { hidden: true })
+    expect(await page.$(AGENTS)).not.toBeNull()
   })
 })

@@ -172,14 +172,12 @@ describe.skipIf(!findBrowserPath())('desktop canvas tools', () => {
     const agentsPanel = '[data-slot="panel"]:has([aria-label="Resize Agents panel"])'
     const pagePanel = '[data-slot="panel"]:has(input[aria-label="Background"])'
 
-    expect(await page.$eval('[data-canvas-layout]', (el) => el.getAttribute('data-canvas-layout'))).toBe('wide')
     await page.waitForSelector(panel)
     await page.waitForSelector(agentsPanel)
 
     // Resizing from wide to 760px narrow collapses to at most 1 open panel without mutating saved widths
     await page.setViewport({ width: 760, height: 800 })
-    await page.waitForSelector('[data-canvas-layout="narrow"]')
-    expect(await page.$(panel)).toBeNull()
+    await page.waitForSelector(panel, { hidden: true })
     expect(await page.$(agentsPanel)).not.toBeNull()
     expect(await page.$eval(tools, (el) => el.getAttribute('aria-orientation'))).toBe('vertical')
     expect(await page.$eval('.stage', (el) => el.getBoundingClientRect().width)).toBeGreaterThan(250)
@@ -208,15 +206,14 @@ describe.skipIf(!findBrowserPath())('desktop canvas tools', () => {
 
     // Exact 900px fine stays narrow desktop; coarse switches to phone
     await page.setViewport({ width: 900, height: 800 })
-    await page.waitForSelector('[data-canvas-layout="narrow"]')
+    await page.waitForFunction(() => innerWidth === 900)
+    await page.waitForSelector('button[aria-label="Canvas actions"]')
     expect(await page.$eval(tools, (el) => el.getAttribute('aria-orientation'))).toBe('vertical')
     await page.setViewport({ width: 900, height: 800, isMobile: true, hasTouch: true })
-    await page.waitForSelector('[data-canvas-layout="phone"]')
-    expect(await page.$eval(tools, (el) => el.getAttribute('aria-orientation'))).toBe('horizontal')
+    await page.waitForSelector(`${tools}[aria-orientation="horizontal"]`)
 
     // Returning to wide restores the saved 340px Layers width
     await page.setViewport({ width: 1440, height: 900 })
-    await page.waitForSelector('[data-canvas-layout="wide"]')
     await page.waitForSelector(panel)
     expect(await page.$eval(panel, (el) => Math.round(el.getBoundingClientRect().width))).toBe(340)
   })

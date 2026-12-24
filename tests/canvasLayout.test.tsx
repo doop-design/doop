@@ -6,6 +6,7 @@ import { useCanvasLayout } from '../src/hooks/use-mobile'
 import { ZoomControls } from '../src/components/ZoomControls'
 import { Onboarding } from '../src/components/Onboarding'
 import { useCamera } from '../src/lib/camera'
+import { useStore } from '../src/lib/store'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 interface MediaState {
@@ -17,12 +18,15 @@ function installMatchMedia(initial: MediaState) {
   let state = { ...initial }
   const lists = new Map<string, { matches: boolean; listeners: Set<(e: MediaQueryListEvent) => void> }>()
 
-  const evaluate = (query: string): boolean => {
-    if (query === '(pointer: coarse)') return state.coarse
-    const below = query.match(/^\(width < ([\d.]+)rem\)$/)
-    if (below) return state.width < Number(below[1]) * 16
-    return false
-  }
+  /* a list matches when one of its queries does, and a query when all its conditions do */
+  const evaluate = (query: string): boolean =>
+    query.split(', ').some((one) =>
+      one.split(' and ').every((condition) => {
+        if (condition === '(pointer: coarse)') return state.coarse
+        const below = condition.match(/^\(width < ([\d.]+)rem\)$/)
+        return !!below && state.width < Number(below[1]) * 16
+      }),
+    )
 
   const original = window.matchMedia
   Object.defineProperty(window, 'matchMedia', {
@@ -105,6 +109,57 @@ describe('useCanvasLayout', () => {
       await act(async () => media.update(state))
       expect(layout(), `${state.width}px, ${state.coarse ? 'touch' : 'mouse'}`).toBe(expected)
     }
+  })
+})
+
+describe('side panels', () => {
+  const open = () => {
+    const { layersOpen, agentsOpen } = useStore.getState()
+    return { layersOpen, agentsOpen }
+  }
+  const bothOpen = () => useStore.setState({ layersOpen: true, agentsOpen: true })
+
+  it('closes Layers and Agents for each other and for the properties in a narrow window', () => {
+    media.update({ width: 760, coarse: false })
+    const s = useStore.getState()
+    s.setAgentsOpen(true)
+    expect(open()).toEqual({ layersOpen: false, agentsOpen: true })
+    s.setLayersOpen(true)
+    expect(open()).toEqual({ layersOpen: true, agentsOpen: false })
+
+    for (const openProperties of [
+      () => s.openInspector(),
+      () => s.openElementPanel(),
+      () => s.showInspector(),
+      () => s.setPagePanelOpen(true),
+      () => s.setTool('frame'),
+    ]) {
+      bothOpen()
+      openProperties()
+      expect(open(), String(openProperties)).toEqual({ layersOpen: false, agentsOpen: false })
+    }
+  })
+
+  it('leaves the open ones alone when a panel closes or another tool is picked', () => {
+    media.update({ width: 760, coarse: false })
+    const s = useStore.getState()
+    bothOpen()
+    s.setPagePanelOpen(false)
+    s.setTool('hand')
+    expect(open()).toEqual({ layersOpen: true, agentsOpen: true })
+  })
+
+  it.each([
+    { width: 1200, coarse: false },
+    { width: 901, coarse: true },
+    { width: 760, coarse: true },
+  ])('keeps the others open at $width px (touch: $coarse)', (state) => {
+    media.update(state)
+    const s = useStore.getState()
+    s.setLayersOpen(true)
+    s.setAgentsOpen(true)
+    s.openInspector()
+    expect(open()).toEqual({ layersOpen: true, agentsOpen: true })
   })
 })
 

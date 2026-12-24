@@ -1006,7 +1006,7 @@ function ItemNameInput({
       aria-label={t('panels.layersName')}
       variant="bare"
       inputSize="auto"
-      className="h-5 w-full bg-surface px-1 text-ink shadow-elevation-1-focus dense:text-body"
+      className="h-5 w-full bg-surface px-1 text-ink shadow-elevation-1-focus desktop:text-body"
       defaultValue={name}
       onFocus={(e) => e.target.select()}
       onPointerDown={(e) => e.stopPropagation()}
