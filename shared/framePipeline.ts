@@ -14,6 +14,7 @@ import {
   splice,
   stampParts,
   syncComponentHead,
+  syncMainDefaults,
   templateFromMain,
   usedComponentIds,
   type EngineContext,
@@ -228,9 +229,9 @@ function prepareMains(
     }
     claimed.add(id)
     const stamped = stampParts(found.el)
-    if (stamped) edits.push({ start: found.start, end: found.end, text: serializeOuter(found.el) })
-    const template = hosted(templateFromMain(found.el, ctx))
+    const template = hosted(templateFromMain(found.el, ctx, def))
     if (wouldCycle(store, id, template)) {
+      if (stamped) edits.push({ start: found.start, end: found.end, text: serializeOuter(found.el) })
       ctx.issues.push({
         code: 'nesting_cycle',
         message: `component “${def.name}” cannot contain itself; its change was not applied to other instances`,
@@ -252,6 +253,8 @@ function prepareMains(
       sameMarkupList(def.head, head) &&
       JSON.stringify(def.props) === JSON.stringify(props) &&
       JSON.stringify(def.slots) === JSON.stringify(slots)
+    if (syncMainDefaults(found.el, { ...def, props }, 'apply') || stamped)
+      edits.push({ start: found.start, end: found.end, text: serializeOuter(found.el) })
     if (same && def.mainFrameId === frameId) continue
     /* a main coming back with the same content is not a new revision */
     const next: ComponentDef =
@@ -277,7 +280,7 @@ function prepareMains(
 /**
  * Re-derive these definitions from their mains in this frame, as a write of the frame would,
  * and nothing else: no other main is looked at and no instance is rendered again. `html` is
- * the frame as the pass would leave it; it differs only where a main needed part keys.
+ * the frame as the pass would leave it; it differs only where a main needed part keys or root defaults.
  */
 export function rederiveFromMains(
   store: FrameWriteStore,

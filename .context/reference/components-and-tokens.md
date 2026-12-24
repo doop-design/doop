@@ -132,6 +132,9 @@ page: [INDEX.md](INDEX.md).
   own content instead (`reportBindings`). An unbound prop leaves the definition, but each instance
   keeps its value and shows it again once the prop is bound again. Tests: the `rewriting a main`
   cases in `componentTools.chrome.test.ts`.
+- On each write of a main's frame, `prepareMains` gives its root the same variant attributes as an
+  instance with default props. These stay out of the template so each instance gets its own values.
+  An existing main picks them up on its next write without a new component revision.
 - In the default compact editor, `src/lib/partStyles.ts` captures linked selections and
   `src/lib/propertyEdits.ts` queues guarded edits. The frame only previews gestures. Use
   `set-component-part-field` for unbound text or one independent style and `swap-component-child`
