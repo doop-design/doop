@@ -227,7 +227,7 @@ async function makeReady(
       const shared = sharedChanges.get(canvasId) ?? 0
       composed.set(id, { version: htmlKey(frame), shared, legacy: legacyFrameOf(canvasId, written.whole(frame)) })
     }
-    written = await writtenFrames(canvasId, () => worthAWorker(select()), cancelled)
+    written = await writtenFrames(canvasId, () => worthAWorker(select()), cancelled, written)
   }
 }
 

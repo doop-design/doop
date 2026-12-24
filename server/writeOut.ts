@@ -42,48 +42,61 @@ export interface WrittenFrames {
   /** The frame as it is now, with its HTML on it however often that is read: as written out ahead,
    *  or written out here where the frame has changed since. */
   whole: <F extends WireFrame>(frame: F) => F
+  /** by frame id, for a later call to go on from */
+  entries: ReadonlyMap<string, Written>
 }
 
 /**
  * Write out the frames `select` names. It is asked again after every wait, and what changed
  * meanwhile is written out again, so all of them are current when this resolves. A frame that
- * holds its HTML costs nothing to read and is left alone. It gives up once `stopped`, and
- * answers what it has.
+ * holds its HTML costs nothing to read and is left alone, and so is one still current in `before`,
+ * the answer of an earlier call. It gives up once `stopped`, and answers what it has.
  */
 export async function writtenFrames(
   canvasId: string,
   select: () => readonly Frame[],
   stopped: () => boolean = () => false,
+  before?: WrittenFrames,
 ): Promise<WrittenFrames> {
-  if (!select().some(rendersOnRead)) return { whole: (frame) => frame }
+  const entries = new Map(before?.entries)
+  const behind = () =>
+    select().filter((frame) => rendersOnRead(frame) && entries.get(frame.id)?.version !== htmlKey(frame))
+  if (behind().length) await catchUp(canvasId, entries, behind, stopped)
+  return {
+    entries,
+    whole: <F extends WireFrame>(frame: F): F => {
+      if (!rendersOnRead(frame)) return frame
+      const entry = entries.get(frame.id)
+      const current = entry?.version === htmlKey(frame as unknown as Frame) ? entry.html : undefined
+      return withHtml(frame as unknown as Frame, current ?? frame.html!) as unknown as F
+    },
+  }
+}
+
+/** Fill `entries` until no frame is `behind`. */
+async function catchUp(
+  canvasId: string,
+  entries: Map<string, Written>,
+  behind: () => readonly Frame[],
+  stopped: () => boolean,
+) {
   const reading: Reading = readings.get(canvasId) ?? { written: new Map(), readers: 0, waiting: [] }
   readings.set(canvasId, reading)
   reading.readers++
-  const mine = new Map<string, Written>()
   try {
-    while (!stopped()) {
-      const frames = select().filter(rendersOnRead)
+    for (let frames = behind(); frames.length && !stopped(); frames = behind()) {
       start(canvasId, reading, frames)
       let ready = true
       for (const { id } of frames) {
         const entry = reading.written.get(id)!
         if (entry.error) throw entry.error
         if (entry.html === undefined) ready = false
-        else mine.set(id, entry)
+        else entries.set(id, entry)
       }
-      if (ready) break
-      await new Promise<void>((resolve) => reading.waiting.push(resolve))
+      if (!ready) await new Promise<void>((resolve) => reading.waiting.push(resolve))
     }
   } finally {
     if (!--reading.readers) readings.delete(canvasId)
-  }
-  return {
-    whole: <F extends WireFrame>(frame: F): F => {
-      if (!rendersOnRead(frame)) return frame
-      const entry = mine.get(frame.id)
-      const current = entry?.version === htmlKey(frame as unknown as Frame) ? entry.html : undefined
-      return withHtml(frame as unknown as Frame, current ?? frame.html!) as unknown as F
-    },
   }
 }
 

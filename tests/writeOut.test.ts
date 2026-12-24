@@ -98,15 +98,17 @@ it('gives those who read the same canvas at once the same HTML, one of them leav
   expect(writtenHere).toEqual([])
 })
 
+/** A frame the worker refuses to write out, saying so each time it is asked to. */
+function refused(id: string) {
+  const { frame } = frameOf(id, id, 1)
+  const source = '<doop-use component="cpicture01" id="p1"></doop-use>' as SourceHtml
+  /* a checksum no rendering has */
+  setResidentSource(frame, source, () => `<p>${id}</p>`, 10, 'none', [def])
+  return frame
+}
+
 it('reads a frame here when the worker cannot write it out, and lets go of one that left memory', async () => {
   const said = vi.spyOn(console, 'error').mockImplementation(() => {})
-  const refused = (id: string) => {
-    const { frame } = frameOf(id, id, 1)
-    const source = '<doop-use component="cpicture01" id="p1"></doop-use>' as SourceHtml
-    /* a checksum no rendering has: the worker refuses it */
-    setResidentSource(frame, source, () => `<p>${id}</p>`, 10, 'none', [def])
-    return frame
-  }
   const [here, gone] = [refused('here'), refused('gone')]
   const ready = writtenFrames('canvas', () => [here, gone])
   unloadHtml(gone)
@@ -114,6 +116,22 @@ it('reads a frame here when the worker cannot write it out, and lets go of one t
   expect(whole(here).html).toBe('<p>here</p>')
   expect(whole(gone)).toBe(gone)
   expect(said).toHaveBeenCalled()
+})
+
+it('goes on from an earlier answer, writing out only what changed since', async () => {
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const asked = () => said.mock.calls.filter(([, canvasId]) => canvasId === 'again').length
+  const [same, changing] = [refused('same'), refused('changing')]
+  const frames = [same, changing]
+  const first = await writtenFrames('again', () => frames)
+  expect(asked()).toBe(2)
+  const second = await writtenFrames('again', () => frames, undefined, first)
+  expect(asked()).toBe(2)
+  expect(second.whole(same).html).toBe('<p>same</p>')
+  frames[1] = refused('changing')
+  const third = await writtenFrames('again', () => frames, undefined, second)
+  expect(asked()).toBe(3)
+  expect(third.whole(frames[1]).html).toBe('<p>changing</p>')
 })
 
 it('says where a pass writes out many frames in one turn, once per place', async () => {
