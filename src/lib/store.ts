@@ -172,6 +172,16 @@ export interface State {
   outlines: boolean
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
   layersCollapseAt: number
+  /** Find is open in the Layers tab, in the place of the page list and the tree. Each ⌘F makes a new object, so one
+   *  pressed while it is open puts the keyboard back in the field; `replace` came from ⌥⌘F. */
+  find: {
+    mode: 'find' | 'replace'
+    /** the panel was collapsed, and is again after */ panelWasShut: boolean
+  } | null
+  /** what Find last looked for, so opening it again starts from there */
+  findQuery: string
+  /** the Edit menu's Find next / previous; Find watches the stamp */
+  findStep: { dir: 1 | -1; at: number } | null
   connected: boolean
   /** the join for the current canvasId was refused: no such canvas (deleted,
    *  or the id in the URL was never one) — CanvasPage shows a not-found
@@ -384,6 +394,10 @@ export interface State {
   openInspector(): void
   setLayersOpen(v: boolean): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
+  openFind(mode: 'find' | 'replace'): void
+  closeFind(): void
+  setFindQuery(query: string): void
+  requestFindStep(dir: 1 | -1): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
   setViewport(v: Viewport): void
@@ -516,6 +530,9 @@ export const useStore = create<State>((set, get) => ({
   selectedGuideId: null,
   outlines: false,
   layersCollapseAt: 0,
+  find: null,
+  findQuery: '',
+  findStep: null,
   connected: false,
   canvasNotFound: false,
   signInRequired: false,
@@ -544,7 +561,13 @@ export const useStore = create<State>((set, get) => ({
                     .map((f) => [f.id, true as const]),
                 )
               : {},
-        ...(canvas?.id !== s.canvas?.id && { commentReplyDrafts: {}, openCommentThreadId: null, flyTo: null }),
+        ...(canvas?.id !== s.canvas?.id && {
+          commentReplyDrafts: {},
+          openCommentThreadId: null,
+          flyTo: null,
+          find: null,
+          findQuery: '',
+        }),
         stalePages: !canvas
           ? {}
           : loadedPageIds
@@ -1091,9 +1114,21 @@ export const useStore = create<State>((set, get) => ({
   },
   setLayersOpen: (layersOpen) => {
     writeFlag(LAYERS_OPEN_KEY, layersOpen)
-    set({ layersOpen })
+    /* collapsing the panel ends the Find in it */
+    set({ layersOpen, ...(layersOpen ? {} : { find: null }) })
   },
   setLayersTab: (layersTab) => set({ layersTab }),
+  /* Find opens a collapsed panel for as long as it is open: that is not the person's choice of panel, so the saved
+     flag keeps theirs */
+  openFind: (mode) =>
+    set((s) => ({
+      find: { mode, panelWasShut: s.find?.panelWasShut ?? !s.layersOpen },
+      layersOpen: true,
+      layersTab: 'layers',
+    })),
+  closeFind: () => set((s) => (s.find ? { find: null, ...(s.find.panelWasShut ? { layersOpen: false } : {}) } : s)),
+  setFindQuery: (findQuery) => set({ findQuery }),
+  requestFindStep: (dir) => set({ findStep: { dir, at: Date.now() } }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
   toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden, ...(s.uiHidden ? {} : { selectedGuideId: null }) })),
   setPrototypeMode: (prototypeMode) => set({ prototypeMode }),

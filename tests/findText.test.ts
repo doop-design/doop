@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { findInHtml, replaceInHtml } from '../src/lib/actions/findText'
+import { countMatches, findInRuns, replaceInHtml, textRuns, type FindOptions } from '../src/lib/actions/findText'
 
 const doc = (body: string) =>
   `<!doctype html><html><head><title>Plan</title><style>.plan{}</style></head><body>${body}</body></html>`
+const findInHtml = (html: string, query: string, options?: FindOptions) => findInRuns(textRuns(html), query, options)
 const bodyOf = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.innerHTML
 
-describe('findInHtml', () => {
+describe('findInRuns', () => {
   const html = doc('<h1>Pricing plan</h1><p>Pick a <b>Plan</b> today.</p><script>var plan = 1</script>')
 
   it('finds text a person reads, never scripts, styles or the title', () => {
@@ -20,9 +21,30 @@ describe('findInHtml', () => {
     expect(findInHtml(html, 'Plan', { matchCase: true })).toHaveLength(1)
   })
 
+  it('matches whole words when asked, bounded only where the query itself is a word', () => {
+    const words = doc('<p>plan planner replan plan-b план планы 4.99!</p>')
+    expect(findInHtml(words, 'plan', { wholeWords: true }).map((m) => m.after.slice(0, 3))).toEqual([' pl', '-b '])
+    expect(findInHtml(words, 'план', { wholeWords: true })).toHaveLength(1)
+    expect(findInHtml(words, '.99', { wholeWords: true })).toHaveLength(1)
+    expect(bodyOf(replaceInHtml(doc('<p>plan planner</p>'), 'plan', 'tier', { wholeWords: true })!.html)).toBe(
+      '<p>tier planner</p>',
+    )
+  })
+
   it('carries the text around the match', () => {
     const [first] = findInHtml(html, 'plan')
     expect(first).toMatchObject({ before: 'Pricing ', text: 'plan', after: '' })
+  })
+
+  it('cuts long text before a match at a word, so a narrow row still shows the match', () => {
+    const [hit] = findInHtml(doc('<p>Everything a growing team needs in one plan.</p>'), 'plan')
+    expect(hit).toMatchObject({ before: '…needs in one ', text: 'plan', after: '.' })
+  })
+
+  it('counts a query in plain text, for what a replacement brings back', () => {
+    expect(countMatches('Plan a plan', 'plan')).toBe(2)
+    expect(countMatches('Plan a plan', 'plan', { matchCase: true })).toBe(1)
+    expect(countMatches('anything', '')).toBe(0)
   })
 })
 
