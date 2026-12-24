@@ -74,10 +74,11 @@
   --ease-in-out-cubic: var(--ease-in-out-cubic);
   --breakpoint-xs: 30rem;
   /* Doop's mobile boundary, in one place. `md:` is the switch between the
-     phone layout and the desktop one, and useIsMobile() matches the same
-     900px in JS — keep the two in step or the canvas will render its mobile
-     sheets while the page is still in its desktop layout. */
-  --breakpoint-md: 56.25rem;
+     phone layout and the desktop one: 901px, so a 900px window is still a
+     phone. useIsMobile() asks the same in JS (MOBILE_QUERY) — keep the two in
+     step or the canvas will render its mobile sheets while the page is still
+     in its desktop layout. */
+  --breakpoint-md: 56.3125rem;
   --font-heading: var(--font-display);
   --font-sans: var(--font-ui);
   --color-sidebar-ring: var(--sidebar-ring);
