@@ -541,11 +541,11 @@ final class PrototypeFrameView: UIView {
 
     private func keyboardInput(for key: String) -> String? {
         switch key {
-        case "ArrowUp": return UIKeyInputUpArrow
-        case "ArrowDown": return UIKeyInputDownArrow
-        case "ArrowLeft": return UIKeyInputLeftArrow
-        case "ArrowRight": return UIKeyInputRightArrow
-        case "Escape": return UIKeyInputEscape
+        case "ArrowUp": return UIKeyCommand.inputUpArrow
+        case "ArrowDown": return UIKeyCommand.inputDownArrow
+        case "ArrowLeft": return UIKeyCommand.inputLeftArrow
+        case "ArrowRight": return UIKeyCommand.inputRightArrow
+        case "Escape": return UIKeyCommand.inputEscape
         case " ": return " "
         default: return key.count == 1 ? key.lowercased() : nil
         }
@@ -553,11 +553,11 @@ final class PrototypeFrameView: UIView {
 
     private func webKey(for input: String) -> String {
         switch input {
-        case UIKeyInputUpArrow: return "ArrowUp"
-        case UIKeyInputDownArrow: return "ArrowDown"
-        case UIKeyInputLeftArrow: return "ArrowLeft"
-        case UIKeyInputRightArrow: return "ArrowRight"
-        case UIKeyInputEscape: return "Escape"
+        case UIKeyCommand.inputUpArrow: return "ArrowUp"
+        case UIKeyCommand.inputDownArrow: return "ArrowDown"
+        case UIKeyCommand.inputLeftArrow: return "ArrowLeft"
+        case UIKeyCommand.inputRightArrow: return "ArrowRight"
+        case UIKeyCommand.inputEscape: return "Escape"
         case " ": return " "
         default: return input
         }
