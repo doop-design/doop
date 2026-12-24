@@ -216,7 +216,8 @@ interface KeptPerCanvas {
  */
 class Store {
   canvases = new Map<string, Canvas>()
-  private frameIndex = new Map<string, string>() // frameId -> canvasId
+  /** every frame in memory by id, with the canvas that holds it */
+  private frameIndex = new Map<string, { canvas: Canvas; frame: Frame }>()
   /** the page copy in flight per canvas, so the next one waits for it */
   private pageCopies = new Map<string, Promise<unknown>>()
   /** canvas-actors: canvases whose actor is open (read and followed), and the opens in flight */
@@ -386,7 +387,7 @@ class Store {
         if (htmlLoaded(f)) persist.saveFrame(f, true)
         else persist.saveFramePage(f.id, f.pageId)
       }
-      this.frameIndex.set(f.id, c.id)
+      this.frameIndex.set(f.id, { canvas: c, frame: f })
     }
     /* canvas-actors: its actor not read yet (rows can be missing) */
     if (c.frameStore !== 'actor' && c.frames.length && c.frames.every(htmlLoaded))
@@ -419,7 +420,7 @@ class Store {
   /** The frame, its canvas opened (`open`): for an entry point that names a frame alone.
    *  Undefined when there is no such frame. */
   async openFrame(frameId: string): Promise<Frame | undefined> {
-    const canvasId = this.frameIndex.get(frameId) ?? (await persist.frameCanvasId(frameId))
+    const canvasId = this.frameIndex.get(frameId)?.canvas.id ?? (await persist.frameCanvasId(frameId))
     if (!canvasId || !(await this.open(canvasId))) return undefined
     return this.getFrame(frameId)
   }
@@ -915,7 +916,7 @@ class Store {
       }
       if (holds.has(frame.id)) continue
       canvas.frames.splice(i, 1)
-      if (this.frameIndex.get(frame.id) === canvasId) this.frameIndex.delete(frame.id)
+      if (this.frameIndex.get(frame.id)?.canvas.id === canvasId) this.frameIndex.delete(frame.id)
     }
     for (const frame of read.values()) {
       if (htmlLoaded(frame)) {
@@ -923,7 +924,7 @@ class Store {
         unloadHtml(frame)
       } else repair.push(frame)
       canvas.frames.push(frame)
-      this.frameIndex.set(frame.id, canvasId)
+      this.frameIndex.set(frame.id, { canvas, frame })
     }
     canvas.frames.sort(byStack)
     for (const frame of repair) noteRefsUnknown(frame)
@@ -1049,7 +1050,8 @@ class Store {
   private dropCanvas(canvas: Canvas) {
     const canvasId = canvas.id
     this.canvases.delete(canvasId)
-    for (const frame of canvas.frames) if (this.frameIndex.get(frame.id) === canvasId) this.frameIndex.delete(frame.id)
+    for (const frame of canvas.frames)
+      if (this.frameIndex.get(frame.id)?.canvas.id === canvasId) this.frameIndex.delete(frame.id)
     this.lifecycle.forgetCanvas(canvasId)
     this.revisionsUsed.delete(canvasId)
     this.previewWanted.delete(canvasId)
@@ -1221,7 +1223,9 @@ class Store {
         this.reviewPreview(c.id)
     }
     if (c.previewFrameId !== undefined)
-      return c.previewFrameId && this.frameIndex.get(c.previewFrameId) === c.id ? c.previewFrameId : undefined
+      return c.previewFrameId && this.frameIndex.get(c.previewFrameId)?.canvas.id === c.id
+        ? c.previewFrameId
+        : undefined
     return c.frames.length ? c.frames.reduce((a, b) => (b.updatedAt > a.updatedAt ? b : a)).id : undefined
   }
 
@@ -1262,7 +1266,7 @@ class Store {
   setThumbnail(canvasId: string, frameId: string | null): Canvas | undefined {
     const c = this.getCanvas(canvasId)
     if (!c) return undefined
-    if (frameId !== null && this.frameIndex.get(frameId) !== canvasId) return undefined
+    if (frameId !== null && this.frameIndex.get(frameId)?.canvas.id !== canvasId) return undefined
     requireBoundary('store.setThumbnail')
     this.remember(c, ['thumbnailFrameId'])
     if (frameId) c.thumbnailFrameId = frameId
@@ -1426,7 +1430,7 @@ class Store {
     /* written whole, revisions and all (persist.saveCanvasCopy) */
     this.revisionsUsed.set(canvas.id, now)
     this.lifecycle.useCanvas(canvas.id, now)
-    for (const frame of frames) this.frameIndex.set(frame.id, canvas.id)
+    for (const frame of frames) this.frameIndex.set(frame.id, { canvas, frame })
     return canvas
   }
 
@@ -1516,7 +1520,7 @@ class Store {
     const live = this.slotCopiedPage(canvas, source, page, guides)
     canvas.frames.push(...frames)
     canvas.frames.sort(byStack)
-    for (const frame of frames) this.frameIndex.set(frame.id, canvasId)
+    for (const frame of frames) this.frameIndex.set(frame.id, { canvas, frame })
     canvas.updatedAt = Math.max(canvas.updatedAt, now)
     /* always: a canvas save made during the copy was queued with the page list before it, and
        lands after the copy's own write (persist's row order) */
@@ -1720,7 +1724,7 @@ class Store {
     recordUndo(() => {
       if (this.canvases.has(id)) return
       this.canvases.set(id, c)
-      for (const f of c.frames) this.frameIndex.set(f.id, id)
+      for (const f of c.frames) this.frameIndex.set(f.id, { canvas: c, frame: f })
       restorePages()
       if (actorOpen) this.actorsOpen.add(id)
       this.lifecycle.restoreCanvas(id)
@@ -2253,9 +2257,9 @@ class Store {
   }
 
   getFrame(frameId: string): Frame | undefined {
-    const canvasId = this.frameIndex.get(frameId)
-    if (!canvasId) return undefined
-    return this.canvases.get(canvasId)?.frames.find((f) => f.id === frameId)
+    const held = this.frameIndex.get(frameId)
+    /* a canvas that left memory takes its frames with it */
+    return held && this.canvases.get(held.canvas.id) === held.canvas ? held.frame : undefined
   }
 
   createFrame(
@@ -2311,11 +2315,11 @@ class Store {
     requireFeeder(canvasId, 'store.createFrame')
     c.frames.push(frame)
     c.frames.sort(byStack)
-    this.frameIndex.set(frame.id, canvasId)
+    this.frameIndex.set(frame.id, { canvas: c, frame })
     recordUndo(() => {
       const at = c.frames.indexOf(frame)
       if (at !== -1) c.frames.splice(at, 1)
-      if (this.frameIndex.get(frame.id) === canvasId) this.frameIndex.delete(frame.id)
+      if (this.frameIndex.get(frame.id)?.canvas.id === canvasId) this.frameIndex.delete(frame.id)
     })
     this.touchCanvas(c, now)
     this.saveFrameLater(frame, true)
@@ -2334,11 +2338,11 @@ class Store {
     const frame: Frame = { ...made, canvasId }
     c.frames.push(frame)
     c.frames.sort(byStack)
-    this.frameIndex.set(frame.id, canvasId)
+    this.frameIndex.set(frame.id, { canvas: c, frame })
     recordUndo(() => {
       const at = c.frames.indexOf(frame)
       if (at !== -1) c.frames.splice(at, 1)
-      if (this.frameIndex.get(frame.id) === canvasId) this.frameIndex.delete(frame.id)
+      if (this.frameIndex.get(frame.id)?.canvas.id === canvasId) this.frameIndex.delete(frame.id)
     })
     this.touchCanvas(c, frame.updatedAt)
     this.saveFrameLater(frame, true)
@@ -2464,11 +2468,11 @@ class Store {
   }
 
   deleteFrame(frameId: string): Frame | undefined {
-    const canvasId = this.frameIndex.get(frameId)
-    if (!canvasId) return undefined
-    const c = this.canvases.get(canvasId)
-    if (!c) return undefined
-    const idx = c.frames.findIndex((f) => f.id === frameId)
+    const held = this.frameIndex.get(frameId)
+    if (!held || !this.getFrame(frameId)) return undefined
+    const c = held.canvas
+    const canvasId = c.id
+    const idx = c.frames.indexOf(held.frame)
     if (idx === -1) return undefined
     requireBoundary('store.deleteFrame')
     checkPropertyCommit(canvasId)
@@ -2479,7 +2483,7 @@ class Store {
       if (!frame || this.canvases.get(canvasId) !== c || this.frameIndex.has(frameId)) return
       c.frames.push(frame)
       c.frames.sort(byStack)
-      this.frameIndex.set(frameId, canvasId)
+      this.frameIndex.set(frameId, { canvas: c, frame })
     })
     this.touchCanvas(c, Date.now())
     afterCommit(() => {
