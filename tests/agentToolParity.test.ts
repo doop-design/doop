@@ -90,12 +90,16 @@ const PARAM_DIFFERENCES: Record<string, { mcp?: string[]; resident?: string[] }>
      server/resident.ts); MCP names its canvas on every call */
   get_canvas: { resident: ['canvas_id'] },
   get_tokens: { resident: ['canvas_id'] },
+  /* an MCP agent checks a whole canvas a person hands it, many frames a call and their problems alone; a run
+     inspects the frame it is about to edit or has just written, and reads its outline */
+  inspect_frame: { mcp: ['frame_ids', 'page_id', 'after', 'problems_only'] },
 }
 
 /** Parameters optional over MCP that a resident run must pass. */
 const REQUIRED_BY_RESIDENT: Record<string, string[]> = {
   create_frame: ['width', 'height'], // a run sizes every frame it makes; an MCP call falls back to 640x480
   upload_font: ['source_url'], // its only source, with the file and base64 ones left out (above)
+  inspect_frame: ['frame_id'], // MCP names many frames another way (above); a run names the one frame
 }
 
 async function mcpTools() {

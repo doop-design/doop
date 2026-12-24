@@ -221,6 +221,13 @@ page: [INDEX.md](INDEX.md).
   `server/pageTools.ts`, the resident discovers frames by name or page through paginated `list_frames` and reads page details with `get_canvas`. A
   run whose only work was arranging counts as delivered (`arrangeWrites`). Tests: the page and
   `update_canvas` cases in `mcp-tools.test.ts`, `residentPageTools.chrome.test.ts`.
+- Batch inspection (`server/frameInspections.ts`). MCP's `inspect_frame` accepts `frame_ids` (up to 20)
+  or `canvas_id` with an optional `page_id`. It returns totals and only frames with layout problems.
+  Unreadable IDs appear in `missing`. Failed renders and frames not started within 30 seconds appear in
+  `failed`. A call renders up to 20 frames, two at a time. For a canvas or page, pass `next_after` as
+  `after` to continue. With `frame_id`, `problems_only` omits the design summary and automatic outline
+  but keeps requested selectors. The resident agent continues to inspect one frame at a time.
+  Tests in `inspectManyFrames.chrome.test.ts`, `frameInspections.test.ts` and `agentToolParity.test.ts`.
 - Fitting a frame to its content (`server/frameFit.ts`, `measureContent` in
   `server/screenshot.ts`): `fit_to_content` (`FIT_AXES`: `"height"`, `"width"`, `"both"`) on
   `update_frame`, `create_frame` and `set_frame_html`, for MCP agents and the resident alike
