@@ -15,7 +15,8 @@ vi.mock('../server/db/index.ts', async () => {
 const persist = await import('../server/db/persist.ts')
 const { store } = await import('../server/store.ts')
 const { CanvasLoadConflict } = await import('../server/canvasLifecycle.ts')
-const { FrameHtmlNotLoadedError, htmlLoaded } = await import('../server/frameHtml.ts')
+const { FrameHtmlNotLoadedError, htmlLoaded, isCanvasElement, setHtml, unloadHtml } =
+  await import('../server/frameHtml.ts')
 
 const HOUR = 60 * 60_000
 
@@ -727,4 +728,19 @@ describe('component edits during a cold load', () => {
     expect(run).toHaveBeenCalledTimes(2)
     expect(store.getFrame(firstId)!.html).toContain('>Save</button>')
   })
+})
+
+it('tells a standalone shape from the document a frame holds now', () => {
+  const canvas = store.createCanvas('shapes', 'owner')
+  const shape = '<html><body data-doop-canvas-element="rect"></body></html>'
+  const frame = store.createFrame(canvas.id, { name: 'A', html: '<p>a</p>' }, 'owner')!
+  expect(isCanvasElement(frame)).toBe(false)
+  store.updateFrame(frame.id, { html: shape }, 'owner')
+  expect([isCanvasElement(frame), isCanvasElement(frame)]).toEqual([true, true])
+  frame.html = '<p>assigned</p>'
+  expect(isCanvasElement(frame)).toBe(false)
+  setHtml(frame, shape)
+  expect(isCanvasElement(frame)).toBe(true)
+  unloadHtml(frame)
+  expect(() => isCanvasElement(frame)).toThrow(FrameHtmlNotLoadedError)
 })

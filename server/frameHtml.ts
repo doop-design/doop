@@ -83,8 +83,20 @@ export function residentOverview(frame: Pick<WireFrame, 'html'>) {
   return typeof size === 'number' ? undefined : size
 }
 
-/** Is a loaded frame a standalone shape? Asked of every frame of a canvas after each write to it. */
+/** What `isCanvasElement` last found, for the document it read; `forgetView` lets go of both. */
+const shapes = new WeakMap<Frame, { html: string; canvasElement: boolean }>()
+
+/** Is a loaded frame a standalone shape? Asked of every frame of a canvas after each write to it,
+ *  so a document is searched once. */
 export function isCanvasElement(frame: Frame): boolean {
+  const html: unknown = Object.getOwnPropertyDescriptor(frame, 'html')?.value
+  if (typeof html === 'string') {
+    const known = shapes.get(frame)
+    if (known?.html === html) return known.canvasElement
+    const canvasElement = isCanvasElementHtml(html)
+    shapes.set(frame, { html, canvasElement })
+    return canvasElement
+  }
   return residentOverview(frame)?.canvasElement ?? isCanvasElementHtml(frame.html)
 }
 
@@ -114,6 +126,7 @@ export function htmlKey(frame: Frame): symbol {
 
 export function forgetView(frame: Frame) {
   versions.delete(frame)
+  shapes.delete(frame)
   const current = resident(frame)
   if (current) views.delete(current.key)
   const large = largeReader(frame)
