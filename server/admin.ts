@@ -6,22 +6,14 @@ import { db } from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
 import { listAgentFeedback } from './agentFeedback.ts'
 import { agentFeedback } from './db/schema.ts'
+import { moderationRouter } from './contentSafety.ts'
 import * as workspaces from './workspaces.ts'
 import { loadOidcConfig, loginProvidersConfig } from './auth.ts'
 import { getInstanceSettings, ssoAdminSignedIn, updateInstanceSettings } from './instanceSettings.ts'
 import { isInstanceSettingsPatch } from '../shared/instanceSettings.ts'
 import { countCanvasesAndFrames, countCanvasesByOwner, readAllCanvases } from './canvasRows.ts'
 
-/**
- * Instance-admin surface, mounted at /api/admin (so already behind the
- * session gate in index.ts). It lists what exists; its few writes are the
- * instance's own settings and support fixes that run the app's own write
- * paths (adding an account to a workspace). The way in to a specific canvas
- * is impersonation — better-auth's own
- * /api/auth/admin/impersonate-user — not a privileged read here. That keeps
- * canAccessCanvas the single answer to "may this user see this canvas",
- * which matters because MCP shares it.
- */
+// Better Auth impersonation keeps admin canvas reads subject to canAccessCanvas.
 export const adminRouter = express.Router()
 
 /* 404 rather than 403: a non-admin should not learn the surface exists. */
@@ -29,6 +21,8 @@ adminRouter.use((req, res, next) => {
   if (!isAdmin(req.user)) return res.status(404).end()
   next()
 })
+
+adminRouter.use('/safety-reports', moderationRouter)
 
 /** The canvases changed last on the instance, newest first, with their owners, from their rows:
  *  the name, last change, frame count and preview of a canvas the server holds from its copy,

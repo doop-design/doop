@@ -10,6 +10,7 @@ import * as authSchema from '../db/auth-schema.ts'
 import { reportError } from '../errorReports.ts'
 import { emailShare } from '../canvasShares.ts'
 import * as userEvents from '../userEvents.ts'
+import { blockedRecipients } from '../userBlocks.ts'
 import { requireCanvas } from '../middleware/canvasAccess.ts'
 import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 
@@ -84,6 +85,8 @@ export function mountCanvasMemberRoutes(app: express.Express): void {
     if (row.id === c.ownerId) return res.status(400).json({ error: 'the owner already has access' })
     const isNew = !c.memberIds?.includes(row.id)
     if (isNew) {
+      if ((await blockedRecipients(req.user!.id, [row.id])).size)
+        return res.status(403).json({ error: 'This person is unavailable for invitations.' })
       await store.addMember(c.id, row.id, req.user!.id, role)
       void emailShare(req.user!, row.id, c)
       userEvents.notifyUsers([row.id], { type: 'canvases' })

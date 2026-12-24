@@ -29,7 +29,15 @@ const NEW_TABLES = [
 /* What the migrations after 0074 made. Taking 0074 back takes them back too (the server
    applies every migration newer than the journal's last row), so each must be undone here:
    a migration added after 0074 that creates a table or an index on an older table lists it. */
-const LATER_TABLES = ['component_refs', 'actor_ticket_holders', 'cli_agent_preferences', 'property_edits']
+const LATER_TABLES = [
+  'safety_reports',
+  'safety_terms',
+  'user_blocks',
+  'component_refs',
+  'actor_ticket_holders',
+  'cli_agent_preferences',
+  'property_edits',
+]
 const LATER_INDEXES = ['canvases_owner_idx', 'canvases_workspace_idx', 'canvases_link_access_idx']
 
 const HOUR = 60 * 60 * 1000

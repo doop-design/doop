@@ -16,6 +16,7 @@ import { dropWorkspaceFonts } from './fontLibrary.ts'
 import { dropWorkspaceAgents } from './customAgents.ts'
 import { dropWorkspaceSkills } from './skills.ts'
 import { notifyUsers } from './userEvents.ts'
+import { blockedRecipients } from './userBlocks.ts'
 import * as folders from './folders.ts'
 import { accessWrite, pendingActorRevoke, workspaceCanvasIds } from './accessReads.ts'
 import { countWorkspaceCanvases } from './canvasRows.ts'
@@ -967,6 +968,8 @@ workspacesRouter.post('/:id/members', async (req, res) => {
     .from(authSchema.user)
     .where(eq(authSchema.user.email, email))
   if (row) {
+    if ((await blockedRecipients(req.user!.id, [row.id])).size)
+      return res.status(403).json({ error: 'This person is unavailable for invitations.' })
     if (!(await addMember(ws.id, row.id, role, req.user!.id)))
       return res.status(400).json({ error: 'already a member' })
     const member: WorkspaceMember = {

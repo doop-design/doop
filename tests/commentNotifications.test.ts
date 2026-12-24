@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   sendMail: vi.fn(async (_mail: { to: string; subject: string; text: string }) => {}),
   mailable: vi.fn(async (ids: string[]) => ids.map((id) => ({ id, name: id, email: `${id}@example.com` }))),
   workspaceMembers: vi.fn((_id: string): string[] => []),
+  blockedRecipients: vi.fn(async (_senderId: string, _ids: string[]) => new Set<string>()),
+  blockedAuthors: vi.fn(async (_recipientId: string) => new Set<string>()),
 }))
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
@@ -26,6 +28,10 @@ vi.mock('../server/db/persist.ts', () => ({
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
 vi.mock('../server/mailer.ts', () => ({ mailerConfigured: true, sendMail: mocks.sendMail }))
 vi.mock('../server/notificationPrefs.ts', () => ({ mailableForComments: mocks.mailable }))
+vi.mock('../server/userBlocks.ts', () => ({
+  blockedRecipients: mocks.blockedRecipients,
+  blockedAuthors: mocks.blockedAuthors,
+}))
 vi.mock('../server/workspaces.ts', () => ({
   getWorkspace: (id: string) => ({ id, approvals: 'editors' }),
   workspaceMemberIds: mocks.workspaceMembers,
@@ -312,6 +318,24 @@ describe('@mentions', () => {
     actions.editComment(edited, 'alice', '@bob 48px', edited.editedAt, people)
     await deliver()
     expect(mails()).toHaveLength(2)
+  })
+
+  it('removes only blocked authors from both direct and already queued mail', async () => {
+    mocks.blockedRecipients.mockResolvedValueOnce(new Set(['bob']))
+    await mention('@bob no notification', ['bob'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sentTo()).toEqual([])
+    await comment('Also hidden', 'alice')
+    await comment('Still visible', 'carol')
+    mocks.blockedAuthors.mockImplementation(async (id) => new Set(id === 'bob' ? ['alice'] : []))
+    try {
+      await deliver()
+      const bob = mails().find((m) => m.to === 'bob@example.com')
+      expect(bob?.text).toContain('Still visible')
+      expect(bob?.text).not.toContain('Also hidden')
+    } finally {
+      mocks.blockedAuthors.mockImplementation(async () => new Set<string>())
+    }
   })
 
   it('emails a mentioned person at once, and leaves them out of the digest', async () => {
