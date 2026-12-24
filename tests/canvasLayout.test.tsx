@@ -140,6 +140,18 @@ describe('side panels', () => {
     }
   })
 
+  it('makes room for Find in a narrow window, and ends it when another panel takes the place of Layers', () => {
+    media.update({ width: 760, coarse: false })
+    const s = useStore.getState()
+    s.setLayersOpen(false)
+    s.setAgentsOpen(true)
+    s.openFind('find')
+    expect(open()).toEqual({ layersOpen: true, agentsOpen: false })
+    s.setAgentsOpen(true)
+    expect(open()).toEqual({ layersOpen: false, agentsOpen: true })
+    expect(useStore.getState().find).toBeNull()
+  })
+
   it('leaves the open ones alone when a panel closes or another tool is picked', () => {
     media.update({ width: 760, coarse: false })
     const s = useStore.getState()

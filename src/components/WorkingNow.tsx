@@ -19,7 +19,7 @@ export function WorkingNow({ style, className }: { style?: CSSProperties; classN
   return (
     <div
       className={cn(
-        'pointer-events-none absolute top-3.5 z-30 flex max-w-[min(420px,50vw)] flex-col items-start gap-1.5 transition-[left] duration-150 phone:top-auto phone:right-2 phone:bottom-[calc(52px+env(safe-area-inset-bottom))] phone:left-2! phone:max-w-none',
+        'pointer-events-none absolute top-3.5 z-30 flex max-w-[min(420px,50vw)] flex-col items-start gap-1.5 transition-[left] duration-150 phone:top-auto phone:right-2 phone:bottom-[calc(56px+env(safe-area-inset-bottom))] phone:left-2! phone:max-w-none',
         className,
       )}
       style={style}

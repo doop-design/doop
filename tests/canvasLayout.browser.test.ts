@@ -7,6 +7,7 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 const board = canvasFrame({ id: 'board', name: 'Board', x: 0, y: 0, width: 294, height: 256 })
 const LAYERS = '[data-slot="panel"]:has([aria-label="Resize Layers panel"])'
 const AGENTS = '[data-slot="panel"]:has([aria-label="Resize Agents panel"])'
+const FIND = '[data-slot="find"] input'
 const INSPECT_ELEMENT = '[role="toolbar"] button[aria-label="Element properties"]'
 const LAYERS_BUTTON = '[role="toolbar"][aria-label="Layers panel"] button[aria-label^="Layers"]'
 
@@ -71,17 +72,19 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
   })
 
   it.each([
-    { width: 760, pointer: 'mouse', size: '12px' },
-    { width: 1440, pointer: 'mouse', size: '12px' },
-  ] as const)('draws the Layers search at $size at $width px with a $pointer', async ({ width, pointer, size }) => {
+    { width: 760, pointer: 'mouse', size: '12.5px' },
+    { width: 1440, pointer: 'mouse', size: '12.5px' },
+    /* under 16px, iOS zooms into a focused field */
+    { width: 760, pointer: 'touch', size: '16px' },
+  ] as const)('draws the Find field at $size at $width px with a $pointer', async ({ width, pointer, size }) => {
     const page = await pages.open()
     await resize(page, width, pointer)
     await openCanvasPage(page, [board])
-    if (width < 901) await page.click(LAYERS_BUTTON)
-    await page.waitForSelector(LAYERS)
-    expect(await page.$eval(`${LAYERS} [data-slot="panel-search"] input`, (el) => getComputedStyle(el).fontSize)).toBe(
-      size,
-    )
+    await page.keyboard.down('Meta')
+    await page.keyboard.press('f')
+    await page.keyboard.up('Meta')
+    await page.waitForSelector(FIND)
+    expect(await page.$eval(FIND, (el) => getComputedStyle(el).fontSize)).toBe(size)
   })
 
   it('keeps Layers open while its rows are picked in a narrow window, until the properties are asked for', async () => {
@@ -116,5 +119,56 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     await resize(page, 760, 'mouse')
     await page.waitForSelector(LAYERS, { hidden: true })
     expect(await page.$(AGENTS)).not.toBeNull()
+  })
+
+  it('draws the phone strip as the desktop rail on its side', async () => {
+    const page = await pages.open()
+    /* the rail's thickness, and where each part starts and ends along it */
+    const measure = async (width: number) => {
+      await resize(page, width, 'touch')
+      await page.waitForSelector(
+        `[aria-label="Canvas tools"][aria-orientation="${width < 901 ? 'horizontal' : 'vertical'}"]`,
+      )
+      return page.evaluate(() => {
+        const tools = document.querySelector('[role="toolbar"][aria-label="Canvas tools"]')!
+        const bar = tools.getBoundingClientRect()
+        const across = bar.width > bar.height
+        const parts = [...tools.querySelectorAll('[data-slot="toolbar-button"], [data-slot="toolbar-divider"]')]
+        return {
+          thickness: across ? bar.height : bar.width,
+          length: across ? bar.width : bar.height,
+          parts: parts.map((part) => {
+            const box = part.getBoundingClientRect()
+            return across
+              ? { start: box.left - bar.left, length: box.width, inset: box.top - bar.top, thickness: box.height }
+              : { start: box.top - bar.top, length: box.height, inset: box.left - bar.left, thickness: box.width }
+          }),
+        }
+      })
+    }
+    await resize(page, 901, 'touch')
+    await openCanvasPage(page, [board])
+    const rail = await measure(901)
+    expect(rail.parts).toHaveLength(11)
+    expect(await measure(900)).toEqual(rail)
+  })
+
+  it('leaves a finger more room than the button it sees', async () => {
+    const page = await pages.open()
+    await resize(page, 390, 'touch')
+    await openCanvasPage(page, [board])
+    const hand = await page.$eval('[aria-label="Canvas tools"] [aria-label="Hand"]', (button) => {
+      const { left, right, top, bottom } = button.getBoundingClientRect()
+      return { middle: (left + right) / 2, right, top, bottom }
+    })
+    const toolAfterTap = async (x: number, y: number) => {
+      await page.click('[aria-label="Canvas tools"] [aria-label="Select"]')
+      await page.mouse.click(x, y)
+      return page.evaluate(() => window.canvasPageHarness.tool())
+    }
+    expect(await toolAfterTap(hand.middle, hand.top - 3)).toBe('hand')
+    expect(await toolAfterTap(hand.middle, hand.bottom + 3)).toBe('hand')
+    /* the 2px between two buttons belong to one or the other */
+    expect(['hand', 'frame']).toContain(await toolAfterTap(hand.right + 1, hand.top + 1))
   })
 })

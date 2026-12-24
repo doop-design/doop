@@ -175,6 +175,16 @@ export interface State {
   outlines: boolean
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
   layersCollapseAt: number
+  /** Find is open in the Layers tab, in the place of the page list and the tree. Each ⌘F makes a new object, so one
+   *  pressed while it is open puts the keyboard back in the field; `replace` came from ⌥⌘F. */
+  find: {
+    mode: 'find' | 'replace'
+    /** the panel was collapsed, and is again after */ panelWasShut: boolean
+  } | null
+  /** what Find last looked for, so opening it again starts from there */
+  findQuery: string
+  /** the Edit menu's Find next / previous, until Find takes it */
+  findStep: 1 | -1 | null
   connected: boolean
   /** the join for the current canvasId was refused: no such canvas (deleted,
    *  or the id in the URL was never one) — CanvasPage shows a not-found
@@ -390,6 +400,10 @@ export interface State {
   resetLayersOpen(): void
   setAgentsOpen(v: boolean): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
+  openFind(mode: 'find' | 'replace'): void
+  closeFind(): void
+  setFindQuery(query: string): void
+  requestFindStep(dir: 1 | -1): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
   setViewport(v: Viewport): void
@@ -438,11 +452,14 @@ function layersOpenAtRest(): boolean {
   return layersChoice && readCanvasLayout() !== 'narrow'
 }
 
+/* collapsing the panel ends the Find in it */
+const LAYERS_CLOSED = { layersOpen: false, find: null } satisfies Partial<State>
+
 /** What opening a side panel closes: a narrow window has room for one. The
  *  properties are not closed but wait behind Layers and Agents (CanvasPage's
  *  `propertiesFit`), so a pick made in Layers leaves Layers open. */
 function roomForPanel(): Partial<State> {
-  return readCanvasLayout() === 'narrow' ? { layersOpen: false, agentsOpen: false } : {}
+  return readCanvasLayout() === 'narrow' ? { ...LAYERS_CLOSED, agentsOpen: false } : {}
 }
 
 /**
@@ -538,6 +555,9 @@ export const useStore = create<State>((set, get) => ({
   selectedGuideId: null,
   outlines: false,
   layersCollapseAt: 0,
+  find: null,
+  findQuery: '',
+  findStep: null,
   connected: false,
   canvasNotFound: false,
   signInRequired: false,
@@ -566,7 +586,13 @@ export const useStore = create<State>((set, get) => ({
                     .map((f) => [f.id, true as const]),
                 )
               : {},
-        ...(canvas?.id !== s.canvas?.id && { commentReplyDrafts: {}, openCommentThreadId: null, flyTo: null }),
+        ...(canvas?.id !== s.canvas?.id && {
+          commentReplyDrafts: {},
+          openCommentThreadId: null,
+          flyTo: null,
+          find: null,
+          findQuery: '',
+        }),
         stalePages: !canvas
           ? {}
           : loadedPageIds
@@ -1118,11 +1144,25 @@ export const useStore = create<State>((set, get) => ({
       layersChoice = layersOpen
       writeFlag(LAYERS_OPEN_KEY, layersOpen)
     }
-    set({ ...(layersOpen && roomForPanel()), layersOpen })
+    set(layersOpen ? { ...roomForPanel(), layersOpen } : LAYERS_CLOSED)
   },
-  resetLayersOpen: () => set({ layersOpen: layersOpenAtRest() }),
+  resetLayersOpen: () => set(layersOpenAtRest() ? { layersOpen: true } : LAYERS_CLOSED),
   setAgentsOpen: (agentsOpen) => set({ ...(agentsOpen && roomForPanel()), agentsOpen }),
   setLayersTab: (layersTab) => set({ layersTab }),
+  /* Find opens a collapsed panel for as long as it is open: that is not the person's choice of panel, so the saved
+     flag keeps theirs */
+  openFind: (mode) =>
+    set((s) => ({
+      ...roomForPanel(),
+      find: { mode, panelWasShut: s.find?.panelWasShut ?? !s.layersOpen },
+      findStep: null,
+      layersOpen: true,
+      layersTab: 'layers',
+    })),
+  closeFind: () => set((s) => (s.find ? (s.find.panelWasShut ? LAYERS_CLOSED : { find: null }) : s)),
+  setFindQuery: (findQuery) => set({ findQuery }),
+  /* Find steps from the Layers tab, so another tab gives way to it */
+  requestFindStep: (dir) => set({ findStep: dir, layersTab: 'layers' }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
   toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden, ...(s.uiHidden ? {} : { selectedGuideId: null }) })),
   setPrototypeMode: (prototypeMode) => set({ prototypeMode }),

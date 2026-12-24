@@ -1127,9 +1127,9 @@ export function Stage({
 
       {pageLoading && <StageLoading opening={!canvasId} area={bounds ?? insets} />}
       {/* the tool rail: a vertical island to the right of the Layers panel on desktop
-            (the page sets --rail-left and --chrome-top), a centred 36px strip
-            8px off the bottom on phones and tablets: the zoom pill, the
-            working-now line and the access banner stack from its 44px top */}
+            (the page sets --rail-left and --chrome-top), the same island
+            on its side, centred 8px off the bottom, on phones and tablets: the zoom
+            pill, the working-now line and the access banner stack from its 48px top */}
       <div
         className={cn(
           'absolute bottom-[calc(8px+env(safe-area-inset-bottom))] left-1/2 z-[35] -translate-x-1/2',
@@ -1190,7 +1190,7 @@ export function Stage({
               inert={pageLoading}
               aria-orientation={isPhone ? 'horizontal' : 'vertical'}
               className={cn(
-                'shrink-0 desktop:w-10 desktop:flex-col',
+                'shrink-0 phone:h-10 desktop:w-10 desktop:flex-col',
                 pageLoading && 'opacity-40',
                 docked &&
                   'desktop:grow desktop:rounded-none desktop:border-r desktop:border-line-soft desktop:shadow-none',
@@ -1210,7 +1210,7 @@ export function Stage({
                   <ToolbarButton
                     aria-label={t(entry.label)}
                     aria-pressed={tool === entry.id}
-                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink"
+                    className="z-[1] hover:bg-transparent aria-pressed:text-ink"
                     onClick={() => setTool(entry.id)}
                   >
                     {TOOL_ICONS[entry.id]}

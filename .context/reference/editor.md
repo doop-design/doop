@@ -65,12 +65,19 @@ page: [INDEX.md](INDEX.md).
   (`PagesPanel.tsx`, viewers too; the link always names its page). Agents get the form in the MCP
   instructions, the guide's Pages bullet and the resident kickoff. Tests: `pageLink.fast.test.ts`, the
   "pages in the URL" cases in `tests/pageCanvas.browser.test.ts`.
-- Find in pages: the magnifier in the Pages heading (`PagesPanel.tsx`, viewers too) puts `PageFind.tsx` in the
-  place of the page list and the layer tree, as Figma's Find does. It finds pages and frames by name across every
-  page (`findInPages` in `src/lib/pageFind.ts`, pure: names only, so it finds frames on pages not loaded yet),
-  each frame under its page in reading order, the match marked. A page row opens the page; a frame row selects it
-  and flies to it, switching page; ↩ takes the first result; Esc or ✕ goes back to the lists. The layer search at
-  the bottom of the tree still searches inside the open page's frames. Tests: `pageFind.fast.test.ts`.
+- Find (⌘F, ⌥⌘F with the replace fields, or the magnifier in the Pages heading; viewers too, without replace) is the
+  canvas's one search. `FindPanel.tsx` takes the place of the page list and the layer tree in the Layers tab, as
+  Figma's Find does. `findInCanvas` (`src/lib/find.ts`, pure) reads the open page's frame names, layer names (what the
+  tree's row shows, or `div.hero` for an unnamed layer; an unnamed text layer goes by its tag, its words are the text
+  search's) and text (`findText.ts`), in document order under each frame. Other pages are searched by page and frame
+  name only, since a page not opened yet has no HTML here, and are listed apart. ↩ / ⇧↩, ↓ / ↑ and the Edit menu's
+  Find next / previous step through the open page's results, each picked and flown to; ↩ goes to another page only when
+  this one has none. From another tab they bring the Layers tab back first. A long list draws more as it is scrolled. One options button, as in Figma, holds Find / Replace, the kind to narrow to (`typeOf`,
+  `narrow`) with a count of each, Match case and Whole words. Replace is for text: it lists nothing else, and picking
+  another kind goes back to Find. It passes over locked layers and linked instances (a lock marks their rows), skips
+  identical matches, goes on to the first match after the new text, and Replace all is one undo step across frames. The state is the store's (`find`, `findQuery`): ⌘F opens a collapsed panel (a phone's
+  sheet) for as long as Find is open, without changing the saved choice; Esc or ✕ goes back to the lists. Tests:
+  `find.test.ts`, `findPanel.test.tsx`, `findText.test.ts`.
 
 ## Camera and view
 
@@ -356,15 +363,14 @@ page: [INDEX.md](INDEX.md).
   Paste, duplicate and ⌥-drag use `copiedFrames.ts` to point prototype links within each copied
   group at the new frames before recording history. Undo and redo relink recreated groups too.
   ⇧⌘U links (`setElementLink`: an
-  image or SVG is wrapped in the link, other layers' content is); ⌃C is the EyeDropper. ⌘F / ⌥⌘F is
-  the find bar (`FindBar.tsx`, `findText.ts`: text nodes only, locked layers found but never
-  replaced, identical matches skipped, replace-all is one undo step across frames).
+  image or SVG is wrapped in the link, other layers' content is); ⌃C is the EyeDropper. ⌘F / ⌥⌘F open
+  Find in the Layers tab (above, under the canvas's links).
   View toggles: ⇧' / ⇧C / ⌥⌘\ switch the view options (pixel grid, comment pins, cursors),
   ⌘Y outline mode (an adopted sheet in each frame's
   runtime, never saved or exported), ⌥L collapses the Layers tree. N / ⇧N zoom to the next frame in
   reading order, Home / End bring it into view, PgUp / PgDn change page. Tests:
   `actionRegistry.test.ts` (no chord bound twice per platform, nor over a tool key),
-  `actionChords.fast.test.ts`, `arrange.fast.test.ts`, `groupLayers.test.ts`, `findText.test.ts`.
+  `actionChords.fast.test.ts`, `arrange.fast.test.ts`, `groupLayers.test.ts`.
 
 ## Prototypes
 
