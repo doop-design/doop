@@ -7,7 +7,7 @@ import { canEditOpenCanvas, roleOf, useStore } from '../lib/store'
 import { followPageInUrl } from '../lib/pageUrl'
 import { useCanvasDocumentTitle } from '../lib/canvasDocumentTitle'
 import { takeSideButtons } from '../lib/sideButtons'
-import { MOD_KEY, PRESENT_SHORTCUT_HINT } from '../lib/keys'
+import { MOD_KEY } from '../lib/keys'
 import { setActionHost, type ActionHost } from '../lib/actions/registry'
 import { presentStartFrame } from '../lib/present'
 import { canHideUi, hideUiHinted } from '../lib/hideUi'
@@ -15,17 +15,13 @@ import { connect, disconnect, sendWs } from '../lib/ws'
 import { api, createCanvasBeside, errorMessage } from '../lib/api'
 import { navigate } from '../lib/navigate'
 import { DoopMark } from '../components/Logo'
+import { BarPill, TopBar, TopBarTitle, barPillIconBtn, barPrimaryBtn, barPrimaryCompactBtn } from '../components/TopBar'
 import {
-  BarDivider,
-  BarPill,
-  TopBar,
-  TopBarTitle,
-  barIconBtn,
-  barPillBtn,
-  barPillIconBtn,
-  barPrimaryBtn,
-  barPrimaryCompactBtn,
-} from '../components/TopBar'
+  CanvasActionPills,
+  CanvasActionsMenu,
+  CanvasActionsSheet,
+  type CanvasAction,
+} from '../components/CanvasActions'
 import { LivePresence } from '../components/LivePresence'
 import { claimNewCanvas, ensureTab, openExternal } from '../lib/desktop'
 import { Stage } from '../components/Stage'
@@ -67,21 +63,16 @@ import { openSupportChat, posthog } from '../lib/posthog'
 import { readCanvasLayout, subscribeCanvasLayout, useCanvasLayout } from '../hooks/use-mobile'
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../components/ui/sheet'
+import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import {
   BrainIcon,
   CopyIcon,
   ExportIcon,
-  GearIcon,
   ImportIcon,
-  LayersIcon,
   LinkIcon,
-  MoreHorizontalIcon,
   PlayIcon,
   PlusIcon,
-  PrototypeModeIcon,
-  ShareIcon,
   ShareUpIcon,
   XIcon,
 } from '../components/ui/icons'
@@ -97,7 +88,6 @@ import { Input } from '../components/ui/input'
 import { Field } from '../components/ui/field'
 import { Toast, ToastAction } from '../components/ui/toast'
 import { NoticeToast } from '../components/NoticeToast'
-import { Tooltip } from '../components/ui/tooltip'
 import { Modal, ModalActions, ModalLede, ModalTitle } from '../components/ui/modal'
 import { createCenteredFrame } from '../lib/framePlacement'
 import { RULER_PX } from '../components/Rulers'
@@ -237,7 +227,6 @@ export function CanvasPage({
   const mobileGuest = guest && isPhone
   const [guestSheetExpanded, setGuestSheetExpanded] = useState(true)
   useCanvasAppBanner(canvasId)
-  const prototypeMode = useStore((s) => s.prototypeMode)
   const [panelWidths, setPanelWidths] = useState(readPanelWidths)
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
   /* a day spent editing a canvas counts toward Home's GitHub star ask (StarCard) */
@@ -293,7 +282,6 @@ export function CanvasPage({
   /* Play starts on the selected frame, or on the page's flow start; the page
      holds only whether there is one, and the press works out which */
   const canPresent = useStore((s) => !!presentStartFrame(s.canvas, s.selectedId, s.activePageId))
-  /* one label for the bar's Play button and the phone sheet's Present row */
   const presentLabel = selectedId
     ? t('canvas.presentFromFrame')
     : canPresent
@@ -304,6 +292,26 @@ export function CanvasPage({
     const from = presentStartFrame(state.canvas, state.selectedId, state.activePageId)
     if (from) setPresenting(from)
   }
+  /* what this person can do from the bar, for each layout to draw (CanvasActions) */
+  const offered: (CanvasAction | false)[] = [
+    !readOnly && {
+      id: 'import',
+      Icon: ImportIcon,
+      label: t('canvas.import'),
+      title: t('canvas.importTitle'),
+      run: () => setShowImport(true),
+    },
+    !guest && {
+      id: 'export',
+      Icon: ExportIcon,
+      label: t('canvas.export'),
+      title: t('tools.exportTitle'),
+      run: openExport,
+    },
+    !guest && { id: 'share', Icon: ShareUpIcon, label: t('canvas.share'), run: () => setShowShare(true) },
+    { id: 'present', Icon: PlayIcon, label: presentLabel, disabled: !canPresent, run: present },
+  ]
+  const actions = offered.filter((action) => action !== false)
   /* returning from a GitHub App install: the setup redirect appends a signed
      pass — pull it off the URL and open the import modal on the repo picker */
   const [ghInstallPass, setGhInstallPass] = useState<string | null>(() => {
@@ -333,7 +341,6 @@ export function CanvasPage({
   /* the page's frames and the selection when Export opened — a snapshot,
      so canvas changes mid-flow don't swap what the checklist shows */
   const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[] } | null>(null)
-  const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -778,50 +785,7 @@ export function CanvasPage({
         </div>
         {isWide ? (
           <div className="ml-auto flex flex-none items-center gap-2">
-            {!guest && (
-              <BarPill>
-                {!readOnly && (
-                  <>
-                    <Button
-                      variant="bare"
-                      className={barPillBtn}
-                      onClick={() => setShowImport(true)}
-                      title={t('canvas.importTitle')}
-                    >
-                      <ImportIcon className="size-3.5" />
-                      {t('canvas.import')}
-                    </Button>
-                    <BarDivider className="mx-0.5" />
-                  </>
-                )}
-                <Button variant="bare" className={barPillBtn} onClick={openExport} title={t('tools.exportTitle')}>
-                  <ExportIcon className="size-3.5" />
-                  {t('canvas.export')}
-                </Button>
-              </BarPill>
-            )}
-            <BarPill>
-              {!guest && (
-                <Button variant="bare" className={barPillBtn} onClick={() => setShowShare(true)}>
-                  <ShareUpIcon className="size-3.5" />
-                  {t('canvas.share')}
-                </Button>
-              )}
-              <Tooltip label={canPresent ? `${presentLabel} · ${PRESENT_SHORTCUT_HINT}` : presentLabel} side="bottom">
-                <span className="inline-flex">
-                  <Button
-                    variant="bare"
-                    size="icon-sm"
-                    className={barPillIconBtn}
-                    aria-label={t('canvas.presentPrototypeLabel')}
-                    disabled={!canPresent}
-                    onClick={present}
-                  >
-                    <PlayIcon className="size-3.5" />
-                  </Button>
-                </span>
-              </Tooltip>
-            </BarPill>
+            <CanvasActionPills actions={actions} />
             {/* the bar's one black action — it opens the MCP connection modal;
                 an agent connected through a view or comment link could not
                 change anything, so readers are not offered it */}
@@ -850,56 +814,9 @@ export function CanvasPage({
               </Button>
             )}
             {isNarrow ? (
-              <DropdownMenu>
-                <Tooltip label={t('canvas.canvasActions')} side="bottom" align="end">
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant={docked ? 'bare' : 'ghost'}
-                      size={docked ? 'icon-sm' : 'icon'}
-                      className={docked ? barPillIconBtn : barIconBtn}
-                      aria-label={t('canvas.canvasActions')}
-                    >
-                      <MoreHorizontalIcon className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </Tooltip>
-                <DropdownMenuContent side="bottom" align="end" width="sm">
-                  {!readOnly && (
-                    <DropdownMenuItem onSelect={() => setShowImport(true)}>
-                      <ImportIcon size="rail" />
-                      {t('canvas.import')}
-                    </DropdownMenuItem>
-                  )}
-                  {!guest && (
-                    <DropdownMenuItem onSelect={openExport}>
-                      <ExportIcon size="rail" />
-                      {t('canvas.export')}
-                    </DropdownMenuItem>
-                  )}
-                  {!guest && (
-                    <DropdownMenuItem onSelect={() => setShowShare(true)}>
-                      <ShareUpIcon size="rail" />
-                      {t('canvas.share')}
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem disabled={!canPresent} onSelect={present}>
-                    <PlayIcon size="rail" />
-                    {presentLabel}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <CanvasActionsMenu actions={actions} docked={docked} />
             ) : (
-              <Tooltip label={t('canvas.canvasActions')} side="bottom" align="end">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={barIconBtn}
-                  aria-label={t('canvas.canvasActions')}
-                  onClick={() => setShowMobileActions(true)}
-                >
-                  <MoreHorizontalIcon className="size-4" />
-                </Button>
-              </Tooltip>
+              <CanvasActionsSheet actions={actions} guest={guest} onOpenLayers={() => setShowMobileLayers(true)} />
             )}
           </div>
         )}
@@ -1099,103 +1016,6 @@ export function CanvasPage({
       )}
       {isPhone && (
         <>
-          <Sheet open={showMobileActions} onOpenChange={setShowMobileActions}>
-            <SheetContent
-              side="bottom"
-              className="gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 pb-[env(safe-area-inset-bottom)] shadow-pop"
-            >
-              <div className="border-b border-line-soft px-5 py-4 pr-14">
-                <SheetTitle className="text-heading font-semibold">{t('canvas.canvasActions')}</SheetTitle>
-                <SheetDescription className="mt-1 text-copy text-ink-soft">
-                  {t('canvas.canvasActionsDescription')}
-                </SheetDescription>
-              </div>
-              {/* the same glyphs as the desktop bar and islands; pages live
-                  in the Layers sheet, as on desktop */}
-              <div className="grid gap-2 p-4 [&_svg]:size-3.5 [&_svg]:text-ink-soft">
-                <Button
-                  variant="ghost"
-                  className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
-                  onClick={() => {
-                    setShowMobileActions(false)
-                    setShowMobileLayers(true)
-                  }}
-                >
-                  <LayersIcon /> {t('canvas.layers')}
-                </Button>
-                {!readOnly && (
-                  <Button
-                    variant="ghost"
-                    className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
-                    onClick={() => {
-                      setShowMobileActions(false)
-                      setShowImport(true)
-                    }}
-                  >
-                    <ImportIcon /> {t('canvas.importWebsite')}
-                  </Button>
-                )}
-                {!guest && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
-                      onClick={() => {
-                        setShowMobileActions(false)
-                        openExport()
-                      }}
-                    >
-                      <ExportIcon /> Export frames
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
-                      onClick={() => {
-                        setShowMobileActions(false)
-                        setShowShare(true)
-                      }}
-                    >
-                      <ShareIcon /> {t('canvas.shareCanvas')}
-                    </Button>
-                  </>
-                )}
-                {/* the phone's tool strip has no room for the Edit / Prototype
-                    switch, so Prototype mode toggles here */}
-                <Button
-                  variant="ghost"
-                  className="h-11 justify-start gap-2.5 border-line bg-surface px-4 aria-pressed:bg-paper-deep"
-                  aria-pressed={prototypeMode}
-                  onClick={() => {
-                    setShowMobileActions(false)
-                    useStore.getState().setPrototypeMode(!prototypeMode)
-                  }}
-                >
-                  <PrototypeModeIcon /> {prototypeMode ? t('canvas.leavePrototypeMode') : t('canvas.prototypeMode')}
-                </Button>
-                {/* the bar's Play button, from the selected frame or the start */}
-                <Button
-                  variant="ghost"
-                  className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
-                  disabled={!canPresent}
-                  onClick={() => {
-                    setShowMobileActions(false)
-                    present()
-                  }}
-                >
-                  <PlayIcon /> {presentLabel}
-                </Button>
-                {!guest && (
-                  <Button
-                    variant="ghost"
-                    className="h-11 justify-start gap-2.5 px-4 text-ink-soft"
-                    onClick={() => navigate('/settings')}
-                  >
-                    <GearIcon /> {t('shell.settings')}
-                  </Button>
-                )}
-              </div>
-            </SheetContent>
-          </Sheet>
           <Sheet open={showMobileLayers && !uiHidden} onOpenChange={showLayersSheet}>
             <SheetContent
               side="bottom"

@@ -171,4 +171,41 @@ describe.skipIf(!findBrowserPath())('the canvas layout by width and pointer', ()
     /* the 2px between two buttons belong to one or the other */
     expect(['hand', 'frame']).toContain(await toolAfterTap(hand.right + 1, hand.top + 1))
   })
+
+  /* one list (CanvasActions) drawn three ways */
+  const ACTIONS = '[data-slot="top-bar"] button[aria-label="Canvas actions"]'
+  const layouts = [
+    { width: 1440, pointer: 'mouse', items: '[data-slot="top-bar"] button' },
+    { width: 760, pointer: 'mouse', items: '[role="menuitem"]' },
+    { width: 390, pointer: 'touch', items: '[role="dialog"] button' },
+  ] as const
+  const shownActions = (page: Page, items: string) =>
+    page.$$eval(items, (els) =>
+      els
+        .map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim() ?? '')
+        .map((name) => name.replace(/^Present .*/, 'Present'))
+        .filter((name) => /^(Import|Export|Share|Present)$/.test(name)),
+    )
+
+  it.each(layouts)('offers the same canvas actions at $width px with a $pointer', async ({ width, pointer, items }) => {
+    const page = await pages.open()
+    await resize(page, width, pointer)
+    await openCanvasPage(page, [board])
+    if (width < 901) await page.click(ACTIONS)
+    await page.waitForSelector(items)
+    expect(await shownActions(page, items)).toEqual(['Import', 'Export', 'Share', 'Present'])
+
+    const [exportAction] = await page.$$(`${items}::-p-text(Export)`)
+    await exportAction!.click()
+    await page.waitForSelector('[role="dialog"] ::-p-text(Export from Doop)')
+  })
+
+  it.each(layouts)('leaves Import out for a viewer at $width px with a $pointer', async ({ width, pointer, items }) => {
+    const page = await pages.open()
+    await resize(page, width, pointer)
+    await openCanvasPage(page, [board], '', { role: 'view' })
+    if (width < 901) await page.click(ACTIONS)
+    await page.waitForSelector(items)
+    expect(await shownActions(page, items)).toEqual(['Export', 'Share', 'Present'])
+  })
 })
