@@ -112,7 +112,14 @@ The built-in [Doop Agent](#the-doop-agent) runs once a user connects a model acc
 (or on the server's `ANTHROPIC_API_KEY` if you raise `RESIDENT_TASK_LIMIT`) — agents you connect
 yourself over MCP need no key.
 
-Or self-host the production build with Docker:
+Or self-host the production build with Docker. Leave `BUCKET` unset for disk storage, or configure
+a private S3-compatible bucket using the object storage settings in [.env.example](.env.example).
+
+**Before recreating the app**, check your shell and `.env` for an existing `BUCKET`. A nonempty
+value switches Doop to S3 without moving uploads. To migrate, stop the app, back up Postgres
+and `/app/data/assets`, then copy that directory's contents to the bucket root, preserving paths.
+Verify old image and font URLs. To switch back, stop the app and restore the latest bucket
+contents to persistent storage at `/app/data/assets` before restarting with `BUCKET` unset.
 
 ```bash
 BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d   # app + Postgres on :4400
