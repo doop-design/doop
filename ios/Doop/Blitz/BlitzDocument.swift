@@ -23,6 +23,10 @@ final class BlitzDocument: @unchecked Sendable {
         var protoAction: String?
         var protoTransition: String?
         var protoDuration: String?
+        var protoOverlayPosition: String?
+        var protoOverlayOffset: String?
+        var protoOverlayCloseOutside: String?
+        var protoOverlayBackdrop: String?
         var protoInteractions: String?
 
         var frameRect: CGRect? {
@@ -131,6 +135,12 @@ final class BlitzDocument: @unchecked Sendable {
     func element(matching selector: String) -> UInt64? {
         let node = doopblitz_doc_query_selector(handle, selector)
         return node == 0 ? nil : node
+    }
+
+    func elements(matching selector: String) -> [UInt64] {
+        guard let raw = doopblitz_doc_query_selector_all(handle, selector) else { return [] }
+        defer { doopblitz_string_free(raw) }
+        return (try? JSONDecoder().decode([UInt64].self, from: Data(String(cString: raw).utf8))) ?? []
     }
 
     func parent(of node: UInt64) -> UInt64? {

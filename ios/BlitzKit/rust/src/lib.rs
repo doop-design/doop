@@ -650,6 +650,20 @@ pub extern "C" fn doopblitz_doc_query_selector(doc: *const Doc, selector: *const
     raw(doc.base().query_selector(selector).ok().flatten())
 }
 
+/// Every element matching `selector`, as a JSON array of node ids. Free with
+/// `doopblitz_string_free`. An invalid selector yields an empty array.
+#[unsafe(no_mangle)]
+pub extern "C" fn doopblitz_doc_query_selector_all(doc: *const Doc, selector: *const c_char) -> *mut c_char {
+    let doc = unsafe { &*doc };
+    let selector = unsafe { cstr(selector) };
+    let ids: Vec<u64> = doc
+        .base()
+        .query_selector_all(selector)
+        .map(|nodes| nodes.iter().map(|id| id.as_u64()).collect())
+        .unwrap_or_default();
+    into_c_string(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()))
+}
+
 /// Parent element of a node, or 0 at the root.
 #[unsafe(no_mangle)]
 pub extern "C" fn doopblitz_node_parent(doc: *const Doc, node: u64) -> u64 {
@@ -709,6 +723,10 @@ pub extern "C" fn doopblitz_node_info(doc: *const Doc, node: u64) -> *mut c_char
         "protoAction": attr("data-doop-action"),
         "protoTransition": attr("data-doop-transition"),
         "protoDuration": attr("data-doop-duration"),
+        "protoOverlayPosition": attr("data-doop-overlay-position"),
+        "protoOverlayOffset": attr("data-doop-overlay-offset"),
+        "protoOverlayCloseOutside": attr("data-doop-overlay-close-outside"),
+        "protoOverlayBackdrop": attr("data-doop-overlay-backdrop"),
         "protoInteractions": attr("data-doop-interactions"),
     });
     into_c_string(info.to_string())

@@ -90,13 +90,18 @@ HTML/CSS engine (Stylo + Taffy + Parley), compiled into the app as a static libr
   Play prototype. It starts on the selected frame, else the page's flow start
   (`startFrameId`) or first visible frame, and presents the flow full screen. The
   player is native Blitz, not WebKit: `node_info` exposes the interaction data
-  attributes, a tap hit-tests the document and walks up the element chain, and
-  click interactions navigate, go back, or open external URLs. Screens outside
-  the canvas's resident HTML window are fetched through `frame-views` on demand.
-  Dissolve and slide/push transitions play as native view transitions. This is a
-  spike: overlays, scroll-to, hover/press/key/delay triggers, in-frame scrolling,
-  browser-history integration and script-dependent dynamic content are not
-  implemented yet.
+  attributes, input hit-tests the document and walks up the element chain, and a
+  document scan starts delay triggers. Click, pointer hover, press (with release
+  reversal), delay and hardware-keyboard triggers are recognized; navigation,
+  back, overlays (including anchored overlays and swap-overlay), close-overlay,
+  scroll-to and external URL actions run natively. Auto, actual, responsive,
+  fit-width, fit and fill scaling match the web player, with long screens
+  scrolling and their scroll position restored on Back. Dissolve, slide and push
+  transitions play as native view transitions, and screens outside the canvas's
+  resident HTML window are fetched through `frame-views` on demand. Frames remain
+  static Blitz documents: scripts never execute, scrolling inside a nested
+  overflow element is not replayed, and browser-history integration does not
+  apply to the native shell.
 - **Deep zoom tiles**: a base bitmap is capped at 3 bitmap pixels per CSS pixel and
   about two screens of pixels. When the screen density exceeds what the base bitmap
   holds, the part of the frame on screen (plus a 30% margin) is painted as a tile at

@@ -578,7 +578,7 @@ fn pick_selects_the_text_layer_not_its_inline_runs() {
 #[test]
 fn node_info_exposes_prototype_attributes() {
     let base = CString::new("https://doop.design/").unwrap();
-    let html = CString::new(r#"<!doctype html><html><body><button id="next" data-doop-on="click" data-doop-action="navigate:screen2" data-doop-transition="dissolve" data-doop-duration="250"><span>Next</span></button><div data-doop-interactions='[{"on":"key:Escape","action":"back"}]'></div></body></html>"#).unwrap();
+    let html = CString::new(r#"<!doctype html><html><body><button id="next" data-doop-on="click" data-doop-action="navigate:screen2" data-doop-transition="dissolve" data-doop-duration="250" data-doop-overlay-position="anchor" data-doop-overlay-offset="8,12" data-doop-overlay-close-outside="false" data-doop-overlay-backdrop="true"><span>Next</span></button><div data-doop-interactions='[{"on":"key:Escape","action":"back"}]'></div></body></html>"#).unwrap();
     unsafe {
         let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
         assert!(!doc.is_null());
@@ -592,6 +592,17 @@ fn node_info_exposes_prototype_attributes() {
         assert_eq!(value["protoAction"], "navigate:screen2");
         assert_eq!(value["protoTransition"], "dissolve");
         assert_eq!(value["protoDuration"], "250");
+        assert_eq!(value["protoOverlayPosition"], "anchor");
+        assert_eq!(value["protoOverlayOffset"], "8,12");
+        assert_eq!(value["protoOverlayCloseOutside"], "false");
+        assert_eq!(value["protoOverlayBackdrop"], "true");
+
+        let all = doopblitz_doc_query_selector_all(doc, CString::new("[data-doop-on],[data-doop-interactions]").unwrap().as_ptr());
+        let json = CStr::from_ptr(all).to_str().unwrap().to_string();
+        doopblitz_string_free(all);
+        let ids: Vec<u64> = serde_json::from_str(&json).unwrap();
+        assert_eq!(ids.len(), 2, "{json}");
+        assert!(ids.contains(&button), "{json}");
 
         let list = doopblitz_doc_query_selector(doc, CString::new("[data-doop-interactions]").unwrap().as_ptr());
         assert_ne!(list, 0);
