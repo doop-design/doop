@@ -8,6 +8,8 @@ Everything else is read on demand: open every page your change could affect.
 - [@TECHSTACK.md](TECHSTACK.md) - The stack, and the server rules that bite.
 - [@DESIGN.md](DESIGN.md) - Design tokens, type scale, shapes, theme and the UI component list.
 - [@CODESTYLE.md](CODESTYLE.md) - Formatting, lint, commit and TypeScript rules.
+- [STRUCTURE.md](STRUCTURE.md) - Where code goes, when to share it, how to fix a bug for good. Read it before adding a
+  module or a second way to do something.
 - [COMPONENTS.md](COMPONENTS.md) - What each UI primitive is for, its variants and sizes. Read it before building or
   changing a screen.
 - [LINT.md](LINT.md) - How lint is put together and tested. Read it before changing `.oxlintrc.json` or a lint plugin.

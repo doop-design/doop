@@ -54,6 +54,17 @@
   `doop/isolated-functions` (`scripts/lint-isolated-functions.mjs`, over `server/`, `shared/` and `cli/`) checks
   both, so a stray reference fails lint instead of throwing `… is not defined` in Chromium.
 
+## Structure
+
+Where code goes, when to share it and how to fix a bug for good: [STRUCTURE.md](STRUCTURE.md). In short:
+
+- Entry points (routes, MCP tools, Doop Agent tools, the API) check access, read input and word the answer. The work is
+  one operation they all call; the rules it applies are plain functions in `shared/`.
+- One owner per job: the second caller reuses or reshapes the first one's function, never copies it.
+- Work that grows with a frame or canvas is an async function named with a verb, never behind a getter or field.
+- New server modules go in their area's folder, not directly in `server/`.
+- Fix the cause in its owner, then add a check (type, lint rule, guard, test) that fails if it comes back.
+
 ## Layer boundaries
 
 Keep runtime imports acyclic (`import/no-cycle`). Import a helper from the module that defines it.
