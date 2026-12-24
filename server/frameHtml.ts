@@ -6,6 +6,7 @@ import type { SourceHtml } from '../shared/frameHtml.ts'
 import type { FrameMap } from '../shared/frameMap.ts'
 import { RenderCache } from '../shared/renderCache.ts'
 import type { Frame, WireFrame } from '../shared/types.ts'
+import { noteWriteOut } from './writeOutGuard.ts'
 
 /**
  * A frame's `html` is the one field the server does not keep for every
@@ -139,7 +140,7 @@ export function setResidentSource(
     views.read(key, () => {
       const html = render(entry)
       if (typeof entry.size === 'number') entry.size = entry.digest ? htmlOverview(html) : html.length
-      return html
+      return noteWriteOut(html)
     })
   readers.set(get, entry)
   Object.defineProperty(frame, 'html', {
@@ -178,7 +179,7 @@ export function setRenderedHtml(frame: Frame, html: string, render: () => string
   forgetView(frame)
   const key = Symbol()
   keepView(key, html)
-  const get = () => largeViews.read(key, render)
+  const get = () => largeViews.read(key, () => noteWriteOut(render()))
   largeReaders.set(get, { key, overview: htmlOverview(html), instances: instanceCounts(html) })
   Object.defineProperty(frame, 'html', {
     enumerable: true,
@@ -232,8 +233,9 @@ export function htmlLoaded(frame: Frame): boolean {
   return descriptor !== undefined && ('value' in descriptor || rendersOnRead(frame))
 }
 
-/** Is the frame held as its references, small or large, its HTML written out when it is read? */
-function rendersOnRead(frame: Pick<WireFrame, 'html'>): boolean {
+/** Is the frame held as its references, small or large, its HTML written out when it is read? What
+ *  reads many of those at once has them written out first (server/writeOut.ts). */
+export function rendersOnRead(frame: Pick<WireFrame, 'html'>): boolean {
   return !!resident(frame) || !!largeReader(frame)
 }
 
