@@ -28,7 +28,7 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
     'get_guide',
     {
       title: 'Read the Doop agent guide',
-      description: `Read the Doop agent guide. Call with topic "doop-instructions" ONCE before using other Doop tools (the main guide: review checkpoints, the brief, streaming, frames, tokens, components, design quality, etiquette), and again if a long conversation may have compressed it. Other topics, to load when a task needs one: ${GUIDE_TOPICS.filter(
+      description: `Read a Doop guide topic. Call "doop-instructions" first, and again if a long conversation may have dropped it. Load one of the others when a task needs it: ${GUIDE_TOPICS.filter(
         (topic) => topic !== 'doop-instructions',
       )
         .map((topic) => `"${topic}" (${GUIDE_TOPIC_SUMMARIES[topic]})`)
@@ -53,7 +53,7 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
     {
       title: 'Search design inspiration',
       description:
-        'Search One Page Love\'s hand-curated gallery of real, well-designed live websites and SEE thumbnails of each, with their tags (style, color, fonts, genre, sections). Call it FIRST when writing a design brief — it is the required inspiration step, especially for landing pages. Query the genre plus the look you want in the words the catalog is tagged with ("saas landing page, dark minimal", "finance, editorial", "portfolio, typographic", "pricing, illustrative"), not the product noun alone. The catalog is landing pages and one-page sites, not app screens: for a dashboard or app UI, query the product\'s register ("saas, minimal") and take the type, color and density from it. Study the thumbnails, pick the ONE exemplar that fits the brief best and follow it — do not blend several — and name it in the brief. Do not embed these screenshots in a frame.',
+        'Search One Page Love\'s curated gallery of real live sites and SEE a thumbnail of each with its style tags. Call it while writing a design brief, querying genre plus look ("saas landing page, dark minimal"), not the product noun alone, then follow the ONE exemplar that fits best rather than blending several. The catalog is landing and one-page sites, not app screens: for a dashboard, query the product\'s register and take the type, color and density from it. Never embed a thumbnail in a frame.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.search_inspiration,

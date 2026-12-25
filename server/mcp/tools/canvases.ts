@@ -29,8 +29,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     'list_canvases',
     {
       title: 'List canvases',
-      description:
-        "List the connected user's design canvases with their ids and names — personal ones, ones shared with them, and every canvas in their workspaces they may open (workspace_id / workspace_name set, and folder_id / folder_name for one filed in a folder).",
+      description: "List the user's canvases (personal, shared, workspace) with ids and names.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {},
     },
@@ -57,8 +56,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     'list_folders',
     {
       title: 'List workspace folders',
-      description:
-        "List the folders of the connected user's workspaces that they may open: id, name, workspace, parent folder, and their role in it (view, comment, edit or approve). A new canvas goes in a folder with create_canvas's folder_id, which needs edit or approve, and an existing one with move_canvas; create_folder, update_folder and delete_folder add, rename and remove folders. What a folder holds is visible only to the people it is shared with.",
+      description: 'List accessible workspace folders with id, name, parent, and role.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         workspace_id: z.string().optional().describe('Only this workspace’s folders'),
@@ -95,8 +93,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     'get_profile',
     {
       title: 'Get the connected account',
-      description:
-        'Return the Doop account this connection is signed in as (stable id and display name). Read-only; use it to confirm whose canvases you are working on.',
+      description: 'Return the signed-in Doop account id and name.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       _meta: { 'openai/profile': true },
       inputSchema: {},
@@ -113,8 +110,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     'create_canvas',
     {
       title: 'Create a canvas',
-      description:
-        'Create a new design canvas. Returns the canvas id, which is part of the shareable URL (/c/<id>). Pass workspace_id (from list_canvases) to create it inside a shared workspace, and folder_id (from list_folders) to file it in one of its folders, where only the people the folder is shared with see it. A workspace that keeps every canvas (no personal canvases) takes it when you pass neither.',
+      description: 'Create a new canvas (optional workspace_id/folder_id). Returns id and /c/<id> URL.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         name: z.string().trim().min(1).max(MAX_CANVAS_NAME).describe('Canvas name'),
@@ -164,8 +160,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     'update_canvas',
     {
       title: 'Rename a canvas',
-      description:
-        'Rename a canvas: the name on its tab, in the dashboard and in get_canvas. Everyone viewing it sees the new name at once. Pages are renamed with set_canvas_pages, frames with update_frame.',
+      description: 'Rename the canvas itself. Pages are renamed with set_canvas_pages, frames with update_frame.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -182,7 +177,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
       title: 'Get a canvas and its frames',
       _meta: previewMeta('Reading the canvas…', 'Canvas loaded'),
       description:
-        'For large canvases, use view="pages" for page IDs and counts or view="layout" for frame positions and sizes. Add query to find frames by name. The default full overview includes the design system, canvas name, pages (id, name, prototype start frame), the frame statuses its workspace uses (frameStatuses: id, name, category) and its frames with pageId, position, size, status (the status\'s name), statusCategory and who set it (not the HTML — use get_frame for that). Categories: draft, review, approved (signed off, OK to build) and done (implemented); only approved and done are sign-off. Pass page_id to see one page\'s frames only; filter status to a status name or a category (approved finds screens approved for implementation). Use this to see the current layout before adding or editing frames. Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).',
+        'Read a canvas overview: pages, frames (layout/status, no HTML), tokens, components, fonts, and guidelines. Use view="pages" or "layout" on large canvases; filter by page_id, query, or status.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),

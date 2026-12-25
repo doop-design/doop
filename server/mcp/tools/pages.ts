@@ -16,7 +16,7 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Set canvas pages',
       description:
-        'Rename, reorder or delete canvas pages by sending the complete ordered page list back (read get_canvas first; keep the ids it returned). To add a page, call create_canvas_page instead. A page containing frames cannot be deleted: move its frames with update_frame first.',
+        'Rename, reorder, or delete empty canvas pages by sending the full ordered page list (expectedPages + pages).',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -31,8 +31,7 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
     'create_canvas_page',
     {
       title: 'Create a canvas page',
-      description:
-        'Add a new, empty page at the end of a canvas and get its id back. Use a page when a body of work deserves its own board — a second product surface, a platform (web vs. mobile), a round of explorations — and a frame when it is one screen. Then pass the returned page id as pageId to create_frame; get_canvas with page_id shows what is on it.',
+      description: 'Add a new empty page to a canvas and return its id.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -91,7 +90,7 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Read a canvas prototype',
       description:
-        'List the clickable-prototype wiring of a canvas: each page with its prototype_url and flow start frame, and every interaction with its trigger, action and target. Interactions are attributes on the triggering element in frame HTML, written with edit_frame_html: data-doop-on (click | hover | press | delay:<ms> | key:<Key>) and data-doop-action (navigate:<frameId> | back | overlay:<frameId> | swap-overlay:<frameId> | close-overlay | scroll-to:<selector> | url:<https url>), optionally data-doop-transition and data-doop-duration, and for overlays data-doop-overlay-position, -offset, -close-outside and -backdrop; the guide\'s "Prototypes" section has the full syntax. Interactions whose target frame does not exist are flagged with a problem; fix them with edit_frame_html.',
+        'List prototype flow starts, prototype_url, and data-doop-on/action interactions (see get_guide "prototypes").',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: { canvas_id: z.string(), agent_name: agentName },
     },
@@ -102,8 +101,7 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
     'set_prototype_start',
     {
       title: 'Set a prototype flow start',
-      description:
-        "Choose the frame a page's clickable prototype starts on. Share the returned prototype_url to open that page at its flow start. Pass frame_id null to clear it — the flow then starts on the page's top-left frame.",
+      description: 'Set a page’s prototype start frame (or null for default) and return its prototype_url.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),

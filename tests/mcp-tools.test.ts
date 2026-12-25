@@ -41,6 +41,31 @@ describe('MCP server info', () => {
   })
 })
 
+/* Every client re-reads the whole catalog in the context of every model call,
+   so its size is paid once per call, not once per session. This ceiling is the
+   budget: a tool or an option is welcome, a paragraph of prose in a description
+   is not — put that in get_guide, which an agent reads once. */
+const TOOL_CATALOG_BUDGET = 95_000
+
+describe('the tool catalog', () => {
+  it('keeps every description and schema inside the catalog budget', async () => {
+    const server = buildMcpServer('Test Owner', 'test-owner-id')
+    const client = new Client({ name: 'doop-catalog-budget-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+
+    await server.connect(serverTransport)
+    await client.connect(clientTransport)
+
+    try {
+      const { tools } = await client.listTools()
+      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(TOOL_CATALOG_BUDGET)
+    } finally {
+      await client.close()
+      await server.close()
+    }
+  })
+})
+
 describe('MCP website tool contract', () => {
   it('separates read-only website viewing from editable webpage imports', async () => {
     const server = buildMcpServer('Test Owner', 'test-owner-id')

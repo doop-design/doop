@@ -163,7 +163,7 @@ page: [INDEX.md](INDEX.md).
   own machine and `extend` for run state (`awaiting_answer`, `as_reference`). Tool descriptions stay with each
   surface. A resident call is checked against that same zod before its handler runs, as an MCP call is
   (`checkedInput`): a wrong type, a missing parameter or a value past its bound is refused with what is wrong, and
-  the handler gets the checked input (text trimmed, defaults filled in). A refused call is not a Glassray tool failure, as over MCP, where the SDK refuses it before the wrapped handler runs. Unlike MCP, null for an optional parameter
+  the handler gets the checked input (text trimmed, defaults filled in). A refused call is not a Glassray tool failure, as over MCP, where the SDK refuses it before the wrapped handler runs. The one exception is `update_instances`: guarded bindings are advertised as opaque objects to keep the catalog small and validated against their strict per-operation shape in `editAgentProperty`, which still refuses a bad binding with the failing field. Unlike MCP, null for an optional parameter
   counts as not given, a tool's old parameter names are read as the new ones (`OLD_SPELLINGS`: `find`/`replace`,
   `page_id`), and parameters it does not list are kept. The resident-only tools with a hand-written schema are not
   checked. The simple shared tools also share their handler (`server/sharedToolHandlers.ts`): the canvas and its pages

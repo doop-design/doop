@@ -34,15 +34,11 @@ export const frameScreenshotParameters = z.object({
     .min(0)
     .max(MAX_CAPTURE_DELAY_MS)
     .optional()
-    .describe(
-      `Wait this many milliseconds after load and font settling instead of ${DEFAULT_CAPTURE_DELAY_MS}. Takes a fresh screenshot during playback. Timing is approximate.`,
-    ),
+    .describe(`Wait ms after load (default ${DEFAULT_CAPTURE_DELAY_MS})`),
   finish_animations: z
     .boolean()
     .optional()
-    .describe(
-      'Finish running finite CSS animations, transitions and Web Animations before capture (default true, or false when delay_ms is set). Loops, paused animations and script timers are left alone. Set false for a fresh capture without fast-forwarding.',
-    ),
+    .describe('Fast-forward finite animations before capture (default true; false when delay_ms is set)'),
 })
 
 const pageId = (description: string) => z.string().optional().describe(description)
@@ -62,27 +58,14 @@ export const TOOL_SHAPES = {
     count: z.number().min(1).max(6).optional().describe('Exemplars to return, default 4'),
   },
   get_canvas: {
-    view: z
-      .enum(['full', 'pages', 'layout'])
-      .optional()
-      .describe(
-        'pages: page IDs, names and matching frame counts. layout: pages and matching frame IDs, names, pageId, positions and sizes. Default full includes the design system.',
-      ),
-    query: z
-      .string()
-      .optional()
-      .describe(
-        'Case-insensitive substring of the frame name. Use with view="layout" to find frames across pages or within page_id.',
-      ),
-    page_id: z.string().optional().describe("Only this page's frames (a page id from a previous get_canvas)"),
-    status: z
-      .string()
-      .optional()
-      .describe('Only frames in this status: a name from frameStatuses, or a category (draft, review, approved, done)'),
+    view: z.enum(['full', 'pages', 'layout']).optional().describe('full (default), pages, or layout'),
+    query: z.string().optional().describe('Case-insensitive frame name filter'),
+    page_id: z.string().optional().describe('Filter to one page id'),
+    status: z.string().optional().describe('Filter by status name or category (draft, review, approved, done)'),
     approval_status: z
       .enum(['draft', 'ready_for_dev', 'needs_review'])
       .optional()
-      .describe('Older filter: ready_for_dev is the approved and done categories. Prefer status'),
+      .describe('Legacy filter; prefer status'),
   },
   update_canvas: {
     name: z.string().trim().min(1).max(MAX_CANVAS_NAME).describe('The new canvas name'),
@@ -102,24 +85,10 @@ export const TOOL_SHAPES = {
       .describe('Pretty display name shown to humans, e.g. "Featured Images"; omit to keep the current one'),
   },
   get_tokens: {
-    impact_of: z
-      .string()
-      .optional()
-      .describe(
-        'Preview which frames depend on one token name, including aliases, all themes, and component CSS. Returns JSON in pages of 32 frames. A dependency need not be visible. Omit filters.',
-      ),
-    impact_after: z
-      .string()
-      .min(1)
-      .optional()
-      .describe(
-        'Continue the same impact_of preview with its next_after frame ID. Repeat the preview if the canvas changes.',
-      ),
-    types: z.array(z.enum(TOKEN_TYPES)).optional().describe('Only these token types; omit for all'),
-    name_pattern: z
-      .string()
-      .optional()
-      .describe('Glob on the full name, case-insensitive, * wildcard: "--color-*", "*-500", "*brand*"'),
+    impact_of: z.string().optional().describe('Preview frames depending on this token name (paginated)'),
+    impact_after: z.string().min(1).optional().describe('Pagination cursor (next_after) for impact_of'),
+    types: z.array(z.enum(TOKEN_TYPES)).optional().describe('Filter by token types'),
+    name_pattern: z.string().optional().describe('Case-insensitive glob (* wildcard)'),
     format: z.enum(['json', 'css', 'tailwind', 'markdown']).optional(),
   },
   create_tokens: {
@@ -193,21 +162,13 @@ export const TOOL_SHAPES = {
     comment_id: z.string().describe('The root comment or a reply (from get_comments)'),
   },
   report_issue: {
-    category: z
-      .enum(AGENT_ISSUE_CATEGORIES)
-      .describe(
-        'bug: a tool misbehaved · tool_error: a tool returned an error you could not get past · confusing: the guide or a description was unclear · missing_capability: you needed something Doop cannot do · other',
-      ),
-    message: messageToTheTeam('What you tried, what happened, and what you expected or needed instead.'),
+    category: z.enum(AGENT_ISSUE_CATEGORIES),
+    message: messageToTheTeam('What you tried, what happened, and what you expected.'),
     tool: toolInvolved,
   },
   share_feedback: {
-    category: z
-      .enum(AGENT_IDEA_CATEGORIES)
-      .describe(
-        'idea: something new Doop could offer · improvement: a change to something that exists · praise: something that worked well · other',
-      ),
-    message: messageToTheTeam('What you were doing and what would have helped (or what worked well).'),
+    category: z.enum(AGENT_IDEA_CATEGORIES),
+    message: messageToTheTeam('What would have helped or worked well.'),
     tool: toolInvolved,
   },
   set_canvas_pages: {

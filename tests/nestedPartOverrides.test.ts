@@ -268,4 +268,34 @@ describe('an attrs override on a part that is a nested instance', () => {
     })
     expect(noted.text).toContain('nested “Logo” instance')
   })
+
+  it('refuses a malformed guarded binding with the failing field path and message', async () => {
+    const { canvas, screen } = await navBarScreen()
+    const bad = await call('update_instances', {
+      canvas_id: canvas.id,
+      frame_id: screen,
+      instances: [
+        {
+          instance_id: 'nav111',
+          property_edit: {
+            binding: {
+              canvas_id: canvas.id,
+              frame_id: screen,
+              instance_id: 'nav111',
+              component_id: 'comp-1',
+              revision: 1,
+              version: 1,
+              property: 'label',
+              assignment: null,
+              value: null,
+            },
+            next: 'Updated',
+          },
+        },
+      ],
+    })
+    expect(bad.isError).toBe(true)
+    expect(bad.text).toContain('instances[0].property_edit.binding.request_id')
+    expect(bad.text).toMatch(/expected string/i)
+  })
 })

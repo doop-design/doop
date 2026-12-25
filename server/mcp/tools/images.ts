@@ -78,7 +78,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Search stock photos',
       description:
-        'Search free stock photography (Pexels) and get back candidate photos WITH visual thumbnails — look at them and pick the one that fits the frame\'s mood, palette and crop. Use concrete, scene-level queries ("team collaborating loft office", not "business"). Embed the returned image_url directly in frame HTML: it is already a permanent copy on this origin, so it needs no upload_asset. Always write a real alt text.',
+        'Search free stock photos (Pexels) and return visual thumbnails + permanent image_url. Use scene-level queries.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.search_images,
@@ -131,7 +131,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'List backgrounds',
       description:
-        'Browse a curated library of premium backgrounds for hero sections, section bands and bento tiles — soft glows, grainy meshes, aurora ribbons, neon, painterly landscapes — as a page of thumbnails you look at, each with palette hexes and a ready-to-paste CSS line that includes a legibility scrim. Reach for it when a hero or full-bleed section wants atmosphere, depth or a focal glow; a quiet typographic design can stay flat, but a default two-stop gradient is rarely right. Filter by tone (light/dark — match your copy color), slot and style; an optional query ("warm sunset", "dark teal") only reorders. Then decide like a designer: does one of these genuinely fit the frame\'s style and palette? If yes, use it and put the copy in its text_zone. If not, call again with a different filter, or draw the background yourself.',
+        'Browse curated hero/section backgrounds as thumbnails with palette hexes and ready CSS (filter by tone, style, slot; query reorders).',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.list_backgrounds,
@@ -177,7 +177,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Search icons',
       description:
-        'Search 200,000+ open-source UI icons (Iconify: Material, Lucide, Tabler, Phosphor, …) and get hotlinkable SVG URLs for frame HTML. Search one concept per call ("shopping cart", "arrow right") — multi-concept queries return nothing; call once per icon. Results are semantically named ids — pick by name. For company/brand logos use search_logos instead.',
+        'Search 200k+ open-source UI icons (Iconify) for hotlinkable SVG URLs. One concept per call; use search_logos for brands.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.search_icons,
@@ -208,7 +208,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Search company logos',
       description:
-        'Find a company\'s logo by brand name or domain — returns the company\'s real mark as a hotlinkable URL (a thumbnail is included when possible so you can confirm the brand), plus open-source vector marks (SVG) for well-known brands. One company per call — for a logo wall, call once per brand. The exact domain ("acme.io") resolves far more reliably than a name ("Acme"). Use for customer-logo walls, "works with" integration rows, testimonial cards, press bars. Mind each result\'s size guidance: favicon-sourced logos are small rasters — never scale them up.',
+        'Find a company logo by domain (preferred, e.g. "acme.io") or brand name. One brand per call; returns hotlinkable URLs + thumbnails.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.search_logos,

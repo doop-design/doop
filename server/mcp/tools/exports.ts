@@ -131,12 +131,11 @@ export function registerExportTools(server: McpServer, ctx: ToolContext): void {
     'export_frame',
     {
       title: `Export frame as ${['image', ...formats.map((f) => f.toUpperCase())].join(', ')} or PDF`,
-      description:
-        "Export the frame's CURRENT design. PNG/JPG return public URLs for publishing it elsewhere (CMS media library, social post, og:image; the URL re-renders when the frame changes) at `scale` (default 2x; 1, 3 or 4 for other sizes). " +
-        [
-          ...descriptions,
-          'PDF returns the file itself (an embedded application/pdf resource): vector, text selectable, one page per frame sized to the frame; pass frame_ids to put several frames of the same canvas into one multi-page PDF (pages in the order given: frame_id first, then frame_ids as listed). PRINT-PDF is the file for a print shop: PDF/X in CMYK through the print profile, solid colors mapped in print_colors at their exact inks, pure black as black ink only, TrimBox/BleedBox from bleed_mm and crop marks, plus a preflight list (low-resolution images, too much ink).',
-        ].join(' '),
+      description: [
+        'Export the frame as it is now. PNG and JPG come back as public URLs at scale.',
+        ...descriptions,
+        'PDF is a vector resource (frame_ids for one multi-page file), print-pdf a CMYK PDF/X with bleed and crop marks.',
+      ].join(' '),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
@@ -150,47 +149,31 @@ export function registerExportTools(server: McpServer, ctx: ToolContext): void {
           .min(MIN_EXPORT_SCALE)
           .max(MAX_EXPORT_SCALE)
           .optional()
-          .describe(
-            `png/jpg only: pixel density, default ${DEFAULT_EXPORT_SCALE} (a 1080x1350 frame at 2 is 2160x2700). Above 2 a very large frame comes down to fit the render limit; the returned width and height are what you get.`,
-          ),
+          .describe(`png/jpg scale, default ${DEFAULT_EXPORT_SCALE}`),
         frame_ids: z
           .array(z.string())
           .max(MAX_PDF_FRAMES)
           .optional()
-          .describe(
-            `pdf/print-pdf only: more frames from the same canvas to include as extra pages, in this order after frame_id (up to ${MAX_PDF_FRAMES} in all)`,
-          ),
+          .describe(`pdf/print-pdf extra frame ids (max ${MAX_PDF_FRAMES})`),
         bleed_mm: z
           .number()
           .min(0)
           .max(MAX_BLEED_MM)
           .optional()
-          .describe(
-            `print-pdf only: the bleed the frame is drawn with on each side, default ${DEFAULT_BLEED_MM} (the frame is the trim size plus this, e.g. A4 + 3mm = 818x1147)`,
-          ),
-        crop_marks: z.boolean().optional().describe('print-pdf only: crop marks around the trim, default true'),
-        pdfx: z
-          .enum(['x4', 'x1a'])
-          .optional()
-          .describe('print-pdf only: PDF/X-4 (default) or PDF/X-1a when the printer asks for it'),
-        profile: z
-          .string()
-          .optional()
-          .describe(
-            "print-pdf only: the CMYK profile's id, e.g. the printer's FOGRA39 or GRACoL; the server's default when unset. An unknown id gets the default; the result names the profile used.",
-          ),
+          .describe(`print-pdf bleed mm, default ${DEFAULT_BLEED_MM}`),
+        crop_marks: z.boolean().optional().describe('print-pdf crop marks, default true'),
+        pdfx: z.enum(['x4', 'x1a']).optional().describe('print-pdf standard, default x4'),
+        profile: z.string().optional().describe('print-pdf CMYK profile id'),
         print_colors: z
           .array(
             z.object({
-              hex: z.string().describe('#rrggbb as the design uses it'),
-              cmyk: z.object({ c: z.number(), m: z.number(), y: z.number(), k: z.number() }).describe('inks 0-100'),
+              hex: z.string(),
+              cmyk: z.object({ c: z.number(), m: z.number(), y: z.number(), k: z.number() }),
             }),
           )
           .max(300)
           .optional()
-          .describe(
-            "print-pdf only: design colors to print with exact inks for this export, on top of the canvas's print color map (no tokens needed)",
-          ),
+          .describe('print-pdf exact hex→CMYK (0-100) overrides'),
       },
     },
     async ({ frame_id, format, quality, scale, frame_ids, bleed_mm, crop_marks, pdfx, profile, print_colors }) => {
@@ -233,7 +216,7 @@ export function registerExportTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Export one layer of a frame as an image',
       description:
-        "Export a layer as PNG or JPG by element_id or CSS selector (first match). The image includes the background within the layer's bounds. Returns public URLs that re-render when the frame changes.",
+        'Export one layer of a frame (by element_id or CSS selector, first match) as a public PNG/JPG URL (includes background in layer bounds).',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.export_layer,

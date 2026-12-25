@@ -19,7 +19,7 @@ export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void 
     {
       title: 'View a website',
       description:
-        'Read-only inspection of a public web page: acquires its current HTML and returns a locally rendered desktop screenshot plus visible text without changing the canvas. Use it to study real copy, structure and branding. When the page should appear on the canvas as an editable source frame, use import_webpage instead.',
+        'Read-only inspection of a public webpage: returns a desktop screenshot + visible text without changing the canvas.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.view_website,
@@ -60,7 +60,7 @@ export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void 
       title: 'Import an editable webpage',
       _meta: previewMeta('Importing the webpage…', 'Webpage imported'),
       description:
-        'Import ONE public webpage into a canvas as an editable HTML snapshot. The rendered DOM is captured, scripts/iframes are removed, stylesheets are inlined, and the resulting source frame appears on the canvas for comparison or editing. Use this when a referenced or redesign-target page should be visible to everyone; leave the imported source frame unchanged and make the new design in a separate frame. For inspection without changing the canvas, use view_website.',
+        'Import one public webpage onto a canvas as an editable HTML snapshot frame (scripts removed, CSS inlined).',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.import_webpage,

@@ -181,7 +181,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'list_components',
     title: 'List components',
     description:
-      "List the reusable components on a canvas: each name, its props and slots as a one-line signature, a ready-to-paste <doop-use> and how often it is used. Check this BEFORE writing markup: anything on this list must be used through <doop-use>, never redrawn. workspace_libraries lists what the canvas's workspace has published and this canvas does not use yet: write <doop-use> with that name and it is added, linked to its library. With libraries=true, also lists components on other canvases this account can read, ready for import_component.",
+      'List canvas components (name, props/slots, <doop-use> example, usage). workspace_libraries names what the workspace published and this canvas does not use yet: write <doop-use> with that name and it is added, linked to its library. Set libraries=true to also list components on other readable canvases, ready for import_component.',
     readOnly: true,
     shape: {
       query: z.string().optional().describe('Only components whose name or description contains this'),
@@ -241,8 +241,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
   {
     name: 'get_component',
     title: 'Read a component',
-    description:
-      'Read one component in full: its template (each element keyed with data-doop-part, the keys overrides use), its CSS, props, slots, where it is used, earlier revisions and where it lives in code. Read this before update_component.',
+    description: 'Read one component’s template (with data-doop-part keys), CSS, props, slots, usage, and revisions.',
     readOnly: true,
     shape: { component: COMPONENT_REF },
     async run({ component }, { canvas }) {
@@ -257,7 +256,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'create_component',
     title: 'Create a component',
     description:
-      'Make a reusable component from new markup (html + css) or from an element already in a frame (frame_id + element). From markup, the main lands on the canvas\'s Components page and no instance is placed anywhere: to use it, write <doop-use component="…"> in a frame\'s HTML or call insert_instance. From an element (its data-doop-id from get_frame), that element stays where it is and becomes the main; other copies of it stay plain markup until you replace each with <doop-use> in edit_frame_html (insert_instance only adds one, it replaces nothing). Unless the markup already says otherwise, leaf text, image sources and link targets become props, named after what each element is (title, label, image, link, text) or its class; the result lists them. Name your own with data-doop-prop="label" (text), data-doop-prop="src:photo" (an image; on an <img> a bare name binds its src too), data-doop-prop="href:link,--accent:accent" (attributes, custom properties), data-doop-if="tone=ghost" or "show-icon" (conditional elements), data-doop-slot="actions" (content each instance supplies, add data-doop-slot-suggest="Button"). An enum prop in props sets data-<name> on the root, so variants are plain CSS: .btn[data-tone="ghost"] { … }. Give it a description saying when to use it: it is how the next agent knows.',
+      'Create a reusable component from new markup (html + css) or an existing element (frame_id + element). From markup, the main lands on the Components page and no instance is placed: use <doop-use component="…"> in frame HTML or call insert_instance. Leaf text, image sources and link targets become props by themselves; name your own with data-doop-prop="label" (text), data-doop-prop="src:photo" (an image), data-doop-prop="href:link,--accent:accent" (attributes and custom properties), data-doop-if="tone=ghost" (conditional elements) or data-doop-slot="actions" (content each instance supplies, with data-doop-slot-suggest="Button"). An enum prop sets data-<name> on the root, so variants are plain CSS.',
     readOnly: false,
     shape: {
       name: z.string().describe('Short and unique, e.g. "Button", "Pricing Card"'),
@@ -341,7 +340,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
   {
     name: 'create_components',
     title: 'Create several components',
-    description: `Make up to ${MAX_BATCH_COMPONENTS} components from new markup in one call: the way to set up a canvas's component system (the primitives and patterns its screens are built from) before the first screen. Each entry takes what create_component takes from html: name, description, html (one root element), css, width, height, props, auto_props, code. Entries are made in order, so a later one can <doop-use> an earlier one: list primitives first (Button, Input, Badge), then what is built from them (Card, NavItem, Sidebar). Each entry stands alone: one that is refused is reported with its reason and the others are still made. The mains land on the Components page and no instance is placed anywhere; use them with <doop-use> in frame HTML. To make a component from an element already in a frame, use create_component.`,
+    description: `Create up to ${MAX_BATCH_COMPONENTS} components from markup in dependency order (later entries can <doop-use> earlier ones). Mains land on the Components page; use <doop-use> in frames.`,
     readOnly: false,
     shape: {
       components: z
@@ -421,7 +420,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'update_component',
     title: 'Update a component',
     description:
-      "Change a component's main; every instance on the canvas follows in the background within moments, keeping its props and overrides, so this is how a sweeping design change is one call rather than one edit per screen. Small changes to the markup: find + replace on the template (from get_component). CSS is not searched: to change a style, pass the whole stylesheet as css. Rewrites: html (or template, the name get_component reads it back under; never both), keeping data-doop-part and data-doop-prop attributes where you can so overrides and prop values stay attached; a binding left out is carried over from the old main where the element lines up, and a prop that ends up bound to nothing is named in the result. The result reports the impact: which frames hold instances and are queued to follow (propagation), and how many of them are approved (they keep their sign-off). get_component shows where a component is used before you change it. A changed main is one undo-able revision: restore_component_version goes back.",
+      'Update a component main (find+replace on template, or html/template, css, props, name, description); all instances follow in the background.',
     readOnly: false,
     destructive: true,
     shape: {
@@ -530,7 +529,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'update_instances',
     title: 'Change instances',
     description:
-      'Edit linked instances in a single frame. Inspect each binding with get_frame or get_frame_html. Send up to 20 property_edit, slot_edit, part_edit, child_swap, part_reset or instance_reset entries together. Retry with the same bindings and order. Send a rich slot replacement (override_edit), slot_owner_reset or instance_detach alone. Use part_edit for unbound text or one style declaration. Use child_swap to replace a keyed child and clear its assignments. Detach preserves its appearance and keeps nested children linked.',
+      'Edit linked component instances in a frame using bindings from get_frame(inspect_instances) (see get_guide("components") for binding shapes). Up to 20 guarded edits per call; send override_edit, slot_owner_reset, or instance_detach alone.',
     readOnly: false,
     destructive: true,
     shape: {
@@ -593,7 +592,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'delete_component',
     title: 'Delete a component',
     description:
-      'Delete a component. Nothing changes in any design and no frame is rewritten: its instances keep exactly the markup they have and simply stop following it, its main stays in its frame as ordinary markup, and a component built from it keeps rendering as it did. It leaves the catalog, <doop-use> of it is refused, and get_canvas lists it under deletedComponents while instances of it remain. restore_component brings it back with every instance linked again. Pass detach_instances=true only when the human wants the leftovers to be plain markup for good: that rewrites every frame using it, in the background, and cannot be restored (it also works on a component that is already deleted).',
+      'Delete a component from the catalog (existing instances keep their markup; restore_component brings it back; pass detach_instances=true only when the user asks).',
     readOnly: false,
     destructive: true,
     shape: {
@@ -601,7 +600,9 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       detach_instances: z
         .boolean()
         .optional()
-        .describe('Also turn every instance into plain markup, in the background. Not undone by restore_component'),
+        .describe(
+          'Pass true only when the user asks to turn every instance into plain markup for good; rewrites every frame in the background and cannot be undone by restore_component',
+        ),
     },
     async run({ component, detach_instances }, { canvas, actor }) {
       const ref = String(component)
@@ -637,8 +638,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
   {
     name: 'restore_component',
     title: 'Restore a deleted component',
-    description:
-      'Bring back a component that delete_component removed (get_canvas lists those still in use under deletedComponents). Its instances were never changed, so they are linked again as they are, and it is back in the catalog. Its main is the markup that still carries it; if that is gone, a new main is written on the Components page from the kept definition. If its name was given to another component meanwhile it comes back as “<name> (restored)”. Instances that were detached stay plain markup.',
+    description: 'Restore a deleted component and re-link its non-detached instances.',
     readOnly: false,
     shape: { component: COMPONENT_REF.describe('Name or id of the deleted component') },
     async run({ component }, { canvas, actor }) {
@@ -664,8 +664,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
   {
     name: 'restore_component_version',
     title: 'Restore a component revision',
-    description:
-      'Put a component back to an earlier revision (listed by get_component) and carry that to every instance in the background, keeping their props and overrides. It is a new revision, so this can be undone too.',
+    description: 'Restore a component to an earlier revision from get_component; instances follow.',
     readOnly: false,
     destructive: true,
     shape: { component: COMPONENT_REF, rev: z.number() },
@@ -690,8 +689,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
   {
     name: 'import_component',
     title: 'Import a component from a library',
-    description:
-      'Add a component, and whatever it is built from, from another canvas. From a workspace library (list_components → workspace_libraries) it is linked to what that library published and has no main here: change it on the library canvas. Writing <doop-use> with its name does the same without this call; use this when two libraries publish the same name. From any other canvas this account can read (list_components with libraries=true) it is copied with a main of its own. Either way a later change at the origin shows up as library_update_available and arrives only when sync_component pulls it, so publishing alone never changes this canvas.',
+    description: 'Import a component from a workspace library (linked) or another readable canvas (copied).',
     readOnly: false,
     shape: {
       source_canvas_id: z.string().describe('The library canvas'),
@@ -724,7 +722,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'sync_component',
     title: 'Pull a library update',
     description:
-      "Bring an imported component up to what its library last published (or, for a copy from another canvas, that canvas's current revision), carrying it to every instance here. Without component, pulls every workspace-library update waiting on this canvas in one call. Instance overrides are kept; edits made to a copied main are replaced. Approved frames keep their sign-off. It works on one canvas: after publish_library, call it on each canvas listed in that result's used_by, or use update_library_everywhere on the library canvas when the human wants every canvas updated at once.",
+      'Pull library updates for one component (or every waiting update when component is omitted). Instance overrides survive; edits made to a copied main are replaced by the library version.',
     readOnly: false,
     destructive: true,
     shape: {
@@ -765,7 +763,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'publish_library',
     title: 'Publish components to the workspace library',
     description:
-      "Share this canvas's components with every canvas in its workspace. Publishing snapshots them: other canvases use the published state, never work in progress, and a canvas already using one sees library_update_available and pulls it when it chooses, so publishing changes no other canvas by itself. The result's used_by lists the canvases using this library and which components each still has to pull (sync_component there, or update_library_everywhere when the human asks for the change on every canvas). Without components, everything this canvas owns is published; with them, only those (each with what it is built from). unpublish=true stops sharing instead (the named components, or all); canvases using them keep their definition and every instance. Publish when the human asks for it in any words (make this available to the team, share it with our other canvases), not on your own initiative: it is how a team's design system reaches their other canvases. Needs a canvas in a workspace on the Team plan, and a workspace can keep publishing to its owner and admins; when it is refused for either reason, tell the human rather than working around it.",
+      'Publish (or unpublish) this canvas’s components to its workspace library (only when asked). Other canvases pull updates via sync_component.',
     readOnly: false,
     destructive: true,
     shape: {
@@ -800,7 +798,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'update_library_everywhere',
     title: 'Update every canvas using this library',
     description:
-      "Pull this library canvas's latest publication into every canvas of the workspace that uses it, in one call: what sync_component does on one canvas, done on all of them. Use it ONLY when the human asks for the change everywhere / across all canvases, never as a follow-up to publish_library on your own initiative: it changes other people's canvases (approved frames keep their sign-off). Ask the human before running it. It applies what is published, so publish_library comes first (its used_by shows which canvases are waiting). The result reports per canvas which components were updated, how many frames changed (approvals_withdrawn is always 0: approved frames keep their sign-off); skipped lists canvases this account may not edit, or where the pull was refused, and each of those still needs sync_component by someone who can. Relay the report to the human.",
+      'Push this library canvas’s published updates to all consuming workspace canvases at once (ask the user first).',
     readOnly: false,
     destructive: true,
     shape: {},

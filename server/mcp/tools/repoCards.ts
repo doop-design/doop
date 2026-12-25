@@ -15,7 +15,7 @@ export function registerRepoCardTools(server: McpServer, ctx: ToolContext): void
     {
       title: 'Take queued GitHub import cards',
       description:
-        'Take the GitHub repo import cards queued for your account on a canvas (a person imported a repo in Doop, and with no Doop Agent plan connected the work waits for you). Returns the cards you now hold: a design-system card (distill the repo’s real palette, type, radii and component idioms into markdown) and screen cards (rebuild one page or component from its source as a self-contained HTML document), each with the repository tree to investigate. Read files with read_repo_files, then deliver each with finish_repo_card. Do design-system cards first: their guide grounds the screens. Calling it again returns the cards you still hold, plus more from the queue.',
+        'Claim queued GitHub repo import cards on a canvas (design-system and screen cards with repo tree). Take and finish the design-system cards first: their guide grounds the screens. Read files with read_repo_files, deliver with finish_repo_card.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -75,8 +75,7 @@ export function registerRepoCardTools(server: McpServer, ctx: ToolContext): void
     'read_repo_files',
     {
       title: 'Read files from an imported GitHub repo',
-      description:
-        'Read files from the repository behind a repo import card you hold (take_repo_cards). Paths come from the card’s tree. Up to 15 files and about 100 KB a call; ask again for more.',
+      description: 'Read up to 15 files (~100 KB) from a repo import card you hold.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         canvas_id: z.string(),
@@ -102,7 +101,7 @@ export function registerRepoCardTools(server: McpServer, ctx: ToolContext): void
     {
       title: 'Deliver a GitHub import card',
       description:
-        'Deliver a repo import card you hold. A screen card takes `html` (the complete document, ending with <!-- doop-height: N -->; omit it for committed-HTML screens) and lands it as a frame beside the import’s other screens. A design-system card takes `markdown` and pins it as the canvas guideline. Pass `failed_reason` instead when the card cannot be done; the person sees it on the board and can retry.',
+        'Deliver a held repo import card: pass html (screen), markdown (design-system guideline), or failed_reason.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
