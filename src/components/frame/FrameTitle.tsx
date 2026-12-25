@@ -75,8 +75,9 @@ export function FrameTitle({ frame, editors, stream, stack, cursor, onPointerDow
                sits a fixed gap above the frame's top-left corner and, its box
                pre-widened by the zoom, never runs past the frame's right edge.
                Below 180px on screen (a container query on that width) the
-               editor chips drop their words and move to the front, so on a
-               zoomed-out canvas it is the name and badges that get cut off */
+               editor chips drop their words and move to the front and the
+               status badge keeps only its dot, so on a zoomed-out canvas it
+               is the name that gets cut off */
       className="@container/title pointer-events-auto absolute bottom-full left-0 flex origin-bottom-left cursor-default select-none items-center gap-2 overflow-hidden whitespace-nowrap text-label/4.5 font-semibold text-ink-soft"
       style={{
         width: 'calc(100% * var(--zoom, 1))',
@@ -119,9 +120,12 @@ export function FrameTitle({ frame, editors, stream, stack, cursor, onPointerDow
           </span>
         </Tooltip>
       )}
-      <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
+      {/* takes only what the badges leave, so they lose no letters to it */}
+      <span className="min-w-0 max-w-max grow basis-0 overflow-hidden text-ellipsis @max-[48px]/title:hidden">
+        {frame.name}
+      </span>
       <FrameApprovalBadge frame={frame} />
-      <span className="flex shrink-0 gap-1 @max-[180px]/title:order-first">
+      <span className="flex shrink-0 gap-1 empty:hidden @max-[180px]/title:order-first">
         {stream && (
           <span
             className={EDITOR_CHIP}
