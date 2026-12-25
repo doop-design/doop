@@ -222,6 +222,42 @@ it('comments on its elements, links to them and layer exports', async () => {
   expect(await tool('export_layer', { frame_id: id, element_id: elementId })).toContain(`element=${elementId}`)
 })
 
+it('instances placed in it, changed and cut loose', async () => {
+  const { id } = await made(screen('Composed', '<p data-doop-id="para01">Text</p>'))
+  const path = `/api/frames/${id}/instances`
+  const placed = await owner.post(path, {
+    component: 'Tag',
+    target: 'para01',
+    position: 'after',
+    props: { label: 'A' },
+  })
+  expect(placed.status).toBe(200)
+  const { frame, instanceId } = (await placed.json()) as { frame: Frame; instanceId: string }
+  expect(frame.html).toMatch(/Text<\/p><b class="tag"[^>]*><i[^>]*><\/i><span[^>]*>A</)
+  const changed = await owner.patch(path, { changes: [{ instanceId, props: { label: 'B' } }] })
+  expect(changed.status).toBe(200)
+  expect(((await changed.json()) as { frame: Frame }).frame.html).toMatch(/<span[^>]*>B</)
+  const refused = await owner.post(path, { component: 'Tag', target: 'gone01' })
+  expect(refused.status).toBe(400)
+  expect(await refused.text()).toContain('no element “gone01” in this frame')
+  await tool('insert_instance', { canvas_id: canvas.id, frame_id: id, component: 'Tag', props: { label: 'C' } })
+  const instances = [{ instance_id: instanceId, props: { label: 'D' } }]
+  expect(await tool('update_instances', { canvas_id: canvas.id, frame_id: id, instances })).toContain(instanceId)
+  expect((await frameNow(id)).html).toMatch(/<span[^>]*>D<[\s\S]*<span[^>]*>C</)
+})
+
+it('every instance of a component cut loose, in every frame', async () => {
+  await component('Stamp', '<em class="stamp">Paid</em>')
+  const stamp = (await read()).components!.find((def) => def.name === 'Stamp')!
+  const { id } = await made(screen('Paid', '<doop-use component="Stamp"></doop-use>'))
+  const marked = `data-doop-instance="${stamp.id}"`
+  expect((await frameNow(id)).html).toContain(marked)
+  const asked = await owner.post(`/api/canvases/${canvas.id}/components/${stamp.id}/detach-instances`)
+  expect(await asked.json()).toMatchObject({ queued: true, instances: 1, frames: 1 })
+  await expect.poll(async () => (await frameNow(id)).html, { timeout: 20_000 }).not.toContain(marked)
+  expect((await frameNow(id)).html).toMatch(/<em class="stamp"[^>]*>Paid<\/em>/)
+})
+
 it('from a person’s editor', async () => {
   const { id } = await made(screen('Typed'))
   const response = await owner.patch(`/api/frames/${id}`, { html: screen('Pasted over', '<p>x</p>') })

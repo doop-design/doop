@@ -386,13 +386,13 @@ it('opens a copy at the revision its actor was seeded with, and follows it once'
   const reads = calls.length
   await store.load(copy.id)
   expect(calls).toHaveLength(reads)
-  expect((await store.frameViewReader(copy, [copy.frames[0]!.id])).revision()).toBe(1)
+  expect((await store.frameViewReader(copy, [copy.frames[0]!.id], () => false)).revision()).toBe(1)
 })
 
 it('reads views of a canvas that is not open without opening it', async () => {
   const { id, home } = await canvasOnActor()
   const canvas = (await store.open(id))!
-  const { read, revision } = await store.frameViewReader(canvas, [home.id])
+  const { read, revision } = await store.frameViewReader(canvas, [home.id], () => false)
   expect([read(home.id)?.html, revision()]).toEqual(['<p>Home</p>', 5])
   expect(htmlLoaded(store.getFrame(home.id)!)).toBe(false)
   expect(actorBackend.isOpen(id)).toBe(false)

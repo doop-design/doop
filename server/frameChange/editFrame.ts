@@ -3,7 +3,6 @@ import { repairEscapedHtml } from '../../shared/escapedHtml.ts'
 import { frameForms, heldText, matchFrameEdit } from '../../shared/frameCommands.ts'
 import { contextFor, type FrameWriteStore } from '../../shared/framePipeline.ts'
 import { newInlineData, type Surface } from '../../shared/inlineData.ts'
-import { WriteRefusedError } from '../../shared/writeRefusal.ts'
 import type { FrameDocument } from '../frameSnapshot.ts'
 import { documentOf, writtenOut } from '../workerDocument.ts'
 import { workerOperation } from '../workerOperation.ts'
@@ -39,17 +38,9 @@ function prepare(input: EditInput, prior: string, snapshot: FrameWriteStore, sav
   const { frameId, by, supplies, refuseUnclosed } = input
   const matched = incomingOf(input, prior, snapshot)
   if (!matched.ok) return matched
-  try {
-    const html = repairEscapedHtml(matched.html)
-    return {
-      ok: true,
-      saved,
-      ...prepareOnCopy(snapshot, supplies, { frameId, html, prior, by }, { refuseUnclosed }),
-    } as const
-  } catch (error) {
-    if (error instanceof WriteRefusedError) return { ok: false, refused: error.message } as const
-    throw error
-  }
+  const html = repairEscapedHtml(matched.html)
+  const written = prepareOnCopy(snapshot, supplies, { frameId, html, prior, by }, { refuseUnclosed })
+  return { ok: true, saved, ...written } as const
 }
 
 function incomingOf({ change, defs, supplies }: EditInput, html: string, snapshot: FrameWriteStore) {

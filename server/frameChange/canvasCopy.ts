@@ -26,12 +26,19 @@ export function onCopy<T>(
   run: (snapshot: FrameWriteStore, saved: ComponentDef[]) => T,
 ): { needs: Needs } | { needs?: undefined; done: T } {
   const needs = { mains: new Set<string>(), names: new Set<string>() }
-  const ran = inFrameSnapshot({ canvasId, defs, supplies }, (snapshot, saved) => ({ done: run(snapshot, saved) }), {
-    mains,
-    library,
-    needs,
-  })
-  if (needs.mains.size || needs.names.size) return { needs: { mains: [...needs.mains], names: [...needs.names] } }
+  const lacks = () => needs.mains.size + needs.names.size > 0
+  let ran: { done: T } | undefined
+  try {
+    ran = inFrameSnapshot({ canvasId, defs, supplies }, (snapshot, saved) => ({ done: run(snapshot, saved) }), {
+      mains,
+      library,
+      needs,
+    })
+  } catch (error) {
+    /* it may be refused only for what it lacks */
+    if (!lacks()) throw error
+  }
+  if (lacks()) return { needs: { mains: [...needs.mains], names: [...needs.names] } }
   if (!ran) throw new Error('A change to a frame asked for something it was not sent')
   return ran
 }

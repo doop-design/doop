@@ -11,7 +11,6 @@ import {
   type StreamRecord,
 } from '../../shared/streamCommands.ts'
 import type { Actor } from '../../shared/types.ts'
-import { WriteRefusedError } from '../../shared/writeRefusal.ts'
 import { env } from '../env.ts'
 import type { FrameDocument } from '../frameSnapshot.ts'
 import { documentOf, writtenOut } from '../workerDocument.ts'
@@ -50,28 +49,23 @@ function take(input: StreamInput, prior: string, snapshot: FrameWriteStore, save
     const inline = chunkInlineData(step.chunk, { start: step.start, stream: input.stream, html: prior })
     if (inline) return { ok: false, inline } as const
   }
-  try {
-    const host = new CopiedStream(input, snapshot)
-    const { html: written, ...made } =
-      step.kind === 'chunk' ? chunked(host, input, step, prior) : settled(host, input, prior)
-    const closes = step.kind === 'settle' || step.done
-    const closing = closes ? streamClosing(host, frameId, written ?? prior)?.html : undefined
-    const html = closing ?? written
-    return {
-      ok: true,
-      ...made,
-      /** the frame's document after the step; left out where a settling changed nothing */
-      html,
-      shown: html === undefined ? undefined : shownAs(input, html),
-      stream: host.left(),
-      whole: host.whole,
-      icons: host.icons,
-      saved,
-    } as const
-  } catch (error) {
-    if (error instanceof WriteRefusedError) return { ok: false, refused: error.message } as const
-    throw error
-  }
+  const host = new CopiedStream(input, snapshot)
+  const { html: written, ...made } =
+    step.kind === 'chunk' ? chunked(host, input, step, prior) : settled(host, input, prior)
+  const closes = step.kind === 'settle' || step.done
+  const closing = closes ? streamClosing(host, frameId, written ?? prior)?.html : undefined
+  const html = closing ?? written
+  return {
+    ok: true,
+    ...made,
+    /** the frame's document after the step; left out where a settling changed nothing */
+    html,
+    shown: html === undefined ? undefined : shownAs(input, html),
+    stream: host.left(),
+    whole: host.whole,
+    icons: host.icons,
+    saved,
+  } as const
 }
 
 function chunked(host: CopiedStream, { frameId }: StreamInput, step: StreamStep & { kind: 'chunk' }, prior: string) {
