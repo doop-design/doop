@@ -39,6 +39,7 @@ vi.mock('../server/db/persist.ts', () => ({
   readCanvas: async () => undefined,
 }))
 vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
+vi.mock('../shared/partialHtml.ts', { spy: true })
 
 const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
@@ -52,6 +53,7 @@ const {
   wireCanvasWrites,
 } = await import('../server/canvasWrites.ts')
 const { newInlineData } = await import('../shared/inlineData.ts')
+const { healPartialHtml } = await import('../shared/partialHtml.ts')
 const { blankComponent, prepareFrameHtml } = await import('../server/components.ts')
 const { frameMapOf, keepFrameMap } = await import('../server/frameMaps.ts')
 const { restingMap } = await import('../shared/frameLift.ts')
@@ -1302,7 +1304,10 @@ describe('streams into large frames', () => {
     }
     const here = await outcome((frame, chunk, opts) => actions.appendFrameHtml(frame.id, chunk, agent, opts))
     expect(run).not.toHaveBeenCalled()
+    vi.mocked(healPartialHtml).mockClear()
     const away = await outcome((frame, chunk, opts) => append(frame, chunk, opts))
+    /* that takes a search of the whole document, which the worker makes */
+    expect(healPartialHtml).not.toHaveBeenCalled()
     /* one more than the chunks: the name no component has is asked for */
     expect(run.mock.calls.map(([task]) => (task as { job: string }).job)).toEqual(Array(5).fill('streamFrame'))
     expect(away).toBe(here)

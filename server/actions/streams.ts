@@ -122,7 +122,17 @@ export const commitStreamStep = atomic(function commitStreamStep(
   announceAdopted(canvasId, adopted, actor, true)
   const done = kind === 'chunk' && step.done === true
   const left = stream ? { ...stream, base } : null
-  const frame = adoptStreamWrite(frameId, { kind, actor, html, shown, patch: {}, started, done, stream: left })
+  const frame = adoptStreamWrite(frameId, {
+    kind,
+    actor,
+    html,
+    /* the worker leaves it out where it is the document itself */
+    shown: shown ?? html,
+    patch: {},
+    started,
+    done,
+    stream: left,
+  })
   if (whole?.changed.length) propagateFromFrameWrite(canvasId, whole.changed, actor, frameId)
   return frame
 })
