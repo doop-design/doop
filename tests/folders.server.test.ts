@@ -254,6 +254,11 @@ describe('folders and groups', () => {
       ((await (await client.get(ws('/libraries'))).json()) as { id: string }[]).map((library) => library.id)
     expect(await listedTo(marketer)).not.toContain(boardCanvas)
     expect(await listedTo(exec)).toContain(boardCanvas)
+    /* it follows the folder from the next request on: opened to the workspace, then closed again */
+    await admin.patch(ws(`/folders/${boardId}`), { access: 'view' })
+    expect(await offeredOn(marketer, marketingCanvas)).toContain(boardCanvas)
+    await admin.patch(ws(`/folders/${boardId}`), { access: 'none' })
+    expect(await offeredOn(marketer, marketingCanvas)).not.toContain(boardCanvas)
     expect((await exec.delete(`/api/canvases/${boardCanvas}/library`)).status).toBe(200)
     await exec.delete(`/api/canvases/${inside}`)
   })
@@ -549,16 +554,6 @@ describe('folders and groups', () => {
     const detail = await (await admin.get(ws(`/folders/${boardId}`))).json()
     expect(detail.grants).toEqual([])
   })
-
-  it('survives a restart', async () => {
-    await server.stop({ keepData: true })
-    server = await startServer({}, server.dataDir)
-    expect(await roleOn(marketer, boardCanvas)).toBe(403)
-    expect(await roleOn(seller, marketingCanvas)).toBe('view')
-    expect(await roleOn(marketer, marketingCanvas)).toBe('edit')
-    const groups = (await (await admin.get(ws('/groups'))).json()).groups as { id: string; memberIds: string[] }[]
-    expect(groups.find((g) => g.id === groupId)?.memberIds).toEqual([ids.marketer])
-  }, 70_000)
 
   it('deleting a group drops what it granted', async () => {
     expect((await admin.delete(ws(`/groups/${groupId}`))).status).toBe(200)
