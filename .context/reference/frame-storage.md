@@ -27,8 +27,9 @@ page: [INDEX.md](INDEX.md).
   for its keys. A frame in memory when a slot it fills is renamed is written with the new name. A component's
   template names the slots it fills the same way. Agents write names: frame text for them has no keys, and content
   given another slot's name in an edited template loses its key (`slotsAsEdited`). Tests: `slotKeys.fast.test.ts`.
-  `restingHtml` makes the references where `server/db/persist.ts` writes a frame row or a version (a canvas or page
-  copy is stored written out and goes compact frame by frame; `persist.restFramesThrough`, wired in `server/wiring.ts`, hands it the canvas's components), and
+  `restingHtml` makes the references where a frame row or a version is written (`server/db/writes/restingHtml.ts`;
+  a canvas or page copy is stored written out and goes compact frame by frame; `persist.restFramesThrough`, wired in
+  `server/wiring.ts`, hands it the canvas's components), and
   only for an instance whose reference, expanded there and then, gives exactly the markup the write
   pipeline would hold for it; an instance of an unknown, deleted, hollow or not-yet-stored definition
   stays written out. A frame with a map (next entry) has only its changes converted, on the request

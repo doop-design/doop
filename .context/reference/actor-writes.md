@@ -184,8 +184,8 @@ page: [INDEX.md](INDEX.md).
   `store.actorCanvasReady`, which runs `store.onActorOpened`'s hooks; `store.loadPages` → `fillFromActor` before
   the frames are read), and a room join reads frames' HTML from the room. A seed that fails is not tried again: the
   canvas is written all the same, and an actor never seeded runs commands on an empty canvas.
-- A copied canvas (`store.duplicateCanvas` → `persist.saveCanvasCopy` → `seedActorCanvas` in `server/actorFrames.ts`)
-  has its fresh actor filled with the copy's frames, components with their revisions, tokens and themes
+- A copied canvas (`store.duplicateCanvas` → `persist.saveCanvasCopy` → `saveCopy` in `server/actorBackend.ts` →
+  `seedActorCanvas`) has its fresh actor filled with the copy's frames, components with their revisions, tokens and themes
   (`CanvasActor.seed`) before the copy is answered, in parts of at most 4M characters under one seed id, each part
   one transaction; the last part commits revision 1. A seed is refused, writing nothing, unless the actor holds
   nothing and has committed nothing, or only this seed's earlier parts. The copy's rows are written after the seed:

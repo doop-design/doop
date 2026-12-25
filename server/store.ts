@@ -2421,12 +2421,7 @@ class Store {
       })
     /* an annotation changed nothing anyone sees: the canvas is no more recent for it */
     if (!opts.annotation) this.touchCanvas(c, stamp)
-    if (opts.adopted && !opts.adopted.stored) {
-      /* canvas-actors: in the actor already; only the frame's row here (no html) follows */
-      afterCommit(() => {
-        if (this.getFrame(frame.id) === frame) persist.adoptActorFrame(frame)
-      }, `frame:${frame.id}`)
-    } else if (!opts.adopted) this.saveFrameLater(frame) // debounced: streaming appends land as one write per burst
+    if (!opts.adopted?.stored) this.saveFrameLater(frame) // debounced: streaming appends land as one write per burst
     this.saveCanvasLater(c)
     return frame
   }
