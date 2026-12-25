@@ -61,6 +61,8 @@ export function beginActorCanvas(canvasId: string) {
   opened.set(canvasId, { aligned: true })
   recordUndo(() => closeActor(canvasId))
   afterCommit(() => {
+    /* closed by then: its row could not be stored, and the operation went on without it */
+    if (!isActorOpen(canvasId)) return
     followActorCanvas(canvasId)
     seedMade(canvasId).catch((error: unknown) =>
       console.error('[canvas actors] a new canvas’s actor could not be seeded', canvasId, error),

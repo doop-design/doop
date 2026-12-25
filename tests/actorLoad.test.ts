@@ -365,16 +365,23 @@ it('has a new canvas open before the operation that makes it commits, and follow
   expect(calls).toEqual(['seed'])
   expect(closes(undone)).toEqual([])
 
-  /* its row refused: nothing of it stays open, whatever becomes of the operation */
-  vi.spyOn(persist, 'insertCanvas').mockRejectedValueOnce(new Error('no database'))
-  await transaction(async () => {
-    const creating = store.createStoredCanvas('Refused', 'owner')
-    const refused = [...store.canvases.keys()].at(-1)!
-    expect(actorBackend.isOpen(refused)).toBe(true)
-    await expect(creating).rejects.toThrow()
-    expect(actorBackend.isOpen(refused)).toBe(false)
-    throw new Error('undone')
-  }).catch((error: Error) => expect(error.message).toBe('undone'))
+  /* its row refused: nothing of it stays open, or is opened by the commit of an operation that goes on */
+  for (const goesOn of [false, true]) {
+    vi.spyOn(persist, 'insertCanvas').mockRejectedValueOnce(new Error('no database'))
+    let refused = ''
+    const operation = transaction(async () => {
+      const creating = store.createStoredCanvas('Refused', 'owner')
+      refused = [...store.canvases.keys()].at(-1)!
+      expect(actorBackend.isOpen(refused)).toBe(true)
+      await expect(creating).rejects.toThrow()
+      expect(actorBackend.isOpen(refused)).toBe(false)
+      if (!goesOn) throw new Error('undone')
+    })
+    if (goesOn) await operation
+    else await expect(operation).rejects.toThrow('undone')
+    expect(backendOf(refused)).toBe(postgresBackend)
+    expect(calls).toEqual(['seed'])
+  }
 })
 
 it('opens a copy at the revision its actor was seeded with, and follows it once', async () => {
