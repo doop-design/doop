@@ -6,8 +6,12 @@ demand (not auto-imported): open it before writing or debugging a server or brow
 
 ## Which tests to run
 
-- While working, run the test files that import or name what you changed, and those of the features that use it when it
-  is shared code. Don't pick them with `vitest --changed`: it selects most of the suite for a one-line change.
+- `bunx vitest run --changed origin/main` runs the tests that import what you changed, directly or through other files.
+- It misses most server and browser tests: they start the server or load the built app, which Vitest does not see as an
+  import (a change to `server/folders.ts` does not pick `folders.server.test.ts`). Search `tests/` for the module, route
+  or component you changed and run those files too.
+- Run `bun install` first in a new checkout. It generates `server/optionalEnv.ts`, and without that file `--changed`
+  selects most of the suite.
 - The whole suite (`bun run test`) can take over 20 minutes on a machine that is doing other work. Leave it to CI.
 - If a test hits a time limit, run its file once more on its own before looking for a bug: other work on the machine
   may have slowed it down.

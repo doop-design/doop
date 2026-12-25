@@ -36,9 +36,9 @@ Always use the `clean-code:typescript` skill when writing or reviewing TypeScrip
 
 ## Running tests
 
-Run only the test files your change can affect: search `tests/` for the module, route or component you changed, then
-`bunx vitest run tests/<file> …`. Don't run the whole suite while working, or tests without your change as a baseline:
-CI runs everything on each PR and on `main`. More in [TESTING.md](.context/TESTING.md#which-tests-to-run).
+Run only the tests your change can affect: `bunx vitest run --changed origin/main` for unit tests, plus the server and
+browser files it can't see, found by searching `tests/` for what you changed. Don't run the whole suite, or tests
+without your change as a baseline: CI does both. More in [TESTING.md](.context/TESTING.md#which-tests-to-run).
 
 ## Optional add-ons
 
