@@ -205,6 +205,35 @@ it('the next request sees folders and a group changed in the database', async ()
   expect(ids.map((id) => canvases.find((canvas) => canvas.folder_id === id)?.folder_name)).toEqual(names)
 })
 
+it('answers with the group as it is, when another admin changed it at the same moment', async () => {
+  const id = await makeGroup('Shifting')
+  await owner.put(ws(`/groups/${id}/members/${memberId}`), {})
+  /* the other admin's change lands between the request's read of the group and its write */
+  const meanwhile = async (event: string, change: string, work: () => Promise<Response>) => {
+    await server.sql(
+      `create function meanwhile() returns trigger language plpgsql as $$ begin ${change}; return new; end $$`,
+    )
+    await server.sql(`create trigger meanwhile after ${event} for each row execute function meanwhile()`)
+    try {
+      return (await (await work()).json()) as { name: string; memberIds: string[] }
+    } finally {
+      await server.sql('drop function meanwhile cascade')
+    }
+  }
+  const renamed = await meanwhile(
+    'update on user_groups',
+    `delete from user_group_members where group_id = '${id}'`,
+    () => owner.patch(ws(`/groups/${id}`), { name: 'Shifted' }),
+  )
+  expect(renamed).toMatchObject({ name: 'Shifted', memberIds: [] })
+  const joined = await meanwhile(
+    'insert on user_group_members',
+    `update user_groups set name = 'Shifted again' where id = '${id}'`,
+    () => owner.put(ws(`/groups/${id}/members/${memberId}`), {}),
+  )
+  expect(joined).toMatchObject({ name: 'Shifted again', memberIds: [memberId] })
+})
+
 it('of two groups given one name at the same moment, one is made', async () => {
   const answers = await Promise.all(['Twins', 'twins'].map((name) => owner.post(ws('/groups'), { name })))
   expect(answers.map((res) => res.status).sort((a, b) => a - b)).toEqual([200, 409])

@@ -309,7 +309,9 @@ folderRouter.put('/:id/groups/:groupId/members/:userId', async (req, res) => {
   if (!group) return
   if (!isWorkspaceMember(ws.id, req.params.userId))
     return res.status(404).json({ error: 'not a member of this workspace' })
-  res.json(groupOf(await folders.addGroupMember(group, req.params.userId, req.user!.id)))
+  const joined = await folders.addGroupMember(group, req.params.userId, req.user!.id)
+  if (!joined) return res.status(404).json({ error: 'group not found' })
+  res.json(groupOf(joined))
 })
 
 folderRouter.delete('/:id/groups/:groupId/members/:userId', async (req, res) => {

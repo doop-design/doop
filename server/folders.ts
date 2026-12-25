@@ -132,9 +132,10 @@ export async function grantsOn(folderId: string): Promise<Grant[]> {
   )
 }
 
-/** Groups with their members; one query. */
-async function readGroups(where: SQL): Promise<GroupRecord[]> {
-  const rows = await db
+/** Groups with their members; one query. A change answers with what this reads in its transaction,
+ *  so what someone else changed since the request began is in the answer too. */
+async function readGroups(where: SQL, tx: Pick<Db, 'select'> = db): Promise<GroupRecord[]> {
+  const rows = await tx
     .select({ group: t.userGroups, memberId: t.userGroupMembers.userId })
     .from(t.userGroups)
     .leftJoin(t.userGroupMembers, eq(t.userGroupMembers.groupId, t.userGroups.id))
@@ -149,8 +150,8 @@ async function readGroups(where: SQL): Promise<GroupRecord[]> {
   return [...groups.values()]
 }
 
-export async function getGroup(id: string): Promise<GroupRecord | undefined> {
-  return (await readGroups(eq(t.userGroups.id, id)))[0]
+export async function getGroup(id: string, tx?: Pick<Db, 'select'>): Promise<GroupRecord | undefined> {
+  return (await readGroups(eq(t.userGroups.id, id), tx))[0]
 }
 
 /** These groups by their id; one that is gone is left out. */
@@ -337,19 +338,14 @@ export async function createGroup(workspaceId: string, name: string, by: string)
 /** The group under its new name; 'name_taken' when another has it, undefined when it was deleted
  *  meanwhile. */
 export async function renameGroup(group: GroupRecord, name: string): Promise<GroupRecord | 'name_taken' | undefined> {
-  const renamed = await mustSave(
+  return mustSave(
     'folders.write',
     db.transaction(async (tx) => {
       if (await groupNameTaken(tx, group.workspaceId, name, group.id)) return 'name_taken'
-      const [row] = await tx
-        .update(t.userGroups)
-        .set({ name, updatedAt: Date.now() })
-        .where(eq(t.userGroups.id, group.id))
-        .returning()
-      return row
+      await tx.update(t.userGroups).set({ name, updatedAt: Date.now() }).where(eq(t.userGroups.id, group.id))
+      return getGroup(group.id, tx)
     }),
   )
-  return renamed && renamed !== 'name_taken' ? { ...renamed, memberIds: group.memberIds } : renamed
 }
 
 /** A group goes, and with it every folder grant that named it. */
@@ -366,46 +362,37 @@ export async function deleteGroup(group: GroupRecord): Promise<void> {
   accessChanged(group.workspaceId)
 }
 
-/** Who is in a group, inside the transaction that changed it. */
-async function memberIdsOf(tx: Pick<Db, 'select'>, groupId: string): Promise<string[]> {
-  const rows = await tx
-    .select({ userId: t.userGroupMembers.userId })
-    .from(t.userGroupMembers)
-    .where(eq(t.userGroupMembers.groupId, groupId))
-    .orderBy(asc(t.userGroupMembers.addedAt))
-  return rows.map((row) => row.userId)
-}
-
-/** The group with this workspace member in it, whether or not they already were. */
-export async function addGroupMember(group: GroupRecord, userId: string, by: string): Promise<GroupRecord> {
-  const { added, memberIds } = await accessWrite(
+/** The group with this workspace member in it, whether or not they already were; undefined when it
+ *  was deleted meanwhile. */
+export async function addGroupMember(group: GroupRecord, userId: string, by: string): Promise<GroupRecord | undefined> {
+  const { added, now } = await accessWrite(
     db.transaction(async (tx) => {
       const rows = await tx
         .insert(t.userGroupMembers)
         .values({ groupId: group.id, userId, addedBy: by, addedAt: Date.now() })
         .onConflictDoNothing()
         .returning()
-      return { added: rows.length > 0, memberIds: await memberIdsOf(tx, group.id) }
+      return { added: rows.length > 0, now: await getGroup(group.id, tx) }
     }),
   )
   if (added) accessChanged(group.workspaceId)
-  return { ...group, memberIds }
+  return now
 }
 
-/** The group without this member; undefined when they were not in it. */
+/** The group without this member; undefined when they were not in it, or it was deleted meanwhile. */
 export async function removeGroupMember(group: GroupRecord, userId: string): Promise<GroupRecord | undefined> {
-  const memberIds = await accessWrite(
+  const { removed, now } = await accessWrite(
     db.transaction(async (tx) => {
       const rows = await tx
         .delete(t.userGroupMembers)
         .where(and(eq(t.userGroupMembers.groupId, group.id), eq(t.userGroupMembers.userId, userId)))
         .returning()
-      return rows.length ? memberIdsOf(tx, group.id) : undefined
+      return { removed: rows.length > 0, now: await getGroup(group.id, tx) }
     }),
   )
-  if (!memberIds) return undefined
+  if (!removed) return undefined
   accessChanged(group.workspaceId)
-  return { ...group, memberIds }
+  return now
 }
 
 /* ---- a member leaves, a workspace goes ---- */
