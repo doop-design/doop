@@ -72,15 +72,13 @@ export function finishRender(
   const icons = composed.includes('/icons/iconify/') ? composed : undefined
   if (sameSource(html, prior, defs, env.DOOP_LEAN_FRAME_STORAGE)) return { kind: 'unchanged', icons }
   /* When the comparison runs out of budget, keep the ordinary write. */
-  if (env.DOOP_COMPACT_FRAME_STORAGE) {
-    try {
-      const { source, map } = restingMap(html, defs)
-      const same = source === priorSource || (source === restingHtml(prior, defs) && !renamesSlot(prior, html))
-      const kind = same ? 'rerender' : 'write'
-      return { kind, html, icons, map }
-    } catch (error) {
-      if (!(error instanceof WorkBudgetError)) console.error('[frames] comparing a frame at rest failed', error)
-    }
+  try {
+    const { source, map } = restingMap(html, defs)
+    const same = source === priorSource || (source === restingHtml(prior, defs) && !renamesSlot(prior, html))
+    const kind = same ? 'rerender' : 'write'
+    return { kind, html, icons, map }
+  } catch (error) {
+    if (!(error instanceof WorkBudgetError)) console.error('[frames] comparing a frame at rest failed', error)
   }
   return { kind: 'write', html, icons }
 }
@@ -127,7 +125,7 @@ export function inFrameSnapshot<T>(
     },
     iconOrigin: supplies.iconOrigin,
     leanFrames: env.DOOP_LEAN_FRAME_STORAGE,
-    compactFrames: env.DOOP_COMPACT_FRAME_STORAGE,
+    compactFrames: true,
     saveComponent(def) {
       const index = defs.findIndex((other) => other.id === def.id)
       if (index < 0 && !answers) throw needsStore

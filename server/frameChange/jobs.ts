@@ -1,6 +1,14 @@
 import type { WorkerReply } from '../workerOperation.ts'
+import {
+  componentFromElement,
+  componentFromHtml,
+  restoreRevision,
+  undeleteComponent,
+  updateComponent,
+} from './changeComponent.ts'
 import { changeInstances, insertInstance } from './changeInstances.ts'
 import { editFrame } from './editFrame.ts'
+import { prepareProperty, showProperty } from './editProperty.ts'
 import { restoreFrame, showVersion } from './restoreFrame.ts'
 import { restyleFrames } from './restyleFrames.ts'
 import { reviewFrame } from './reviewFrame.ts'
@@ -11,16 +19,23 @@ import { streamFrame } from './streamFrame.ts'
  *  a function here, not a worker file of its own. */
 export const jobs = {
   changeInstances,
+  componentFromElement,
+  componentFromHtml,
   editFrame,
   holdsElement,
   insertInstance,
+  prepareProperty,
   restoreFrame,
+  restoreRevision,
   restyleFrames,
   reviewFrame,
+  showProperty,
   showVersion,
   stampElement,
   stampElements,
   streamFrame,
+  undeleteComponent,
+  updateComponent,
 } satisfies Record<string, (input: never) => WorkerReply<unknown>>
 
 type Jobs = typeof jobs

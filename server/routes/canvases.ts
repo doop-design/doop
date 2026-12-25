@@ -4,7 +4,8 @@ import { reportViewResults } from '../componentRenderReports.ts'
 import { parse as parseQuery } from 'node:querystring'
 import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
 import { htmlLoaded } from '../frameHtml.ts'
-import { deliveryMode, firstPage, sentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
+import { viewMode } from '../../shared/frameViews.ts'
+import { firstPage, sentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
 import { resourcesOf } from '../frameCompose.ts'
 import { writtenFrames } from '../writeOut.ts'
 import { copyHome, moveCanvasWorkspace, newCanvasHome } from '../canvasPlacement.ts'
@@ -43,6 +44,7 @@ import { activeAgentTasks } from '../../shared/agentActivity.ts'
 import { ACTIVITY_SHOWN, colorFor, type Frame } from '../../shared/types.ts'
 import { recordActorVisitor } from '../accessReads.ts'
 import { readActorStreams, actorFrameGrant, isActorCanvas, noteActorTicket } from '../actorFrames.ts'
+import { actorCanvasReady } from '../actorLoad.ts'
 import * as userEvents from '../userEvents.ts'
 import { userActor, requireCanvas, ROLE_DENIED } from '../middleware/canvasAccess.ts'
 import { agentsInRoom } from '../realtime/presence.ts'
@@ -202,7 +204,7 @@ export function mountCanvasRoutes(app: express.Express): void {
     if (!canvas || res.closed) return
     const { frameId: ids } = parsed.data
     const { renderer } = parsed.data
-    const mode = deliveryMode(parsed.data)
+    const mode = viewMode(parsed.data)
     const goesWhole = (frame: Frame, streaming: boolean) =>
       sentWhole(frame, resourcesOf(canvas), mode, streaming, renderer)
     const { read, reached, revision } = await store.frameViewReader(
@@ -275,7 +277,7 @@ export function mountCanvasRoutes(app: express.Express): void {
     if (!isActorCanvas(canvas.id)) return res.status(404).json({ error: 'this canvas has no actor' })
     /* a browser writes to the actor once a new canvas's seed is in, and its edit settings were sent */
     try {
-      await store.actorCanvasReady(canvas.id)
+      await actorCanvasReady(canvas.id)
     } catch (error) {
       console.error('[canvas actors] could not ready the canvas for a ticket', canvas.id, error)
       return res.status(503).set('Retry-After', '5').json({ error: 'canvas actor unavailable' })

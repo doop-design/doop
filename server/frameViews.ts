@@ -2,17 +2,15 @@ import { z } from 'zod'
 import {
   maxFrameViewBytes as maxSingleBytes,
   frameViewLimit,
-  viewMode,
   type FrameView,
   type FrameViewPage,
-  type ViewRequest,
+  type ViewMode,
 } from '../shared/frameViews.ts'
 import type { Frame } from '../shared/types.ts'
 import { composeFrameHtml } from '../shared/frameCompose.ts'
 import { browserSourceAtHand, mappedBrowserSource } from './browserSource.ts'
 import type { CanvasResources } from './frameCompose.ts'
 import { htmlLoaded, loadedHtmlLength, residentSource, residentDigest } from './frameHtml.ts'
-import { env } from './env.ts'
 
 const id = z.string().min(1).max(128)
 export const viewQuery = z.strictObject({
@@ -28,20 +26,15 @@ export const viewQuery = z.strictObject({
     .transform(Number),
 })
 
-export function deliveryMode(request: ViewRequest) {
-  return viewMode(request, env.DOOP_COMPACT_FRAME_STORAGE)
-}
-
 const maxPageBytes = 2 * 1024 * 1024
 
-type Mode = ReturnType<typeof deliveryMode>
 type Renderer = 'worker' | 'server'
 
 /** Is the frame's view made from its HTML? The others go as their source, which is in memory. */
 export function sentWhole(
   frame: Frame,
   { components }: CanvasResources,
-  mode: Mode,
+  mode: ViewMode,
   streaming: boolean,
   renderer?: Renderer,
 ): boolean {
@@ -71,7 +64,7 @@ function sourceReady(frame: Frame, components: CanvasResources['components'], re
 export function frameView(
   frame: Frame,
   resources: CanvasResources,
-  mode: Mode,
+  mode: ViewMode,
   streaming: boolean,
   renderer?: Renderer,
   written: () => string = () => frame.html,
