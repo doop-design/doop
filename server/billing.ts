@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { env } from './env.ts'
 import express from 'express'
 import Stripe from 'stripe'
@@ -32,7 +33,14 @@ export function billingEnabled(): boolean {
 let client: Stripe | null = null
 function stripe(): Stripe {
   if (!SECRET_KEY) throw new Error('billing is not configured on this server')
-  return (client ??= new Stripe(SECRET_KEY))
+  return (client ??= new Stripe(SECRET_KEY, stripeHost()))
+}
+
+/** Where STRIPE_API_URL says Stripe's API is (a test's stand-in, a proxy). */
+function stripeHost(): Pick<Stripe.StripeConfig, 'protocol' | 'host' | 'port'> {
+  const { protocol, hostname, port } = new URL(env.STRIPE_API_URL)
+  const http = protocol === 'http:'
+  return { protocol: http ? 'http' : 'https', host: hostname, port: port || (http ? 80 : 443) }
 }
 
 /** Boot-time sanity: a key without prices can bill nothing. */
@@ -91,14 +99,18 @@ interface BillableWorkspace {
   stripeSubscriptionId: string | null
 }
 
-/** One Stripe customer per workspace, created the first time it is needed. */
+/** One Stripe customer per workspace, created the first time it is needed. Asked again before the
+ *  first answer was stored (a write that failed, two checkouts at once), Stripe returns the same
+ *  customer: the idempotency key says it is the same request. The key covers every detail sent,
+ *  since Stripe refuses one that comes back with others, and is a hash because it travels in a
+ *  header, where a name may not fit. */
 export async function ensureCustomer(ws: BillableWorkspace, email: string): Promise<string> {
   if (ws.stripeCustomerId) return ws.stripeCustomerId
-  const customer = await stripe().customers.create({
-    email,
-    name: ws.name,
-    metadata: { workspaceId: ws.id },
-  })
+  const details = createHash('sha256').update(JSON.stringify([ws.id, email, ws.name]))
+  const customer = await stripe().customers.create(
+    { email, name: ws.name, metadata: { workspaceId: ws.id } },
+    { idempotencyKey: `doop-customer-${details.digest('hex')}` },
+  )
   return customer.id
 }
 
