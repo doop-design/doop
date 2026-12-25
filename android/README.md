@@ -58,6 +58,10 @@ or production signing credentials are part of this project.
   specialist agents, people/frame context references and account model selection.
 - Copy/paste/duplicate/delete for frames and elements, session undo, comments,
   agent task status, PNG/HTML exports and selection links.
+- Native prototype playback from the canvas menu: click, press, hover, delay and
+  hardware-keyboard triggers; navigation, Back, external URLs, overlays,
+  scrolling, scroll restoration, scaling modes, transitions, pager navigation,
+  flow starts and on-demand frame loading. CSS animations play during playback.
 - Optional ongoing Android notification for background task progress. Enable
   **Follow working agents** in Settings; a foreground data-sync service polls the
   canvas summaries every 15 seconds. Stop it from Settings or the notification.
@@ -82,6 +86,11 @@ or production signing credentials are part of this project.
   temporary read grant. Sharing a link never changes canvas access.
 - Production traffic requires HTTPS. Debug builds permit HTTP only for
   localhost, `127.0.0.1` and the emulator host alias `10.0.2.2`.
+- Prototype screens use Blitz's static rendering model. Frame scripts never
+  execute, nested overflow-element scrolling is not replayed, and anchored
+  overlays do not follow a trigger moved later by animation. Browser-player
+  chrome such as comments, fullscreen, hotspot flashing, frame jump menus,
+  share links and browser-history integration is outside the native player.
 - OAuth providers and live AI generation still require the corresponding server
   configuration/model account, just as on iOS. Provider redirects must be tested
   with real accounts before store distribution.
@@ -89,16 +98,19 @@ or production signing credentials are part of this project.
 ## Validation
 
 JVM tests cover server-address validation, provider callback challenges and
-expiry, legacy pages, frame limits, snapping, model-account selection and frame layout/version round trips. Instrumentation tests exercise
-the real native renderer (CSS, SVG, Unicode, system fonts, network images and
-tiles), inert element edits, cookie persistence, live page/reconnect behavior,
+expiry, legacy pages, frame limits, snapping, model-account selection, frame
+layout/version round trips, prototype interaction parsing and scaling modes.
+Instrumentation tests exercise the real native renderer (CSS, SVG, Unicode,
+system fonts, network images and tiles), prototype hit/parent/visibility/overflow
+queries, inert element edits, cookie persistence, live page/reconnect behavior,
 version-conflict rejection, layout-preserving undo, model selection,
-and the Compose sign-in/create/edit/undo/comment/prompt flow against an isolated
-local HTTP/WebSocket fixture. These tests do not send prompts or mutate data on
+native prototype navigation with paged frame loading, and the Compose
+sign-in/create/edit/undo/comment/prompt flow against an isolated local
+HTTP/WebSocket fixture. These tests do not send prompts or mutate data on
 Doop Cloud.
 
-The local build was verified with seven JVM tests and ten instrumentation tests
-on an ARM64 Android 17 / API 37 emulator. Debug APK, minified release APK and
+The local build was verified with 17 JVM tests and 15 instrumentation tests
+on an Android emulator. Debug APK, minified release APK and
 release AAB builds pass, as does Android lint (no errors). Native ELF segments and
 APK packaging were checked for 16 KB page alignment. A locally signed copy of
 the optimized release also launches successfully and loads the Doop Cloud

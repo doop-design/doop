@@ -225,7 +225,7 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
             }
             "canvas:renamed"->board=board?.copy(name=e.getString("name"))
             "canvas:pages"->board?.let { b ->
-                val pages=e.objects("pages").map { Page(it.getString("id"),it.getString("name")) }
+                val pages=e.objects("pages").map { Page(it.getString("id"),it.getString("name"),it.string("startFrameId")) }
                 if(pages.isNotEmpty()) board=b.copy(pages=pages,frames=b.frames.map { it.copy(pageId=b.pageOf(it)) })
             }
             "canvas:deleted"->{deleted=true;stop()}

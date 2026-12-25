@@ -41,6 +41,7 @@ private val specialists=listOf("ux" to "UX Lead","copy" to "Copywriter","brand" 
     var inspector by remember {mutableStateOf<Frame?>(null)}
     var scoped by remember(model.selectedId,model.element?.selector) {mutableStateOf(true)}
     var modelMenu by remember {mutableStateOf(false)}
+    var prototypeStart by remember {mutableStateOf<String?>(null)}
     val view=remember(model) {BlitzCanvasView(context)}
     DisposableEffect(view) {onDispose {view.dispose()}}
     BackHandler {if(panel!=null) panel=null else {app.closeBoard();app.action {app.reload()}}}
@@ -56,6 +57,11 @@ private val specialists=listOf("ux" to "UX Lead","copy" to "Copywriter","brand" 
         Tool("Pages",DoopIcons.Layers) {panel="pages"}
         Box {Tool("Canvas menu",DoopIcons.MoreVert) {menu=true};DropdownMenu(menu,{menu=false}) {
             listOf("Frames" to "frames","Comments" to "comments","Agent tasks" to "tasks","People" to "people").forEach { (title,key) -> DropdownMenuItem(text={Text(title)},onClick={panel=key;menu=false}) }
+            DropdownMenuItem(text={Text("Play prototype")},leadingIcon={Icon(DoopIcons.Play,null)},enabled=model.board!=null,onClick={
+                menu=false
+                val start=prototypeStartFrame(model)
+                if(start==null) model.error="There is no frame to play." else prototypeStart=start.id
+            })
             DropdownMenuItem(text={Text("Paste")},enabled=model.canEdit,onClick={menu=false;runAction {SelectionActions.paste(context,model)}})
             DropdownMenuItem(text={Text("Share canvas link")},onClick={menu=false;SelectionActions.shareText(context,SelectionActions.link(model,null,null))})
             DropdownMenuItem(text={Text("Open in browser")},onClick={menu=false;openBrowser(context,SelectionActions.link(model))})
@@ -175,6 +181,7 @@ private val specialists=listOf("ux" to "UX Lead","copy" to "Copywriter","brand" 
         if(e==null) model.deleteFrame(f) else model.patchFrame(f,obj("html" to SelectionActions.edit(context,f,e,"delete")))
         deleting=null
     } }
+    prototypeStart?.let { start ->PrototypePlayerDialog(model,start) {prototypeStart=null} }
     model.error?.let {message ->AlertDialog(onDismissRequest={model.error=null},title={Text("Couldn’t finish")},text={Text(message)},confirmButton={TextButton(onClick={model.error=null}) {Text("OK")}})}
 }
 

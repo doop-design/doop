@@ -72,6 +72,43 @@ class BlitzRenderTest {
             } finally {BlitzNative.destroy(ptr)}
         }
     }
+    @Test fun prototypeQueriesExposeHitsParentsVisibilityAndOverflow()=runBlocking {
+        withContext(BlitzNative.dispatcher) {
+            val html="""<body style="margin:0;width:100px;height:100px">
+                <div id="outer" data-doop-on="click" data-doop-action="navigate:target" style="width:90px;height:90px">
+                  <button id="inner" style="width:50px;height:50px">Open</button>
+                </div>
+                <div id="passive" data-doop-interactions='[{"on":"key:Enter","action":"back"}]'></div>
+                <div id="overflow" style="position:absolute;left:0;top:450px;width:20px;height:80px"></div>
+                <div id="hiddenParent" style="visibility:hidden"><div id="hiddenChild" data-doop-on="click" data-doop-action="back"></div></div>
+                </body>"""
+            val ptr=BlitzNative.create(html.toByteArray(),"https://doop.design".toByteArray(),100,100)
+            assertNotEquals(0,ptr)
+            try {
+                val hit=JSONObject(String(BlitzNative.hit(ptr,20f,20f)!!))
+                assertEquals("inner",hit.getString("idAttr"))
+                val parent=JSONObject(String(BlitzNative.info(ptr,hit.getLong("parent"))!!))
+                assertEquals("outer",parent.getString("idAttr"))
+                assertEquals("click",parent.getString("protoOn"))
+                assertEquals("navigate:target",parent.getString("protoAction"))
+                val ids=org.json.JSONArray(String(BlitzNative.queryAll(ptr,"[data-doop-on],[data-doop-interactions]".toByteArray())!!))
+                assertTrue(ids.length()>=3)
+                val passive=JSONObject(String(BlitzNative.info(ptr,ids.getLong(1))!!))
+                assertEquals("passive",passive.getString("idAttr"))
+                assertTrue(passive.getString("protoInteractions").contains("key:Enter"))
+                val size=BlitzNative.contentSize(ptr,0.0)!!
+                assertTrue(size[1]>=500f)
+                var hidden:JSONObject?=null
+                for(i in 0 until ids.length()) {
+                    val info=JSONObject(String(BlitzNative.info(ptr,ids.getLong(i))!!))
+                    if(info.optString("idAttr")=="hiddenChild") hidden=info
+                }
+                assertNotNull(hidden)
+                assertFalse(hidden!!.optBoolean("visible",true))
+            } finally {BlitzNative.destroy(ptr)}
+        }
+    }
+
     @Test fun nativeRendererLoadsAndroidSystemFonts()=runBlocking {
         withContext(BlitzNative.dispatcher) {
             val ptr=BlitzNative.create("<body style='margin:0;background:white;color:black;font:24px sans-serif'>Android text</body>".toByteArray(),"https://doop.design".toByteArray(),240,100)

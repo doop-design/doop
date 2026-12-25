@@ -47,10 +47,14 @@ uint64_t doopblitz_doc_element_from_point(DoopBlitzDoc *doc, float x, float y);
 /// The element a tap there selects: its drawing, else the nearest element with a box.
 uint64_t doopblitz_doc_pick_from_point(DoopBlitzDoc *doc, float x, float y);
 uint64_t doopblitz_doc_query_selector(const DoopBlitzDoc *doc, const char *selector);
+/// JSON array of matching node ids. Free with doopblitz_string_free.
+char *doopblitz_doc_query_selector_all(const DoopBlitzDoc *doc, const char *selector);
+/// Scrollable content size in CSS pixels. out receives width then height.
+bool doopblitz_doc_content_size_at(DoopBlitzDoc *doc, double time, float *out);
 uint64_t doopblitz_node_parent(const DoopBlitzDoc *doc, uint64_t node);
 /// out receives x, y, width, height in CSS pixels.
 bool doopblitz_node_rect(const DoopBlitzDoc *doc, uint64_t node, float *out);
-/// JSON: {id, tag, idAttr, classes, selector, text, parent, rect}. Free with doopblitz_string_free.
+/// JSON: {id, tag, idAttr, classes, selector, text, parent, rect, prototype attrs}. Free with doopblitz_string_free.
 char *doopblitz_node_info(const DoopBlitzDoc *doc, uint64_t node);
 void doopblitz_string_free(char *ptr);
 

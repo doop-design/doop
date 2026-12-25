@@ -35,6 +35,7 @@
 		000000000000000000000191 /* DoopClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012D /* DoopClient.swift */; };
 		000000000000000000000192 /* CanvasModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012E /* CanvasModel.swift */; };
 		000000000000000000000194 /* NativeCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000130 /* NativeCanvasView.swift */; };
+		0000000000000000000003B0 /* PrototypePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003B1 /* PrototypePlayer.swift */; };
 		0000000000000000000003A6 /* PageList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003A5 /* PageList.swift */; };
 		000000000000000000000262 /* Doop/Core/AgentActivityState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000258 /* Doop/Core/AgentActivityState.swift */; };
 		000000000000000000000263 /* Shared/AgentActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000259 /* Shared/AgentActivityAttributes.swift */; };
@@ -104,6 +105,7 @@
 		00000000000000000000012D /* DoopClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoopClient.swift; sourceTree = "<group>"; };
 		00000000000000000000012E /* CanvasModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasModel.swift; sourceTree = "<group>"; };
 		000000000000000000000130 /* NativeCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCanvasView.swift; sourceTree = "<group>"; };
+		0000000000000000000003B1 /* PrototypePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypePlayer.swift; sourceTree = "<group>"; };
 		0000000000000000000003A5 /* PageList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageList.swift; sourceTree = "<group>"; };
 		000000000000000000000258 /* Doop/Core/AgentActivityState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Doop/Core/AgentActivityState.swift; sourceTree = SOURCE_ROOT; };
 		000000000000000000000259 /* Shared/AgentActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/AgentActivityAttributes.swift; sourceTree = SOURCE_ROOT; };
@@ -165,6 +167,7 @@
 				00000000000000000000012D /* DoopClient.swift */,
 				00000000000000000000012E /* CanvasModel.swift */,
 				000000000000000000000130 /* NativeCanvasView.swift */,
+				0000000000000000000003B1 /* PrototypePlayer.swift */,
 				0000000000000000000003A5 /* PageList.swift */,
 				000000000000000000000382 /* SelectionDOM.js */,
 				000000000000000000000380 /* CanvasSelection.swift */,
@@ -331,6 +334,7 @@
 				000000000000000000000191 /* DoopClient.swift in Sources */,
 				000000000000000000000192 /* CanvasModel.swift in Sources */,
 				000000000000000000000194 /* NativeCanvasView.swift in Sources */,
+				0000000000000000000003B0 /* PrototypePlayer.swift in Sources */,
 				0000000000000000000003A6 /* PageList.swift in Sources */,
 				000000000000000000000381 /* CanvasSelection.swift in Sources */,
 				000000000000000000000300 /* Blitz/BlitzDocument.swift in Sources */,

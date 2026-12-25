@@ -86,6 +86,25 @@ HTML/CSS engine (Stylo + Taffy + Parley), compiled into the app as a static libr
   keep theirs, so zooming into a fitted board never waits on a re-parse. Google
   Fonts via `<link>` and network images work; scripts do not run (frames show their
   static HTML).
+- **Prototype playback** (`Doop/PrototypePlayer.swift`): Canvas actions contains
+  Play prototype. It starts on the selected frame, else the page's flow start
+  (`startFrameId`) or first visible frame, and presents the flow full screen. The
+  player is native Blitz, not WebKit: `node_info` exposes the interaction data
+  attributes, input hit-tests the document and walks up the element chain, and a
+  document scan starts delay and keyboard triggers. Only the top screen is
+  active while overlays cover it; passive triggers stop and restart, and CSS-hidden
+  elements do not fire them. Click, pointer hover, press (with release reversal),
+  delay and hardware-keyboard triggers are recognized; navigation, back, overlays
+  (including anchored overlays and swap-overlay), close-overlay, scroll-to and
+  external URL actions run natively. Auto, actual, responsive, fit-width, fit and
+  fill scaling match the web player, with overflow measured beyond the viewport,
+  long screens scrolling and their scroll position restored on Back. Dissolve, slide and push
+  transitions play as native view transitions, and screens outside the canvas's
+  resident HTML window are fetched through `frame-views` on demand. CSS animations
+  and transitions play through the Blitz animation clock. Frame scripts never
+  execute, scrolling inside a nested overflow element is not replayed, anchored
+  overlays do not follow a trigger moved by animation, and browser-history
+  integration does not apply to the native shell.
 - **Deep zoom tiles**: a base bitmap is capped at 3 bitmap pixels per CSS pixel and
   about two screens of pixels. When the screen density exceeds what the base bitmap
   holds, the part of the frame on screen (plus a 30% margin) is painted as a tile at
