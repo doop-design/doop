@@ -100,7 +100,11 @@ page: [INDEX.md](INDEX.md).
 
 - Website import (`server/cssPrune.ts`) drops unused rules from linked stylesheets. It keeps escaped
   colons in class names such as `md:flex` and ignores states such as `:hover` when checking for a match,
-  so styles can still apply after a resize or on hover. Tests: `cssPrune.browser.test.ts`.
+  so styles can still apply after a resize or on hover. Before Chromium prunes the sheet, a time-limited
+  PostCSS worker (`server/separateFontShorthands.ts`) separates variable and system `font` shorthands
+  from later overrides. This keeps Chromium from serialising the font properties as empty values,
+  including in nested conditional rules. If that still happens, Doop uses the original sheet when
+  it fits the 2 MB output limit. Tests: `cssPrune.browser.test.ts`.
 - Live app (`SyncKeysSection.tsx`): the Copy button shows “Copied!” or, if the clipboard is blocked or
   unavailable, “Failed” with an alert icon. Both last 1.5 seconds without moving the panel. Focus the
   snippet to select it for manual copying. Only the latest attempt shows feedback.

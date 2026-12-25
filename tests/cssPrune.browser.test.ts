@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, assert, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
-import { PRUNE_DEADLINE_MS, pruneCssInDocument } from '../server/cssPrune.ts'
+import { PRUNE_DEADLINE_MS, pruneCssInDocument, pruneUnusedCss } from '../server/cssPrune.ts'
+import { MAX_IMPORT_CSS_BYTES } from '../server/limits.ts'
 import { findBrowserPath } from '../server/screenshot.ts'
 import { openBrowser, type TestBrowser } from './browser.ts'
 
@@ -151,6 +152,124 @@ describe.skipIf(!findBrowserPath())('unused CSS pruning', () => {
     )
 
     expect(pruned).toContain('font-family: Shorthand')
+  })
+
+  // A full-sheet fallback would preserve the font too. Require real pruning.
+  const applyPruned = async (source: string) => {
+    const result = await pruneUnusedCss(page, `${source} .unused { color: red }`)
+    assert.isNotNull(result)
+    expect(result.css).not.toContain('.unused')
+    await page.addStyleTag({ content: result.css })
+    return result.css
+  }
+
+  const shorthand = 'font: var(--w) var(--s)/var(--l) var(--f)'
+  const override = 'font-feature-settings: "case" 1'
+  it.each([
+    [`${shorthand}; ${override}`, '"case"'],
+    [`${shorthand} !important; ${override} !important`, '"case"'],
+    [shorthand, 'normal'],
+    [`${override}; ${shorthand}`, 'normal'],
+    [`${shorthand}; color: teal`, 'normal'],
+  ])('preserves the rendered font and cascade for %s', async (declarations, features) => {
+    await applyPruned(
+      ':root { --w: 700; --s: 30px; --l: 1.5; --f: monospace }' +
+        `@media all { .used { color: teal; ${declarations} } }`,
+    )
+    const font = await page.$eval('.used', (element) => {
+      const { color, fontFamily, fontSize, fontWeight, lineHeight, fontFeatureSettings } = getComputedStyle(element)
+      return { color, fontFamily, fontSize, fontWeight, lineHeight, fontFeatureSettings }
+    })
+    expect(font).toEqual({
+      color: 'rgb(0, 128, 128)',
+      fontFamily: 'monospace',
+      fontSize: '30px',
+      fontWeight: '700',
+      lineHeight: '45px',
+      fontFeatureSettings: features,
+    })
+  })
+
+  it('keeps the font face and priority of a nested rule when it becomes active after a resize', async () => {
+    const css = await applyPruned(
+      '@font-face { font-family: Narrow; src: local("Arial") }' +
+        '.used::before { content: "label"; --type: 700 30px/1.5 Narrow;' +
+        ' @supports (display: grid) { @media (max-width: 400px) {' +
+        ' color: teal; font: var(--type) !important; line-height: 2 !important; font-weight: 300 } } }',
+    )
+    expect(css).toContain('font-family: Narrow')
+    const font = () =>
+      page.$eval('.used', (element) => {
+        const { color, fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(element, '::before')
+        return { color, fontFamily, fontSize, fontWeight, lineHeight }
+      })
+    expect((await font()).fontSize).not.toBe('30px')
+    const original = page.viewport()
+    try {
+      await page.setViewport({ width: 375, height: 600 })
+      expect(await font()).toEqual({
+        color: 'rgb(0, 128, 128)',
+        fontFamily: 'Narrow',
+        fontSize: '30px',
+        fontWeight: '700',
+        lineHeight: '60px',
+      })
+    } finally {
+      await page.setViewport(original)
+    }
+  })
+
+  it('preserves a font declared directly on the root of a nested scope', async () => {
+    await applyPruned('.used { --type: 30px monospace; @scope (li) { font: var(--type); font-weight: 300 } }')
+    const font = await page.$eval('li', (element) => {
+      const { fontFamily, fontSize, fontWeight } = getComputedStyle(element)
+      return [fontFamily, fontSize, fontWeight]
+    })
+    expect(font).toEqual(['monospace', '30px', '300'])
+  })
+
+  it('keeps the system font and its size override', async () => {
+    const source = '.used { font: menu; font-size: 30px }'
+    const family = () => page.$eval('.used', (element) => getComputedStyle(element).fontFamily)
+    const style = await page.addStyleTag({ content: source })
+    const original = await family()
+    await style.evaluate((element) => element.remove())
+    await applyPruned(source)
+    expect(await family()).toBe(original)
+    expect(await page.$eval('.used', (element) => getComputedStyle(element).fontSize)).toBe('30px')
+  })
+
+  it('keeps a small source when parsing fails and Chromium empties the font', async () => {
+    const css = ':root { --type: 30px monospace } .used { font: var(--type); font-weight: 700 } }'
+    const result = await pruneUnusedCss(page, css)
+    expect(result?.css).toBe(css)
+  })
+
+  it.each(['font', 'font /* heading */'])(
+    'preserves nested %s declarations in an oversized stylesheet',
+    async (property) => {
+      const css = await applyPruned(
+        `.unused { --padding: "${'x'.repeat(MAX_IMPORT_CSS_BYTES)}" }` +
+          '.used { container-type: inline-size; width: 300px; --type: 700 30px/1.5 monospace }' +
+          `li { @layer text { @container (min-width: 200px) { ${property}: var(--type); font-weight: 500 } } }`,
+      )
+      expect(Buffer.byteLength(css)).toBeLessThan(MAX_IMPORT_CSS_BYTES)
+      const font = await page.$eval('li', (element) => {
+        const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(element)
+        return [fontFamily, fontSize, fontWeight, lineHeight]
+      })
+      expect(font).toEqual(['monospace', '30px', '500', '45px'])
+    },
+  )
+
+  it('can still import a large stylesheet when source parsing fails', async () => {
+    const css =
+      ':root { --type: 30px monospace } .used { font: var(--type); font-weight: 700 }' +
+      `.unused { --padding: "${'x'.repeat(MAX_IMPORT_CSS_BYTES)}" } }`
+    const result = await pruneUnusedCss(page, css)
+    assert.isNotNull(result)
+    expect(result.css).toContain('.used')
+    expect(result.css).not.toContain('.unused')
   })
 
   it('keeps at-rules that have no selector to test', async () => {
