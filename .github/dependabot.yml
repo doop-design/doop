@@ -84,8 +84,8 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - /
+      - /.github/actions/chrome
       - /.github/actions/setup
-      - /.github/actions/setup-chrome
       - /.github/actions/setup-desktop
     schedule:
       interval: weekly

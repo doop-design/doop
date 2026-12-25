@@ -1,8 +1,9 @@
-# The browser the tests drive: the Chrome named in .chrome-version, not the one the runner image
-# happens to ship. An image update must not be able to change what the suite runs on without a
-# commit here. Runs after ./.github/actions/setup, whose install brings the `browsers` command.
-name: Set up the pinned Chrome
-description: Chrome for Testing at the version in .chrome-version, passed on as CHROME_PATH
+# For every CI job that runs a test that drives a browser: the Chrome named in .chrome-version, not
+# the one the runner image happens to ship. An image update must not be able to change what the
+# suite runs on without a commit here. The image's own Chrome also starts from a cold disk, and took
+# up to 12 seconds to draw its first page, against 3 for this one.
+name: Install the pinned Chrome
+description: The Chrome in .chrome-version, as CHROME_PATH (after the setup action)
 
 runs:
   using: composite
@@ -11,8 +12,7 @@ runs:
       with:
         path: ~/.cache/doop-chrome
         key: chrome-${{ runner.os }}-${{ hashFiles('.chrome-version') }}
-    - name: Install the pinned Chrome
-      shell: bash
+    - shell: bash
       run: |
         ./node_modules/.bin/browsers install "chrome@$(cat .chrome-version)" --path ~/.cache/doop-chrome > "$RUNNER_TEMP/chrome-install"
         path=$(awk '{ print $2 }' "$RUNNER_TEMP/chrome-install")
