@@ -32,11 +32,11 @@ describe.skipIf(!findBrowserPath())('agent screenshots', () => {
   it('finishes an entrance triggered by the final viewport, even for a cropped screenshot', async () => {
     const hero = frame('hero', '@media (min-height: 4100px) { div { animation: reveal 1s 60s both } }')
     const options = { maxHeight: 100 }
-    const visible = await frameScreenshot(frame('visible', ''), 1, options)
-    const hidden = await frameScreenshot(frame('hidden', 'div { opacity: 0 }'), 1, options)
+    const { buf: visible } = await frameScreenshot(frame('visible', ''), 1, options)
+    const { buf: hidden } = await frameScreenshot(frame('hidden', 'div { opacity: 0 }'), 1, options)
     expect(visible.equals(hidden)).toBe(false)
-    expect((await frameScreenshot(hero, 1, options)).equals(visible)).toBe(true)
-    expect((await frameScreenshot(hero, 1, { ...options, finishAnimations: false })).equals(hidden)).toBe(true)
+    expect((await frameScreenshot(hero, 1, options)).buf.equals(visible)).toBe(true)
+    expect((await frameScreenshot(hero, 1, { ...options, finishAnimations: false })).buf.equals(hidden)).toBe(true)
   }, 30_000)
 
   it('marks a quick screenshot ready after chained reveals, leaving loops and paused animations alone', async () => {

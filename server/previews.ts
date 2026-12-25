@@ -1,3 +1,4 @@
+import type { RenderOptions } from './screenshot.ts'
 import { env } from './env.ts'
 import type { Frame } from '../shared/types.ts'
 import { randomBytes } from 'node:crypto'
@@ -39,7 +40,9 @@ import { rateLimiter } from './rateLimit.ts'
 const imgCache = new Map<string, { image: Promise<Rendered>; stamp: RenderStamp; at: number }>()
 
 /** A finished image: its bytes, or the storage key they rest under (`render/…`). */
-type Rendered = { buf: Buffer } | { stored: string }
+type ImageLocation = { buf: Buffer } | { stored: string }
+type Rendered = ImageLocation & { layout?: string }
+type Screenshot = { buf: Buffer; layout?: string }
 const IMG_CACHE_MS = 5 * 60_000
 const IMG_CACHE_MAX = 200
 
@@ -69,7 +72,7 @@ export interface ImageRequest {
   isAuthenticated: () => Promise<boolean>
 }
 
-export type ImageResult = ({ status: 'ok' } & Rendered) | { status: 'rate-limited' }
+export type ImageResult = ({ status: 'ok' } & ImageLocation) | { status: 'rate-limited' }
 
 /** May reject when the render itself fails — the caller owns the 500. */
 export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageResult> {
@@ -127,28 +130,33 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
     pending = preview
       ? /* renders AND persists — the next cold start serves from storage */
         thumbs.create(frame, stamp).then((buf) => ({ buf }))
-      : loadScreenshot().then(async ({ renderFrame }) => {
-          const source = await store.renderSource(frame)
+      : store.renderSource(frame).then(async (source) => {
           stampRender(stamp, source)
-          const buf = await renderFrame(source, req.scale, {
-            type: req.ext === 'jpg' ? 'jpeg' : 'png',
-            quality: req.quality,
-            layer: req.layer,
-            finishAnimations: req.card,
-          })
+          const image = await renderImage(
+            source,
+            req.scale,
+            {
+              type: req.ext === 'jpg' ? 'jpeg' : 'png',
+              quality: req.quality,
+              layer: req.layer,
+              finishAnimations: req.card,
+            },
+            req.card,
+          )
           if (!stampCurrent(frame, stamp)) {
             if (imgCache.get(key)?.stamp === stamp) imgCache.delete(key)
-            return { buf }
+            return image
           }
-          if (req.layer || !storage.redirectsOn()) return { buf }
+          if (req.layer || !storage.redirectsOn()) return image
           /* A late public upload must never overwrite a fresh download. */
           const stored = daily ? key : `render/${frame.id}_${randomBytes(12).toString('base64url')}.${req.ext}`
-          return atRest(stored, req.ext, buf)
+          return { ...(await atRest(stored, req.ext, image.buf)), layout: image.layout }
         })
     remember(key, pending, stamp)
   }
 
-  return { status: 'ok', ...(await pending) }
+  const image = await pending
+  return 'buf' in image ? { status: 'ok', buf: image.buf } : { status: 'ok', stored: image.stored }
 }
 
 /** Where a whole-frame render is kept: in the bucket when browsers are sent there for it, so
@@ -177,6 +185,19 @@ function imageKey(
   return `${id}:${ext}:${scale}:${quality}:${variant}:${crop}:${layer}`
 }
 
+/* The card and agent can each populate the other's cache entry. Keep the note
+   with the image even when the browser requests the card first. */
+async function renderImage(frame: Frame, scale: number, options: RenderOptions, card = false): Promise<Screenshot> {
+  const { renderFrame } = await loadScreenshot()
+  let layout: string | undefined
+  if (card)
+    options.onLayout = (note) => {
+      layout = note
+    }
+  const buf = await renderFrame(frame, scale, options)
+  return { buf, layout }
+}
+
 /** JPEG quality of the picture an agent is shown, and of the preview card that loads the same image. */
 export const SCREENSHOT_QUALITY = 90
 
@@ -201,14 +222,12 @@ export async function frameScreenshot(
     delayMs,
     finishAnimations = delayMs === undefined,
   }: { maxHeight?: number; finishAnimations?: boolean; delayMs?: number } = {},
-): Promise<Buffer> {
+): Promise<Screenshot> {
   const crop = maxHeight !== undefined && maxHeight < frame.height ? maxHeight : ''
   const key = imageKey(frame.id, 'jpg', scale, SCREENSHOT_QUALITY, 'card', '', crop)
   /* the frame object itself, not a copy: what marks a whole document goes by identity (frameCompose.ts) */
   const render = () =>
-    loadScreenshot().then(({ renderFrame }) =>
-      renderFrame(frame, scale, { type: 'jpeg', quality: SCREENSHOT_QUALITY, maxHeight, finishAnimations, delayMs }),
-    )
+    renderImage(frame, scale, { type: 'jpeg', quality: SCREENSHOT_QUALITY, maxHeight, finishAnimations, delayMs }, true)
   /* A natural capture is a fresh moment, never the card's cached still. */
   if (!finishAnimations || delayMs !== undefined) return render()
   /* kept here, not in the bucket: the card that loads it is served from this origin, and most
@@ -217,22 +236,22 @@ export async function frameScreenshot(
      was handed over: an edit landing while Chromium renders leaves this image under the older
      version, never the newer one for the next five minutes */
   const begin = () => {
-    const rendering: Promise<Rendered> = render().then((buf) => ({ buf }))
+    const rendering = render()
     remember(key, rendering, stampRender(renderStamp(frame), frame))
     return rendering
   }
   const pending = cachedImage(frame, key) ?? begin()
   const image = await pending
-  if ('buf' in image) return image.buf
+  if ('buf' in image) return image
   /* a browser asked for this image first and it rests in the bucket */
   const stored = await storage.getObject(image.stored)
-  if (stored) return stored
+  if (stored) return { buf: stored, layout: image.layout }
   /* the object is gone (expired, deleted): the entry naming it is replaced by a render kept here,
      for the calls that found it with this one, the next screenshot and the card, which would
      otherwise answer 500. The first call back from the bucket begins it; the rest find it */
   const current = cachedImage(frame, key)
   const replacement = await (current && current !== pending ? current : begin())
-  return 'buf' in replacement ? replacement.buf : render()
+  return 'buf' in replacement ? replacement : render()
 }
 
 /** A timed capture belongs to one chat card. A public request can only

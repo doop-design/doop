@@ -141,6 +141,15 @@ it('checks the capture delay before rendering a frame for the agent', async () =
   )
 })
 
+it('gives the resident the same layout note as the screenshot cache', async () => {
+  const layout = 'LAYOUT: #queue 59px past the right edge'
+  vi.mocked(screenshot.renderFrame).mockImplementationOnce(async (_frame, _scale, options) => {
+    options?.onLayout?.(layout)
+    return Buffer.from('image')
+  })
+  expect(await exec(runState(), 'screenshot_frame', { frame_id: notesId })).toContain(layout)
+})
+
 it('lets the resident request a fresh screenshot without finishing animations', async () => {
   const state = runState()
   await exec(state, 'screenshot_frame', { frame_id: bookedId })

@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
+import type { RenderOptions } from '../server/screenshot.ts'
 
 const mocks = vi.hoisted(() => ({ renderFrame: vi.fn() }))
 /* access reads from the server's memory: there is no database here */
@@ -86,9 +87,27 @@ it('returns a JPEG, and the preview card’s load after it is a cached serve', a
   expect(result.isError).toBeFalsy()
   const [image] = result.content as ImageBlock[]
   expect(image).toEqual({ type: 'image', mimeType: 'image/jpeg', data: Buffer.from('first').toString('base64') })
+  expect(result.content).toContainEqual({ type: 'text', text: 'Screenshot of “Hero” (400×300@1x, html 10 bytes)' })
   expect(mocks.renderFrame).toHaveBeenCalledWith(expect.anything(), 1, expect.objectContaining({ type: 'jpeg' }))
   expect(await getImage(frame, cardRequest('ip-a'))).toEqual({ status: 'ok', buf: Buffer.from('first') })
   expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the layout note with a card-first render and retires both on edit', async () => {
+  const layout = 'LAYOUT: #queue 59px past the right edge'
+  mocks.renderFrame.mockImplementationOnce(async (_frame: Frame, _scale: number, options: RenderOptions) => {
+    options.onLayout?.(layout)
+    return Buffer.from('overflow')
+  })
+  expect(await getImage(frame, cardRequest('ip-layout'))).toEqual({ status: 'ok', buf: Buffer.from('overflow') })
+  const note = { type: 'text', text: expect.stringContaining(layout) }
+  expect((await screenshot()).content).toContainEqual(note)
+  expect((await screenshot()).content).toContainEqual(note)
+  expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
+  frame.updatedAt++
+  mocks.renderFrame.mockResolvedValueOnce(Buffer.from('fixed'))
+  expect((await screenshot()).content).not.toContainEqual(note)
+  expect(mocks.renderFrame).toHaveBeenCalledTimes(2)
 })
 
 it('links to the frame instead of requesting a different still when the first shot is natural', async () => {

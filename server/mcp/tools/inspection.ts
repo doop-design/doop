@@ -75,15 +75,15 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       const f = { ...live }
       try {
         const stamp = embedsCard && delayMs !== undefined ? stampRender(renderStamp(f), f) : undefined
-        const image = await frameScreenshot(f, scale ?? 1, { finishAnimations, delayMs })
+        const { buf, layout } = await frameScreenshot(f, scale ?? 1, { finishAnimations, delayMs })
         const timing = delayMs === undefined ? '' : `, ${delayMs} ms delay`
         const result = await withFeedbackNotice(
           {
             content: [
-              { type: 'image' as const, data: image.toString('base64'), mimeType: 'image/jpeg' },
+              { type: 'image' as const, data: buf.toString('base64'), mimeType: 'image/jpeg' },
               {
                 type: 'text' as const,
-                text: `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes${timing})${croppedNote(f, scale ?? 1)}`,
+                text: `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes${timing})${croppedNote(f, scale ?? 1)}${layout ? `\n${layout}` : ''}`,
               },
             ],
           },
@@ -92,7 +92,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         )
         if (!embedsCard) return result
         const response = attachPreview(result, f.canvasId, [f], finishAnimations === false ? 'link' : 'image')
-        if (stamp) response.structuredContent.frames[0]!.image_url = cacheCapture(f, image, stamp)
+        if (stamp) response.structuredContent.frames[0]!.image_url = cacheCapture(f, buf, stamp)
         return response
       } catch (e) {
         return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`)

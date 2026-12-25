@@ -51,6 +51,21 @@ const CLEAN = frame(`
 `)
 
 describe.skipIf(!findBrowserPath())('inspectFrame', () => {
+  it('reports the full width of a queue pushed past an overflow-hidden body', async () => {
+    const screen = frame(
+      `<style>body { width:1200px; height:800px; overflow:hidden }</style>
+       <div style="display:flex">
+         <aside style="flex:none;width:228px">Library</aside>
+         <main style="flex:1;white-space:nowrap"><span style="display:inline-block;width:400px">Now</span><span style="display:inline-block;width:331px">Playing</span></main>
+         <aside id="queue" style="flex:none;width:300px;box-sizing:border-box;padding:20px"><div>Up next</div></aside>
+       </div>`,
+      { width: 1200, height: 800 },
+    )
+    expect((await inspectFrame(screen)).problems).toContainEqual(
+      expect.objectContaining({ type: 'off-frame', selector: '#queue', detail: '59px past the right edge' }),
+    )
+  }, 30_000)
+
   it('reports text past the edge, cut off by its box, and overlapping', async () => {
     const { problems, problemCount } = await inspectFrame(FAULTY)
     const byType = (type: string) => problems.filter((p) => p.type === type)
@@ -68,6 +83,21 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
 
   it('leaves a clean frame alone, an image a rounded card crops included', async () => {
     expect((await inspectFrame(CLEAN)).problems).toEqual([])
+  }, 30_000)
+
+  it('respects intentional crops inside a hidden root', async () => {
+    const screen = frame(`
+      <style>html, body { overflow:hidden; width:400px; height:300px }</style>
+      <div style="position:absolute;left:370px;width:80px;height:80px;background:orange;border-radius:50%"></div>
+      <div style="width:390px;height:60px;border-radius:12px;overflow:hidden">
+        <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:520px;height:120px">
+      </div>
+      <div style="overflow:hidden">
+        <div style="overflow:auto;height:80px"><p style="width:550px">Scrollable row</p></div>
+        <div style="overflow:scroll;height:80px"><div style="height:600px">Scrollable column</div></div>
+      </div>
+    `)
+    expect((await inspectFrame(screen)).problems).toEqual([])
   }, 30_000)
 
   it('reports on the asked-for selectors in place of the outline', async () => {
@@ -104,6 +134,54 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     const result = await inspectFrame(frame(rows), { selectors: ['.a', '.b', '.c', '.d'] })
     expect(result.elements).toHaveLength(80)
     expect(result.unmatched ?? []).toEqual([])
+  }, 30_000)
+
+  it('adds only measured layout faults to the same cached screenshot', async () => {
+    const actions = await import('../server/actions.ts')
+    const { buildMcpServer } = await import('../server/mcp.ts')
+    const canvas = store.createCanvas('screenshots', 'owner')
+    const owner = actions.resolveActor({ name: 'Owner', kind: 'user' })
+    const html = frame(`
+      <style>body { overflow:hidden; width:400px; height:300px }</style>
+      <aside id="queue" style="position:absolute;left:359px;width:100px">Queue</aside>
+      <div id="crop" style="width:60px;overflow:hidden"><div style="width:85px">Label</div></div>
+      <span style="position:absolute;top:80px">One</span><span style="position:absolute;top:80px">Two</span>
+    `).html
+    const made = actions.createFrame(canvas.id, { name: 'Screen', html, width: 400, height: 300 }, owner)!
+    const client = new Client({ name: 'layout-test', version: '1.0.0' })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await buildMcpServer('Owner', 'owner').connect(b)
+    await client.connect(a)
+    const shot = () => client.callTool({ name: 'get_frame_screenshot', arguments: { frame_id: made.id, scale: 2 } })
+    try {
+      const first = await shot()
+      expect(first.content).toMatchObject([
+        { type: 'image', mimeType: 'image/jpeg' },
+        {
+          type: 'text',
+          text: expect.stringContaining('\nLAYOUT: #queue 59px past the right edge\n#crop clipped 25px right'),
+        },
+      ])
+      expect(JSON.stringify(first.content)).not.toContain('overlap')
+      expect((await shot()).content).toEqual(first.content)
+    } finally {
+      await client.close()
+    }
+  }, 30_000)
+
+  it('finds a single clipped card among many clean overflow-hidden cards', async () => {
+    const cleanCards = Array.from(
+      { length: 80 },
+      (_, i) => `<div class="card" style="width:120px;height:24px;overflow:hidden"><span>Card ${i}</span></div>`,
+    ).join('')
+    const clippedCard =
+      '<div id="last-card" style="width:40px;height:24px;overflow:hidden"><div style="width:90px">Overflowing title</div></div>'
+    const result = await inspectFrame(
+      frame(`<div style="display:flex;flex-wrap:wrap;gap:4px">${cleanCards}${clippedCard}</div>`),
+    )
+    expect(result.problems.filter((p) => p.type === 'clipped')).toEqual([
+      expect.objectContaining({ selector: '#last-card', type: 'clipped' }),
+    ])
   }, 30_000)
 
   it('is an MCP tool', async () => {
