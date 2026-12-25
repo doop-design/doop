@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.21.0](https://github.com/doop-design/doop/compare/v0.20.0...v0.21.0) (2026-12-25)
+
+
+### Features
+
+* **canvas:** keep the desktop editor in 640-900px windows with a mouse ([#1052](https://github.com/doop-design/doop/issues/1052)) ([86f7f93](https://github.com/doop-design/doop/commit/86f7f93e0bdad079797c4925fcd5a0834b2f4e3f))
+
+
+### Bug Fixes
+
+* **actors:** declare the package versions the lockfile resolves ([#1055](https://github.com/doop-design/doop/issues/1055)) ([96b246f](https://github.com/doop-design/doop/commit/96b246fafc27853e0c748b156bdfc821b1ea7692))
+* **billing:** store billing changes before they are answered ([#1088](https://github.com/doop-design/doop/issues/1088)) ([e9d27e6](https://github.com/doop-design/doop/commit/e9d27e6c164746a46418b6e92c6284e31686e7eb))
+* **server:** bound the text read to follow a change in a large frame ([#1089](https://github.com/doop-design/doop/issues/1089)) ([b16107f](https://github.com/doop-design/doop/commit/b16107fd8c9bdc100ee76ea40626dff02c81cafb))
+* **server:** find and stamp elements of large frames on a worker ([#1070](https://github.com/doop-design/doop/issues/1070)) ([d69b4b5](https://github.com/doop-design/doop/commit/d69b4b52e949252e72d71a1d35e6e88f9b8f606c))
+* **server:** keep work on a frame that did not change meanwhile ([#1080](https://github.com/doop-design/doop/issues/1080)) ([b718a6c](https://github.com/doop-design/doop/commit/b718a6cc89ec9fde3d20c33cfaccee15bb45d1e6))
+* **server:** make and change components in large frames on a worker ([#1083](https://github.com/doop-design/doop/issues/1083)) ([ef51346](https://github.com/doop-design/doop/commit/ef513466029c4e2342f365afd129927561978606))
+* **server:** open frames nobody has read since they were written on a worker ([#1081](https://github.com/doop-design/doop/issues/1081)) ([39558b1](https://github.com/doop-design/doop/commit/39558b10ea1f790781c9a0036485a30a8ca38bfa))
+* **server:** place, change and detach instances in large frames on a worker ([#1079](https://github.com/doop-design/doop/issues/1079)) ([7787ce2](https://github.com/doop-design/doop/commit/7787ce2689c5d808cfe9abc8d2b4a4807a983cb6))
+* **server:** prepare agent and api frame saves on a worker ([#1060](https://github.com/doop-design/doop/issues/1060)) ([ced0314](https://github.com/doop-design/doop/commit/ced03147903a763b789333fea95ac59f5c42985d))
+* **server:** restore and show versions of large frames on a worker ([#1069](https://github.com/doop-design/doop/issues/1069)) ([718dd5e](https://github.com/doop-design/doop/commit/718dd5ee7d265aaeeae30d9bc4bc1cd3e0996520))
+* **server:** restyle a canvas for a token change on a worker ([#1065](https://github.com/doop-design/doop/issues/1065)) ([a9d096d](https://github.com/doop-design/doop/commit/a9d096d2daf6cd6cd7b48580b492a3c28ae6b9f0))
+* **server:** work out a property edit of a large frame on a worker ([#1090](https://github.com/doop-design/doop/issues/1090)) ([213d48f](https://github.com/doop-design/doop/commit/213d48f87a1089bcdeafbc02a81aadb26833ede5))
+* **server:** work out streams into large frames on a worker ([#1067](https://github.com/doop-design/doop/issues/1067)) ([b531824](https://github.com/doop-design/doop/commit/b531824c5871b303ef81d5d1e3404e177b2c4392))
+* **server:** write out a canvas of large frames on a worker before sending it ([#1056](https://github.com/doop-design/doop/issues/1056)) ([b1cc0cb](https://github.com/doop-design/doop/commit/b1cc0cb2031d15bd4f2297ba40ed33004c66f1ae))
+
+
+### Performance
+
+* **server:** copy large pages and canvases from their stored source ([#1093](https://github.com/doop-design/doop/issues/1093)) ([659645a](https://github.com/doop-design/doop/commit/659645acf217dbba9837ee4151cf6d7e160266a8))
+
+
+### Documentation
+
+* plan storing changes before they are answered ([#1084](https://github.com/doop-design/doop/issues/1084)) ([42b2b6c](https://github.com/doop-design/doop/commit/42b2b6c22318744fe8a1203d805e1db067cbc021))
+* tell agents to run only the tests their change affects ([#1071](https://github.com/doop-design/doop/issues/1071)) ([46b2af4](https://github.com/doop-design/doop/commit/46b2af480b8dd5ef0cf5ff689a070612d2e82c96))
+
 ## [0.20.0](https://github.com/doop-design/doop/compare/v0.19.0...v0.20.0) (2026-12-24)
 
 
