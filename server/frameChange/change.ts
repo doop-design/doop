@@ -2,8 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type { ComponentDef } from '../../shared/components.ts'
 import type { CanvasSupplies } from '../../shared/frameCommands.ts'
 import type { Canvas, Frame } from '../../shared/types.ts'
-import { isActorCanvas } from '../actorCanvasRegistry.ts'
 import { sameDefinitions } from '../actorRender.ts'
+import { requireFeeder } from '../actorWriters.ts'
 import { canvasSupplies } from '../canvasFaces.ts'
 import { htmlKey, keepWrittenHtml } from '../frameHtml.ts'
 import { RetryLaterError } from '../retryLater.ts'
@@ -72,8 +72,7 @@ export async function changeFrames<Name extends JobName, Result>(change: FrameCh
     const stands = watch(basis, change.frameAlone)
     const output = await workOut(change, change.input(basis))
     change.turn?.signal.throwIfAborted()
-    if (!change.readOnly && (isActorCanvas(canvasId) || store.canvasIfLoaded(canvasId)?.frameStore === 'actor'))
-      throw new Error(`Canvas ${canvasId} moved to an actor while a change to it was worked out`)
+    if (!change.readOnly) requireFeeder(canvasId, 'a change worked out on a worker')
     if (stands()) {
       const prior = priorOf(output)
       if (basis.frame && prior !== undefined) keepWrittenHtml(basis.frame, prior)
