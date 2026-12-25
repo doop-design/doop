@@ -81,10 +81,10 @@ interface Restyled {
 
 /** What each pass of a token write makes of the frames, worked out ahead of the write. */
 export class PreparedRestyles {
-  private readonly restyled: ReadonlyMap<string, Restyled>
+  private readonly restyled: Map<string, Restyled>
   private pass = -1
 
-  constructor(restyled: ReadonlyMap<string, Restyled>) {
+  constructor(restyled: Map<string, Restyled>) {
     this.restyled = restyled
   }
 
@@ -96,7 +96,10 @@ export class PreparedRestyles {
    *  worker read it. */
   htmlOf(frame: Frame): string | null | undefined {
     const ready = this.restyled.get(frame.id)
-    return ready?.from === htmlKey(frame) ? ready.passes[this.pass] : undefined
+    if (ready?.from === htmlKey(frame)) return ready.passes[this.pass]
+    /* the passes after this one were made from the version the worker read too */
+    this.restyled.delete(frame.id)
+    return undefined
   }
 
   /** The frame now holds what `htmlOf` answered, and the next pass starts from there. */
