@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { findInRuns, replaceInHtml, textRuns, type FindOptions } from '../src/lib/actions/findText'
+import { readableText, type FindOptions } from '../shared/textMatch'
+import { findInRuns, replaceInHtml, textRuns } from '../src/lib/actions/findText'
 
 const doc = (body: string) =>
   `<!doctype html><html><head><title>Plan</title><style>.plan{}</style></head><body>${body}</body></html>`
@@ -14,6 +15,15 @@ describe('findInRuns', () => {
     expect(findInHtml(html, 'plan').map((m) => m.selector)).toEqual([
       'body:nth-of-type(1) > h1:nth-of-type(1)',
       'body:nth-of-type(1) > p:nth-of-type(1) > b:nth-of-type(1)',
+    ])
+  })
+
+  it('places a match by its text node, blank ones not counted, and its offset', () => {
+    const spaced = doc('<h1>Pricing plan</h1>\n  <p>A plan, a plan</p>')
+    expect(findInHtml(spaced, 'plan').map((m) => m.place)).toEqual([
+      { node: 0, at: 8 },
+      { node: 1, at: 2 },
+      { node: 1, at: 10 },
     ])
   })
 
@@ -49,6 +59,14 @@ describe('findInRuns', () => {
     /* the new text and the letter beside it make a match, and the next paragraph's stays the second */
     expect(next('<p>aaa</p><p>aa</p>', 'aa', 'a', 0)).toBe(1)
     expect(next('<p data-doop-locked="true">cat</p><p>cat</p>', 'cat', '', 1)).toBe(1)
+  })
+})
+
+describe('readableText', () => {
+  it('takes text split side by side as one, as its saved HTML holds it', () => {
+    const live = new DOMParser().parseFromString(doc('<p>one needle</p><p>two</p>'), 'text/html')
+    ;(live.querySelector('p')!.firstChild as Text).splitText(6)
+    expect(readableText(live).map((run) => run.map((node) => node.data))).toEqual([['one ne', 'edle'], ['two']])
   })
 })
 

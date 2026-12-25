@@ -19,6 +19,7 @@ import { isCanvasComment, type CanvasComment } from '../../shared/comments'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
 import { resolveFrameLink } from '../lib/elementLink'
 import { openExternal } from '../lib/desktop'
+import { frameWorldRect } from '../../shared/frameRotation'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { FlowOverlay } from './FlowOverlay'
 import { PrototypeOverlay } from './PrototypeOverlay'
@@ -67,6 +68,7 @@ import {
 import { TOOLS, isDrawingTool, toolForKey, type Tool } from '../lib/tools'
 import { useCanvasDrawing } from './CanvasDrawing'
 import { CommentThreadLayer, FrameLabelLayer, FramePopoverLayer } from './FrameLabelLayer'
+import { FindOverlay } from './FindOverlay'
 import { pixelGridLines } from './PixelGrid'
 import { visibleFrameZoom } from '../lib/visibleFrameZoom'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutZoomFor, MAX_ZOOM, MIN_ZOOM } from '../lib/layoutZoom'
@@ -556,8 +558,9 @@ export function Stage({
     }
   }, [fitView, scheduleZoom])
 
-  /** where a fly-to lands: a frame fitted with padding, or a bare world
-   *  point centred at the zoom we already have (a peer's cursor) */
+  /** where a fly-to lands: a frame, or a box in it, fitted with padding and
+   *  never past 100%, or a bare world point centred at the zoom we already
+   *  have (a peer's cursor) */
   function flyTargetFor(
     req: NonNullable<typeof flyTo>,
     el: HTMLDivElement,
@@ -573,7 +576,7 @@ export function Stage({
     /* the frame's box, even while its page's HTML is on its way */
     const f = useStore.getState().canvas?.frames.find((x) => x.id === req.frameId)
     if (!f) return undefined
-    return fitView(el, f, 1)
+    return fitView(el, req.rect ? frameWorldRect(req.rect, f) : f, 1)
   }
 
   /* a fly-to request (prompt bar): glide the camera to the frame instead of
@@ -1114,6 +1117,8 @@ export function Stage({
               )}
             </CommentThreadLayer.Provider>
           </div>
+          {/* ⌘F dims the canvas around its matches, in screen px over every frame */}
+          <FindOverlay />
           {/* the selected frame's size badge, in screen px (FrameLabelLayer); after
                 the world so no frame, however it stacks, covers it */}
           <div className="pointer-events-none absolute inset-0" ref={bindLabelLayer} />

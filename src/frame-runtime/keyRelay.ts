@@ -17,6 +17,7 @@ import {
 } from './channel'
 import { editing } from './textSelection'
 import { dropPendingTextSave, editTimer, endEditFromFrame } from './edit'
+import { noteEditSent } from './findMarks'
 import { protoOn } from './proto'
 import { setTimeout } from './timers'
 import { serialize } from './serialize'
@@ -64,6 +65,7 @@ function relayKey(ev: KeyboardEvent): void {
   if (shellChord && editing && editTimer && apply(readType, ev, []) === 'keydown') {
     dropPendingTextSave()
     sendToEditor({ event: 'edited', html: serialize() })
+    noteEditSent()
   }
   if (!shellChord) {
     if (editing) return

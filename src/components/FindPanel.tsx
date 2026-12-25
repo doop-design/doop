@@ -1,8 +1,9 @@
+import type { FindOptions, TextPlace } from '../../shared/textMatch'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { actionById } from '../lib/actions/registry'
 import { matchesChord } from '../lib/actions/chords'
 import { saveFramesHtml } from '../lib/actions/edits'
-import { findInRuns, replaceInHtml, textRuns, type FindOptions } from '../lib/actions/findText'
+import { findInRuns, replaceInHtml, textRuns } from '../lib/actions/findText'
 import {
   FIND_TYPES,
   createTextIndex,
@@ -16,6 +17,8 @@ import {
   type NameMatch,
   type TextRow,
 } from '../lib/find'
+import { useFindMarks } from '../lib/findMarks'
+import { frameIsLive, frameShows, requestFrame } from '../lib/frameBridge'
 import { saveFrameHtml } from '../lib/layerEdits'
 import { useCanvasFramesIgnoringBoxes, usePageFramesIgnoringBoxes, usePageLoading } from '../lib/pages'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -58,27 +61,55 @@ import { SearchField } from './ui/search-field'
 const ROWS = 200
 const NEAR_END = 400
 
+/* what the marks are on when the result is no text */
+const NO_PLACE: TextPlace = { node: -1, at: -1 }
+
 const canReplace = (row: FindRow | undefined): row is TextRow =>
   row?.kind === 'text' && !row.frame.locked && !row.match.locked
 
 /** A result to count and step to: the open page's own row is where the person already is. */
 const isStep = (row: FindRow) => row.kind !== 'page' && isResult(row)
 
-/** Shows a result on the canvas: opens the page, or picks the frame, layer or text's element and flies to its frame. */
-function reveal(row: FindRow) {
+let flights = 0
+
+/** Flies to the match itself, asked of the live frame; a match out of sight in it shows its frame. */
+async function flyToMatch({ frame, match }: TextRow, query: string, options: FindOptions) {
+  const flight = ++flights
+  const before = useStore.getState()
+  if (!frameIsLive(frame.id)) return before.requestFlyTo(frame.id)
+  /* a later step, a closed Find, another search, page or fly-to has taken over meanwhile */
+  const overtaken = () => {
+    const now = useStore.getState()
+    if (flight !== flights || !now.find || now.findQuery !== before.findQuery) return true
+    return now.activePageId !== before.activePageId || now.flyTo !== before.flyTo
+  }
+  /* a replacement just made is not in the frame yet, and the match is placed in the new text */
+  const html = before.canvas?.frames.find((f) => f.id === frame.id)?.html
+  const shows = html !== undefined && (await frameShows(frame.id, html))
+  /* asking paints the frame too, which nothing would clear once Find has moved on */
+  if (overtaken()) return
+  const reply = shows ? await requestFrame(frame.id, 'doop:find-marks', { query, options, current: match.place }) : null
+  if (overtaken()) return
+  useStore.getState().requestFlyTo(frame.id, reply?.current ?? undefined)
+}
+
+/** Shows a result on the canvas: opens the page, or picks the frame, layer or text's element and flies to its frame,
+ *  or to the text itself. */
+function reveal(row: FindRow, query: string, options: FindOptions) {
   const s = useStore.getState()
   if (row.kind === 'page') return s.setActivePage(row.page.id)
   s.select(row.frame.id)
   const selector = row.kind === 'layer' ? row.node.selector : row.kind === 'text' ? row.match.selector : null
   /* the frame alone: `select` keeps an element picked in a frame already selected */
   s.pickElement(selector ? { frameId: row.frame.id, selector } : null, true)
-  s.requestFlyTo(row.frame.id)
+  if (row.kind === 'text') void flyToMatch(row, query, options)
+  else s.requestFlyTo(row.frame.id)
 }
 
 /**
  * Find, the canvas's one search (⌘F, ⌥⌘F with replace, or the Pages heading's magnifier): it takes the place of the
  * page list and the layer tree, and lists what matches among this page's frames, layers and text and the other pages'
- * names (`findInCanvas`). ↩ / ⇧↩ or ↓ / ↑ step through this page's results, each picked and flown to; a result on
+ * names (`findInCanvas`). ↩ / ⇧↩ or ↓ / ↑ step through this page's results, each picked and flown to, a text match at 100%; a result on
  * another page is a click away, or ↩ when this page has none, since opening its page searches that one instead.
  * What to look for, and replacing it, are in the options menu. Esc or the ✕ goes back to the lists.
  */
@@ -146,10 +177,25 @@ export function FindPanel({ canvasId }: { canvasId: string }) {
   const shown = Math.max(limit, here.findIndex((row) => row.key === current) + 50)
   const shownElsewhere = shown - here.length
 
-  const go = useCallback((row: FindRow) => {
-    setCurrent(row.key)
-    reveal(row)
-  }, [])
+  /* while text is listed, the canvas dims around the matches and the frames paint them (FindOverlay) */
+  const marking = useMemo(() => here.some((row) => row.kind === 'text' && !row.frame.hidden), [here])
+  const row = results[at]
+  const currentFrameId = row && row.kind !== 'page' ? row.frame.id : null
+  const { node, at: offset } = row?.kind === 'text' ? row.match.place : NO_PLACE
+  useEffect(() => {
+    const place = node === -1 ? null : { node, at: offset }
+    const current = currentFrameId ? { frameId: currentFrameId, place } : null
+    useFindMarks.setState({ marks: marking ? { query, options, current } : null })
+  }, [marking, query, options, currentFrameId, node, offset])
+  useEffect(() => () => useFindMarks.setState({ marks: null }), [])
+
+  const go = useCallback(
+    (row: FindRow) => {
+      setCurrent(row.key)
+      reveal(row, query, options)
+    },
+    [query, options],
+  )
 
   function step(dir: 1 | -1) {
     const next = at === -1 ? (dir === 1 ? 0 : results.length - 1) : (at + dir + results.length) % results.length

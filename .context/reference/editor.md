@@ -76,8 +76,15 @@ page: [INDEX.md](INDEX.md).
   `narrow`) with a count of each, Match case and Whole words. Replace is for text: it lists nothing else, and picking
   another kind goes back to Find. It passes over locked layers and linked instances (a lock marks their rows), skips
   identical matches, goes on to the first match after the new text, and Replace all is one undo step across frames. The state is the store's (`find`, `findQuery`): ⌘F opens a collapsed panel (a phone's
-  sheet) for as long as Find is open, without changing the saved choice; Esc or ✕ goes back to the lists. Tests:
-  `find.test.ts`, `findPanel.test.tsx`, `findText.test.ts`.
+  sheet) for as long as Find is open, without changing the saved choice; Esc or ✕ goes back to the lists.
+  While text is listed the canvas dims around the matches (`FindOverlay.tsx`, `src/lib/findMarks.ts`) and each frame
+  paints them with the CSS Custom Highlight API (`doop:find-marks`, `src/frame-runtime/findMarks.ts`), so the design's
+  DOM is untouched; both sides match through `shared/textMatch.ts`. A match is named by its text and offset
+  (`TextPlace`) among the texts the runtime noted before the design's scripts ran and with each edit saved from inside
+  the frame, so script-added text never shifts it. Picking one centres it at 100% (`requestFlyTo` with a `rect`), once
+  the frame shows the canvas's HTML (`frameShows`: a replacement may still be on its way there), or fits its frame when
+  none of it shows (clipped, scrolled out, hidden). A layer or frame fits its frame, which stays lit. Tests:
+  `find.test.ts`, `findPanel.test.tsx`, `findText.test.ts`, `findFocus.browser.test.ts`.
 
 ## Camera and view
 
