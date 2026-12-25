@@ -178,8 +178,9 @@ export async function fetchSubscription(
  *  invoiced and charged at once for the rest of the period; a removed seat
  *  becomes a credit on the next invoice, so nobody gets a negative invoice
  *  per departure. Silently nothing without a live subscription — a
- *  workspace that never paid has no quantity to keep. */
-export async function syncSeats(ws: BillableWorkspace, seats: number): Promise<void> {
+ *  workspace that never paid has no quantity to keep. Answers the quantity
+ *  Stripe billed until now, undefined when it stays as it was. */
+export async function syncSeats(ws: BillableWorkspace, seats: number): Promise<number | undefined> {
   if (!ws.stripeSubscriptionId) return
   const sub = await stripe().subscriptions.retrieve(ws.stripeSubscriptionId)
   if (sub.status === 'canceled' || sub.status === 'incomplete_expired') return
@@ -191,6 +192,7 @@ export async function syncSeats(ws: BillableWorkspace, seats: number): Promise<v
     quantity,
     proration_behavior: growing ? 'always_invoice' : 'create_prorations',
   })
+  return item.quantity
 }
 
 /** Deleting a workspace ends its subscription now — nobody should keep

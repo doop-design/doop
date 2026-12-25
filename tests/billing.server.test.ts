@@ -384,8 +384,9 @@ describe('a billing change is stored before it is answered', () => {
   })
 
   it('a seat change Postgres refuses answers 503, and the row, the page and Stripe keep the old number', async () => {
-    const { id, subId } = await subscribed('Refused seats', 2)
-    expect((await setSeats(id, 2)).status).toBe(200)
+    /* Stripe bills 5 while the row's choice is still 1: "nothing changed" means the 5 */
+    const { id, subId } = await subscribed('Refused seats', 5)
+    expect(await billingRow(id)).toMatchObject({ seats: 5, seats_bought: 1 })
     const [row, page] = [await billingRow(id), await summary(id)]
 
     await refusingWrites(id, async () => {
@@ -394,7 +395,7 @@ describe('a billing change is stored before it is answered', () => {
       expect(await res.json()).toEqual(NOT_SAVED)
       expect(await billingRow(id)).toEqual(row)
       expect(await summary(id)).toEqual(page)
-      expect(stripe.subscriptions.get(subId)?.quantity).toBe(2)
+      expect(stripe.subscriptions.get(subId)?.quantity).toBe(5)
     })
 
     expect((await setSeats(id, 9)).status).toBe(200)

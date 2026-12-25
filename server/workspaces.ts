@@ -646,8 +646,9 @@ async function chooseSeats(ws: WorkspaceRecord, seatsBought: number): Promise<bo
   const before = await readBilling(ws)
   if (!before) return true // deleted meanwhile
   const seats = seatsToBill({ ...before, seatsBought })
+  let billedBefore: number | undefined
   try {
-    await billing.syncSeats(before, seats)
+    billedBefore = await billing.syncSeats(before, seats)
   } catch (err) {
     console.error(`[billing] Stripe refused ${seats} seats for workspace ${ws.id}`, err)
     return false
@@ -655,9 +656,10 @@ async function chooseSeats(ws: WorkspaceRecord, seatsBought: number): Promise<bo
   try {
     await changeBilling(ws.id, () => (before.stripeSubscriptionId ? { seatsBought, seats } : { seatsBought }))
   } catch (error) {
-    await billing
-      .syncSeats(before, seatsToBill(before))
-      .catch((err: unknown) => reportError(err, { where: 'billing.seats_put_back' }))
+    if (billedBefore !== undefined)
+      await billing
+        .syncSeats(before, billedBefore)
+        .catch((err: unknown) => reportError(err, { where: 'billing.seats_put_back' }))
     throw error
   }
   return true
