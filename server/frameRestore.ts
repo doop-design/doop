@@ -4,6 +4,7 @@ import type { RestoreVersionCommand } from './canvasWrites.ts'
 import * as persist from './db/persist.ts'
 import { answered } from './frameChange/answers.ts'
 import { changeFrames, jobOutput } from './frameChange/change.ts'
+import { laneOf } from './frameChange/run.ts'
 import { isLarge } from './frameChange/size.ts'
 import { composedHtml, resourcesOf } from './frameCompose.ts'
 import { frameSnapshots } from './frameSnapshot.ts'
@@ -26,7 +27,7 @@ export async function restoreWithWorker({
     canvasId,
     frameId,
     job: 'restoreFrame',
-    lane: actor.kind === 'user' ? 'editor' : 'agent',
+    lane: laneOf(actor),
     input: ({ defs, supplies }) => {
       const document = frameSnapshots()(frame)
       return { canvasId, frameId, document, version: version.html, by: actor.name, defs, supplies }

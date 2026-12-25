@@ -9,7 +9,8 @@ import { htmlKey, keepWrittenHtml } from '../frameHtml.ts'
 import { RetryLaterError } from '../retryLater.ts'
 import { store } from '../store.ts'
 import { chargeWorkerWork, currentOperation, noteCanvas, WorkBudgetError } from '../workBudget.ts'
-import type { WorkerReply } from '../workerOperation.ts'
+import type { FrameTurn } from '../propagation.ts'
+import { workerError, type WorkerReply } from '../workerOperation.ts'
 import type { JobInput, JobName, JobOutput } from './jobs.ts'
 import { runJob, type Lane } from './run.ts'
 
@@ -41,6 +42,8 @@ export interface FrameChange<Name extends JobName, Result> {
   /** Something changed meanwhile, so the work is done again from how things are now. Throws where the change must
    *  not be made any more. */
   overtaken?: () => void
+  /** the background queue's turn this is, which can end before the work does: nothing is written then */
+  turn?: FrameTurn
 }
 
 /** A canvas kept changing faster than a change to it could be worked out. Nothing was written. */
@@ -66,6 +69,7 @@ export async function changeFrames<Name extends JobName, Result>(change: FrameCh
     if (attempt === ATTEMPTS) throw new CanvasBusyError()
     const stands = watch(basis)
     const output = await workOut(change, change.input(basis))
+    change.turn?.signal.throwIfAborted()
     if (!change.readOnly && (isActorCanvas(canvasId) || store.canvasIfLoaded(canvasId)?.frameStore === 'actor'))
       throw new Error(`Canvas ${canvasId} moved to an actor while a change to it was worked out`)
     if (stands()) {
@@ -78,12 +82,12 @@ export async function changeFrames<Name extends JobName, Result>(change: FrameCh
 }
 
 async function workOut<Name extends JobName>(
-  { canvasId, job, lane, complete }: Pick<FrameChange<Name, unknown>, 'canvasId' | 'job' | 'lane' | 'complete'>,
+  change: Pick<FrameChange<Name, unknown>, 'canvasId' | 'job' | 'lane' | 'complete' | 'turn'>,
   input: JobInput<Name>,
 ): Promise<JobOutput<Name>> {
-  const output = await jobOutput(canvasId, job, input, lane)
-  const completed = complete?.(output, input)
-  return completed ? workOut({ canvasId, job, lane, complete }, completed) : output
+  const output = await jobOutput(change.canvasId, change.job, input, change.lane, change.turn)
+  const completed = change.complete?.(output, input)
+  return completed ? workOut(change, completed) : output
 }
 
 /** What a job answers, its work charged to the operation in progress. By itself, for work that changes nothing. */
@@ -92,12 +96,13 @@ export async function jobOutput<Name extends JobName>(
   job: Name,
   input: JobInput<Name>,
   lane: Lane,
+  turn?: FrameTurn,
 ): Promise<JobOutput<Name>> {
-  const reply: WorkerReply<JobOutput<Name>> = await runJob(job, input, lane)
+  const reply: WorkerReply<JobOutput<Name>> = await runJob(job, input, lane, turn)
   chargeWorkerWork(reply)
   if (reply.ok) return reply.output
   if (reply.reason) throw new WorkBudgetError(currentOperation()?.name ?? 'change a frame', canvasId, reply.reason)
-  throw new Error(reply.message)
+  throw workerError(reply)
 }
 
 /** The frame before the change, where the job had to write it out (`writtenOut`, server/workerDocument.ts). */

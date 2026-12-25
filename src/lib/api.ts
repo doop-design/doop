@@ -1096,10 +1096,12 @@ export const api = {
     frameId: string,
     body: { component: string; props?: Record<string, string>; target?: string; position?: string },
   ) =>
-    req<{ frame: Frame; instanceId: string }>(`/api/frames/${frameId}/instances`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    sendWhileBusy(() =>
+      req<{ frame: Frame; instanceId: string }>(`/api/frames/${frameId}/instances`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    ),
   editProperty: (command: PropertyCommand, fullFrame = false) =>
     req<{
       kind: 'committed' | 'repeated'
@@ -1117,10 +1119,12 @@ export const api = {
       }),
     }),
   changeInstances: (frameId: string, changes: InstanceChangeInput[]) =>
-    req<{ frame: Frame; missing: string[] }>(`/api/frames/${frameId}/instances`, {
-      method: 'PATCH',
-      body: JSON.stringify({ changes, actor: { clientId: editorSession().instanceEditClientId } }),
-    }),
+    sendWhileBusy(() =>
+      req<{ frame: Frame; missing: string[] }>(`/api/frames/${frameId}/instances`, {
+        method: 'PATCH',
+        body: JSON.stringify({ changes, actor: { clientId: editorSession().instanceEditClientId } }),
+      }),
+    ),
   /* several frames' stacking order at once, all or nothing */
   restackFrames: (canvasId: string, frames: StackWrite[]) =>
     req<Frame[]>(`/api/canvases/${canvasId}/stack`, { method: 'PUT', body: JSON.stringify({ frames }) }),

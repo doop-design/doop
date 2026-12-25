@@ -29,10 +29,7 @@ import {
   createComponentFromHtml,
   createComponents,
   deleteComponent,
-  changeInstances,
   editFrameHtml,
-  insertInstance,
-  instancesIn,
   restoreComponent,
   restoreComponentVersion,
   updateComponent,
@@ -46,10 +43,10 @@ import {
   type UpdateInput,
   /* the background queue's frames, and detaching */
   detachAllInstances,
-  detachInFrame,
 } from './componentActions.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { createWithWorker, editWithWorker, saveWithWorker, type SavedFrame } from './frameEdit.ts'
+import { changeWithWorker, detachWithWorker, insertWithWorker } from './frameInstances.ts'
 import { restoreWithWorker } from './frameRestore.ts'
 import { appendWithWorker, settleWithWorker, type InlineChunk } from './frameStream.ts'
 import { inOrder, writesAhead } from './frameChange/order.ts'
@@ -392,6 +389,7 @@ export type PropagateFrameCommand = {
  *  deferred until its stream closes. */
 export type DetachFrameCommand = {
   type: 'detach-frame'
+  turn?: propagation.FrameTurn
   frameId: string
   componentIds: string[]
   actor: Actor
@@ -679,23 +677,11 @@ const local = {
       ...viewIf(command.view, canvasId, created.component, [input.frameId]),
     }
   },
-  'insert-instance': (canvasId, command) => insertInstance(canvasId, command.input, command.actor, seeded(command.ids)),
-  'change-instances': (canvasId, command) => {
-    const changed = changeInstances(
-      canvasId,
-      command.frameId,
-      command.changes,
-      command.actor,
-      seeded(command.ids),
-      command.detachComponents,
-    )
-    /* the change is in: reading the instances back is a courtesy the budget may not cover (and
-       undefined, so left out of an answer, unless asked for) */
-    return { ...changed, instances: command.view ? optional(() => instancesIn(changed.frame)) : undefined }
-  },
+  'insert-instance': (canvasId, command) => insertWithWorker(canvasId, { ...command, ids: seeded(command.ids) }),
+  'change-instances': (canvasId, command) => changeWithWorker(canvasId, { ...command, ids: seeded(command.ids) }),
   'propagate-frame': (canvasId, command) =>
     actions.propagateIntoFrame(canvasId, command.frameId, command.componentIds, command.actor, command.turn),
-  'detach-frame': (canvasId, command) => detachInFrame(canvasId, command.frameId, command.componentIds, command.actor),
+  'detach-frame': detachWithWorker,
   'detach-instances': (canvasId, command) => {
     const queued = detachAllInstances(canvasId, command.component, command.actor)
     if (!command.frames) return { ...queued, touched: undefined }
@@ -1340,6 +1326,6 @@ export function wireCanvasWrites() {
 propagation.routeFrameTask('propagate', (canvasId, frameId, componentIds, actor, turn) =>
   runCanvasWrite(canvasId, { type: 'propagate-frame', frameId, componentIds, actor, turn }),
 )
-propagation.routeFrameTask('detach', (canvasId, frameId, componentIds, actor) =>
-  runCanvasWrite(canvasId, { type: 'detach-frame', frameId, componentIds, actor }),
+propagation.routeFrameTask('detach', (canvasId, frameId, componentIds, actor, turn) =>
+  runCanvasWrite(canvasId, { type: 'detach-frame', frameId, componentIds, actor, turn }),
 )
