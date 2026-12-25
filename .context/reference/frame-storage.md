@@ -48,9 +48,8 @@ page: [INDEX.md](INDEX.md).
   (`data-doop-lost-use`) that the next save stores as the reference again, never dropped. So a change to
   a component's markup writes no frame: frames in memory are rendered again (`store.rerenderFrame`:
   `html` and `rendered` move, `updatedAt` does not; the room gets `frame:updated` with `rerender`), and
-  the rest are rendered from the component when their page is read. Both forms are read under either
-  setting of `DOOP_COMPACT_FRAME_STORAGE` (false stores instances written out again); existing frames
-  go compact on their next write. A canvas on an actor keeps its frames there by the same rule (Canvas
+  the rest are rendered from the component when their page is read. Both forms are read; a frame stored
+  written out goes compact on its next write. A canvas on an actor keeps its frames there by the same rule (Canvas
   actors). Rolling the code back past this needs the compact rows, and actor frames, written out first. Tests: `frameRest.test.ts`,
   `compactFrames.server.test.ts`, `frameRerenderStore.test.ts`, `frameRestBench.test.ts` (the round
   trips on a small page each run; what a heavy page costs to read and store with `RUN_BENCH=1`).
@@ -78,8 +77,7 @@ page: [INDEX.md](INDEX.md).
   `htmlKey`. `standingMap(frame)` is the map while the HTML is written out from it: a save stores its source and
   a component change sends it to the worker, neither reading the HTML. A write puts plain HTML on the frame until
   its save lines it up again. A frame stored without element ids gets new ones on each rendering, so it holds
-  its HTML until its first save stores them (`WakeTrace.madeUp`). Both `DOOP_COMPACT_FRAME_STORAGE` and
-  `DOOP_LEAN_FRAME_STORAGE` must be on. Functions made in one call share what any of them uses, so a getter
+  its HTML until its first save stores them (`WakeTrace.madeUp`). `DOOP_LEAN_FRAME_STORAGE` must be on. Functions made in one call share what any of them uses, so a getter
   built beside the HTML keeps it alive. What asks how a frame holds its HTML
   (`htmlLoaded`, `carriesHtml`) must know all three ways: plain, a small frame's getter and a large one's. Tests:
   `framesInMemory.test.ts` (one measures the heap), `largeFrameRoom.server.test.ts` (what open clients are sent),

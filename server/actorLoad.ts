@@ -4,7 +4,6 @@ import { closeActorCanvas, followActorCanvas, readActorViews } from './actorFram
 import { noteAppliedBaseline } from './actorWriters.ts'
 import type { CanvasMemory } from './canvasBackend.ts'
 import { alignActorFrameRows, openActorFrames, readActorFrameHtml } from './db/writes/actorFrameRows.ts'
-import { env } from './env.ts'
 import { htmlLoaded, setHtml, unloadHtml } from './frameHtml.ts'
 import { afterCommit, recordUndo } from './journal.ts'
 
@@ -101,8 +100,7 @@ async function fill(before: Canvas, asked: readonly Frame[] | undefined, memory:
   const wanted = new Set((asked ?? []).filter((frame) => !htmlLoaded(frame)).map((frame) => frame.id))
   /* a new canvas's seed is in before anything is read: memory then holds what it committed */
   await actorCanvasReady(canvasId)
-  const metadataOnly = !asked && env.DOOP_COMPACT_FRAME_STORAGE
-  const { frames, held, aligned } = await openActorFrames(canvasId, before.frames, wanted, metadataOnly)
+  const { frames, held, aligned } = await openActorFrames(canvasId, before.frames, wanted, !asked)
   const canvas = memory.canvas(canvasId)
   if (!canvas) return closeActorCanvas(canvasId)
   const read = new Map(frames.map((frame) => [frame.id, frame]))

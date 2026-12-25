@@ -4,7 +4,8 @@ import { reportViewResults } from '../componentRenderReports.ts'
 import { parse as parseQuery } from 'node:querystring'
 import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
 import { htmlLoaded } from '../frameHtml.ts'
-import { deliveryMode, firstPage, sentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
+import { viewMode } from '../../shared/frameViews.ts'
+import { firstPage, sentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
 import { resourcesOf } from '../frameCompose.ts'
 import { writtenFrames } from '../writeOut.ts'
 import { copyHome, moveCanvasWorkspace, newCanvasHome } from '../canvasPlacement.ts'
@@ -203,7 +204,7 @@ export function mountCanvasRoutes(app: express.Express): void {
     if (!canvas || res.closed) return
     const { frameId: ids } = parsed.data
     const { renderer } = parsed.data
-    const mode = deliveryMode(parsed.data)
+    const mode = viewMode(parsed.data)
     const goesWhole = (frame: Frame, streaming: boolean) =>
       sentWhole(frame, resourcesOf(canvas), mode, streaming, renderer)
     const { read, reached, revision } = await store.frameViewReader(
