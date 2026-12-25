@@ -74,7 +74,7 @@ import { byStack } from '../../shared/frameStack.ts'
 import { normalizeFrameFields } from '../../shared/frameFields.ts'
 import { htmlLoaded, residentSource, unloadHtml } from '../frameHtml.ts'
 import { writtenFrames, type WrittenFrames } from '../writeOut.ts'
-import { MAX_PARSE_HERE, frameMapOf, keepFrameMap, standingMap } from '../frameMaps.ts'
+import { MAX_PARSE_HERE, frameMapOf, keepFrameMap, mapAtHand, standingMap } from '../frameMaps.ts'
 import { describedStill, filedOutline, keepOutline, outlineToFile, type FrameOutline } from '../storedText.ts'
 import { fileOutline, outlineColumns, outlineMovedTo, writeOutlined } from './writes/frameOutline.ts'
 import { definitionSerial } from '../frameRest.ts'
@@ -1033,7 +1033,8 @@ async function writeFrameRow(f: Frame, mustLand: boolean): Promise<void> {
     ? { html: '' }
     : standing
       ? { html: standing.source, map: standing }
-      : atRest(f.canvasId, html ?? '', prior)
+      : /* of a design replaced whole, the map alone may be left: it is not written out to be compared */
+        atRest(f.canvasId, html ?? '', mapAtHand(f) ? prior : undefined)
   if (resting instanceof Promise) {
     resting = await resting
     if (!componentsOf?.(f.canvasId) || isActorCanvas(f.canvasId)) return

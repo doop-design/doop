@@ -158,6 +158,13 @@ page: [INDEX.md](INDEX.md).
   The job matches, checks inline data, refuses an open `<doop-use>` from an agent and prepares the write. What
   it lacks it asks for (`needs`) and is run again with: components from the workspace library, and whether a main
   still stands in another frame, read from that frame's own text (`holdsMain`, `server/storedText.ts`).
+  A stream into a large frame takes the same way (`server/frameStream.ts`, job `server/frameChange/streamFrame.ts`):
+  each chunk, the last one and the settling of an idle stream are worked out in the job by the rules of
+  `shared/streamCommands.ts`, and filed by `actions.commitStreamStep`; the small ones are worked out on the request
+  thread. A chunk that is refused, or answered busy, leaves the stream open for the same chunk to come again
+  (`chunkComesAgain`). A chunk that arrives while its idle stream settles waits for that.
+  Jobs that prepare a document share one private copy of the canvas (`server/frameChange/canvasCopy.ts`) and one
+  way to answer what it lacks (`answers.ts`); `size.ts` says which frames are large.
   Local browser saves (frame PATCH with HTML, marked `browser` on `write-frame`) have a separate worker, so a
   burst of agent saves cannot delay typing. The writes of a frame's HTML land in the order they came
   (`server/frameChange/order.ts`): a small edit, a stream's chunk or an inserted instance waits for the whole save

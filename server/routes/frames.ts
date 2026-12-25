@@ -14,7 +14,7 @@ import { isActorCanvas } from '../actorFrames.ts'
 import { ActorUnavailableError, RETRY_AFTER_S, editThroughActor, recoverPropertyVersion } from '../actorBrowserEdits.ts'
 import { FRAME_CHANGED, runCanvasWrite } from '../canvasWrites.ts'
 import { composedHtml } from '../frameCompose.ts'
-import { carriesHtml, frameMeta } from '../frameHtml.ts'
+import { carriesHtml, frameMeta, loadedHtmlLength } from '../frameHtml.ts'
 import { receivedDocument } from '../framePatch.ts'
 import { SEND_WHOLE, htmlEdit } from '../../shared/compactSave.ts'
 import { userActor, requireCanvas, requireFrame, versionCheck } from '../middleware/canvasAccess.ts'
@@ -181,7 +181,7 @@ export function mountFrameHistoryRoutes(app: express.Express): void {
       done: !!done,
     })
     if (!appended.ok) return res.status(404).json({ error: 'frame not found' })
-    res.json({ ok: true, htmlBytes: appended.frame.html.length })
+    res.json({ ok: true, htmlBytes: loadedHtmlLength(appended.frame) })
   })
 
   app.delete('/api/frames/:id', async (req, res) => {

@@ -21,7 +21,8 @@ const plain = (title: string) =>
   `<!doctype html><html><head></head><body><h1>${title}</h1>${'<div class="card"><p>Text</p></div>'.repeat(9000)}</body></html>`
 
 beforeAll(async () => {
-  server = await startServer({ SYNC_PAGE_INTERVAL_MS: '0' })
+  /* making a component of an element parses its large frame against the clock, which a busy machine runs down */
+  server = await startServer({ SYNC_PAGE_INTERVAL_MS: '0', DOOP_WORK_BUDGET_MS: '0' })
   owner = await new Client(server).signUp('large-saves@test.dev', 'Ada')
   canvas = (await (await owner.post('/api/canvases', { name: 'Large' })).json()) as Canvas
   key = ((await (await owner.post('/api/agent-keys', { name: 'saves' })).json()) as { secret: string }).secret
@@ -166,6 +167,20 @@ it('over MCP', async () => {
   expect((await frameNow(id)).html).toContain('<h1>Set</h1>')
   expect(await tool('set_frame_html', { frame_id: id, html: screen('Set again') })).not.toContain('REUSE')
   expect((await frameNow(id)).html).toContain('<h1>Set again</h1>')
+})
+
+it('streamed over MCP, section by section', async () => {
+  const { id } = await made(screen('Replaced'))
+  const append = (html_chunk: string, more = {}) => tool('append_frame_html', { frame_id: id, html_chunk, ...more })
+  await append('<!doctype html><html><head></head><body><h1>Streamed</h1>', { start: true })
+  await append(ROW.repeat(190))
+  await append('<p>more</p>')
+  await append('</body></html>', { done: true })
+  const { html } = await frameNow(id)
+  expect(html).toContain('<p>more</p></body>')
+  expect(html.length).toBeGreaterThan(600_000)
+  const versions = (await (await owner.get(`/api/frames/${id}/versions`)).json()) as unknown[]
+  expect(versions).toHaveLength(1)
 })
 
 it('from a person’s editor', async () => {

@@ -60,7 +60,9 @@ page: [INDEX.md](INDEX.md).
   prepared for a write (`shared/framePatch.ts`) or shown to an agent (`shared/agentFrame.ts`). The answer is
   always what the whole document gives. Where only that can tell, the map answers undefined and the caller
   reads all of it: a frame holding a component's main, a definition replaced since the map was made, markup
-  left open ahead of an instance, or too much changed to parse on the request thread (`MAX_PARSE_HERE`). A map
+  left open ahead of an instance, or too much changed to parse on the request thread (`MAX_PARSE_HERE`). A row's
+  save uses the map only when the HTML it is of is still in memory (`mapAtHand`): after a design is replaced whole,
+  a worker converts the new one rather than the request thread writing the old one out to compare. A map
   comes from a page read, a save or a re-render and goes when the page leaves memory. Beside a frame's HTML it
   holds the references and not the source, which it puts together when asked. A function that builds one must
   not close over the source. Tests: `frameLift.fast.test.ts`, `framePatch.fast.test.ts` (each edit against the
