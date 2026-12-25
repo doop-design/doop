@@ -40,8 +40,10 @@ it from Postgres.
 - **Problem:** `setSeatsBought` and `setCustomer` (`server/workspaces.ts`) change memory and send one write that nobody
   awaits or retries. A lost seat count comes back wrong after a restart. A lost customer id makes the next checkout
   create a second Stripe customer. A refused seat change sends two writes with no order between them.
-- **Do:** await both writes, in order. The checkout, seats and portal routes and the Stripe webhook read the workspace's
-  billing fields from Postgres. `ensureCustomer` passes Stripe an idempotency key made from the workspace id.
+- **Do:** await both writes, in order. The checkout, seats, sync and portal routes, `applySubscriptionNow` and the
+  Stripe webhook read the workspace's billing fields from Postgres; the "is this event older" check and the update run
+  on the locked row. `ensureCustomer` passes Stripe an idempotency key made from the workspace id, the email and the
+  name: Stripe refuses a key that comes back with other details, so the id alone would block a checkout after a rename.
 - **Also:** turn `AccessNotSaved` and its error handler into a general "not saved" error and helper that the other
   packages use. Access keeps its own code in the answer.
 - **Files:** `server/workspaces.ts` (billing part), `server/billing.ts`, `server/accessReads.ts`,
