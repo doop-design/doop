@@ -63,6 +63,11 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/** Regex source matching a family name, collapsing internal whitespace as CSS does. */
+export function familyPattern(family: string, space = '\\s+'): string {
+  return family.trim().split(/\s+/).map(escapeRegExp).join(space)
+}
+
 /** Entity-encoded quotes are how a style attribute carries a quoted family. */
 export function decodeQuotes(html: string): string {
   return html.replace(/&quot;|&#34;|&#x22;/gi, '"').replace(/&#39;|&#x27;|&apos;/gi, "'")
@@ -79,7 +84,7 @@ const MADE_UP = `(?:${[DOOP_ATTR.part, DOOP_ATTR.id, DOOP_ATTR.slotKey].join('|'
  *  family, in its attribute or as the name of an override (`"lato":{…}`). */
 export function usesFamily(html: string, family: string): boolean {
   /* CSS treats any run of whitespace inside a bare family name as one space */
-  const name = family.trim().split(/\s+/).map(escapeRegExp).join('\\s+')
+  const name = familyPattern(family)
   /* both patterns contain the name itself, so a text without it is settled by one quick scan:
      a restyle asks this of every frame for every hosted family, and most name none of them */
   if (!new RegExp(name, 'i').test(html)) return false

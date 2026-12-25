@@ -77,6 +77,73 @@ describe('withWebFontLinks', () => {
     expect(withWebFontLinks(face)).toBe(face)
   })
 
+  it('leaves a system font stack alone, however it spells the OS font', () => {
+    /* the stack agents reach for by default: every spelling of it named Roboto */
+    const stacks = [
+      `-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif`,
+      `-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif`,
+      `system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`,
+      `-apple-system, "Roboto", sans-serif`,
+    ]
+    for (const stack of stacks) {
+      const html = DESIGN.replace('Inter, sans-serif', stack)
+      expect(withWebFontLinks(html)).toBe(html)
+    }
+  })
+
+  it('links Inter when ui-sans-serif lists Roboto then Inter', () => {
+    const html = DESIGN.replace('Inter, sans-serif', 'ui-sans-serif, Roboto, Inter, sans-serif')
+    expect(linkOf(withWebFontLinks(html))).toBe(
+      `<link rel="stylesheet" ${DOOP_ATTR.webfonts} href="${webFontsUrl([INTER]).replace(/&/g, '&amp;')}">`,
+    )
+  })
+
+  it('links Inter when it follows -apple-system and BlinkMacSystemFont', () => {
+    const html = DESIGN.replace('Inter, sans-serif', '-apple-system, BlinkMacSystemFont, "Inter", sans-serif')
+    expect(linkOf(withWebFontLinks(html))).toBe(
+      `<link rel="stylesheet" ${DOOP_ATTR.webfonts} href="${webFontsUrl([INTER]).replace(/&/g, '&amp;')}">`,
+    )
+  })
+
+  it('links JetBrains Mono when it follows ui-monospace', () => {
+    const html = DESIGN.replace('Inter, sans-serif', 'ui-monospace, "JetBrains Mono", monospace')
+    expect(linkOf(withWebFontLinks(html))).toBe(
+      `<link rel="stylesheet" ${DOOP_ATTR.webfonts} href="${webFontsUrl([webFontByFamily('JetBrains Mono')!]).replace(/&/g, '&amp;')}">`,
+    )
+  })
+
+  it('links Roboto when it leads a stack before a system family', () => {
+    const first = DESIGN.replace('Inter, sans-serif', 'Roboto, -apple-system, sans-serif')
+    expect(linkOf(withWebFontLinks(first))).toContain('family=Roboto:')
+  })
+
+  it('links a leading webfont without linking Roboto from its system fallback tail', () => {
+    const webWithSystemTail = DESIGN.replace(
+      'Inter, sans-serif',
+      '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    )
+    expect(linkOf(withWebFontLinks(webWithSystemTail))).toBe(
+      `<link rel="stylesheet" ${DOOP_ATTR.webfonts} href="${webFontsUrl([INTER]).replace(/&/g, '&amp;')}">`,
+    )
+  })
+
+  it('links Roboto when it follows a non-system family', () => {
+    const fallback = DESIGN.replace('Inter, sans-serif', '"Playfair Display", Roboto, serif')
+    const link = linkOf(withWebFontLinks(fallback))
+    expect(link).toContain('family=Playfair+Display:')
+    expect(link).toContain('family=Roboto:')
+  })
+
+  it('links a display webfont beside a system-stack body without linking Roboto', () => {
+    const both = DESIGN.replace(
+      '<h1 style="font-family: Inter, sans-serif">Hi</h1>',
+      `<h1 style="font-family: Lora, serif">Hi</h1><p style="font-family:-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Roboto,sans-serif">x</p>`,
+    )
+    expect(linkOf(withWebFontLinks(both))).toBe(
+      `<link rel="stylesheet" ${DOOP_ATTR.webfonts} href="${webFontsUrl([LORA]).replace(/&/g, '&amp;')}">`,
+    )
+  })
+
   it('does not take Geist for Geist Mono', () => {
     const own = DESIGN.replace('Inter', 'Geist').replace(
       '<head>',
