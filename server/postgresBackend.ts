@@ -36,6 +36,7 @@ export const postgresBackend: CanvasBackend = {
   open: () => Promise.resolve(),
   close() {},
   readUnopened: () => undefined,
+  readStreams: () => undefined,
   rowsCurrent: () => true,
 
   async readHtml(canvasId, frameIds, memory) {
