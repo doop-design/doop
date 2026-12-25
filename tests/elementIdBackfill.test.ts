@@ -1,5 +1,5 @@
 import { Piscina } from 'piscina'
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest'
 import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
 
 /**
@@ -43,6 +43,7 @@ vi.mock('../server/db/persist.ts', () => ({
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 
 const actions = await import('../server/actions.ts')
+const { setActorCanvas } = await import('../server/actorCanvasRegistry.ts')
 const { store } = await import('../server/store.ts')
 
 const frame = (id: string, html: string): Frame => ({
@@ -318,6 +319,15 @@ describe('an element of a large frame, which a worker reads', () => {
     const c = await post()
     expect(c).toMatchObject({ frameId: 'f1', x: 5, y: 6 })
     expect(c!.elementId).toBeUndefined()
+  })
+
+  it('is looked for on a canvas an actor writes too', async () => {
+    const { id } = (await actions.ensureElementId('f1', 'body > p:nth-of-type(1)', 'bob'))!
+    setActorCanvas('c1', true)
+    onTestFinished(() => setActorCanvas('c1', false))
+    const c = await actions.addElementComment('f1', { elementId: id, text: 'Bigger' }, 'bob')
+    expect(c!.elementId).toBe(id)
+    expect(jobsRun().at(-1)).toBe('holdsElement')
   })
 
   it('is stamped in the frame as someone left it meanwhile, or not at all where it is gone', async () => {
