@@ -457,7 +457,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'screenshot_frame',
     description:
-      'Render a frame and SEE it as an image. Call this after every visual change to verify the feedback is actually addressed. It also shows a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).',
+      'Review the whole frame after each visual change. Pass element_id or selector to zoom in on one element. You can also view frames on other canvases you can read.',
     input_schema: jsonSchemaOf(frameScreenshotParameters),
   },
   {

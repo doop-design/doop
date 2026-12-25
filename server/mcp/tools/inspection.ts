@@ -2,6 +2,7 @@ import * as actions from '../../actions.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { frameScreenshotParameters, TOOL_SHAPES } from '../../agentToolShapes.ts'
+import { LayerNotFoundError, screenshotLayer } from '../../layerExport.ts'
 import { inspectFrame } from '../../screenshot.ts'
 import { renderedHeight } from '../../renderLimits.ts'
 import { stampRender } from '../../frameCompose.ts'
@@ -55,7 +56,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       title: 'Screenshot a frame',
       _meta: previewMeta('Rendering the frame…', 'Frame rendered'),
       description:
-        'Render a frame and return a screenshot of it (a JPEG) — this is how you SEE your design. Always review your work with this after creating or updating a frame, then fix what looks wrong (spacing, overflow, contrast, alignment) and check again. Iterate until it actually looks good, not just until the HTML seems right.',
+        'Review the whole frame as a JPEG after each edit. Check spacing, overflow, contrast and alignment. Pass element_id or selector to crop to one element.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...frameScreenshotParameters.shape,
@@ -66,7 +67,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         agent_name: agentName.optional(),
       },
     },
-    async ({ frame_id, scale, delay_ms: delayMs, finish_animations: finishAnimations, agent_name }) => {
+    async ({ frame_id, scale, delay_ms: delayMs, finish_animations: finishAnimations, agent_name, ...target }) => {
       const live = await frameFor(frame_id, 'view')
       if (!live) return noFrame(frame_id)
       arrive(live.canvasId, agent_name)
@@ -74,8 +75,9 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
          while Chromium renders is not in either */
       const f = { ...live }
       try {
-        const stamp = embedsCard && delayMs !== undefined ? stampRender(renderStamp(f), f) : undefined
-        const image = await frameScreenshot(f, scale ?? 1, { finishAnimations, delayMs })
+        const layer = await screenshotLayer(f, target.element_id, target.selector)
+        const stamp = !layer && embedsCard && delayMs !== undefined ? stampRender(renderStamp(f), f) : undefined
+        const image = await frameScreenshot(f, scale ?? 1, { finishAnimations, delayMs, layer })
         const timing = delayMs === undefined ? '' : `, ${delayMs} ms delay`
         const result = await withFeedbackNotice(
           {
@@ -83,18 +85,21 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
               { type: 'image' as const, data: image.toString('base64'), mimeType: 'image/jpeg' },
               {
                 type: 'text' as const,
-                text: `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes${timing})${croppedNote(f, scale ?? 1)}`,
+                text: layer
+                  ? `Screenshot of element ${target.element_id || target.selector} in “${f.name}” @${scale ?? 1}x${timing}`
+                  : `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes${timing})${croppedNote(f, scale ?? 1)}`,
               },
             ],
           },
           f.canvasId,
           agent_name ? actorFrom(agent_name) : undefined,
         )
-        if (!embedsCard) return result
+        if (layer || !embedsCard) return result
         const response = attachPreview(result, f.canvasId, [f], finishAnimations === false ? 'link' : 'image')
         if (stamp) response.structuredContent.frames[0]!.image_url = cacheCapture(f, image, stamp)
         return response
       } catch (e) {
+        if (e instanceof LayerNotFoundError) return err(e.message)
         return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`)
       }
     },

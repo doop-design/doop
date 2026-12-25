@@ -33,7 +33,10 @@ page: [INDEX.md](INDEX.md).
   resident, `server/layerExport.ts`), named by `element_id` (its `data-doop-id`) or a CSS
   `selector`; it returns `/i/<frameId>.<ext>?scale=&element=` (or `&selector=`), which renders the
   frame whole and screenshots the first match's box clipped to the frame (`layer` in
-  `renderFrame`; a missing, invalid or empty match is a 404). Tests: `layerExport.chrome.test.ts`, `layerExport.server.test.ts`,
+  `renderFrame`; a missing, invalid or empty match is a 404).
+  `get_frame_screenshot` and `screenshot_frame` accept the same element options for inline crops.
+  Crops bypass the whole-frame cache and preview card and leave resident checks pending.
+  Tests: `layerExport.chrome.test.ts`, `layerExport.server.test.ts`,
   `layerExportSection.test.tsx`. Tests: `frameRaster.test.ts`,
   `frameRaster.browser.test.ts` (pixels in Chromium, the live runtime included),
   `frameExport.test.ts`. Scale and format (`shared/exportScale.ts`, `src/lib/exportSettings.ts`,

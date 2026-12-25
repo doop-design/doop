@@ -2,7 +2,7 @@ import { inspectFrameInstances } from '../agentPropertyEdits.ts'
 import { env } from '../env.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from '../store.ts'
-import { layerExport } from '../layerExport.ts'
+import { layerExport, screenshotLayer } from '../layerExport.ts'
 import { fontsForCanvas } from '../fonts.ts'
 import { describeLibrary, MAX_FONT_BYTES } from '../../shared/fonts.ts'
 import { addCanvasFont, uploadedFontResult } from '../canvasFontUpload.ts'
@@ -807,13 +807,14 @@ export async function runResidentTool(
         const { finish_animations: finishAnimations, delay_ms: delayMs } = block.input as z.infer<
           typeof frameScreenshotParameters
         >
+        const layer = await screenshotLayer(f, input.element_id, input.selector)
         /* a text-only model cannot see the render — skip the (paid, slow)
            screenshot entirely and point it at the textual surfaces, while
            keeping the verified-frames bookkeeping coherent */
         const blocks = runState.vision
-          ? await frameImageBlocks(f, { finishAnimations, delayMs })
+          ? await frameImageBlocks(f, { finishAnimations, delayMs, layer })
           : `Screenshot skipped: the selected model cannot view images. Frame "${f.name}" is ${f.width}×${f.height}px. Verify your work with get_frame_html and inspect_frame instead.`
-        noteFrameScreenshot(runState, f.id, (componentId) => frameShows(canvasId, f.id, componentId))
+        if (!layer) noteFrameScreenshot(runState, f.id, (componentId) => frameShows(canvasId, f.id, componentId))
         return ok(blocks)
       }
       case 'screenshot_component': {

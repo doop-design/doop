@@ -25,9 +25,15 @@ import { insightsInput, pagesInput } from './posthog/insights.ts'
 /** A tool's parameters by name: what MCP registers and the Doop Agent turns into an object schema. */
 export type ToolShape = Record<string, z.ZodType>
 
+const LAYER_PARAMS = {
+  frame_id: z.string(),
+  element_id: z.string().trim().optional().describe("The element's data-doop-id, stable across edits"),
+  selector: z.string().max(MAX_LAYER_SELECTOR_CHARS).trim().optional().describe('CSS selector, first match'),
+}
+
 /** get_frame_screenshot also takes a scale. The resident picks its own. */
 export const frameScreenshotParameters = z.object({
-  frame_id: z.string(),
+  ...LAYER_PARAMS,
   delay_ms: z
     .number()
     .int()
@@ -256,13 +262,7 @@ export const TOOL_SHAPES = {
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
   },
   export_layer: {
-    frame_id: z.string(),
-    element_id: z.string().optional().describe("the element's data-doop-id; preferred, it survives edits"),
-    selector: z
-      .string()
-      .max(MAX_LAYER_SELECTOR_CHARS)
-      .optional()
-      .describe('a CSS selector for an element without a data-doop-id, e.g. "#pricing .card:nth-of-type(2)"'),
+    ...LAYER_PARAMS,
     format: z.enum(['png', 'jpg']).optional().describe('default png'),
     quality: z.number().min(1).max(100).optional().describe('jpg only, default 90'),
     scale: exportScale(`pixel density, default ${DEFAULT_EXPORT_SCALE}`),
