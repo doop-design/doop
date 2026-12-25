@@ -1,3 +1,4 @@
+import { randomId } from './randomId'
 import type { ActorEditPatch, EditAnswer, EditError, EditedFrame, FrameCommand, FramesEvent } from '../../actors/actor'
 import { ACTOR_EDIT_FIELDS, onlyFields } from '../../shared/actorEdits'
 import type { Frame } from '../../shared/types'
@@ -64,7 +65,7 @@ export function editOnActor(
   fallback: (error: unknown, requestId: string) => Promise<Frame>,
   expectedUpdatedAt?: number,
 ): Promise<Edited> {
-  const requestId = crypto.randomUUID()
+  const requestId = randomId()
   noteOwnRequest(requestId)
   const attempt = () => send(canvasId, frameId, patch, requestId, expectedUpdatedAt)
   const previous = queues.get(frameId) ?? Promise.resolve()

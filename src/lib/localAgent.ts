@@ -1,3 +1,4 @@
+import { randomId } from './randomId'
 import { create } from 'zustand'
 import { api, ApiError } from './api'
 import { useStore } from './store'
@@ -103,7 +104,7 @@ export async function disconnectLocalAgent(userId: string) {
  * another device (or a reloaded page) from taking over a still-running process. */
 export function startLocalAgent(userId: string): () => void {
   if (!hasLocalClaude()) return () => {}
-  const deviceId = crypto.randomUUID()
+  const deviceId = randomId()
   let disposed = false
   let polling = false
   let activeId: string | null = null

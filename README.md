@@ -127,6 +127,33 @@ If PGlite fails to start, make a copy of `data/pg` before attempting recovery.
 
 Prefer not to run anything? **[doop.design](https://doop.design)** is the hosted version.
 
+### Reaching a dev instance from another device
+
+By default the dev web UI binds `localhost` only, even though the API already accepts every
+interface unless `HOST` restricts it — so another laptop, phone or tablet on your LAN or VPN
+cannot open it. For one run, widen the web UI's listen host and name the origin that device
+will use:
+
+```bash
+VITE_HOST=0.0.0.0 VITE_ALLOWED_HOSTS=myhost.local BETTER_AUTH_URL=http://192.168.1.20:4300 bun run dev
+```
+
+Then open `http://192.168.1.20:4300` on the other device (substitute this machine's LAN, VPN or
+Tailscale address, and the web port if `VITE_PORT` differs).
+
+- `VITE_HOST` is Vite's listen host: `0.0.0.0` for every interface, or one address/hostname. It
+  falls back to `HOST` (the API server's bind) when unset; `VITE_HOST` wins when both are set.
+- `VITE_ALLOWED_HOSTS` is a comma-separated list of extra hostnames Vite answers to by name
+  (localhost and IP addresses are allowed by default; a leading dot also allows subdomains) —
+  needed for a LAN hostname or Tailscale MagicDNS name, not for an IP address.
+- `BETTER_AUTH_URL` must be that same origin, or absolute URLs the server builds (uploaded
+  images, for one) keep pointing at `localhost` and break on the other device.
+
+Over plain HTTP on such an address, browsers switch off some features, such as clipboard access.
+
+Unset, both variables leave behaviour unchanged: localhost-only. Only do this on a network you
+trust — the dev server is the full app, API included, not something to expose publicly.
+
 Once you sign in, Home is where you start: describe what you want and Doop makes a canvas with
 drafts queued for the Doop Agent, or pick up one of your canvases, workspaces and connected agents.
 

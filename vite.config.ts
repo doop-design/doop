@@ -13,6 +13,19 @@ const apiPort = Number(process.env.PORT || 4400)
 const webPort = Number(process.env.VITE_PORT || 4300)
 const api = `http://localhost:${apiPort}`
 
+/* Opt-in network access for the dev web UI. Unset, Vite keeps its localhost
+   default (the API server already binds every interface unless HOST is set);
+   set VITE_HOST — 0.0.0.0, a LAN/VPN address, or a hostname — to reach this
+   worktree's UI from another device, and VITE_ALLOWED_HOSTS for the hostnames
+   Vite should answer to beyond localhost/IPs (comma-separated; a leading dot
+   also allows subdomains). HOST, the address the API server binds, is the
+   fallback when VITE_HOST is unset, so one shell setting can cover both
+   processes; VITE_HOST wins when both are set. */
+const webHost = process.env.VITE_HOST?.trim() || process.env.HOST?.trim() || undefined
+const allowedHosts = process.env.VITE_ALLOWED_HOSTS?.split(',')
+  .map((host) => host.trim())
+  .filter(Boolean)
+
 /* Test files are sorted into projects by name, and each project starts only what its files need:
    a run of unit files starts no server template and no Chromium. A file that starts a server is
    named *.server.test.ts, one that drives Chromium *.browser.test.ts (a browser file may start a
@@ -109,6 +122,8 @@ export default defineConfig({
   },
   server: {
     port: webPort,
+    ...(webHost ? { host: webHost } : {}),
+    ...(allowedHosts?.length ? { allowedHosts } : {}),
     /* cargo's build output is huge and, on Windows, its binaries stay locked
        while the shell runs (EBUSY); nothing under it is ever served by vite */
     watch: {

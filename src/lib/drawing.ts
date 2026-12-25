@@ -1,3 +1,4 @@
+import { randomId } from './randomId'
 import { editorSession, type EditorSession } from './editorSession'
 import { prepareCaptureStyles } from './captureStyleAssets'
 import type { Frame } from '../../shared/types'
@@ -244,7 +245,7 @@ export function saveDrawing(
         points: drawing.points?.map((p) => ({ ...p, x: p.x - dx, y: p.y - dy })),
       })
       const el = drawingElement(doc, local, false)
-      el.id = `doop-drawing-${crypto.randomUUID()}`
+      el.id = `doop-drawing-${randomId()}`
       doc.body.append(el)
       const html = '<!doctype html>\n' + doc.documentElement.outerHTML
       /* An earlier visit or a peer may have saved a new document before

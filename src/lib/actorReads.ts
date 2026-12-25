@@ -1,3 +1,4 @@
+import { randomId } from './randomId'
 import type { ActorFrame, FrameCommand, FramesEvent, FramesIndex, FramesRead } from '../../actors/actor'
 import { healPartialHtml } from '../../shared/partialHtml'
 import { framePageId, pageFrames } from '../../shared/pages'
@@ -322,7 +323,7 @@ function pump(current: Reader) {
   if (current.stopped || !current.open || current.inFlight || current.again || !current.queued.size) return
   const ids = [...current.queued].slice(0, READ_BATCH_IDS)
   for (const id of ids) current.queued.delete(id)
-  const readId = crypto.randomUUID()
+  const readId = randomId()
   const timer = setTimeout(() => {
     /* unanswered: the socket is dropped and the read asked again on the next one; reads the
        actor keeps leaving unanswered are the room's to send */
