@@ -26,6 +26,7 @@ const ON_WORKERS: readonly RegExp[] = [
   /^POST \/api\/canvases\/[^/]+\/components\/[^/]+\/(?:undelete|restore)$/,
   /^queue (?:detach|propagate) frame .*$/,
   /^GET \/api\/canvases\/[^/]+\/frame-views$/,
+  /^(?:mcp duplicate_canvas|POST \/api\/(?:canvases\/[^/]+(?:\/pages\/[^/]+)?\/duplicate|community\/[^/]+\/copy))$/,
   /^(?:mcp|resident) (?:create_tokens|set_tokens|set_token_themes)$/,
   /^(?:POST|PUT|DELETE) \/api\/canvases\/[^/]+\/(?:tokens|token-themes)(?:\/[^/]+)?$/,
 ]
