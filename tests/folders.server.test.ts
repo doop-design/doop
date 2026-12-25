@@ -555,6 +555,30 @@ describe('folders and groups', () => {
     expect(detail.grants).toEqual([])
   })
 
+  /* well under the 30 s after which every open room is checked anyway */
+  it('shows someone out of an open room as soon as its folder is no longer theirs', { timeout: 15_000 }, async () => {
+    const folder = (await (await admin.post(ws('/folders'), { name: 'Closing' })).json()).id
+    const group = (await (await admin.post(ws('/groups'), { name: 'Passing through' })).json()).id
+    const canvas = (await (await admin.post('/api/canvases', { name: 'In it', folderId: folder })).json()).id
+    const grant = (principalType: string, principalId: string, role: string | null) =>
+      admin.put(ws(`/folders/${folder}/grants`), { principalType, principalId, role })
+    const isShownOutBy = async (change: () => Promise<Response>) => {
+      const open = await closedBy(marketer, canvas)
+      await open.joined
+      expect((await change()).status).toBe(200)
+      expect(await open.closed).toBe(4403)
+    }
+
+    await isShownOutBy(() => admin.patch(ws(`/folders/${folder}`), { access: 'none' }))
+    await grant('user', ids.marketer!, 'edit')
+    await isShownOutBy(() => grant('user', ids.marketer!, null))
+    await grant('group', group, 'edit')
+    await admin.put(ws(`/groups/${group}/members/${ids.marketer}`), {})
+    await isShownOutBy(() => admin.delete(ws(`/groups/${group}/members/${ids.marketer}`)))
+    await admin.put(ws(`/groups/${group}/members/${ids.marketer}`), {})
+    await isShownOutBy(() => admin.delete(ws(`/groups/${group}`)))
+  })
+
   it('deleting a group drops what it granted', async () => {
     expect((await admin.delete(ws(`/groups/${groupId}`))).status).toBe(200)
     expect(await roleOn(marketer, marketingCanvas)).toBe('view')
