@@ -316,7 +316,7 @@ export async function backfillElementIds(
 
 /* Every stamp parses the whole document twice: a write into a large frame takes fewer of them, a few seconds of a
    worker, which has other frames to see to and gives a job up after half a minute. */
-const STAMPED_CHARS_PER_WRITE = 20_000_000
+const STAMPED_CHARS_PER_WRITE = 2_000_000
 const stampsPerWrite = (frame: Frame) =>
   Math.min(MAX_STAMPS_PER_WRITE, Math.ceil(STAMPED_CHARS_PER_WRITE / Math.max(1, loadedHtmlLength(frame))))
 

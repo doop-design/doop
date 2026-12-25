@@ -309,6 +309,17 @@ describe('an element of a large frame, which a worker reads', () => {
     expect(jobsRun()).toEqual(['stampElement', 'holdsElement'])
   })
 
+  it('is looked for again in a frame that changed meanwhile, and one that is gone leaves its comment on the frame', async () => {
+    const { id } = (await actions.ensureElementId('f1', 'body > p:nth-of-type(1)', 'bob'))!
+    const post = () => actions.addElementComment('f1', { elementId: id, text: 'Bigger', x: 5, y: 6 }, 'bob')
+    meanwhile(() => actions.updateFrame('f1', { html: html().replace('Two', 'Dos') }, user))
+    expect(await post()).toMatchObject({ elementId: id })
+    meanwhile(() => actions.updateFrame('f1', { html: `<h1>None left</h1>${FILLER}` }, user))
+    const c = await post()
+    expect(c).toMatchObject({ frameId: 'f1', x: 5, y: 6 })
+    expect(c!.elementId).toBeUndefined()
+  })
+
   it('is stamped in the frame as someone left it meanwhile, or not at all where it is gone', async () => {
     meanwhile(() => actions.updateFrame('f1', { html: `<p>Uno</p>${FILLER}<p>Dos</p>` }, user))
     const stamped = (await actions.ensureElementId('f1', 'body > p:nth-of-type(2)', 'bob'))!
@@ -332,7 +343,7 @@ describe('an element of a large frame, which a worker reads', () => {
   })
 
   it('is stamped by the backfill, a few to a write where the frame is very large', async () => {
-    actions.updateFrame('f1', { html: `<h1>Hi</h1><p>One</p><p>Two</p>${FILLER.repeat(300)}` }, user)
+    actions.updateFrame('f1', { html: `<h1>Hi</h1><p>One</p><p>Two</p>${FILLER.repeat(30)}` }, user)
     const counts = await actions.backfillElementIds(
       new Map([
         ['k1', 'body > p:nth-of-type(1)'],

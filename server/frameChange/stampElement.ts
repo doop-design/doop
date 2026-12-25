@@ -59,5 +59,8 @@ export function hasElement(html: string, id: string): boolean {
 }
 
 export function holdsElement({ canvasId, document, id }: Read & { id: string }) {
-  return workerOperation('find element', canvasId, () => hasElement(documentOf(canvasId, document), id))
+  return workerOperation('find element', canvasId, () => {
+    const html = documentOf(canvasId, document)
+    return { held: hasElement(html, id), prior: writtenOut(document, html) }
+  })
 }
