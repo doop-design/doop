@@ -74,6 +74,11 @@ export const actorBackend: CanvasBackend = {
    *  actor from then on. A failure of either step destroys it again, unless the actor refused the
    *  seed, which wrote nothing. */
   async saveCopy(canvas, stored) {
+    // Actors keep the measured height but only support one-time fits.
+    for (const frame of canvas.frames) {
+      delete frame.heightMode
+      delete frame.heightFitFailed
+    }
     const seeded = await seedActorCanvas(canvas, stored).catch((error: unknown) => {
       destroyActorCanvas(canvas.id)
       throw error

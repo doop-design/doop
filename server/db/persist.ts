@@ -570,6 +570,7 @@ const frameMetaColumns = {
   y: t.frames.y,
   width: t.frames.width,
   height: t.frames.height,
+  heightMode: t.frames.heightMode,
   createdAt: t.frames.createdAt,
   updatedAt: t.frames.updatedAt,
   updatedBy: t.frames.updatedBy,

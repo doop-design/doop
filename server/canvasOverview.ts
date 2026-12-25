@@ -83,6 +83,7 @@ export function frameSummary(f: Frame, images?: FrameImage[]) {
     y: f.y,
     width: f.width,
     height: f.height,
+    ...(f.heightMode === 'hug' ? { heightMode: f.heightMode } : {}),
     ...(f.rotation ? { rotation: f.rotation } : {}),
     updatedAt: new Date(f.updatedAt).toISOString(),
     updatedBy: f.updatedBy,

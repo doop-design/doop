@@ -111,3 +111,39 @@ it('shows the real HTML when the page arrives while the field has focus, and sav
   expect(update).toHaveBeenCalledTimes(1)
   expect(update).toHaveBeenCalledWith('f', { html: '<h1>The actual design!</h1>' })
 })
+
+it('keeps height sizing busy through an Inspector remount and shows the measured height', async () => {
+  act(() => useStore.getState().setPageFrames('second', [frame]))
+  let completeFit!: (saved: Frame) => void
+  const fit = vi.spyOn(api, 'updateFrame').mockReturnValue(new Promise((resolve) => (completeFit = resolve)))
+  const sizing = () => container.querySelector<HTMLSelectElement>('select[aria-label="Height sizing"]')!
+  act(() => {
+    sizing().value = 'hug'
+    sizing().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(fit).toHaveBeenCalledWith('f', { heightMode: 'hug' })
+  expect(sizing().disabled).toBe(true)
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  act(() => root.render(<Panel />))
+  expect(sizing().disabled).toBe(true)
+  await act(async () => completeFit({ ...frame, height: 240, heightMode: 'hug', updatedAt: 11 }))
+  expect(sizing().disabled).toBe(false)
+  expect(sizing().value).toBe('hug')
+  const height = container.querySelector<HTMLInputElement>('input[aria-label="Height"]')!
+  expect(height.value).toBe('240')
+  expect(height.disabled).toBe(true)
+})
+
+it('offers a one-time fit on actor canvases and keeps the measured height editable', async () => {
+  act(() => useStore.getState().setCanvas({ ...wire, frameStore: 'actor', frames: [frame] }, ['second']))
+  const fit = vi.spyOn(api, 'updateFrame').mockResolvedValue({ ...frame, height: 240, updatedAt: 11 })
+  expect(container.querySelector('select[aria-label="Height sizing"]')).toBeNull()
+  const button = Array.from(container.querySelectorAll('button')).find((el) => el.textContent?.trim() === 'Fit height')
+  await act(async () => button!.click())
+  expect(fit).toHaveBeenCalledOnce()
+  const height = container.querySelector<HTMLInputElement>('input[aria-label="Height"]')!
+  expect(height.value).toBe('240')
+  expect(height.disabled).toBe(false)
+})

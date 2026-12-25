@@ -1,3 +1,4 @@
+import { fixesHugHeight } from '../../shared/frameFields.ts'
 import { frameStatusesOf } from '../workspaces.ts'
 import type { FrameMap } from '../../shared/frameMap.ts'
 import type { PreparedHtml } from '../../shared/framePipeline.ts'
@@ -24,7 +25,7 @@ import { WriteRefusedError } from '../writeRefusal.ts'
 import { frameMeta, loadedHtmlLength, unloadHtml } from '../frameHtml.ts'
 import { WORKER_THRESHOLD } from '../frameThread.ts'
 import { keepFrameMap } from '../frameMaps.ts'
-import type { Actor, Frame } from '../../shared/types.ts'
+import type { Actor, Frame, FramePatch } from '../../shared/types.ts'
 import { broadcast, emitEvent, logActivity, resolveActor, touch } from './effects.ts'
 import { priorState, planHtmlChange, noteHtmlChange, startFrameHistory, forgetFrameHistory } from './versions.ts'
 import { recordFrameWork, type FrameWork } from './tasks.ts'
@@ -70,6 +71,7 @@ export const createFrame = atomic(function createFrame(
     y?: number
     width?: number
     height?: number
+    heightMode?: Frame['heightMode']
     html?: string
     demo?: boolean
     hidden?: boolean
@@ -149,6 +151,14 @@ export function refusesUnclosed(frameId: string, actor: Actor, replace: boolean)
   )
 }
 
+/** Keep the height in sync with an existing Hug setting. */
+export const applyHugHeight = atomic(function applyHugHeight(frameId: string, height: number | undefined) {
+  const frame = store.applyHugHeight(frameId, height)
+  if (!frame) return
+  const actor = resolveActor({ name: 'Doop', kind: 'agent' })
+  broadcast(frame.canvasId, { type: 'frame:updated', frame: frameForViewers(frame), actor, rerender: true })
+})
+
 /** `replace` marks a deliberate whole-document write (set_frame_html): it
  *  always opens a history burst, even when the new document keeps most of
  *  the old one's wrapper — only the reveal-or-morph choice stays similarity
@@ -156,15 +166,11 @@ export function refusesUnclosed(frameId: string, actor: Actor, replace: boolean)
 export const updateFrame = atomic(function updateFrame(
   frameId: string,
   /* `approval` only with `adopted`: sign-off as the canvas's actor committed it */
-  patch: Partial<
-    Pick<
-      Frame,
-      'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'html' | 'hidden' | 'locked' | 'z' | 'rotation' | 'approval'
-    >
-  >,
+  patch: FramePatch & Pick<Frame, 'approval'>,
   actor: Actor,
   opts: {
     replace?: boolean
+    heightMeasured?: boolean
     /** its HTML, prepared ahead and checked immediately before this call */
     preparedEdit?: PreparedEdit
     /** An actor commit, or a server property edit with its row and history already stored. */
@@ -173,6 +179,7 @@ export const updateFrame = atomic(function updateFrame(
 ): Frame | undefined {
   const before = store.getFrame(frameId)
   if (!before) return undefined
+  if (fixesHugHeight(before, patch)) patch = { ...patch, heightMode: 'fixed' }
   const prevHtml = before.html
   let changedComponents: ComponentDef[] = []
   let map: FrameMap | undefined
@@ -193,7 +200,10 @@ export const updateFrame = atomic(function updateFrame(
   const prevHidden = !!before.hidden
   const prevLocked = !!before.locked
   const prior = { ...priorState(before), html: prevHtml }
-  const frame = store.updateFrame(frameId, patch, actor.name, opts.adopted ? { adopted: opts.adopted } : {})
+  const frame = store.updateFrame(frameId, patch, actor.name, {
+    adopted: opts.adopted,
+    heightMeasured: opts.heightMeasured,
+  })
   if (!frame) return undefined
   if (map) keepFrameMap(frame, map)
 

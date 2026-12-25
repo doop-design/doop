@@ -26,6 +26,7 @@ interface ClipFrame {
   y: number
   width: number
   height: number
+  heightMode?: Frame['heightMode']
   /** degrees clockwise about the centre, when the copied frame was turned */
   rotation?: number
 }
@@ -60,6 +61,7 @@ export function relativeFrames(frames: ClipFrame[]): FrameClip {
       y: f.y - top,
       width: f.width,
       height: f.height,
+      ...(f.heightMode ? { heightMode: f.heightMode } : {}),
       ...(f.rotation ? { rotation: f.rotation } : {}),
     })),
   }
@@ -112,6 +114,7 @@ function clipRequests(canvasId: string, frames: ClipFrame[], x: number, y: numbe
       html: f.html,
       width: f.width,
       height: f.height,
+      ...(f.heightMode ? { heightMode: f.heightMode } : {}),
       x: Math.round(x + f.x),
       y: Math.round(y + f.y),
       ...(f.rotation ? { rotation: f.rotation } : {}),
@@ -490,6 +493,7 @@ export function duplicateFrames(frames: Frame[]) {
         y: frame.y + 40,
         width: frame.width,
         height: frame.height,
+        ...(frame.heightMode ? { heightMode: frame.heightMode } : {}),
         ...(frame.rotation ? { rotation: frame.rotation } : {}),
       },
     })),

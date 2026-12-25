@@ -512,7 +512,8 @@ function handle(msg: ServerMessage) {
       upsertRoomFrame(msg.frame, msg.actor.clientId === editorSession().instanceEditClientId)
       /* the server rendered the frame again from a changed component: the actor renders it so */
       if (msg.rerender && msg.frame.html === undefined) rereadFrames([msg.frame.id])
-      if (msg.actor.clientId === me || msg.actor.clientId === editorSession().instanceEditClientId) break
+      if (msg.rerender || msg.actor.clientId === me || msg.actor.clientId === editorSession().instanceEditClientId)
+        break
       noteTheirSave(msg.frame)
       /* during a live stream the marching border replaces per-chunk flashes */
       if (!s.streams[msg.frame.id]) s.flash(msg.frame.id, msg.actor.color)

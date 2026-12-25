@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { Frame } from '../../shared/types'
+import type { Frame, FrameHeightMode } from '../../shared/types'
 import { useStore } from '../lib/store'
 import { useFrameHtmlEditor } from '../hooks/use-frame-html-editor'
+import { beginMutation } from '../lib/editorMutation'
+import { api, errorMessage } from '../lib/api'
+import { beginFrameSave, useFrameSaves } from '../lib/frameSaves'
 import {
   copyFramePng,
   downloadFrameExport,
@@ -13,7 +16,7 @@ import { setExportSettings, useExportSettings } from '../lib/exportSettings'
 import { fitExportScale, formatExportScale } from '../../shared/exportScale'
 import { ExportOptions, FRAME_FORMATS } from './ExportOptions'
 import { commitFrameEdit } from '../lib/frameMutations'
-import { deleteFrameTracked } from '../lib/history'
+import { deleteFrameTracked, recordUpdate } from '../lib/history'
 import { setFramesLocked } from '../lib/layerEdits'
 import { FrameHistoryModal } from './FrameHistoryModal'
 import { FrameApprovalControl } from './FrameApproval'
@@ -45,7 +48,7 @@ import { Button } from './ui/button'
 import { Spinner } from './ui/toast'
 import { Input } from './ui/input'
 import { Textarea } from './ui/textarea'
-import { NumberField, PropertyScrubContext, PropertySection, StaticField } from './ui/property-field'
+import { NumberField, PropertyScrubContext, PropertySection, SelectField, StaticField } from './ui/property-field'
 import { DEFAULT_BLEED_MM, PAPER_SIZES, trimSizeMm } from '../../shared/printSizes'
 import { screenSizeFor } from '../../shared/frameSizes'
 import { frameTemplateGroups } from '../lib/frameTemplates'
@@ -103,6 +106,8 @@ export function Inspector({
   const exportScale = fitExportScale(frame, exportSettings.scale)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [htmlCopy, setHtmlCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const actorBacked = useStore((s) => s.canvas?.frameStore === 'actor')
+  const frameSaving = useFrameSaves((state) => !!state.pending[frame.id])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const copyTimer = useRef<number | null>(null)
   const [copyFrame, setCopyFrame] = useState(frame.id)
@@ -139,6 +144,29 @@ export function Inspector({
 
   function commitMeta(patch: Partial<Frame>) {
     commitFrameEdit(frame.id, frame, patch)
+  }
+
+  async function changeHeightMode(mode: FrameHeightMode) {
+    if (useFrameSaves.getState().pending[frame.id]) return
+    const mutation = beginMutation()
+    const finish = beginFrameSave(frame.id)
+    try {
+      const saved = await mutation.track(api.updateFrame(frame.id, { heightMode: mode }))
+      if (!mutation.current()) return
+      const store = useStore.getState()
+      const current = store.canvas?.frames.find((item) => item.id === frame.id)
+      if (current && current.updatedAt <= saved.updatedAt) store.upsertFrame(saved)
+      recordUpdate(
+        frame.id,
+        { height: frame.height, heightMode: frame.heightMode ?? 'fixed' },
+        { height: saved.height, heightMode: saved.heightMode ?? 'fixed' },
+        true,
+      )
+    } catch (err) {
+      if (mutation.current()) useStore.getState().pushNotice(errorMessage(err, t('inspector.saveFailed')))
+    } finally {
+      finish()
+    }
   }
 
   /* a typed value commits at once; a scrubbed one only previews, and the
@@ -262,15 +290,40 @@ export function Inspector({
                 className={boxField}
                 onCommit={(width) => editBox({ width })}
               />
-              <NumberField
-                label={t('inspector.height')}
-                prefix="H"
-                unit="px"
-                min={MIN_FRAME_SIZE}
-                value={frame.height}
-                className={boxField}
-                onCommit={(height) => editBox({ height })}
-              />
+              <div className="flex min-w-0 flex-col gap-1">
+                <NumberField
+                  label={t('inspector.height')}
+                  prefix="H"
+                  unit="px"
+                  min={MIN_FRAME_SIZE}
+                  value={frame.height}
+                  disabled={frame.heightMode === 'hug' || frameSaving}
+                  className={boxField}
+                  onCommit={(height) => editBox({ height })}
+                />
+                {actorBacked ? (
+                  <Button
+                    size="sm"
+                    variant="bare"
+                    disabled={frame.locked || !htmlReady || frameSaving}
+                    onClick={() => void changeHeightMode('hug')}
+                  >
+                    {t('inspector.fitHeight')}
+                  </Button>
+                ) : (
+                  <SelectField
+                    label={t('inspector.heightSizing')}
+                    value={frame.heightMode ?? 'fixed'}
+                    options={[
+                      { value: 'fixed', label: t('inspector.sizeFixed') },
+                      { value: 'hug', label: t('inspector.sizeHug') },
+                    ]}
+                    disabled={frame.locked || !htmlReady || frameSaving}
+                    className={boxField}
+                    onChange={(mode) => void changeHeightMode(mode)}
+                  />
+                )}
+              </div>
               <NumberField
                 label={t('inspector.rotation')}
                 prefix={<RotationIcon size="rail" />}
@@ -281,6 +334,11 @@ export function Inspector({
                 onCommit={(rotation) => editBox({ rotation: normalizeRotation(rotation) ?? 0 })}
               />
             </div>
+            {frame.heightMode === 'hug' && frame.heightFitFailed && (
+              <p className="mt-1.5 text-label text-ink-soft" role="status">
+                {t('inspector.heightFitFailed')}
+              </p>
+            )}
             <PrintDimensions frame={frame} />
           </InspectorGroup>
         </PropertyScrubContext.Provider>

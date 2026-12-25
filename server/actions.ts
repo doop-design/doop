@@ -175,6 +175,7 @@ export {
   adoptUnloadedAnnotation,
 } from './actions/actorFrames.ts'
 export {
+  applyHugHeight,
   createFrame,
   updateFrame,
   restackFrames,

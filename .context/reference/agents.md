@@ -230,7 +230,12 @@ page: [INDEX.md](INDEX.md).
   `width: fit-content` for one measure, never wider than the frame, checked against document scroll overflow with the authored CSS at each proposed width (up to six attempts), in case a media query lays it out wider
   (`hugWidth`), at the frame's height with nothing released (switched off before the viewport changes, so resize handlers see the canvas's layout), held at the left in a right-to-left page; it suits component mains and cards, not screens, where a centred max-width layout
   would lose its gutters. `"both"` hugs, then fits the height at that width, and hugs again at that height until the two agree (three passes, then refused). Only the measured
-  sides are written; a height fit is made at the call's new `width` and a width fit at its new `height`, and the page loads at that size. Each measure waits two animation frames (the frame's own resize,
+  sides are written; a height fit is made at the call's new `width` and a width fit at its new `height`, and the page loads at that size.
+  Fitting height enables Hug in the Inspector. Pass `heightMode: "fixed"` for a one-time fit.
+  Actor-backed canvases store only the measured size and offer a one-time Fit height action.
+  Hug refits after HTML, width, component and token changes without advancing the edit version.
+  Static documents share a sandboxed Chromium page. Other documents use the full fitter.
+  Each measure waits two animation frames (the frame's own resize,
   ResizeObserver and matchMedia handlers run first), awaits fonts and finishes animations, lets the
   root and body go of their height when it follows the viewport (judged before the first height measure at each width, by reading both at two viewport heights, so a width media query that fixes the height is seen: a height fixed by any rule, in px, rem or calc, stays, as does a `min-height`: one in px is the design's floor, one in vh
   is found by the 1px probe), then reports `flow` (the root's own box), `painted` (the lowest thing

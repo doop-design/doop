@@ -85,10 +85,11 @@ export function updateFrameMeta(
   frameId: string,
   patch: FrameMetaPatch,
   actor: Actor,
+  heightMeasured?: boolean,
 ): PageToolResult<Frame> {
   const checked = checkFrameMeta(canvas, patch)
   if (!checked.ok) return checked
-  const frame = actions.updateFrame(frameId, checked.value, actor)
+  const frame = actions.updateFrame(frameId, checked.value, actor, { heightMeasured })
   return frame ? { ok: true, value: frame } : { ok: false, error: `frame ${frameId} not found` }
 }
 
