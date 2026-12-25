@@ -4,8 +4,9 @@ import { reportViewResults } from '../componentRenderReports.ts'
 import { parse as parseQuery } from 'node:querystring'
 import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
 import { htmlLoaded } from '../frameHtml.ts'
-import { deliveryMode, frameView, viewPage, viewQuery } from '../frameViews.ts'
+import { deliveryMode, framesSentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
 import { resourcesOf } from '../frameCompose.ts'
+import { writtenFrames } from '../writeOut.ts'
 import { copyHome, moveCanvasWorkspace, newCanvasHome } from '../canvasPlacement.ts'
 import { landingPageOf } from '../componentLibrary.ts'
 import { withWireComponents } from '../../shared/components.ts'
@@ -205,35 +206,44 @@ export function mountCanvasRoutes(app: express.Express): void {
     // whether these documents are complete. Never promote a partial
     // document to editable HTML when the two reads straddle a write.
     const durable = canvas.frameStore === 'actor' ? await readActorStreams(canvas.id, ids) : undefined
+    const { renderer } = parsed.data
+    const mode = deliveryMode(parsed.data)
+    const isStreaming = (id: string) => actions.isFrameStreaming(id) || !!durable?.streaming.includes(id)
+    const { whole } = await writtenFrames(
+      canvas.id,
+      () => {
+        const frames = ids.flatMap((id) => read(id) ?? [])
+        return framesSentWhole(frames, resourcesOf(canvas), mode, ({ id }) => isStreaming(id), renderer)
+      },
+      () => res.closed,
+    )
     // Membership can change while a cold page or actor is opening.
     if (res.closed || !(await requireCanvas(req, res, canvas.id, 'view'))) return
     if (store.getCanvas(canvas.id) !== canvas) return res.status(404).json({ error: 'not found' })
     const resources = resourcesOf(canvas)
-    const mode = deliveryMode(parsed.data)
     const page = viewPage(ids, (frameId) => {
       if (durable && durable.revision !== revision()) return { frameId, kind: 'unavailable' }
       const frame = read(frameId)
       if (!frame) return { frameId, kind: 'missing' }
       // Keep the stream repairs and the current playback prefix that a
       // room with inline HTML would show, including a partial script.
-      const playing = actions.isFrameStreaming(frameId)
-      const streaming = playing || !!durable?.streaming.includes(frameId)
-      const visible =
-        streaming && htmlLoaded(frame)
-          ? playing
-            ? frameForViewers(frame)
-            : { ...frame, html: healPartialHtml(frame.html) }
-          : frame
-      return frameView(visible, resources, mode, streaming, parsed.data.renderer)
+      const streaming = isStreaming(frameId)
+      if (!streaming || !htmlLoaded(frame))
+        return frameView(frame, resources, mode, streaming, renderer, () => whole(frame).html)
+      const written = whole(frame)
+      const visible = actions.isFrameStreaming(frameId)
+        ? frameForViewers(written)
+        : { ...written, html: healPartialHtml(written.html) }
+      return frameView(visible, resources, mode, streaming, renderer)
     })
-    if (mode === 'source' && parsed.data.renderer === 'worker' && canvas.components?.length) {
+    if (mode === 'source' && renderer === 'worker' && canvas.components?.length) {
       await compactBrowserPage(canvas.id, page.views, canvas.components)
       if (res.closed || !(await requireCanvas(req, res, canvas.id, 'view'))) return
       if (store.getCanvas(canvas.id) !== canvas) return res.status(404).json({ error: 'not found' })
       if (durable && durable.revision !== revision())
         page.views = page.views.map(({ frameId }) => ({ frameId, kind: 'unavailable' }))
     }
-    const retry = parsed.data.renderer === 'server' && mode === 'source' ? req.get('X-Doop-Render-Fallback') : undefined
+    const retry = renderer === 'server' && mode === 'source' ? req.get('X-Doop-Render-Fallback') : undefined
     if (!durable || durable.revision === revision()) reportViewResults(canvas.id, page.views, retry)
     res.set('Cache-Control', 'private, no-store').json(page)
   })

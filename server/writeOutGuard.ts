@@ -21,6 +21,7 @@ const ON_WORKERS: readonly RegExp[] = [
   /^(?:mcp|resident) export_layer$/,
   /^(?:(?:mcp|resident) (?:insert_instance|update_instances)|(?:POST|PATCH) \/api\/frames\/[^/]+\/instances)$/,
   /^queue (?:detach|propagate) frame .*$/,
+  /^GET \/api\/canvases\/[^/]+\/frame-views$/,
   /^(?:mcp|resident) (?:create_tokens|set_tokens|set_token_themes)$/,
   /^(?:POST|PUT|DELETE) \/api\/canvases\/[^/]+\/(?:tokens|token-themes)(?:\/[^/]+)?$/,
 ]

@@ -9,9 +9,9 @@ import {
 } from '../shared/frameViews.ts'
 import type { Frame } from '../shared/types.ts'
 import { composeFrameHtml } from '../shared/frameCompose.ts'
-import { mappedBrowserSource } from './browserSource.ts'
+import { browserSourceAtHand, mappedBrowserSource } from './browserSource.ts'
 import type { CanvasResources } from './frameCompose.ts'
-import { htmlLoaded, residentSource, residentDigest } from './frameHtml.ts'
+import { htmlLoaded, loadedHtmlLength, residentSource, residentDigest } from './frameHtml.ts'
 import { env } from './env.ts'
 
 const id = z.string().min(1).max(128)
@@ -34,12 +34,46 @@ export function deliveryMode(request: ViewRequest) {
 
 const maxPageBytes = 2 * 1024 * 1024
 
+type Mode = ReturnType<typeof deliveryMode>
+type Renderer = 'worker' | 'server'
+
+/**
+ * The frames whose HTML a page of views is made from, for a worker to write out before `viewPage` reads them
+ * (`writtenFrames`, server/writeOut.ts). As many as one page holds. The rest go as their source, which is in memory.
+ */
+export function framesSentWhole(
+  frames: readonly Frame[],
+  { components }: CanvasResources,
+  mode: Mode,
+  streaming: (frame: Frame) => boolean,
+  renderer?: Renderer,
+): Frame[] {
+  const whole: Frame[] = []
+  let chars = 0
+  for (const frame of frames) {
+    if (chars >= maxPageBytes) break
+    if (!htmlLoaded(frame) || (mode === 'source' && !streaming(frame) && sourceReady(frame, components, renderer)))
+      continue
+    whole.push(frame)
+    chars += loadedHtmlLength(frame)
+  }
+  return whole
+}
+
+function sourceReady(frame: Frame, components: CanvasResources['components'], renderer?: Renderer): boolean {
+  if (renderer === 'server') return false
+  if (residentSource(frame) !== undefined) return !renderer || residentDigest(frame) !== undefined
+  return renderer === 'worker' && browserSourceAtHand(frame, components)
+}
+
+/** `written` answers the frame's HTML, which a worker may have written out ahead (`framesSentWhole`). */
 export function frameView(
   frame: Frame,
   resources: CanvasResources,
-  mode: ReturnType<typeof deliveryMode>,
+  mode: Mode,
   streaming: boolean,
-  renderer?: 'worker' | 'server',
+  renderer?: Renderer,
+  written: () => string = () => frame.html,
 ): FrameView {
   const { id: frameId, updatedAt, rendered = 0 } = frame
   if (!htmlLoaded(frame)) return { frameId, kind: 'unavailable' }
@@ -51,9 +85,10 @@ export function frameView(
     const digest = residentDigest(frame)
     if (digest) return { ...stamp, kind: 'source', source, digest }
   }
-  const mapped = editable && renderer === 'worker' ? mappedBrowserSource(frame, resources.components) : undefined
+  const mapped =
+    editable && renderer === 'worker' ? mappedBrowserSource(frame, resources.components, written) : undefined
   if (mapped) return { ...stamp, kind: 'source', ...mapped }
-  const expanded = frame.html
+  const expanded = written()
   if (expanded.length > maxSingleBytes) return { frameId, kind: 'too-large' }
   // Explicit browser readers can also edit ordinary or mixed documents.
   // A worker mismatch requests this exact server expansion, never a new source.

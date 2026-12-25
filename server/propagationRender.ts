@@ -4,7 +4,7 @@ import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { withCanvasSupplies, type CanvasSupplies } from '../shared/frameCommands.ts'
 import { sameSource, storedForm } from '../shared/frameCompose.ts'
 import { restingMap, wakingMap } from '../shared/frameLift.ts'
-import { packMap, type FrameMap } from '../shared/frameMap.ts'
+import type { FrameMap } from '../shared/frameMap.ts'
 import { prepareFramePatch } from '../shared/framePatch.ts'
 import { prepareFrameHtml, type FrameWriteStore } from '../shared/framePipeline.ts'
 import { wakingHtml } from '../shared/frameWake.ts'
@@ -12,6 +12,7 @@ import { AttachedLibrary, takeUpNamed, type LibraryAttachment } from '../shared/
 import { WorkBudgetError } from './workBudget.ts'
 import { restingHtml } from './frameRest.ts'
 import { env } from './env.ts'
+import { packWithDigest } from './viewDigest.ts'
 
 export interface RenderInput {
   canvasId: string
@@ -151,8 +152,8 @@ export function renderSnapshot(given: RenderInput) {
     const html = fromSource ? '' : priorHtml(given)
     const prepared = fromSource ? undefined : prepareFrameHtml(snapshot, frameId, html, by, html)
     const { map, ...result } = fromSource ?? finishRender(prepared!.html, html, defs, supplies, held?.source)
-    const packed = map && packMap(map, defs)
-    return { saved, changed: prepared?.changed ?? [], result, map: packed && { source: map.source, packed } }
+    const packed = map && 'html' in result && packWithDigest(map, result.html, defs)
+    return { saved, changed: prepared?.changed ?? [], result, map: packed ? { source: map.source, packed } : undefined }
   })
 }
 
