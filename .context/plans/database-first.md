@@ -1,6 +1,6 @@
 # Database first: the packages
 
-Owner: kgoedecke. Read against `origin/main` at `39558b10`. Not started.
+Owner: kgoedecke. Read against `origin/main` at `39558b10`. A is merged, E is in progress.
 
 Today many changes go to memory first and to Postgres afterwards, in the background. The server can answer "saved"
 before anything is stored, and a write that fails for good is only logged: the change is gone at the next restart.
@@ -13,7 +13,7 @@ it from Postgres.
 
 1. **Store, then tell.** The row is written before the answer, the room broadcast and any event. When the write
    fails, nothing changed: REST answers 503 with "Couldn't save that change. Try again.", and an agent's tool call
-   returns the same words as its error.
+   returns the same words as its error. `mustSave` (`server/notSaved.ts`) does this; don't add a second way.
 2. **No copy of a table in memory.** A read asks Postgres. A cache needs a measured reason, a limit and a short life
    (`accessReads.ts` keeps a person's access for 10 s).
 3. **One change, one transaction.** Rows that belong together go in one `db.transaction`.
@@ -33,9 +33,20 @@ it from Postgres.
 - The matching `reference/` page describes the new way. `queueRowWrite` loses the package's callers.
 - All checks green, `addons / combined` included: the add-ons may use what the package changes.
 
+## Overlap with work in progress
+
+Two branches that are not merged change the same code (read on 2026-12-25):
+
+- `kgoedecke/rows-before-answer` stores the rows of every operation with its commit, before the answer: comments,
+  decisions, tasks, feedback, tokens, guidelines, library listings, activity and the canvas row. That is all of D and
+  the first rule for B and C. The lists in memory stay, so B and C are then only about reading from Postgres. If that
+  branch is not merged, B, C and D stand as written.
+- `kgoedecke/api-contract` rewrites the routes in `folderRoutes.ts` and `workspaces.ts`. E changes `folderRoutes.ts` as
+  little as it can; F waits for the branch.
+
 ## Packages
 
-### A. Billing, and the shared pattern (small)
+### A. Billing, and the shared pattern (small) - done
 
 - **Problem:** `setSeatsBought` and `setCustomer` (`server/workspaces.ts`) change memory and send one write that nobody
   awaits or retries. A lost seat count comes back wrong after a restart. A lost customer id makes the next checkout
@@ -103,12 +114,12 @@ it from Postgres.
 
 ## Order
 
-| Wave | Packages | Starts when                                                                     |
-| ---- | -------- | ------------------------------------------------------------------------------- |
-| 0    | -        | #1066, #1077 and #1082 are merged: they add the test switches the packages use  |
-| 1    | A        | wave 0 is done                                                                  |
-| 2    | B, D, E  | A is merged; the three run side by side, each in its own worktree               |
-| 3    | C, F     | C after B (both change `work.ts` and `join.ts`), F after E (they share callers) |
+| Wave | Packages | Starts when                                                                   |
+| ---- | -------- | ----------------------------------------------------------------------------- |
+| 1    | A        | done                                                                          |
+| 2    | E        | now                                                                           |
+| 3    | B        | `rows-before-answer` is merged or dropped; D too, if it is dropped            |
+| 4    | C, F     | C after B (both change `work.ts` and `join.ts`), F after E and `api-contract` |
 
 `persist.ts` is touched by B, C and D, each in its own part.
 
