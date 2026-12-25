@@ -6,7 +6,7 @@ import { serialize } from './serialize'
 import { applyCursor } from './sheets'
 import { normalizeTextParagraph, paragraphStyleDiff, prepareText } from './paragraphs'
 import { activeEl, editing, forgetTextRange, postTextState, setActiveElement, setEditing } from './textSelection'
-import { clearTimeout, setTimeout } from './timers'
+import { clearTimeout, setTimeout, wakePreviewAnimation } from './timers'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* Inline text editing. The parent flips edit mode on. Instead of designMode
@@ -168,6 +168,7 @@ export function setEdit(on: boolean, protect = false): void {
   applyCursor()
   if (on) {
     editedInSession = false
+    wakePreviewAnimation()
     const st = document.createElement('style')
     st.setAttribute('data-v-edit', '')
     st.textContent = EDIT_CSS

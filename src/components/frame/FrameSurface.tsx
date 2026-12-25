@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom'
 import { useCamera } from '../../lib/camera'
 import { discardZoomPreview, setFrameDensity } from '../../lib/visibleFrameZoom'
 import { isCanvasElement } from '../../lib/drawing'
-import { FRAME_BOOTSTRAP } from '../../lib/frameRuntime'
+import { DESKTOP_FRAME_BOOTSTRAP, FRAME_BOOTSTRAP } from '../../lib/frameRuntime'
+import { desktopPlatform } from '../../lib/shell'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, layoutZoomFor, MAX_ZOOM } from '../../lib/layoutZoom'
 import { imageBoxStyle } from '../../lib/imageCrop'
 import { PixelGrid } from '../PixelGrid'
@@ -221,7 +222,7 @@ export function FrameSurface({
             title={frame.name}
             {...{ [DOOP_ATTR.frame]: '' }}
             sandbox="allow-scripts"
-            srcDoc={FRAME_BOOTSTRAP}
+            srcDoc={desktopPlatform() === 'macos' ? DESKTOP_FRAME_BOOTSTRAP : FRAME_BOOTSTRAP}
             /* Chromium's zoom and inverse transform are set on visible
                iframes by visibleFrameZoom. WebKit needs the world's zoom
                undone here to keep viewport units and measurements exact. */

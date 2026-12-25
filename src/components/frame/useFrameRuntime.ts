@@ -13,6 +13,7 @@ import {
   unregisterFrameWindow,
 } from '../../lib/frameBridge'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../../lib/layoutZoom'
+import { desktopPlatform } from '../../lib/shell'
 
 interface RuntimeOptions {
   frame: Frame
@@ -31,7 +32,15 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
     const home = homeRef.current
     return () => unpark(home)
   }, [])
-  const [runtimeReady, setRuntimeReady] = useState(false)
+  const [runtimeGeneration, setRuntimeGeneration] = useState(0)
+  const runtimeReady = runtimeGeneration > 0
+  const macDesktop = desktopPlatform() === 'macos'
+  const activePreview = useStore((s) => macDesktop && s.selectedIds.length === 1 && s.selectedIds[0] === frame.id)
+  // A reloaded iframe needs the current selection even when it hasn't changed.
+  useEffect(() => {
+    if (macDesktop && runtimeGeneration > 0)
+      postToFrame(iframeRef.current?.contentWindow, { type: 'doop:active-preview', on: activePreview })
+  }, [macDesktop, runtimeGeneration, activePreview, iframeRef])
   /* the margin the iframe reaches past a standalone shape's box, so a stroke
      spills past it as in Figma (the runtime asks, see `bleed` there) */
   const [bleed, setBleed] = useState(0)
@@ -153,7 +162,7 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
           runtimePort.current = channel.port1
           postToFrame(win, { type: 'doop:runtime-port' }, [channel.port2])
         }
-        setRuntimeReady(true)
+        setRuntimeGeneration((generation) => generation + 1)
       }
       if (message.type === 'doop:bleed-want') {
         /* the document's own number, kept to what an iframe can grow by */

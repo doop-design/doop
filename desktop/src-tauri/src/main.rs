@@ -70,6 +70,8 @@ mod view_menu;
 mod vibe;
 #[cfg(all(chromium, target_os = "macos"))]
 mod webkit_migration;
+#[cfg(all(chromium, target_os = "macos"))]
+mod webview_visibility;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -602,6 +604,8 @@ fn main() {
             if let Ok(ns_window) = _webview_window.ns_window() {
                 place_traffic_lights(ns_window);
             }
+            #[cfg(all(chromium, target_os = "macos"))]
+            webview_visibility::observe(&_webview_window);
             Ok(())
         })
         .build(tauri::generate_context!())
