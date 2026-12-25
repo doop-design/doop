@@ -21,8 +21,9 @@ import { assetsShown, saveRow, syncAssetRefs } from './db/writes/frameRow.ts'
 import { atRest, restingComponents, restingVersion, storesAs, type Resting } from './db/writes/restingHtml.ts'
 import { queueRowWrite } from './db/writes/rowQueue.ts'
 import { htmlLoaded } from './frameHtml.ts'
-import { frameMapOf, keepFrameMap, standingMap } from './frameMaps.ts'
+import { frameMapOf, keepFrameMap, mapAtHand, standingMap } from './frameMaps.ts'
 import { keepOutline, outlineToFile } from './storedText.ts'
+import { writtenFrames, type WrittenFrames } from './writeOut.ts'
 
 /** A canvas kept in Postgres whole: its frames' HTML in their rows, with each component instance a
  *  reference, its components and its tokens in tables of their own. */
@@ -94,24 +95,29 @@ function queueTokenWrite(canvasId: string, name: string, write: () => Promise<un
 }
 
 async function writeFrameRow(f: Frame, mustLand: boolean, saves: FrameSaves): Promise<void> {
+  let written: WrittenFrames | undefined
   /* a reference needs its definition's row: the canvas's queued component writes go first,
      and the frame is read once they have landed, as it stands then */
   if (restingComponents(f.canvasId)?.length) {
     const before = saves.generation()
     await pendingComponentWrites(f.canvasId)
+    /* a large frame held as references its row cannot store as they are. A component change can
+       leave a whole canvas of them, all saved at once: a worker writes them out */
+    if (standingMap(f) && !restingAlready(f)) written = await writtenFrames(f.canvasId, () => [f])
     /* A delete and a later save under the same id must not revive this frame. */
     if (!restingComponents(f.canvasId) || (before && !saves.generation())) return
     if (!mustLand && saves.generation() !== before) return
   }
   const generation = saves.generation()
   const standing = restingAlready(f)
-  const html = standing ? undefined : f.html
+  const html = standing ? undefined : (written?.whole(f) ?? f).html
   // Capture the fields and the document together, before any worker wait.
   const row = frameRow(f, '')
   const prior = frameMapOf(f)
   let resting: Resting | Promise<Resting> = standing
     ? { html: standing.source, map: standing }
-    : atRest(f.canvasId, html ?? '', isStored, prior)
+    : /* of a design replaced whole, the map alone may be left: it is not written out to be compared */
+      atRest(f.canvasId, html ?? '', isStored, mapAtHand(f) ? prior : undefined)
   if (resting instanceof Promise) {
     resting = await resting
     /* its canvas is gone, or an actor's by now */
