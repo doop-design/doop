@@ -16,6 +16,8 @@ export const ACTOR_SETTING = 'DURABLE_ACTORS_'
 export function actorTestFiles(root: string): string[] {
   const naming = globSync('{tests,addons/tests}/**/*.{ts,tsx}', { cwd: root })
     .filter((file) => readFileSync(path.join(root, file), 'utf8').includes(ACTOR_SETTING))
+    // Windows answers with backslashes
+    .map((file) => file.replaceAll(path.sep, '/'))
     .sort()
   const helpers = naming.filter((file) => !/\.test\.tsx?$/.test(file))
   if (helpers.length > 0)
