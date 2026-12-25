@@ -121,6 +121,17 @@ BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d   # app + Postgr
 Production build without Docker: `bun run build && bun run start` (single server on :4400 serving
 everything). Set `DATABASE_URL` to use a real Postgres — same code path as PGlite.
 
+Or skip the build: every release carries prebuilt server tarballs for Linux x64 and arm64 (`doop-vX.Y.Z-linux-<arch>.tar.gz`, with a `.sha256`), the tree the Docker image runs. They need only Node 26 (`.node-version` inside), plus Chromium for screenshots and exports:
+
+```bash
+tar -xzf doop-v0.17.0-linux-x64.tar.gz && cd doop-v0.17.0-linux-x64
+NODE_ENV=production CHROME_PATH=/usr/bin/chromium CHROME_NO_SANDBOX=1 \
+  BETTER_AUTH_URL=http://doop.lan:4400 BETTER_AUTH_SECRET=$(openssl rand -hex 32) \
+  node server/index.ts
+```
+
+Uploads and the PGlite database live in `data/` beside it; keep that directory when you unpack a newer release, or set `DATABASE_URL` and object storage ([Environment variables](#environment-variables)).
+
 For PGlite backups, stop Doop and wait for it to exit before copying `data/pg`.
 If PGlite fails to start, make a copy of `data/pg` before attempting recovery.
 `pg_resetwal` can discard recent changes, including canvas edits.
