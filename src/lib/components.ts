@@ -289,13 +289,13 @@ function refuseLocked(frame: Frame, selector: string): boolean {
   return true
 }
 
-/** An element picked in a frame is named by its place in the document on screen. Waits until the server has that
- *  document, and answers whether it is still the one on screen. */
-async function savedWithPick({ id }: Frame): Promise<() => boolean> {
+/** An element picked in a frame is named by its place in the document on screen then. Waits until the server has that
+ *  document, and answers whether it is still the one on screen. Fails if a save changed it during the wait. */
+async function savedWithPick({ id, html }: Frame): Promise<() => boolean> {
+  const stands = () => useStore.getState().canvas?.frames.find((frame) => frame.id === id)?.html === html
   await whenFrameSaved(id)
-  const shown = () => useStore.getState().canvas?.frames.find((frame) => frame.id === id)?.html
-  const html = shown()
-  return () => shown() === html
+  if (!stands()) throw new Error(t('actions.frameChanged'))
+  return stands
 }
 
 async function makeComponent(frame: Frame, selector: string, name: string) {

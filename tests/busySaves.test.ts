@@ -151,6 +151,16 @@ it('names a picked element to the server once that has the document it was picke
   requests[1]!.refuse(400)
 })
 
+it('names no element that was picked before a save on its way changed the document', async () => {
+  useStore.setState({ notice: null })
+  const save = api.updateFrame('frame-1', { html: '<p>first</p><p>held</p>' })
+  promptMakeComponent(frame, 'body > p')
+  ;(await request(0)).take()
+  useStore.getState().upsertFrame(await save)
+  await vi.waitFor(() => expect(JSON.stringify(useStore.getState().notice)).toContain('The frame changed meanwhile'))
+  await nothingSent(1)
+})
+
 it('sends an instance edit again only during the visit it was made in', async () => {
   const visit = openEditorSession(frame.canvasId)
   const changed = api.changeInstances(frame.id, [{ instanceId: 'button', props: { label: 'Go' } }])
