@@ -288,16 +288,22 @@ function refuseLocked(frame: Frame, selector: string): boolean {
   return true
 }
 
+/** Is the frame still as it was when an element was picked in it? What names the element is its place there. */
+const unchanged =
+  ({ id, html }: Frame) =>
+  () =>
+    useStore.getState().canvas?.frames.find((frame) => frame.id === id)?.html === html
+
 async function makeComponent(frame: Frame, selector: string, name: string) {
   if (refuseLocked(frame, selector) || linkedLayers(frame, [selector])) return null
   trackComponentInteraction('create')
   const framesBefore = useStore.getState().canvas?.frames ?? []
   try {
-    const { component, frames } = await api.createComponent(frame.canvasId, {
-      name,
-      frameId: frame.id,
-      element: selector,
-    })
+    const { component, frames } = await api.createComponent(
+      frame.canvasId,
+      { name, frameId: frame.id, element: selector },
+      unchanged(frame),
+    )
     const items = frames.flatMap((after) => {
       const before = framesBefore.find((candidate) => candidate.id === after.id)
       useStore.getState().upsertFrame(after)
@@ -402,10 +408,9 @@ export async function placeComponent(def: WireComponentDef) {
         s.pushNotice(t('components.locked'))
         return
       }
-      const { frame: next } = await api.insertInstance(frame.id, {
-        component: def.id,
-        ...(target ? { target, position: 'after' } : {}),
-      })
+      const { frame: next } = target
+        ? await api.insertInstance(frame.id, { component: def.id, target, position: 'after' }, unchanged(frame))
+        : await api.insertInstance(frame.id, { component: def.id })
       adopt(frame, next)
       return
     }

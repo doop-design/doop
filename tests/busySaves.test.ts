@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
 import { api } from '../src/lib/api'
 import { dropComment } from '../src/lib/commentMove'
+import { promptMakeComponent } from '../src/lib/components'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
 import { useStore } from '../src/lib/store'
 import { noteTheirSave } from '../src/lib/theirSaves'
@@ -44,7 +45,7 @@ beforeEach(() => {
   version = 10
   openEditorSession('canvas-1')
   vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
-    const body = JSON.parse(String(init.body)) as Record<string, unknown>
+    const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
     return new Promise<Response>((resolve) => {
       requests.push({
         method: init.method!,
@@ -87,6 +88,8 @@ it('sends a comment, a move, a link to an element, an instance and a restore aga
     api.restoreFrameVersion(frame.id, 'version-1'),
     api.insertInstance(frame.id, { component: 'Button' }),
     api.changeInstances(frame.id, [{ instanceId: 'button', props: { label: 'Go' } }]),
+    api.createComponent('canvas-1', { name: 'Card', frameId: frame.id, element: 'body > p' }, () => true),
+    api.undeleteComponent('canvas-1', 'button'),
   ]
   for (const n of sent.keys()) busy(await request(n))
   for (const n of sent.keys()) (await request(sent.length + n)).take()
@@ -115,6 +118,18 @@ it('sends a moved comment again only while its thread is where it was moved from
   await newer
   expect(requests.map(({ body }) => body.x)).toEqual([500, 500, 600, 700, 800])
   expect(useStore.getState().notice).toBeNull()
+})
+
+it('makes a component of a picked element only while the frame is as it was picked in', async () => {
+  promptMakeComponent(frame, 'body > p')
+  busy(await request(0))
+  ;(await request(1)).refuse(400)
+  promptMakeComponent(frame, 'body > p')
+  const again = await request(2)
+  useStore.setState({ canvas: { id: 'canvas-1', frames: [{ ...frame, html: '<p>new</p><p>held</p>' }] } as never })
+  busy(again)
+  await vi.waitFor(() => expect(useStore.getState().notice).not.toBeNull())
+  expect(requests).toHaveLength(3)
 })
 
 it('sends an instance edit again only during the visit it was made in', async () => {
