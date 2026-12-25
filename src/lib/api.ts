@@ -601,8 +601,14 @@ function retryAfterOf(res: Response): number | undefined {
  *  under its request id has its canvas's actor to wait for; any other, a canvas that keeps changing. */
 const RETRY = { underRequestId: 3, whileBusy: 5, maxWaitS: 10 }
 
-/** Send a write again, after `Retry-After`, while the server answers it with a 503 it may be sent again after. */
-async function sendAgain<T>(send: () => Promise<T>, tries: number, may: (busy: ApiError) => boolean): Promise<T> {
+/** Send a write again, after `Retry-After`, while the server answers it with a 503 it may be sent again after, and
+ *  nothing newer has taken its place (`stands`). */
+async function sendAgain<T>(
+  send: () => Promise<T>,
+  tries: number,
+  may: (busy: ApiError) => boolean,
+  stands = () => true,
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await send()
@@ -610,6 +616,7 @@ async function sendAgain<T>(send: () => Promise<T>, tries: number, may: (busy: A
       if (!(error instanceof ApiError && error.status === 503 && may(error)) || attempt >= tries) throw error
       const waitS = Math.min(RETRY.maxWaitS, error.retryAfterS ?? 1)
       await new Promise((resolve) => setTimeout(resolve, waitS * 1000))
+      if (!stands()) throw error
     }
   }
 }
@@ -620,8 +627,8 @@ const sendUnderRequestId = <T>(send: () => Promise<T>) => sendAgain(send, RETRY.
 
 /** A write the server had no time for (`RetryLaterError`, server/retryLater.ts). The `Retry-After` is what says that
  *  nothing was written: a 503 without one may come from a proxy, after the write landed. */
-const sendWhileBusy = <T>(send: () => Promise<T>) =>
-  sendAgain(send, RETRY.whileBusy, ({ retryAfterS }) => retryAfterS !== undefined)
+const sendWhileBusy = <T>(send: () => Promise<T>, stands?: () => boolean) =>
+  sendAgain(send, RETRY.whileBusy, ({ retryAfterS }) => retryAfterS !== undefined, stands)
 
 export const api = {
   listWebhooks: () => req<WebhookInfo[]>('/api/webhooks'),
@@ -1269,13 +1276,18 @@ export const api = {
       y: number
       elementOrigin?: { x: number; y: number }
     },
-  ) => req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
+  ) =>
+    sendWhileBusy(() =>
+      req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
+    ),
   /** the stable id of the element a positional selector names, stamped into the frame if needed */
   ensureElementId: (frameId: string, selector: string, snippet?: string) =>
-    req<{ elementId: string }>(`/api/frames/${frameId}/element-id`, {
-      method: 'POST',
-      body: JSON.stringify({ selector, ...(snippet ? { snippet } : {}) }),
-    }),
+    sendWhileBusy(() =>
+      req<{ elementId: string }>(`/api/frames/${frameId}/element-id`, {
+        method: 'POST',
+        body: JSON.stringify({ selector, ...(snippet ? { snippet } : {}) }),
+      }),
+    ),
   /** a comment pinned to a point on the canvas (world coordinates on a page) rather than to an element */
   addCanvasComment: (
     canvasId: string,
@@ -1292,9 +1304,13 @@ export const api = {
   resolveComment: (commentId: string) => req(`/api/comments/${commentId}/resolve`, { method: 'POST' }),
   /** who a comment on this canvas may @mention: owner, members, workspace members */
   canvasPeople: (canvasId: string) => req<CanvasPerson[]>(`/api/canvases/${canvasId}/people`),
-  /** re-pin a thread (its root or any reply names it) where its pin was dropped */
-  moveComment: (commentId: string, anchor: CommentAnchorInput) =>
-    req<ElementComment>(`/api/comments/${commentId}/anchor`, { method: 'PATCH', body: JSON.stringify(anchor) }),
+  /** re-pin a thread (its root or any reply names it) where its pin was dropped, unless it has moved on (`stands`)
+   *  by the time the server can take it */
+  moveComment: (commentId: string, anchor: CommentAnchorInput, stands: () => boolean) =>
+    sendWhileBusy(
+      () => req<ElementComment>(`/api/comments/${commentId}/anchor`, { method: 'PATCH', body: JSON.stringify(anchor) }),
+      stands,
+    ),
   retryComment: (commentId: string) => req(`/api/comments/${commentId}/retry`, { method: 'POST' }),
   retryTaskFeedback: (feedbackId: string) => req(`/api/feedback/${feedbackId}/retry`, { method: 'POST' }),
   /* automations: scheduled pulls and agent tasks */

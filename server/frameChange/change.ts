@@ -5,7 +5,7 @@ import type { Canvas, Frame } from '../../shared/types.ts'
 import { isActorCanvas } from '../actorCanvasRegistry.ts'
 import { sameDefinitions } from '../actorRender.ts'
 import { canvasSupplies } from '../canvasFaces.ts'
-import { htmlKey } from '../frameHtml.ts'
+import { htmlKey, keepWrittenHtml } from '../frameHtml.ts'
 import { RetryLaterError } from '../retryLater.ts'
 import { store } from '../store.ts'
 import { chargeWorkerWork, currentOperation, noteCanvas, WorkBudgetError } from '../workBudget.ts'
@@ -36,6 +36,8 @@ export interface FrameChange<Name extends JobName, Result> {
   commit: (output: JobOutput<Name>, basis: Basis) => Result
   /** the frame or its canvas was deleted: there is nothing left to change */
   gone: () => Result
+  /** `commit` writes nothing: also for a canvas whose actor does its writing */
+  readOnly?: boolean
   /** Something changed meanwhile, so the work is done again from how things are now. Throws where the change must
    *  not be made any more. */
   overtaken?: () => void
@@ -64,9 +66,13 @@ export async function changeFrames<Name extends JobName, Result>(change: FrameCh
     if (attempt === ATTEMPTS) throw new CanvasBusyError()
     const stands = watch(basis)
     const output = await workOut(change, change.input(basis))
-    if (isActorCanvas(canvasId) || store.canvasIfLoaded(canvasId)?.frameStore === 'actor')
+    if (!change.readOnly && (isActorCanvas(canvasId) || store.canvasIfLoaded(canvasId)?.frameStore === 'actor'))
       throw new Error(`Canvas ${canvasId} moved to an actor while a change to it was worked out`)
-    if (stands()) return change.commit(output, basis)
+    if (stands()) {
+      const prior = priorOf(output)
+      if (basis.frame && prior !== undefined) keepWrittenHtml(basis.frame, prior)
+      return change.commit(output, basis)
+    }
     change.overtaken?.()
   }
 }
@@ -92,6 +98,12 @@ export async function jobOutput<Name extends JobName>(
   if (reply.ok) return reply.output
   if (reply.reason) throw new WorkBudgetError(currentOperation()?.name ?? 'change a frame', canvasId, reply.reason)
   throw new Error(reply.message)
+}
+
+/** The frame before the change, where the job had to write it out (`writtenOut`, server/workerDocument.ts). */
+function priorOf(output: unknown): string | undefined {
+  const { prior } = Object(output) as { prior?: string }
+  return prior
 }
 
 function basisOf(canvasId: string, frameId: string | undefined): Basis | undefined {

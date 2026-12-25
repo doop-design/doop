@@ -17,6 +17,8 @@ const ON_WORKERS: readonly RegExp[] = [
   /^(?:POST \/api\/canvases\/[^/]+\/frames|PATCH \/api\/frames\/[^/]+)$/,
   /^(?:POST \/api\/frames\/[^/]+\/append|settle stream of frame .*)$/,
   /^(?:(?:mcp|resident) restore_frame_version|(?:GET|POST) \/api\/frames\/[^/]+\/versions\/.*)$/,
+  /^(?:POST \/api\/frames\/[^/]+\/(?:comments|element-id)|PATCH \/api\/comments\/[^/]+\/anchor|element id backfill)$/,
+  /^(?:mcp|resident) export_layer$/,
   /^(?:mcp|resident) (?:create_tokens|set_tokens|set_token_themes)$/,
   /^(?:POST|PUT|DELETE) \/api\/canvases\/[^/]+\/(?:tokens|token-themes)(?:\/[^/]+)?$/,
 ]

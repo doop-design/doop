@@ -14,7 +14,7 @@ import type { Actor } from '../../shared/types.ts'
 import { WriteRefusedError } from '../../shared/writeRefusal.ts'
 import { env } from '../env.ts'
 import type { FrameDocument } from '../frameSnapshot.ts'
-import { documentOf } from '../workerDocument.ts'
+import { documentOf, writtenOut } from '../workerDocument.ts'
 import { workerOperation } from '../workerOperation.ts'
 import { onCopy, prepareOnCopy, type CanvasCopy } from './canvasCopy.ts'
 
@@ -40,7 +40,7 @@ export function streamFrame(input: StreamInput) {
     const html = documentOf(canvasId, document)
     const step = onCopy(input, (snapshot, saved) => take(input, html, snapshot, saved))
     if (step.needs) return { needs: step.needs }
-    return { taken: step.done, prior: 'html' in document ? undefined : html }
+    return { taken: step.done, prior: writtenOut(document, html) }
   })
 }
 
