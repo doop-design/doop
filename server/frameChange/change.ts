@@ -37,6 +37,8 @@ export interface FrameChange<Name extends JobName, Result> {
   commit: (output: JobOutput<Name>, basis: Basis) => Result
   /** the frame or its canvas was deleted: there is nothing left to change */
   gone: () => Result
+  /** The job reads the frame alone, so a change to the canvas's components, tokens or fonts does not overtake it */
+  frameAlone?: boolean
   /** `commit` writes nothing: also for a canvas whose actor does its writing */
   readOnly?: boolean
   /** Something changed meanwhile, so the work is done again from how things are now. Throws where the change must
@@ -67,7 +69,7 @@ export async function changeFrames<Name extends JobName, Result>(change: FrameCh
     const basis = basisOf(canvasId, frameId)
     if (!basis) return change.gone()
     if (attempt === ATTEMPTS) throw new CanvasBusyError()
-    const stands = watch(basis)
+    const stands = watch(basis, change.frameAlone)
     const output = await workOut(change, change.input(basis))
     change.turn?.signal.throwIfAborted()
     if (!change.readOnly && (isActorCanvas(canvasId) || store.canvasIfLoaded(canvasId)?.frameStore === 'actor'))
@@ -120,13 +122,13 @@ function basisOf(canvasId: string, frameId: string | undefined): Basis | undefin
 }
 
 /** Remembers how things are now, and says later whether they still are. */
-function watch({ canvas, frame, defs, supplies }: Basis): () => boolean {
+function watch({ canvas, frame, defs, supplies }: Basis, frameAlone = false): () => boolean {
   const version = frame && versionOf(frame)
   return () =>
     store.canvasIfLoaded(canvas.id) === canvas &&
     (!frame || (store.getFrame(frame.id) === frame && isDeepStrictEqual(versionOf(frame), version))) &&
-    sameDefinitions(canvas.components ?? [], defs) &&
-    isDeepStrictEqual(canvasSupplies(canvas), supplies)
+    (frameAlone ||
+      (sameDefinitions(canvas.components ?? [], defs) && isDeepStrictEqual(canvasSupplies(canvas), supplies)))
 }
 
 /** Its HTML too: a component change renders a frame again without moving its stamp. */

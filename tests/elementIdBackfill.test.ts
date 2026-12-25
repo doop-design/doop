@@ -1,5 +1,6 @@
 import { Piscina } from 'piscina'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest'
+import { blankComponent } from '../shared/framePipeline.ts'
 import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
 
 /**
@@ -341,6 +342,16 @@ describe('an element of a large frame, which a worker reads', () => {
     expect(html()).not.toBe(seen)
     meanwhile(() => actions.deleteFrame('f1', user))
     expect(await actions.ensureElementId('f1', 'body > h1', 'bob')).toBeUndefined()
+  })
+
+  it('is stamped once however much else changes on the canvas meanwhile', async () => {
+    meanwhile(() => {
+      canvas.tokens = [{ name: '--ink', type: 'color', value: '#111111', order: 0, updatedAt: 1, updatedBy: 'carol' }]
+      canvas.components = [blankComponent(() => 'cbadge0000', { name: 'Badge', by: 'carol', now: 1 })]
+    })
+    const { id } = (await actions.ensureElementId('f1', 'body > h1', 'bob'))!
+    expect(html()).toContain(`<h1 data-doop-id="${id}">`)
+    expect(jobsRun()).toEqual(['stampElement'])
   })
 
   it('has one id for two people who point at it at once', async () => {

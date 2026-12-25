@@ -17,6 +17,7 @@ export async function frameHoldsElement(frame: Frame, id: string, lane: Lane): P
     input: () => ({ canvasId, document: frameSnapshots()(frame), id }),
     commit: ({ held }) => held,
     readOnly: true,
+    frameAlone: true,
     gone: () => false,
   })
 }

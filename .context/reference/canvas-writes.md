@@ -173,6 +173,8 @@ page: [INDEX.md](INDEX.md).
   `server/frameElement.ts`, `server/frameChange/stampElement.ts`): for a comment, a link to an element, a layer export
   and the boot backfill, which sends a large frame's comments a few at a time. A job that had to write the frame out
   answers its HTML as `prior`, and `changeFrames` keeps it for whoever reads the frame next.
+  A job that reads the frame alone is not worked out again when the rest of the canvas changes (`frameAlone`), and a
+  frame that lets go of its HTML for its source keeps its version (`setRenderedHtml`, `server/frameHtml.ts`).
   Jobs that prepare a document share one private copy of the canvas (`server/frameChange/canvasCopy.ts`) and one
   way to answer what it lacks (`answers.ts`); `size.ts` says which frames are large. A refusal made in a job
   (`ComponentError`, `WriteRefusedError`) reaches the caller as the same error (`REFUSALS`,

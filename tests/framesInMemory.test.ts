@@ -10,6 +10,7 @@ import type { Frame } from '../shared/types.ts'
 import { frameSnapshots } from '../server/frameSnapshot.ts'
 import {
   carriesHtml,
+  htmlKey,
   htmlLoaded,
   instancesShown,
   isCanvasElement,
@@ -132,6 +133,20 @@ describe('a large frame in memory', () => {
     const sent = mappedBrowserSource(frame, [def])
     expect(sent).toMatchObject({ source: source('sum'), digest: viewDigest(view) })
     expect(written).toEqual([])
+  })
+
+  it('keeps its version when it lets go of its HTML, and has another once it is written', () => {
+    const { view, map } = wakingMap(source('version'), [def], 'version')
+    const frame = { ...frameOf('version'), html: view }
+    const version = htmlKey(frame)
+    keepFrameMap(frame, map)
+    expect(standingMap(frame)).toBeDefined()
+    expect(htmlKey(frame)).toBe(version)
+    crowdOut()
+    expect(frame.html).toBe(view)
+    expect(htmlKey(frame)).toBe(version)
+    frame.html = view.replace('Before', 'After')
+    expect(htmlKey(frame)).not.toBe(version)
   })
 
   it('holds the HTML of a write until that is lined up with its source', () => {
