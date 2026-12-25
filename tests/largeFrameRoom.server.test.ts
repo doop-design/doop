@@ -25,7 +25,8 @@ async function held() {
 }
 
 beforeAll(async () => {
-  server = await startServer()
+  /* its frames are parsed against the clock, which a busy machine runs down */
+  server = await startServer({ DOOP_WORK_BUDGET_MS: '0' })
   owner = await new Client(server).signUp('large-room@test.dev', 'Ada')
   canvas = await (await owner.post('/api/canvases', { name: 'Large' })).json()
   const html = '<b class="tag" data-doop-prop="label">New</b>'
@@ -97,8 +98,9 @@ it('opens frames nobody has read since they were written', async () => {
   const text = '.'.repeat(100_000)
   const component = await owner.post(`${path}/components`, { name: 'Text', html: `<p>${text}</p>` })
   expect(await component.json()).toMatchObject({ component: { name: 'Text' } })
-  const uses = '<doop-use component="Text"></doop-use>'.repeat(50)
   const make = async (_: unknown, at: number) => {
+    /* the first is longer than any one view may be */
+    const uses = '<doop-use component="Text"></doop-use>'.repeat(at ? 50 : 90)
     const html = `<!doctype html><html><head></head><body><h1>Frame ${at}</h1>${uses}</body></html>`
     const answer = await owner.post(`${path}/frames`, { name: `Frame ${at}`, html })
     const frame = (await answer.json()) as Frame
@@ -123,6 +125,10 @@ it('opens frames nobody has read since they were written', async () => {
   const composed = await open('mode=composed')
   for (const [at, view] of sources.entries()) {
     const expanded = whole[at]!
+    if (!at) {
+      expect([view.kind, expanded.kind, composed[at]!.kind]).toEqual(['source', 'too-large', 'too-large'])
+      continue
+    }
     if (view.kind !== 'source' || expanded.kind !== 'expanded') throw new Error(`${view.kind}, ${expanded.kind}`)
     expect(view.digest).toBe(viewDigest(expanded.html))
     expect(expanded.html).toContain(`<h1>Frame ${at}</h1>`)

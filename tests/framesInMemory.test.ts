@@ -19,7 +19,7 @@ import {
   unloadHtml,
 } from '../server/frameHtml.ts'
 import { mappedBrowserSource } from '../server/browserSource.ts'
-import { framesSentWhole } from '../server/frameViews.ts'
+import { sentWhole } from '../server/frameViews.ts'
 import prepare from '../server/pageFrameWorker.ts'
 import { packWithDigest, viewDigest } from '../server/viewDigest.ts'
 import { currentFrameMap, frameMapOf, keepFrameMap, standingMap } from '../server/frameMaps.ts'
@@ -159,19 +159,19 @@ describe('a large frame in memory', () => {
     currentFrameMap(moved, [def])
     crowdOut()
     written = []
-    const sentWhole = (mode: 'source' | 'composed', { defs = [def], streaming = false } = {}) => {
+    const whole = (mode: 'source' | 'composed', { defs = [def], streaming = false } = {}) => {
       const resources = { tokens: [], themes: [], components: defs }
-      return framesSentWhole([frame, moved], resources, mode, () => streaming, 'worker').map(({ id }) => id)
+      return [frame, moved].filter((one) => sentWhole(one, resources, mode, streaming, 'worker')).map(({ id }) => id)
     }
-    expect(sentWhole('source')).toEqual(['moved'])
-    expect(sentWhole('composed')).toEqual(['saved', 'moved'])
-    expect(sentWhole('source', { streaming: true })).toEqual(['saved', 'moved'])
-    expect(sentWhole('source', { defs: [{ ...def }] })).toEqual(['saved', 'moved'])
+    expect(whole('source')).toEqual(['moved'])
+    expect(whole('composed')).toEqual(['saved', 'moved'])
+    expect(whole('source', { streaming: true })).toEqual(['saved', 'moved'])
+    expect(whole('source', { defs: [{ ...def }] })).toEqual(['saved', 'moved'])
     expect(mappedBrowserSource(frame, [{ ...def }], () => view)).toBeUndefined()
     expect(mappedBrowserSource(moved, [def], () => 'as a worker wrote it')?.digest).toBe(
       viewDigest('as a worker wrote it'),
     )
-    expect(sentWhole('source')).toEqual([])
+    expect(whole('source')).toEqual([])
     expect(written).toEqual([])
   })
 

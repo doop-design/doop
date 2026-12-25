@@ -249,8 +249,9 @@ page: [INDEX.md](INDEX.md).
   The browser verifies worker output against the server digest and can request the server expansion.
   A frame with an exact map is sent as its source at no cost, with where its references stand (`spans`): the worker
   that makes a map answers the digest of the HTML with it (`packWithDigest`, `server/viewDigest.ts`). What a page of
-  views does take the HTML of (`framesSentWhole`, `server/frameViews.ts`) is written out by a worker before the page is
-  put together, and frames read straight from an actor are rendered by one (`frameViewReader`). The
+  views does take the HTML of (`sentWhole`, `server/frameViews.ts`) is written out by a worker before the page is
+  put together, and frames read straight from an actor are rendered by one (`frameViewReader`). Both prepare as many
+  frames as one page holds (`firstPage`), and the page ends where that does. The
   editor then saves it without the instances an edit left alone (`shared/compactSave.ts`): the server writes
   those out from its own map, checks the document's length and checksum, runs the save as one of the whole document, and answers with
   the one replacement (`htmlEdit`) that makes the browser's document the stored one. If its map does not match,

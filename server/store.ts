@@ -1071,8 +1071,10 @@ class Store {
 
   /** Opening a cold actor through the ordinary page loader reconciles
    * every out-of-date row. A view read needs only the requested documents.
-   * Return a resolver so a bounded response renders just its prefix. */
-  async frameViewReader(canvas: Canvas, ids: readonly string[]) {
+   * Return a resolver so a bounded response renders just its prefix. An
+   * actor's documents are woken in order until they fill a page (`full`):
+   * `reached` says whether a frame was. */
+  async frameViewReader(canvas: Canvas, ids: readonly string[], full: (frames: readonly Frame[]) => boolean) {
     const canvasId = canvas.id
     const current = (id: string) => {
       const frame = this.getFrame(id)
@@ -1084,7 +1086,7 @@ class Store {
         [],
         ids.filter((id) => current(id)),
       )
-      return { read: current, revision: () => appliedRevision(canvasId) }
+      return { read: current, reached: () => true, revision: () => appliedRevision(canvasId) }
     }
     await this.actorCanvasReady(canvasId)
     const { rows, revision } = await readActorViews(canvasId, ids)
@@ -1101,10 +1103,18 @@ class Store {
       return this.actorsOpen.has(canvasId) || (!!live && htmlLoaded(live) && (!row || live.updatedAt >= row.updatedAt))
     }
     const copies = new Map<string, Frame>()
-    for (const [id, row] of byId) if (!liveIsNewer(id)) copies.set(id, await this.standaloneCopy(row))
+    const ahead: Frame[] = []
+    for (const id of ids) {
+      if (full(ahead)) break
+      const row = byId.get(id)
+      if (row && !liveIsNewer(id)) copies.set(id, await this.standaloneCopy(row))
+      const frame = copies.get(id) ?? current(id)
+      if (frame) ahead.push(frame)
+    }
     const read = (id: string) =>
       liveIsNewer(id) ? current(id) : (copies.get(id) ?? (byId.has(id) ? current(id) : undefined))
-    return { read, revision: () => (this.actorsOpen.has(canvasId) ? appliedRevision(canvasId) : revision) }
+    const reached = (id: string) => liveIsNewer(id) || copies.has(id) || !byId.has(id)
+    return { read, reached, revision: () => (this.actorsOpen.has(canvasId) ? appliedRevision(canvasId) : revision) }
   }
 
   /** A frame as its actor stores it, for a reader who does not open the canvas. One whose components changed while a

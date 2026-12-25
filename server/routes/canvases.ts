@@ -4,7 +4,7 @@ import { reportViewResults } from '../componentRenderReports.ts'
 import { parse as parseQuery } from 'node:querystring'
 import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
 import { htmlLoaded } from '../frameHtml.ts'
-import { deliveryMode, framesSentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
+import { deliveryMode, firstPage, sentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
 import { resourcesOf } from '../frameCompose.ts'
 import { writtenFrames } from '../writeOut.ts'
 import { copyHome, moveCanvasWorkspace, newCanvasHome } from '../canvasPlacement.ts'
@@ -40,7 +40,7 @@ import { skillsForCanvas } from '../skills.ts'
 import type { AgentScope } from '../../shared/customAgents.ts'
 import type { CanvasSkills } from '../../shared/skills.ts'
 import { activeAgentTasks } from '../../shared/agentActivity.ts'
-import { ACTIVITY_SHOWN, colorFor } from '../../shared/types.ts'
+import { ACTIVITY_SHOWN, colorFor, type Frame } from '../../shared/types.ts'
 import { recordActorVisitor } from '../accessReads.ts'
 import { readActorStreams, actorFrameGrant, isActorCanvas, noteActorTicket } from '../actorFrames.ts'
 import * as userEvents from '../userEvents.ts'
@@ -201,19 +201,25 @@ export function mountCanvasRoutes(app: express.Express): void {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas || res.closed) return
     const { frameId: ids } = parsed.data
-    const { read, revision } = await store.frameViewReader(canvas, ids)
+    const { renderer } = parsed.data
+    const mode = deliveryMode(parsed.data)
+    const goesWhole = (frame: Frame, streaming: boolean) =>
+      sentWhole(frame, resourcesOf(canvas), mode, streaming, renderer)
+    const { read, reached, revision } = await store.frameViewReader(
+      canvas,
+      ids,
+      (frames) => firstPage(frames.filter((frame) => goesWhole(frame, actions.isFrameStreaming(frame.id)))).full,
+    )
     // A restart loses the in-process playback map. Only the actor knows
     // whether these documents are complete. Never promote a partial
     // document to editable HTML when the two reads straddle a write.
     const durable = canvas.frameStore === 'actor' ? await readActorStreams(canvas.id, ids) : undefined
-    const { renderer } = parsed.data
-    const mode = deliveryMode(parsed.data)
     const isStreaming = (id: string) => actions.isFrameStreaming(id) || !!durable?.streaming.includes(id)
-    const { whole } = await writtenFrames(
+    const { whole, ready } = await writtenFrames(
       canvas.id,
       () => {
         const frames = ids.flatMap((id) => read(id) ?? [])
-        return framesSentWhole(frames, resourcesOf(canvas), mode, ({ id }) => isStreaming(id), renderer)
+        return firstPage(frames.filter((frame) => goesWhole(frame, isStreaming(frame.id)))).frames
       },
       () => res.closed,
     )
@@ -223,8 +229,13 @@ export function mountCanvasRoutes(app: express.Express): void {
     const resources = resourcesOf(canvas)
     const page = viewPage(ids, (frameId) => {
       if (durable && durable.revision !== revision()) return { frameId, kind: 'unavailable' }
+      // The page ends where what was read and written out for it does, and
+      // the caller goes on from there. It always answers the first frame.
+      const first = frameId === ids[0]
+      if (!first && !reached(frameId)) return undefined
       const frame = read(frameId)
       if (!frame) return { frameId, kind: 'missing' }
+      if (!first && goesWhole(frame, isStreaming(frameId)) && !ready(frame)) return undefined
       // Keep the stream repairs and the current playback prefix that a
       // room with inline HTML would show, including a partial script.
       const streaming = isStreaming(frameId)

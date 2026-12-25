@@ -37,27 +37,28 @@ const maxPageBytes = 2 * 1024 * 1024
 type Mode = ReturnType<typeof deliveryMode>
 type Renderer = 'worker' | 'server'
 
-/**
- * The frames whose HTML a page of views is made from, for a worker to write out before `viewPage` reads them
- * (`writtenFrames`, server/writeOut.ts). As many as one page holds. The rest go as their source, which is in memory.
- */
-export function framesSentWhole(
-  frames: readonly Frame[],
+/** Is the frame's view made from its HTML? The others go as their source, which is in memory. */
+export function sentWhole(
+  frame: Frame,
   { components }: CanvasResources,
   mode: Mode,
-  streaming: (frame: Frame) => boolean,
+  streaming: boolean,
   renderer?: Renderer,
-): Frame[] {
-  const whole: Frame[] = []
+): boolean {
+  return htmlLoaded(frame) && !(mode === 'source' && !streaming && sourceReady(frame, components, renderer))
+}
+
+/** The first of the frames sent whole, as many as fill a page: what a worker writes out before `viewPage` reads them
+ *  (`writtenFrames`, server/writeOut.ts). `full`: a page ends with the last of them. */
+export function firstPage(whole: readonly Frame[]): { frames: Frame[]; full: boolean } {
+  const frames: Frame[] = []
   let chars = 0
-  for (const frame of frames) {
-    if (chars >= maxPageBytes) break
-    if (!htmlLoaded(frame) || (mode === 'source' && !streaming(frame) && sourceReady(frame, components, renderer)))
-      continue
-    whole.push(frame)
+  for (const frame of whole) {
+    frames.push(frame)
     chars += loadedHtmlLength(frame)
+    if (chars >= maxPageBytes) return { frames, full: true }
   }
-  return whole
+  return { frames, full: false }
 }
 
 function sourceReady(frame: Frame, components: CanvasResources['components'], renderer?: Renderer): boolean {
@@ -66,7 +67,7 @@ function sourceReady(frame: Frame, components: CanvasResources['components'], re
   return renderer === 'worker' && browserSourceAtHand(frame, components)
 }
 
-/** `written` answers the frame's HTML, which a worker may have written out ahead (`framesSentWhole`). */
+/** `written` answers the frame's HTML, which a worker may have written out ahead (`firstPage`). */
 export function frameView(
   frame: Frame,
   resources: CanvasResources,
@@ -101,12 +102,14 @@ export function frameView(
 
 /** Results always form a prefix of the caller's priority order. Continue
  * with the unreturned IDs. One larger frame can travel on its own, up to
- * a hard limit. An over-limit item still advances the cursor. */
-export function viewPage(ids: readonly string[], read: (id: string) => FrameView): FrameViewPage {
+ * a hard limit. An over-limit item still advances the cursor. `read` answers
+ * nothing for a frame that is not ready to be read: the page ends before it. */
+export function viewPage(ids: readonly string[], read: (id: string) => FrameView | undefined): FrameViewPage {
   const views: FrameView[] = []
   let bytes = Buffer.byteLength(JSON.stringify({ version: 1, views }))
   for (const frameId of ids) {
     let item = read(frameId)
+    if (!item) break
     let size = Buffer.byteLength(JSON.stringify(item))
     if (size + 32 > maxSingleBytes) {
       item = { frameId, kind: 'too-large' }
