@@ -246,50 +246,73 @@ it('instances placed in it, changed and cut loose', async () => {
   expect((await frameNow(id)).html).toMatch(/<span[^>]*>D<[\s\S]*<span[^>]*>C</)
 })
 
-it('a property of an instance in it, set in the editor and taken back', async () => {
-  const { id } = await made(plain('Properties').replace('</h1>', '</h1><p data-doop-id="para02">Text</p>'))
-  const placed = await owner.post(`/api/frames/${id}/instances`, {
-    component: 'Tag',
-    target: 'para02',
-    position: 'after',
-    props: { label: 'A' },
-  })
-  const { instanceId } = (await placed.json()) as { instanceId: string }
-  const tag = (await read()).components!.find((def) => def.name === 'Tag')!
-  const label = async () => /<span[^>]*>([^<]*)</.exec((await frameNow(id)).html)?.[1]
-  const target = { canvasId: canvas.id, frameId: id }
-  const issued = `server:${Date.now()}:`
-  /* "pending" asks for the same request again, once the save before it is in the database */
-  const send = async (command: Record<string, unknown>) => {
-    let answer: { kind?: string } = {}
-    const sent = async () => {
-      const response = await owner.patch(`/api/frames/${id}/component-property`, { command: { ...target, ...command } })
-      answer = (await response.json()) as typeof answer
-      return answer.kind
+it.each([
+  ['little of it components', plain('Properties')],
+  ['nearly all of it components', screen('Properties')],
+])(
+  'properties of instances set in the editor, and one cut loose: %s',
+  async (_kind, html) => {
+    const { id } = await made(html.replace('</h1>', '</h1><p data-doop-id="para02">Text</p>'))
+    const place = async (label: string) => {
+      const props = { label }
+      const at = { target: 'para02', position: 'after' }
+      const response = await owner.post(`/api/frames/${id}/instances`, { component: 'Tag', props, ...at })
+      return ((await response.json()) as { instanceId: string }).instanceId
     }
-    await expect.poll(sent, { timeout: 20_000 }).not.toBe('pending')
-    return answer
-  }
-  const set = {
-    type: 'set-component-property',
-    requestId: issued + 'set',
-    baseVersion: (await frameNow(id)).updatedAt,
-    componentId: tag.id,
-    revision: tag.rev,
-    instanceId,
-    property: 'label',
-    expected: { kind: 'literal', value: 'A' },
-    expectedValue: 'A',
-    next: { kind: 'literal', value: 'B' },
-  }
-  expect(await send(set)).toMatchObject({ kind: 'committed', changed: true })
-  expect(await label()).toBe('B')
-  expect(await send(set)).toMatchObject({ kind: 'repeated', changed: true })
-  expect(await send({ ...set, requestId: issued + 'late' })).toMatchObject({ kind: 'conflict' })
-  const undo = { type: 'reverse-component-property', requestId: issued + 'undo', targetRequestId: set.requestId }
-  expect(await send(undo)).toMatchObject({ kind: 'committed', changed: true })
-  expect(await label()).toBe('A')
-}, 60_000)
+    const second = await place('second')
+    const first = await place('first')
+    const tag = (await read()).components!.find((def) => def.name === 'Tag')!
+    const labels = async () =>
+      [...(await frameNow(id)).html.matchAll(/<span[^>]*>([^<]*)</g)].map(([, text]) => text).slice(0, 2)
+    let sent = 0
+    const issued = `server:${Date.now()}:edit`
+    /* "pending" asks for the same request again, once the save before it is in the database */
+    const send = async (change: Record<string, unknown>) => {
+      const target = { canvasId: canvas.id, frameId: id, requestId: issued + ++sent }
+      const command = { ...target, ...change }
+      let answer: { kind?: string } = {}
+      const answered = async () => {
+        const response = await owner.patch(`/api/frames/${id}/component-property`, { command })
+        answer = (await response.json()) as typeof answer
+        return answer.kind
+      }
+      await expect.poll(answered, { timeout: 20_000 }).not.toBe('pending')
+      return { answer, command }
+    }
+    const instance = async (instanceId: string) => ({
+      baseVersion: (await frameNow(id)).updatedAt,
+      componentId: tag.id,
+      revision: tag.rev,
+      instanceId,
+    })
+    const label = async (instanceId: string, from: string, to: string) => ({
+      ...(await instance(instanceId)),
+      type: 'set-component-property',
+      property: 'label',
+      expected: { kind: 'literal', value: from },
+      expectedValue: from,
+      next: { kind: 'literal', value: to },
+    })
+    const committed = { kind: 'committed', changed: true }
+    const change = await label(first, 'first', 'changed')
+    const set = await send(change)
+    expect(set.answer).toMatchObject(committed)
+    expect((await send(set.command)).answer).toMatchObject({ kind: 'repeated', changed: true })
+    expect((await send(change)).answer).toMatchObject({ kind: 'conflict' })
+    expect(await labels()).toEqual(['changed', 'second'])
+    const undo = { type: 'reverse-component-property', targetRequestId: set.command.requestId }
+    expect((await send(undo)).answer).toMatchObject(committed)
+    expect(await labels()).toEqual(['first', 'second'])
+
+    const cut = await send({ ...(await instance(first)), type: 'detach-component-instance' })
+    expect(cut.answer).toMatchObject(committed)
+    expect((await frameNow(id)).html).toContain(`data-doop-detached-from="${tag.id}.${tag.rev}"`)
+    /* the document is no longer lined up with its source */
+    expect((await send(await label(second, 'second', 'after'))).answer).toMatchObject(committed)
+    expect(await labels()).toEqual(['first', 'after'])
+  },
+  60_000,
+)
 
 it('an element of it made a component, which is changed, put back, deleted and brought back', async () => {
   const hero = '<header class="hero" data-doop-id="hero01"><h2>Hello</h2></header>'
