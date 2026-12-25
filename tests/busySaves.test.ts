@@ -117,6 +117,20 @@ it('sends a moved comment again only while its thread is where it was moved from
   expect(useStore.getState().notice).toBeNull()
 })
 
+it('sends an instance edit again only during the visit it was made in', async () => {
+  const visit = openEditorSession(frame.canvasId)
+  const changed = api.changeInstances(frame.id, [{ instanceId: 'button', props: { label: 'Go' } }])
+  busy(await request(0))
+  ;(await request(1)).take()
+  await changed
+  const left = api.changeInstances(frame.id, [{ instanceId: 'button', props: { label: 'Stay' } }])
+  busy(await request(2))
+  openEditorSession(frame.canvasId)
+  await expect(left).rejects.toThrow()
+  expect(requests).toHaveLength(3)
+  expect(requests.map(({ body }) => body.actor)).toEqual(Array(3).fill({ clientId: visit.instanceEditClientId }))
+})
+
 it('gives up after five tries, with what the server said', async () => {
   const saved = expect(api.updateFrame(frame.id, { x: 1 })).rejects.toMatchObject({ status: 503 })
   for (let n = 0; n < 5; n++) busy(await request(n))
