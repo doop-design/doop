@@ -13,6 +13,7 @@ import type { PreparedEdit } from './actions/frames.ts'
 import { isActorCanvas, onCommittedWrites, whenBehind } from './actorFrames.ts'
 import { noteActorCanvasOpened, pendingSeed, seedNewActorCanvas } from './actorCanvases.ts'
 import { actorFeeding, applyCommittedWrite, catchUpTo, runOnActor } from './actorHost.ts'
+import { onActorMade, onActorOpened } from './actorLoad.ts'
 import { wireEditSettings } from './actorEditSettings.ts'
 import { deliverBrowserCommit, editPropertyThroughActor } from './actorBrowserEdits.ts'
 import { browserEditSettingsFor } from './actorDryRun.ts'
@@ -1301,8 +1302,8 @@ export function wireCanvasWrites() {
   actions.carryAdoptedTokensWith(carryAdoptedTokens)
   /* an actor canvas's opening sends its browser-edit settings, and a new one's actor is seeded
      (server/actorCanvases.ts) */
-  store.onActorOpened(noteActorCanvasOpened)
-  store.onActorMade(seedNewActorCanvas)
+  onActorOpened(noteActorCanvasOpened)
+  onActorMade(seedNewActorCanvas)
   /* an actor canvas leaves memory only once its feeder has nothing left to apply */
   store.keepActorCanvasWhile(actorFeeding)
   /* commits made while an actor canvas's follower was reconnecting are read from its actor,
