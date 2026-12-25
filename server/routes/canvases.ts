@@ -4,7 +4,8 @@ import { reportViewResults } from '../componentRenderReports.ts'
 import { parse as parseQuery } from 'node:querystring'
 import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
 import { htmlLoaded } from '../frameHtml.ts'
-import { deliveryMode, frameView, viewPage, viewQuery } from '../frameViews.ts'
+import { viewMode } from '../../shared/frameViews.ts'
+import { frameView, viewPage, viewQuery } from '../frameViews.ts'
 import { resourcesOf } from '../frameCompose.ts'
 import { copyHome, moveCanvasWorkspace, newCanvasHome } from '../canvasPlacement.ts'
 import { landingPageOf } from '../componentLibrary.ts'
@@ -209,7 +210,7 @@ export function mountCanvasRoutes(app: express.Express): void {
     if (res.closed || !(await requireCanvas(req, res, canvas.id, 'view'))) return
     if (store.getCanvas(canvas.id) !== canvas) return res.status(404).json({ error: 'not found' })
     const resources = resourcesOf(canvas)
-    const mode = deliveryMode(parsed.data)
+    const mode = viewMode(parsed.data)
     const page = viewPage(ids, (frameId) => {
       if (durable && durable.revision !== revision()) return { frameId, kind: 'unavailable' }
       const frame = read(frameId)

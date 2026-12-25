@@ -892,7 +892,7 @@ class Store {
     )
     /* a new canvas's seed is in before anything is read: memory then holds what it committed */
     await this.actorCanvasReady(canvasId)
-    const metadataOnly = !pageIds.length && !frameIds.length && env.DOOP_COMPACT_FRAME_STORAGE
+    const metadataOnly = !pageIds.length && !frameIds.length
     const { frames, held, aligned } = await persist.openActorFrames(canvasId, before.frames, wanted, metadataOnly)
     const repair: Frame[] = []
     /* rows not written: no preview is stored either, until a load writes them */

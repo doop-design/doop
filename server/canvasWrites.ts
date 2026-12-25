@@ -791,8 +791,6 @@ export type CanvasWriteResult<C extends CanvasWrite> =
  * into a different operation on retry. */
 export async function runPropertyWrite(frame: Frame, input: unknown, actor: Actor, principal: string) {
   const { canvasId } = frame
-  if (!env.DOOP_COMPACT_FRAME_STORAGE)
-    return { kind: 'unsupported', reason: 'Direct property edits are disabled.' } as const
   const revisions = store.revisionsGate(canvasId)
   if (revisions) await revisions
   const seed = pendingSeed(canvasId)
@@ -915,7 +913,7 @@ function checkComponentFiles(canvasId: string, command: CanvasWrite) {
  *  at `ifUpdatedAt`. A frame that is not there is the handler's to answer, as before. */
 function checkCommand(canvasId: string, command: CanvasWrite) {
   checkComponentFiles(canvasId, command)
-  if (command.type === 'change-instances' && env.DOOP_COMPACT_FRAME_STORAGE) {
+  if (command.type === 'change-instances') {
     if (!env.isProduction && env.DOOP_TEST_HOOKS && env.DOOP_TEST_COMPONENT_CUTOVER)
       throw new ComponentError('Use a guarded component command. Read the frame and inspect its instances again.')
     if (command.changes.some((change) => change?.overrides !== undefined))
