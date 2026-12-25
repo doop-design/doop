@@ -5,6 +5,7 @@ import { api } from '../src/lib/api'
 import { dropComment } from '../src/lib/commentMove'
 import { promptMakeComponent } from '../src/lib/components'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
+import { beginFrameSave } from '../src/lib/frameSaves'
 import { useStore } from '../src/lib/store'
 import { noteTheirSave } from '../src/lib/theirSaves'
 
@@ -152,12 +153,30 @@ it('names a picked element to the server once that has the document it was picke
 })
 
 it('names no element that was picked before a save on its way changed the document', async () => {
+  const refused = () =>
+    vi.waitFor(() =>
+      expect(useStore.getState().notice).toMatchObject({
+        text: expect.stringContaining('The frame changed meanwhile'),
+      }),
+    )
+  const html = '<p>first</p><p>held</p>'
   useStore.setState({ notice: null })
-  const save = api.updateFrame('frame-1', { html: '<p>first</p><p>held</p>' })
+  const save = api.updateFrame('frame-1', { html })
   promptMakeComponent(frame, 'body > p')
   ;(await request(0)).take()
   useStore.getState().upsertFrame(await save)
-  await vi.waitFor(() => expect(JSON.stringify(useStore.getState().notice)).toContain('The frame changed meanwhile'))
+  await refused()
+
+  /* code typed in the Inspector is on screen only once the room has it back */
+  useStore.setState({ notice: null, canvas: { id: 'canvas-1', frames: [frame] } as unknown as Canvas })
+  const { htmlDrafts } = editorSession()
+  const change = { html, state: 'dirty' as const }
+  htmlDrafts.setState({ 'frame-1': change })
+  const finish = beginFrameSave('frame-1')
+  promptMakeComponent(frame, 'body > p')
+  htmlDrafts.setState({ 'frame-1': { state: 'saved' } })
+  finish()
+  await refused()
   await nothingSent(1)
 })
 

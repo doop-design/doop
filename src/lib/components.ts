@@ -290,11 +290,16 @@ function refuseLocked(frame: Frame, selector: string): boolean {
 }
 
 /** An element picked in a frame is named by its place in the document on screen then. Waits until the server has that
- *  document, and answers whether it is still the one on screen. Fails if a save changed it during the wait. */
+ *  document, and answers whether it is still the one on screen. Fails if the frame is saved with another one: code
+ *  typed in the Inspector is not on screen until the room has it back. */
 async function savedWithPick({ id, html }: Frame): Promise<() => boolean> {
+  const { htmlDrafts } = editorSession()
+  const typed = htmlDrafts.getState()[id]
   const stands = () => useStore.getState().canvas?.frames.find((frame) => frame.id === id)?.html === html
   await whenFrameSaved(id)
-  if (!stands()) throw new Error(t('actions.frameChanged'))
+  const typedSince = htmlDrafts.getState()[id]
+  if (!stands() || typed?.state === 'dirty' || (typedSince && typedSince !== typed))
+    throw new Error(t('actions.frameChanged'))
   return stands
 }
 
