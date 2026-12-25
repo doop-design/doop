@@ -29,6 +29,10 @@ demand (not auto-imported): open it before writing or debugging a server or brow
   server as a whole and never reboots it. A file that fails on a shared server and passes with
   `DOOP_TEST_OWN_SERVER=1` (a server of its own) was broken by a file before it; the run's end names
   those files.
+- A test of what is stored does not restart the server, which takes seconds: `server.sql()` asks the database while the
+  server runs (after `server.settleWrites()`), and `server.dropIdle(canvasId)` drops a canvas from memory, so the next
+  request reads it from storage. Restart only when the restart is what the test is about, such as sockets on the
+  actor runtime, which outlive the server that let them in.
 - Browser tests drive one shared Chromium and one fixture server (`tests/browser.ts`), which
   `tests/globalSetup.browser.ts` starts before any worker runs. The server hands out a production build:
   `tests/fixtures.vite.config.ts` is the app's own build with every `tests/fixtures/*.html` as an
@@ -48,7 +52,14 @@ demand (not auto-imported): open it before writing or debugging a server or brow
   `tests/linux.Dockerfile`, needs Docker) runs the suite in a two-CPU Linux container, for a
   test that fails on CI and passes on a Mac, and for the clipboard tests a Mac skips; on Apple
   Silicon the container uses Debian's Chromium, since Chrome for Testing has no Linux arm64 build.
-- Canvas actor tests that need the local actor runtime run with `bun run test:actors`.
+- A test that needs the local actor runtime skips itself on `process.env.DURABLE_ACTORS_CONTROL_PLANE_URL`, so the
+  ordinary run needs none. `bun run test:actors` starts a runtime and runs every test file that names a
+  `DURABLE_ACTORS_*` setting (`scripts/actorTests.ts`); CI's `test-actors` job is that command, its browser tests on
+  a runner of their own. So the gate itself puts a file in the job, in any project, for the whole file or one test of
+  it, with no name or list to keep up. Write it in the test file: a gate in a helper under `tests/` is refused, by the
+  command and by `tests/actorTests.fast.test.ts`.
+  Such a file runs in the ordinary shards too, with what it does not gate. Name files to run only those, or `tests/`
+  for the whole suite with a runtime.
 - A run sweeps what killed runs left (`tests/leftovers.ts`): `doop-test-*` folders unused for three hours, old
   PGlite dumps and, if it starts servers or Chromium, orphaned Chromiums and unused puppeteer profiles.
   `bun run test:clean` sweeps all.

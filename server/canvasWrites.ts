@@ -13,7 +13,9 @@ import type { PreparedEdit } from './actions/frames.ts'
 import { isActorCanvas, onCommittedWrites, whenBehind } from './actorFrames.ts'
 import { noteActorCanvasOpened, pendingSeed, seedNewActorCanvas } from './actorCanvases.ts'
 import { actorFeeding, applyCommittedWrite, catchUpTo, runOnActor } from './actorHost.ts'
+import { onActorMade, onActorOpened } from './actorLoad.ts'
 import { wireEditSettings } from './actorEditSettings.ts'
+import { requireFeeder } from './actorWriters.ts'
 import { deliverBrowserCommit, editPropertyThroughActor } from './actorBrowserEdits.ts'
 import { browserEditSettingsFor } from './actorDryRun.ts'
 import type { ComponentDef } from '../shared/components.ts'
@@ -25,17 +27,9 @@ import {
   syncComponent,
   waitingLibraryUpdates,
   touchedFrames,
-  createComponentFromElement,
-  createComponentFromHtml,
   createComponents,
   deleteComponent,
-  changeInstances,
   editFrameHtml,
-  insertInstance,
-  instancesIn,
-  restoreComponent,
-  restoreComponentVersion,
-  updateComponent,
   unbalancedEdit,
   type CommandIds,
   type Unbalanced,
@@ -46,12 +40,22 @@ import {
   type UpdateInput,
   /* the background queue's frames, and detaching */
   detachAllInstances,
-  detachInFrame,
 } from './componentActions.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { createWithWorker, editWithWorker, saveWithWorker, type SavedFrame } from './frameEdit.ts'
+import {
+  createFromElementWithWorker,
+  createFromHtmlWithWorker,
+  mainFrameOf,
+  restoreRevisionWithWorker,
+  undeleteComponentWithWorker,
+  updateComponentWithWorker,
+} from './frameComponents.ts'
+import { changeWithWorker, detachWithWorker, insertWithWorker } from './frameInstances.ts'
+import { restoreWithWorker } from './frameRestore.ts'
 import { appendWithWorker, settleWithWorker, type InlineChunk } from './frameStream.ts'
 import { inOrder, writesAhead } from './frameChange/order.ts'
+import { onlyInPlace } from './frameChange/place.ts'
 import { frameAssets, INLINE_REFUSAL } from './frameAssets.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 import { componentReuseNotes } from './reuseNotes.ts'
@@ -203,7 +207,7 @@ export type DeleteFrameCommand = {
   ifUpdatedAt?: number
 }
 
-/** A frame put back to one of its recorded versions (actions.restoreFrameVersion). */
+/** A frame put back to one of its recorded versions (server/frameRestore.ts). */
 export type RestoreVersionCommand = {
   type: 'restore-version'
   frameId: string
@@ -391,6 +395,7 @@ export type PropagateFrameCommand = {
  *  deferred until its stream closes. */
 export type DetachFrameCommand = {
   type: 'detach-frame'
+  turn?: propagation.FrameTurn
   frameId: string
   componentIds: string[]
   actor: Actor
@@ -662,39 +667,25 @@ const local = {
     const { from, actor } = command
     if (from.kind === 'html') {
       const { kind: _kind, ...input } = from
-      const created = createComponentFromHtml(canvasId, input, actor, seeded(command.ids))
-      return {
+      return whenWritten(createFromHtmlWithWorker(canvasId, input, actor, seeded(command.ids)), (created) => ({
         ...created,
         changed: [] as Frame[],
         ...viewIf(command.view, canvasId, created.component),
-      }
+      }))
     }
     const { kind: _kind, ...input } = from
-    const created = createComponentFromElement(canvasId, input, actor, seeded(command.ids))
-    return {
+    return whenWritten(createFromElementWithWorker(canvasId, input, actor, seeded(command.ids)), (created) => ({
       ...created,
       /* the frame the element was in, as this write left it: what an editor needs to undo it */
       changed: store.getFrame(input.frameId) ? [store.getFrame(input.frameId)!] : [],
       ...viewIf(command.view, canvasId, created.component, [input.frameId]),
-    }
+    }))
   },
-  'insert-instance': (canvasId, command) => insertInstance(canvasId, command.input, command.actor, seeded(command.ids)),
-  'change-instances': (canvasId, command) => {
-    const changed = changeInstances(
-      canvasId,
-      command.frameId,
-      command.changes,
-      command.actor,
-      seeded(command.ids),
-      command.detachComponents,
-    )
-    /* the change is in: reading the instances back is a courtesy the budget may not cover (and
-       undefined, so left out of an answer, unless asked for) */
-    return { ...changed, instances: command.view ? optional(() => instancesIn(changed.frame)) : undefined }
-  },
+  'insert-instance': (canvasId, command) => insertWithWorker(canvasId, { ...command, ids: seeded(command.ids) }),
+  'change-instances': (canvasId, command) => changeWithWorker(canvasId, { ...command, ids: seeded(command.ids) }),
   'propagate-frame': (canvasId, command) =>
     actions.propagateIntoFrame(canvasId, command.frameId, command.componentIds, command.actor, command.turn),
-  'detach-frame': (canvasId, command) => detachInFrame(canvasId, command.frameId, command.componentIds, command.actor),
+  'detach-frame': detachWithWorker,
   'detach-instances': (canvasId, command) => {
     const queued = detachAllInstances(canvasId, command.component, command.actor)
     if (!command.frames) return { ...queued, touched: undefined }
@@ -703,18 +694,27 @@ const local = {
   },
   'create-components': (canvasId, command) => createComponentsLocally(canvasId, command),
   'update-component': (canvasId, command) => {
-    const result = updateComponent(canvasId, command.component, command.input, command.actor, seeded(command.ids))
-    return { ...result, ...viewIf(command.view, canvasId, result.component) }
+    const { component, input, actor, ids, view } = command
+    return whenWritten(updateComponentWithWorker(canvasId, component, input, actor, seeded(ids)), (result) => ({
+      ...result,
+      ...viewIf(view, canvasId, result.component),
+    }))
   },
   'delete-component': (canvasId, command) =>
     deleteComponent(canvasId, command.component, command.actor, seeded(command.ids)),
   'restore-component': (canvasId, command) => {
-    const restored = restoreComponent(canvasId, command.component, command.actor, seeded(command.ids))
-    return { ...restored, ...viewIf(command.view, canvasId, restored.component) }
+    const { component, actor, ids, view } = command
+    return whenWritten(undeleteComponentWithWorker(canvasId, component, actor, seeded(ids)), (restored) => ({
+      ...restored,
+      ...viewIf(view, canvasId, restored.component),
+    }))
   },
   'restore-component-version': (canvasId, command) => {
-    const result = restoreComponentVersion(canvasId, command.component, command.rev, command.actor, seeded(command.ids))
-    return { ...result, ...viewIf(command.view, canvasId, result.component) }
+    const { component, rev, actor, ids, view } = command
+    return whenWritten(restoreRevisionWithWorker(canvasId, component, rev, actor, seeded(ids)), (result) => ({
+      ...result,
+      ...viewIf(view, canvasId, result.component),
+    }))
   },
   'create-frame': (canvasId, command): SavedFrame | Promise<SavedFrame> => {
     const inline = command.inline && inlineDataRefusal(command.input.html, '', command.inline)
@@ -758,8 +758,7 @@ const local = {
   'agent-approval': (_canvasId, command) =>
     actions.agentSetFrameApproval(command.frameId, command.status, command.user, command.actor),
   'delete-frame': (_canvasId, command) => actions.deleteFrame(command.frameId, command.actor),
-  'restore-version': (_canvasId, command) =>
-    actions.restoreFrameVersion(command.frameId, command.versionId, command.actor),
+  'restore-version': (_canvasId, command) => restoreWithWorker(command),
   'stamp-element-id': (_canvasId, command) =>
     actions.ensureElementId(command.frameId, command.selector, command.by, command.like, command.elementId),
   'stamp-element-ids': (_canvasId, command) => actions.stampElementIds(command.frameId, command.selectors, command.ids),
@@ -789,8 +788,6 @@ export type CanvasWriteResult<C extends CanvasWrite> =
  * into a different operation on retry. */
 export async function runPropertyWrite(frame: Frame, input: unknown, actor: Actor, principal: string) {
   const { canvasId } = frame
-  if (!env.DOOP_COMPACT_FRAME_STORAGE)
-    return { kind: 'unsupported', reason: 'Direct property edits are disabled.' } as const
   /* a whole save that came first may still be on a worker */
   await writesAhead(frame)
   const revisions = store.revisionsGate(canvasId)
@@ -835,28 +832,29 @@ export function runCanvasWrite<const C extends CanvasWrite>(
        a revision: the canvas's components' earlier revisions are read first, once */
     const revisions = store.revisionsGate(canvasId)
     if (revisions) return revisions.then(() => runCanvasWrite(canvasId, command))
+    /* made on an actor by the operation still running: its actor is followed and seeded once
+       that commits, and written from then on, never here */
+    const onActor = isActorCanvas(canvasId)
+    if (!onActor && store.getCanvas(canvasId)?.frameStore === 'actor')
+      throw new Error(`canvas ${canvasId} is on an actor: write it once the operation that made it commits`)
     if ((command.type === 'create-frame' || command.type === 'write-frame') && !command.inline) {
-      const pending = prepareFrameWrite(canvasId, command)
+      const pending = prepareFrameWrite(canvasId, command, onActor)
       if (pending) return pending as Promise<CanvasWriteResult<C>>
     }
     /* canvas-actors: a canvas kept in an actor is written there, once a new one's seed is in,
        and memory is fed from what it committed (server/actorHost.ts); the
        answer is the local host's, read after */
-    if (isActorCanvas(canvasId)) {
+    if (onActor) {
       const seed = pendingSeed(canvasId)
       if (seed) return seed.then(() => runCanvasWrite(canvasId, command))
       return runOnActor(canvasId, command) as Promise<CanvasWriteResult<C>>
     }
-    /* made on an actor by the operation still running: its actor is followed and seeded once
-       that commits, and written from then on, never here */
-    if (store.getCanvas(canvasId)?.frameStore === 'actor')
-      throw new Error(`canvas ${canvasId} is on an actor: write it once the operation that made it commits`)
     /* the dispatch is the one place types are asserted: TypeScript cannot follow a command's
        type into the handler of that type (a correlated union). `satisfies` above checks each
        handler against its command, and `CanvasWriteResults` is read off the handlers, so what
        is asserted here is only that `local[command.type]` is the handler of `command.type` */
     const handler = local[command.type] as (canvasId: string, command: CanvasWrite) => unknown
-    const frame = frameWritten(command)
+    const frame = frameWritten(canvasId, command)
     const result = frame
       ? takeTurn(canvasId, frame, command, () => handler(canvasId, command))
       : handler(canvasId, command)
@@ -880,24 +878,43 @@ const WRITES_HTML: ReadonlySet<CanvasWrite['type']> = new Set([
   'stamp-element-ids',
 ])
 
-function frameWritten(command: CanvasWrite): Frame | undefined {
+/** The same for the frame a component's main is in. */
+const WRITES_MAIN: ReadonlySet<CanvasWrite['type']> = new Set([
+  'update-component',
+  'restore-component',
+  'restore-component-version',
+])
+
+function frameWritten(canvasId: string, command: CanvasWrite): Frame | undefined {
   if (command.type === 'insert-instance') return store.getFrame(command.input.frameId)
+  if (command.type === 'create-component')
+    return command.from.kind === 'element' ? store.getFrame(command.from.frameId) : undefined
+  if (WRITES_MAIN.has(command.type) && 'component' in command) return mainFrameOf(canvasId, String(command.component))
   return 'frameId' in command && WRITES_HTML.has(command.type) ? store.getFrame(command.frameId) : undefined
+}
+
+/** The element a command names in the frame it changes. */
+function elementNamed(command: CanvasWrite): string | undefined {
+  if (command.type === 'insert-instance') return command.input.target
+  if (command.type === 'create-component' && command.from.kind === 'element') return command.from.element
+  return undefined
 }
 
 function takeTurn(canvasId: string, frame: Frame, command: CanvasWrite, write: () => unknown) {
   if (!writesAhead(frame)) return inOrder(frame, write)
+  const checkPlace = onlyInPlace(frame, elementNamed(command))
   return inOrder(frame, () => {
     /* what was so when it was submitted may not be so any more */
     checkCommand(canvasId, command)
-    if (isActorCanvas(canvasId)) throw new Error('Canvas moved to an actor during frame save')
+    checkPlace?.()
+    requireFeeder(canvasId, 'a write that waited its turn')
     return write()
   })
 }
 
 /** Store inline files before dispatch. Local browser saves do this inside
  * their per-frame queue so each save compares against the previous one. */
-function prepareFrameWrite(canvasId: string, command: CreateFrameCommand | WriteFrameCommand) {
+function prepareFrameWrite(canvasId: string, command: CreateFrameCommand | WriteFrameCommand, onActor: boolean) {
   const frame = command.type === 'write-frame' ? store.getFrame(command.frameId) : undefined
   if (
     command.type === 'write-frame' &&
@@ -905,7 +922,7 @@ function prepareFrameWrite(canvasId: string, command: CreateFrameCommand | Write
     command.browser &&
     command.actor.kind === 'user' &&
     !command.replace &&
-    !isActorCanvas(canvasId)
+    !onActor
   )
     return Promise.resolve(saveBrowserFrame(canvasId, frame, command))
   const html = command.type === 'create-frame' ? command.input.html : command.patch.html
@@ -947,7 +964,7 @@ function checkComponentFiles(canvasId: string, command: CanvasWrite) {
  *  at `ifUpdatedAt`. A frame that is not there is the handler's to answer, as before. */
 function checkCommand(canvasId: string, command: CanvasWrite) {
   checkComponentFiles(canvasId, command)
-  if (command.type === 'change-instances' && env.DOOP_COMPACT_FRAME_STORAGE) {
+  if (command.type === 'change-instances') {
     if (!env.isProduction && env.DOOP_TEST_HOOKS && env.DOOP_TEST_COMPONENT_CUTOVER)
       throw new ComponentError('Use a guarded component command. Read the frame and inspect its instances again.')
     if (command.changes.some((change) => change?.overrides !== undefined))
@@ -974,8 +991,7 @@ function saveBrowserFrame(canvasId: string, frame: Frame, command: WriteFrameCom
   return inOrder(frame, () => {
     checkCommand(canvasId, command)
     if (store.getFrame(frameId) !== frame) return undefined
-    if (isActorCanvas(canvasId) || store.getCanvas(canvasId)?.frameStore === 'actor')
-      throw new Error('Canvas moved to an actor during frame save')
+    requireFeeder(canvasId, 'a write that waited its turn')
     const version = frame.updatedAt
     if (version !== submitted && version !== lastBrowserSave.get(frame)) throw new FrameVersionConflict(frame)
     const overtaken = () => {
@@ -1058,6 +1074,11 @@ function viewIf(
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return {}
   return { view: { entry: catalogEntry(canvas, def), frames: touchedFrames(canvas, def, extra) } }
+}
+
+/** Go on from what a write answered: at once, unless a worker has it. */
+function whenWritten<Written, Answer>(written: Written | Promise<Written>, answer: (written: Written) => Answer) {
+  return written instanceof Promise ? written.then(answer) : answer(written)
 }
 
 /** A component command's ids, with the seed of its element ids and part keys minted here when
@@ -1301,8 +1322,8 @@ export function wireCanvasWrites() {
   actions.carryAdoptedTokensWith(carryAdoptedTokens)
   /* an actor canvas's opening sends its browser-edit settings, and a new one's actor is seeded
      (server/actorCanvases.ts) */
-  store.onActorOpened(noteActorCanvasOpened)
-  store.onActorMade(seedNewActorCanvas)
+  onActorOpened(noteActorCanvasOpened)
+  onActorMade(seedNewActorCanvas)
   /* an actor canvas leaves memory only once its feeder has nothing left to apply */
   store.keepActorCanvasWhile(actorFeeding)
   /* commits made while an actor canvas's follower was reconnecting are read from its actor,
@@ -1340,6 +1361,6 @@ export function wireCanvasWrites() {
 propagation.routeFrameTask('propagate', (canvasId, frameId, componentIds, actor, turn) =>
   runCanvasWrite(canvasId, { type: 'propagate-frame', frameId, componentIds, actor, turn }),
 )
-propagation.routeFrameTask('detach', (canvasId, frameId, componentIds, actor) =>
-  runCanvasWrite(canvasId, { type: 'detach-frame', frameId, componentIds, actor }),
+propagation.routeFrameTask('detach', (canvasId, frameId, componentIds, actor, turn) =>
+  runCanvasWrite(canvasId, { type: 'detach-frame', frameId, componentIds, actor, turn }),
 )

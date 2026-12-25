@@ -5,9 +5,11 @@ import { findInLibraries } from '../componentLibrary.ts'
 import { loadedHtmlLength } from '../frameHtml.ts'
 import { WORKER_THRESHOLD } from '../frameThread.ts'
 
+export const isLargeFrame = (frame: Frame) => loadedHtmlLength(frame) >= WORKER_THRESHOLD
+
 /** Is a change of this frame, or one that puts these texts in it, work for a worker? */
 export function isLarge(canvas: Canvas, frame: Frame | undefined, texts: readonly string[]): boolean {
-  if (frame && loadedHtmlLength(frame) >= WORKER_THRESHOLD) return true
+  if (frame && isLargeFrame(frame)) return true
   return texts.some((text) => text.length >= WORKER_THRESHOLD || writtenLength(canvas, text) >= WORKER_THRESHOLD)
 }
 
