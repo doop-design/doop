@@ -47,7 +47,7 @@ permissions:
 
 jobs:
   release-please:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     concurrency:
       group: release-please
       cancel-in-progress: false
@@ -133,7 +133,7 @@ jobs:
     needs: release-please
     # also when the relabel step failed: a re-run would not cut the release again, so it would never be announced
     if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       contents: read
     steps:

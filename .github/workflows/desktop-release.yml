@@ -97,7 +97,7 @@ jobs:
           if-no-files-found: ignore
 
   nsis-windows:
-    runs-on: windows-latest
+    runs-on: blacksmith-4vcpu-windows-2025
     # Azure trusts this repo's `desktop-release` environment through a
     # federated credential, so signing needs no stored secret. PR builds stay
     # unsigned, and so does a repo without the AZURE_* variables (forks).
@@ -219,7 +219,7 @@ jobs:
   # a fresh runner so that tooling never has access to the updater key.
   sign-linux:
     needs: linux
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       contents: read
     steps:
@@ -253,7 +253,7 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     needs: [dmg-macos, nsis-windows, sign-linux]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     # one feed write at a time, so the version check below cannot race
     concurrency:
       group: desktop-update-feed
@@ -345,7 +345,7 @@ jobs:
   announce:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       contents: read
     steps:
