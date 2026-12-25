@@ -86,6 +86,34 @@ type ShellRuntime = tauri::Wry;
 #[cfg(chromium)]
 type ShellRuntime = tauri::DynRuntime;
 
+#[cfg(all(chromium, target_os = "linux"))]
+fn keep_cef_focus(
+    window: &tauri::WebviewWindow<ShellRuntime>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let RawWindowHandle::Xlib(handle) = window.window_handle()?.as_raw() else {
+        return Ok(());
+    };
+    let xid = handle.window as u32;
+    let (conn, _) = x11rb::connect(None)?;
+    let protocols = conn.intern_atom(false, b"WM_PROTOCOLS")?.reply()?.atom;
+    let take_focus = conn.intern_atom(false, b"WM_TAKE_FOCUS")?.reply()?.atom;
+    let reply = conn
+        .get_property(false, xid, protocols, AtomEnum::ATOM, 0, u32::MAX)?
+        .reply()?;
+    if let Some(atoms) = reply.value32() {
+        let keep: Vec<_> = atoms.filter(|&atom| atom != take_focus).collect();
+        if keep.len() < reply.value_len as usize {
+            conn.change_property32(PropMode::REPLACE, xid, protocols, AtomEnum::ATOM, &keep)?
+                .check()?;
+        }
+    }
+    Ok(())
+}
+
 /// Bring the (only) window forward: after a doop:// link, or when a second
 /// instance was launched to deliver one.
 fn focus_main_window(app: &AppHandle) {
@@ -597,6 +625,10 @@ fn main() {
             #[cfg(windows)]
             let builder = builder.zoom_hotkeys_enabled(true);
             let _webview_window = builder.build()?;
+            #[cfg(all(chromium, target_os = "linux"))]
+            if let Err(error) = keep_cef_focus(&_webview_window) {
+                eprintln!("Could not configure X11 focus for Chromium: {error}");
+            }
             server::check_on_launch(app.handle(), entry.parse()?);
             #[cfg(target_os = "macos")]
             if let Ok(ns_window) = _webview_window.ns_window() {
