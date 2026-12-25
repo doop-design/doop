@@ -115,7 +115,12 @@ page: [INDEX.md](INDEX.md).
   A token write that renames nothing reads no frame at all unless its values (or the values they alias) name a
   font family the canvas can load, since only a font face or hosted-font link can then change one
   (`restylesNoFrame` in `shared/tokenCommands.ts`); any other restyle reads only frames whose text could change
-  (`mayRestyle`), on the server as in an actor. Large local passes run on a worker before the write. Every rename of
+  (`mayRestyle`), on the server as in an actor. A large local pass is worked out on a worker ahead of the write
+  (`server/tokenRestyle.ts`, the `restyleFrames` job), which writes each frame out from its references too. Frames that
+  changed meanwhile are done again there, and the whole pass where a token, font or component did, three times at most:
+  then nothing is written and the answer is a 503 (`CanvasBusyError`), which the editor sends again. The write takes
+  each frame by its version and never reads one it did not change. Tests in `largeTokenRename.server.test.ts` and
+  `largeCanvasOpen.server.test.ts`. Every rename of
   one write (a `set_tokens` batch, a `set_token_themes` list) is applied in the same pass, so a batch reads each frame
   once, the values it set included. On the server each frame of the pass is charged to the operation's restyle budget (`restyleWork` in
   `server/workBudget.ts`, `DOOP_WORK_BUDGET_RESTYLE_MS`, 20 s): a pass that goes over refuses the whole token write,

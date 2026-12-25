@@ -829,27 +829,35 @@ export const api = {
     }),
   /* design tokens */
   createTokens: (canvasId: string, tokens: DesignTokenInput[]) =>
-    req<{ results: TokenResult[]; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/tokens`, {
-      method: 'POST',
-      body: JSON.stringify({ tokens }),
-    }),
+    sendWhileBusy(() =>
+      req<{ results: TokenResult[]; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/tokens`, {
+        method: 'POST',
+        body: JSON.stringify({ tokens }),
+      }),
+    ),
   setToken: (canvasId: string, name: string, edit: Omit<TokenEdit, 'name'>) =>
-    req<{ result: TokenResult; tokens: DesignToken[] }>(
-      `/api/canvases/${canvasId}/tokens/${encodeURIComponent(name)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(edit),
-      },
+    sendWhileBusy(() =>
+      req<{ result: TokenResult; tokens: DesignToken[] }>(
+        `/api/canvases/${canvasId}/tokens/${encodeURIComponent(name)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(edit),
+        },
+      ),
     ),
   setTokenThemes: (canvasId: string, themes: string[], renames: ThemeRename[] = []) =>
-    req<{ themes: string[]; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/token-themes`, {
-      method: 'PUT',
-      body: JSON.stringify({ themes, ...(renames.length ? { renames } : {}) }),
-    }),
+    sendWhileBusy(() =>
+      req<{ themes: string[]; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/token-themes`, {
+        method: 'PUT',
+        body: JSON.stringify({ themes, ...(renames.length ? { renames } : {}) }),
+      }),
+    ),
   deleteToken: (canvasId: string, name: string) =>
-    req<{ ok: boolean; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/tokens/${encodeURIComponent(name)}`, {
-      method: 'DELETE',
-    }),
+    sendWhileBusy(() =>
+      req<{ ok: boolean; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/tokens/${encodeURIComponent(name)}`, {
+        method: 'DELETE',
+      }),
+    ),
   /* design memory */
   setDecisionCapture: (canvasId: string, enabled: boolean) =>
     req(`/api/canvases/${canvasId}/decision-capture`, { method: 'PUT', body: JSON.stringify({ enabled }) }),

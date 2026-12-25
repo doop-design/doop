@@ -15,6 +15,8 @@ const ON_WORKERS: readonly RegExp[] = [
   /^resident (?:set_frame_html|create_frame|commit_frame_rewrite)$/,
   /^(?:design sync|website import|Meta pull|POST \/ingest\/[^/]+)$/,
   /^(?:POST \/api\/canvases\/[^/]+\/frames|PATCH \/api\/frames\/[^/]+)$/,
+  /^(?:mcp|resident) (?:create_tokens|set_tokens|set_token_themes)$/,
+  /^(?:POST|PUT|DELETE) \/api\/canvases\/[^/]+\/(?:tokens|token-themes)(?:\/[^/]+)?$/,
 ]
 
 let turn: { frames: number; chars: number } | undefined

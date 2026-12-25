@@ -1443,8 +1443,10 @@ describe('design tokens through the canvas write entry', () => {
     actions.createTokens(canvasId, [ink], user)
     sent = []
     const run = vi.spyOn(Piscina.prototype, 'run').mockResolvedValueOnce({
-      restyleMs: Number.MAX_SAFE_INTEGER,
-      changes: [[frame.html.replace('--color-ink', '--text')]],
+      ok: true,
+      parsedBytes: 0,
+      parseMs: 0,
+      output: { restyleMs: Number.MAX_SAFE_INTEGER, frames: [[frame.html.replace('--color-ink', '--text')]] },
     })
     try {
       const pending = runOperation('rename', canvasId, () =>
