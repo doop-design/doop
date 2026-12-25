@@ -2,6 +2,7 @@ import type express from 'express'
 import * as actions from '../actions.ts'
 import * as persist from '../db/persist.ts'
 import * as allowance from '../allowance.ts'
+import { promptLengthError } from '../../shared/cardPrompt.ts'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS } from '../../shared/cardScope.ts'
 import { requireCanvas } from '../middleware/canvasAccess.ts'
 import { loadCanvas } from '../middleware/canvasLoading.ts'
@@ -66,6 +67,8 @@ export function mountCardRoutes(app: express.Express): void {
     if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const title = String(req.body?.title ?? '').trim()
     if (!title) return res.status(400).json({ error: 'empty title' })
+    const error = promptLengthError(title)
+    if (error) return res.status(400).json({ error })
     if (exceedsCardTargetLimit(req.body?.scope)) {
       return res.status(400).json({ error: `Select up to ${MAX_CARD_TARGETS} targets per prompt` })
     }

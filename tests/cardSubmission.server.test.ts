@@ -24,6 +24,20 @@ describe('resending a prompt', () => {
     return (await (await client.get('/api/agent-allowance')).json()).used
   }
 
+  it('rejects oversized prompts before charging or remembering the request id', async () => {
+    const sender = await new Client(server).signUp('overflow@cards.test', 'Designer')
+    const canvas = await (await sender.post('/api/canvases', { name: 'Overflow' })).json()
+    const cards = `/api/canvases/${canvas.id}/cards`
+    const title = 'Export PDF [END]'.padStart(4000, 'x')
+    const requestId = 'overflow'
+    const res = await sender.post(cards, { title: `x${title}`, requestId })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatch(/4001.*4000/)
+    expect((await (await sender.get('/api/agent-allowance')).json()).used).toBe(0)
+    const corrected = await sender.post(cards, { title, requestId })
+    expect(await corrected.json()).toMatchObject({ submission: 'queue', status: title })
+  })
+
   it('charges only for starts, even across concurrent sends, retries and late HTTP replays', async () => {
     const first = await send('first')
     expect(first.submission).toBe('queue')

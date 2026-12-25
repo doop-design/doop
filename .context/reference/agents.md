@@ -72,6 +72,10 @@ page: [INDEX.md](INDEX.md).
   Recent tasks and the chat drags, ↑/↓ on focus, double-click resets (`src/lib/agentsSplit.ts`,
   per browser under `doop:agents-split`). Recent tasks scrolls itself, its Show all / Show less
   toggle pinned to its bottom edge in every state, and collapsing scrolls it back to the top.
+  Canvas and Home keep oversized prompts editable and show the character count until the prompt
+  fits. The limit is 4,000 UTF-16 code units after trimming, including Home's instructions for
+  multiple drafts. The cards route rejects overflow before checking duplicates or spending allowance.
+  Automation agent steps apply the same limit to the user's prompt before adding workflow context.
   Sending the same prompt again on the same canvas retries the sender's failed or stopped card
   at its current stage, just like Retry. An identical queued or running card stays put, with the
   draft retained and no extra allowance spent. After completion a new send starts a fresh card.
