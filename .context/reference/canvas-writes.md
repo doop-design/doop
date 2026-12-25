@@ -151,7 +151,10 @@ page: [INDEX.md](INDEX.md).
   frame, definitions and supplies still stand, commit. If they changed, it works the change out again, three times
   at most, and never on the request thread; then it throws `CanvasBusyError` with nothing written. Every
   `RetryLaterError` is a 503 with `Retry-After` over HTTP (code `busy` on the agent API) and an error message to
-  an agent's tool.
+  an agent's tool. The editor sends such a save or new frame again after that wait, five times in all (`sendWhileBusy`,
+  `src/lib/api.ts`). A save sent again leaves out the fields a later save of the frame took (`src/lib/saveOrder.ts`),
+  and names the version it was made on if someone else has saved the frame meanwhile, so it gets a conflict instead
+  of overwriting them. Tests in `busySaves.test.ts`.
   The job matches, checks inline data, refuses an open `<doop-use>` from an agent and prepares the write. What
   it lacks it asks for (`needs`) and is run again with: components from the workspace library, and whether a main
   still stands in another frame, read from that frame's own text (`holdsMain`, `server/storedText.ts`).
