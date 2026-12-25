@@ -4,6 +4,17 @@ How the test suite is laid out and run: projects, the browser fixtures, the CI b
 demand (not auto-imported): open it before writing or debugging a server or browser test. The tools and versions are in
 [TECHSTACK.md](TECHSTACK.md#8-testing-stack).
 
+## Which tests to run
+
+- While working, run the test files that import or name what you changed, and those of the features that use it when it
+  is shared code. Don't pick them with `vitest --changed`: it selects most of the suite for a one-line change.
+- The whole suite (`bun run test`) can take over 20 minutes on a machine that is doing other work. Leave it to CI.
+- If a test hits a time limit, run its file once more on its own before looking for a bug: other work on the machine
+  may have slowed it down.
+- Say in the PR which tests you ran and which you left to CI.
+
+## How the suite is laid out
+
 - Vitest 5 - unit/integration tests across `server/` and `src/`; run via `bun run test`
   (`vitest run`). Tests live in `tests/`, sorted into projects by name (`vite.config.ts`): a file
   that starts a server is `*.server.test.ts`, one that drives Chromium `*.browser.test.ts`, one that
