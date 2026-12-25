@@ -601,8 +601,14 @@ function retryAfterOf(res: Response): number | undefined {
  *  under its request id has its canvas's actor to wait for; any other, a canvas that keeps changing. */
 const RETRY = { underRequestId: 3, whileBusy: 5, maxWaitS: 10 }
 
-/** Send a write again, after `Retry-After`, while the server answers it with a 503 it may be sent again after. */
-async function sendAgain<T>(send: () => Promise<T>, tries: number, may: (busy: ApiError) => boolean): Promise<T> {
+/** Send a write again, after `Retry-After`, while the server answers it with a 503 it may be sent again after, and
+ *  nothing newer has taken its place (`stands`). */
+async function sendAgain<T>(
+  send: () => Promise<T>,
+  tries: number,
+  may: (busy: ApiError) => boolean,
+  stands = () => true,
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await send()
@@ -610,6 +616,7 @@ async function sendAgain<T>(send: () => Promise<T>, tries: number, may: (busy: A
       if (!(error instanceof ApiError && error.status === 503 && may(error)) || attempt >= tries) throw error
       const waitS = Math.min(RETRY.maxWaitS, error.retryAfterS ?? 1)
       await new Promise((resolve) => setTimeout(resolve, waitS * 1000))
+      if (!stands()) throw error
     }
   }
 }
@@ -620,8 +627,8 @@ const sendUnderRequestId = <T>(send: () => Promise<T>) => sendAgain(send, RETRY.
 
 /** A write the server had no time for (`RetryLaterError`, server/retryLater.ts). The `Retry-After` is what says that
  *  nothing was written: a 503 without one may come from a proxy, after the write landed. */
-const sendWhileBusy = <T>(send: () => Promise<T>) =>
-  sendAgain(send, RETRY.whileBusy, ({ retryAfterS }) => retryAfterS !== undefined)
+const sendWhileBusy = <T>(send: () => Promise<T>, stands?: () => boolean) =>
+  sendAgain(send, RETRY.whileBusy, ({ retryAfterS }) => retryAfterS !== undefined, stands)
 
 export const api = {
   listWebhooks: () => req<WebhookInfo[]>('/api/webhooks'),
@@ -1035,11 +1042,20 @@ export const api = {
     req<{ id: string; name: string; components: number; publishedAt: number; usedBy: number; behind?: number }[]>(
       `/api/workspaces/${workspaceId}/libraries`,
     ),
-  createComponent: (canvasId: string, body: { name: string; frameId: string; element: string; description?: string }) =>
-    req<{ component: WireComponentDef; frames: Frame[] }>(`/api/canvases/${canvasId}/components`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+  /** `stands`: is the element still where `element` says? */
+  createComponent: (
+    canvasId: string,
+    body: { name: string; frameId: string; element: string; description?: string },
+    stands: () => boolean,
+  ) =>
+    sendWhileBusy(
+      () =>
+        req<{ component: WireComponentDef; frames: Frame[] }>(`/api/canvases/${canvasId}/components`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }),
+      stands,
+    ),
   updateComponent: (
     canvasId: string,
     componentId: string,
@@ -1062,9 +1078,11 @@ export const api = {
     ),
   /** bring a deleted component back (`restoreComponent` below puts one back to an earlier revision) */
   undeleteComponent: (canvasId: string, componentId: string) =>
-    req<{ component: WireComponentDef; main: 'kept' | 'written' | 'none' }>(
-      `/api/canvases/${canvasId}/components/${componentId}/undelete`,
-      { method: 'POST' },
+    sendWhileBusy(() =>
+      req<{ component: WireComponentDef; main: 'kept' | 'written' | 'none' }>(
+        `/api/canvases/${canvasId}/components/${componentId}/undelete`,
+        { method: 'POST' },
+      ),
     ),
   restoreComponent: (canvasId: string, componentId: string, rev: number) =>
     req<ComponentImpact>(`/api/canvases/${canvasId}/components/${componentId}/restore`, {
@@ -1088,11 +1106,17 @@ export const api = {
   insertInstance: (
     frameId: string,
     body: { component: string; props?: Record<string, string>; target?: string; position?: string },
+    /** is the target still where `target` says? */
+    stands?: () => boolean,
   ) =>
-    req<{ frame: Frame; instanceId: string }>(`/api/frames/${frameId}/instances`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    sendWhileBusy(
+      () =>
+        req<{ frame: Frame; instanceId: string }>(`/api/frames/${frameId}/instances`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }),
+      stands,
+    ),
   editProperty: (command: PropertyCommand, fullFrame = false) =>
     req<{
       kind: 'committed' | 'repeated'
@@ -1109,11 +1133,16 @@ export const api = {
         actor: { clientId: editorSession().instanceEditClientId },
       }),
     }),
-  changeInstances: (frameId: string, changes: InstanceChangeInput[]) =>
-    req<{ frame: Frame; missing: string[] }>(`/api/frames/${frameId}/instances`, {
-      method: 'PATCH',
-      body: JSON.stringify({ changes, actor: { clientId: editorSession().instanceEditClientId } }),
-    }),
+  /* the edits of a visit wait for each other (src/lib/instanceEdits.ts), and one sent again after it could undo an edit
+     of the next */
+  changeInstances: (frameId: string, changes: InstanceChangeInput[]) => {
+    const visit = editorSession()
+    const body = JSON.stringify({ changes, actor: { clientId: visit.instanceEditClientId } })
+    return sendWhileBusy(
+      () => req<{ frame: Frame; missing: string[] }>(`/api/frames/${frameId}/instances`, { method: 'PATCH', body }),
+      () => !visit.disposed,
+    )
+  },
   /* several frames' stacking order at once, all or nothing */
   restackFrames: (canvasId: string, frames: StackWrite[]) =>
     req<Frame[]>(`/api/canvases/${canvasId}/stack`, { method: 'PUT', body: JSON.stringify({ frames }) }),
@@ -1133,12 +1162,14 @@ export const api = {
     req<FrameVersion>(`/api/frames/${frameId}/versions/${versionId}`),
   /* `replaced` is the complete state the server swapped out — the undo copy */
   restoreFrameVersion: (frameId: string, versionId: string) =>
-    req<{ frame: Frame; replaced: Pick<Frame, 'html' | 'width' | 'height'> }>(
-      `/api/frames/${frameId}/versions/${versionId}/restore`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ actor: actor() }),
-      },
+    sendWhileBusy(() =>
+      req<{ frame: Frame; replaced: Pick<Frame, 'html' | 'width' | 'height'> }>(
+        `/api/frames/${frameId}/versions/${versionId}/restore`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ actor: actor() }),
+        },
+      ),
     ),
   sendTaskFeedback: (taskId: string, text: string) =>
     req(`/api/tasks/${taskId}/feedback`, { method: 'POST', body: JSON.stringify({ text, from: getIdentity().name }) }),
@@ -1267,13 +1298,18 @@ export const api = {
       y: number
       elementOrigin?: { x: number; y: number }
     },
-  ) => req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
+  ) =>
+    sendWhileBusy(() =>
+      req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
+    ),
   /** the stable id of the element a positional selector names, stamped into the frame if needed */
   ensureElementId: (frameId: string, selector: string, snippet?: string) =>
-    req<{ elementId: string }>(`/api/frames/${frameId}/element-id`, {
-      method: 'POST',
-      body: JSON.stringify({ selector, ...(snippet ? { snippet } : {}) }),
-    }),
+    sendWhileBusy(() =>
+      req<{ elementId: string }>(`/api/frames/${frameId}/element-id`, {
+        method: 'POST',
+        body: JSON.stringify({ selector, ...(snippet ? { snippet } : {}) }),
+      }),
+    ),
   /** a comment pinned to a point on the canvas (world coordinates on a page) rather than to an element */
   addCanvasComment: (
     canvasId: string,
@@ -1290,9 +1326,13 @@ export const api = {
   resolveComment: (commentId: string) => req(`/api/comments/${commentId}/resolve`, { method: 'POST' }),
   /** who a comment on this canvas may @mention: owner, members, workspace members */
   canvasPeople: (canvasId: string) => req<CanvasPerson[]>(`/api/canvases/${canvasId}/people`),
-  /** re-pin a thread (its root or any reply names it) where its pin was dropped */
-  moveComment: (commentId: string, anchor: CommentAnchorInput) =>
-    req<ElementComment>(`/api/comments/${commentId}/anchor`, { method: 'PATCH', body: JSON.stringify(anchor) }),
+  /** re-pin a thread (its root or any reply names it) where its pin was dropped, unless it has moved on (`stands`)
+   *  by the time the server can take it */
+  moveComment: (commentId: string, anchor: CommentAnchorInput, stands: () => boolean) =>
+    sendWhileBusy(
+      () => req<ElementComment>(`/api/comments/${commentId}/anchor`, { method: 'PATCH', body: JSON.stringify(anchor) }),
+      stands,
+    ),
   retryComment: (commentId: string) => req(`/api/comments/${commentId}/retry`, { method: 'POST' }),
   retryTaskFeedback: (feedbackId: string) => req(`/api/feedback/${feedbackId}/retry`, { method: 'POST' }),
   /* automations: scheduled pulls and agent tasks */

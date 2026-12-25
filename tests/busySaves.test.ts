@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Canvas, Frame } from '../shared/types'
+import type { Canvas, ElementComment, Frame } from '../shared/types'
 import { api } from '../src/lib/api'
+import { dropComment } from '../src/lib/commentMove'
+import { promptMakeComponent } from '../src/lib/components'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
+import { beginFrameSave } from '../src/lib/frameSaves'
 import { useStore } from '../src/lib/store'
 import { noteTheirSave } from '../src/lib/theirSaves'
 
@@ -36,6 +39,11 @@ let version: number
 /** The request sent as number `n`, once it is. */
 const request = (n: number) => vi.waitFor(() => requests[n] ?? Promise.reject(new Error(`request ${n} was not sent`)))
 const busy = (sent: Request) => sent.refuse(503, { 'Retry-After': '0' })
+/** No further request after the first `n`, with time to send one. */
+const nothingSent = async (n: number) => {
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(requests).toHaveLength(n)
+}
 const fieldsOf = ({ body: { actor: _actor, ...fields } }: Request) => fields
 
 beforeEach(() => {
@@ -43,7 +51,7 @@ beforeEach(() => {
   version = 10
   openEditorSession('canvas-1')
   vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
-    const body = JSON.parse(String(init.body)) as Record<string, unknown>
+    const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
     return new Promise<Response>((resolve) => {
       requests.push({
         method: init.method!,
@@ -75,6 +83,115 @@ it('sends a new frame again until the server takes it', async () => {
   ;(await request(1)).take()
   expect(await created).toMatchObject({ name: 'New' })
   expect(requests.map(({ method }) => method)).toEqual(['POST', 'POST'])
+})
+
+it('sends a comment, a move, a link to an element, an instance and a restore again until the server takes them', async () => {
+  const input = { snippet: '<p>', text: 'Look', x: 1, y: 2 }
+  const sent = [
+    api.addComment(frame.id, input),
+    api.moveComment('comment-1', { frameId: frame.id, ...input }, () => true),
+    api.ensureElementId(frame.id, 'body > p'),
+    api.restoreFrameVersion(frame.id, 'version-1'),
+    api.insertInstance(frame.id, { component: 'Button' }),
+    api.changeInstances(frame.id, [{ instanceId: 'button', props: { label: 'Go' } }]),
+    api.createComponent('canvas-1', { name: 'Card', frameId: frame.id, element: 'body > p' }, () => true),
+    api.undeleteComponent('canvas-1', 'button'),
+  ]
+  for (const n of sent.keys()) busy(await request(n))
+  for (const n of sent.keys()) (await request(sent.length + n)).take()
+  await Promise.all(sent)
+  expect(requests).toHaveLength(2 * sent.length)
+})
+
+it('sends a moved comment again only while its thread is where it was moved from', async () => {
+  const thread = { id: 'thread-1', canvasId: 'canvas-1', text: 'Look', x: 1, y: 1 } as ElementComment
+  const show = (comment: ElementComment) => useStore.setState({ comments: [comment] })
+  show(thread)
+  const moved = dropComment(thread, { x: 500, y: 500 })
+  busy(await request(0))
+  ;(await request(1)).take()
+  await moved
+  const overtaken = dropComment(thread, { x: 600, y: 600 })
+  show({ ...thread, x: 9 })
+  busy(await request(2))
+  await overtaken
+  show(thread)
+  const older = dropComment(thread, { x: 700, y: 700 })
+  const newer = dropComment(thread, { x: 800, y: 800 })
+  busy(await request(3))
+  await older
+  ;(await request(4)).take()
+  await newer
+  expect(requests.map(({ body }) => body.x)).toEqual([500, 500, 600, 700, 800])
+  expect(useStore.getState().notice).toBeNull()
+})
+
+it('makes a component of a picked element only while the frame is as it was picked in', async () => {
+  promptMakeComponent(frame, 'body > p')
+  busy(await request(0))
+  ;(await request(1)).refuse(400)
+  const told = () => vi.waitFor(() => expect(useStore.getState().notice).not.toBeNull())
+  await told()
+  useStore.setState({ notice: null })
+  promptMakeComponent(frame, 'body > p')
+  const again = await request(2)
+  useStore.setState({ canvas: { id: 'canvas-1', frames: [{ ...frame, html: '<p>new</p><p>held</p>' }] } as never })
+  busy(again)
+  await told()
+  expect(requests).toHaveLength(3)
+})
+
+it('names a picked element to the server once that has the document it was picked in', async () => {
+  const save = api.updateFrame('frame-1', { html: '<h1>typed</h1><p>held</p>' })
+  promptMakeComponent(frame, 'body > p')
+  const typed = await request(0)
+  await nothingSent(1)
+  typed.take()
+  await save
+  expect((await request(1)).body).toMatchObject({ element: 'body > p' })
+  requests[1]!.refuse(400)
+})
+
+it('names no element that was picked before a save on its way changed the document', async () => {
+  const refused = () =>
+    vi.waitFor(() =>
+      expect(useStore.getState().notice).toMatchObject({
+        text: expect.stringContaining('The frame changed meanwhile'),
+      }),
+    )
+  const html = '<p>first</p><p>held</p>'
+  useStore.setState({ notice: null })
+  const save = api.updateFrame('frame-1', { html })
+  promptMakeComponent(frame, 'body > p')
+  ;(await request(0)).take()
+  useStore.getState().upsertFrame(await save)
+  await refused()
+
+  /* code typed in the Inspector is on screen only once the room has it back */
+  useStore.setState({ notice: null, canvas: { id: 'canvas-1', frames: [frame] } as unknown as Canvas })
+  const { htmlDrafts } = editorSession()
+  const change = { html, state: 'dirty' as const }
+  htmlDrafts.setState({ 'frame-1': change })
+  const finish = beginFrameSave('frame-1')
+  promptMakeComponent(frame, 'body > p')
+  htmlDrafts.setState({ 'frame-1': { state: 'saved' } })
+  finish()
+  await refused()
+  await nothingSent(1)
+})
+
+it('sends an instance edit again only during the visit it was made in', async () => {
+  const visit = openEditorSession(frame.canvasId)
+  const changed = api.changeInstances(frame.id, [{ instanceId: 'button', props: { label: 'Go' } }])
+  busy(await request(0))
+  ;(await request(1)).take()
+  await changed
+  const left = api.changeInstances(frame.id, [{ instanceId: 'button', props: { label: 'Stay' } }])
+  busy(await request(2))
+  openEditorSession(frame.canvasId)
+  await expect(left).rejects.toThrow()
+  expect(requests).toHaveLength(3)
+  expect(requests.map(({ body }) => body.actor)).toEqual(Array(3).fill({ clientId: visit.instanceEditClientId }))
 })
 
 it('gives up after five tries, with what the server said', async () => {

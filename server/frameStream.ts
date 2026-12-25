@@ -8,10 +8,8 @@ import { changeFrames } from './frameChange/change.ts'
 import type { JobOutput } from './frameChange/jobs.ts'
 import { isLarge } from './frameChange/size.ts'
 import type { StreamStep } from './frameChange/streamFrame.ts'
-import { keepWrittenHtml } from './frameHtml.ts'
 import { frameSnapshots } from './frameSnapshot.ts'
 import { store } from './store.ts'
-import { WriteRefusedError } from './writeRefusal.ts'
 
 /**
  * Streams into large frames. Each step takes work on the whole document (what the canvas supplies to it, the last
@@ -68,11 +66,9 @@ function onWorker<Result>(frame: Frame, step: StreamStep, { filed, refused, gone
       return { canvasId, frameId, document, defs, supplies, step, stream: memoryStreams.stream(frameId) }
     },
     complete: ({ needs }, input) => needs && answered(input, needs),
-    commit({ taken, prior }) {
+    commit({ taken }) {
       if (!taken) throw new Error('A step of a stream was committed before it was complete')
-      if ('refused' in taken) throw new WriteRefusedError(taken.refused)
       if (!taken.ok) return refused(taken.inline)
-      if (prior !== undefined) keepWrittenHtml(frame, prior)
       const written = commitStreamStep(frameId, step, taken)
       return written ? filed(written) : gone()
     },
