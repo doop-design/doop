@@ -165,6 +165,10 @@ page: [INDEX.md](INDEX.md).
   (`chunkComesAgain`). A chunk that arrives while its idle stream settles waits for that.
   Restoring a version of a large frame, or a large version, and showing one before it is restored are jobs too
   (`server/frameRestore.ts`, `server/frameChange/restoreFrame.ts`; tests in `restoreVersions.test.ts`).
+  An element's id is stamped into a large frame, or looked for in one, by a job too (`server/actions/annotations.ts`,
+  `server/frameElement.ts`, `server/frameChange/stampElement.ts`): for a comment, a link to an element, a layer export
+  and the boot backfill, which sends a large frame's comments a few at a time. A job that had to write the frame out
+  answers its HTML as `prior`, and `changeFrames` keeps it for whoever reads the frame next.
   Jobs that prepare a document share one private copy of the canvas (`server/frameChange/canvasCopy.ts`) and one
   way to answer what it lacks (`answers.ts`); `size.ts` says which frames are large.
   Local browser saves (frame PATCH with HTML, marked `browser` on `write-frame`) have a separate worker, so a

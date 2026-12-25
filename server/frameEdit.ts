@@ -15,7 +15,6 @@ import type { EditInput } from './frameChange/editFrame.ts'
 import type { JobOutput } from './frameChange/jobs.ts'
 import type { Lane } from './frameChange/run.ts'
 import { isLarge } from './frameChange/size.ts'
-import { keepWrittenHtml } from './frameHtml.ts'
 import { mapAtHand } from './frameMaps.ts'
 import { editAgentFrame, patchFrame } from './framePatch.ts'
 import { frameSnapshots } from './frameSnapshot.ts'
@@ -143,13 +142,12 @@ function rewrite<Result>(write: Rewrite<Result>): Result | Promise<Result> {
     lane: write.lane,
     input: (basis) => editInput(basis, change, actor.name, refuseUnclosed()),
     complete: ({ needs }, input) => needs && answered(input, needs),
-    commit({ edited, prior }, { frame: current }) {
+    commit({ edited }) {
       if (!edited) throw new Error('A frame edit was committed before it was complete')
       if (!edited.ok) {
         if ('refused' in edited) throw new WriteRefusedError(edited.refused)
         return write.refused(edited)
       }
-      if (current && prior !== undefined) keepWrittenHtml(current, prior)
       return write.commit(edited)
     },
     gone: write.gone,

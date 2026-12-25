@@ -6,7 +6,6 @@ import { answered } from './frameChange/answers.ts'
 import { changeFrames, jobOutput } from './frameChange/change.ts'
 import { isLarge } from './frameChange/size.ts'
 import { composedHtml, resourcesOf } from './frameCompose.ts'
-import { keepWrittenHtml } from './frameHtml.ts'
 import { frameSnapshots } from './frameSnapshot.ts'
 import { store } from './store.ts'
 
@@ -33,9 +32,8 @@ export async function restoreWithWorker({
       return { canvasId, frameId, document, version: version.html, by: actor.name, defs, supplies }
     },
     complete: ({ needs }, input) => needs && answered(input, needs),
-    commit({ restored, prior }) {
+    commit({ restored }) {
       if (!restored) throw new Error('A restore was committed before it was complete')
-      if (prior !== undefined) keepWrittenHtml(frame, prior)
       return restoreFrameVersion(frameId, version, actor, restored)
     },
     gone: () => undefined,

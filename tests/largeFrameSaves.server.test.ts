@@ -201,6 +201,27 @@ it('an earlier version, shown and then restored by a person and by an agent', as
   expect((await frameNow(id)).html).toContain('<h1>Earlier</h1>')
 })
 
+it('comments on its elements, links to them and layer exports', async () => {
+  const { id } = await made(screen('Discussed', '<p class="lead">First</p><p class="note">Second</p>'))
+  const link = async (selector: string, snippet: string) =>
+    (await (await owner.post(`/api/frames/${id}/element-id`, { selector, snippet })).json()) as { elementId?: string }
+  const { elementId } = await link('body > p:nth-of-type(1)', '<p class="lead">First</p>')
+  expect((await frameNow(id)).html).toContain(`<p class="lead" data-doop-id="${elementId}">`)
+  /* another element by now, as the client saw it */
+  expect((await link('body > p:nth-of-type(2)', '<p class="lead">First</p>')).elementId).toBeUndefined()
+  const comment = async (input: object) => {
+    const response = await owner.post(`/api/frames/${id}/comments`, { text: 'Look', x: 5, y: 5, ...input })
+    expect(response.status).toBe(200)
+    return (await response.json()) as { id: string; elementId?: string }
+  }
+  expect(await comment({ elementId, snippet: '<p class="lead">' })).toMatchObject({ elementId })
+  const note = await comment({ selector: 'body > p:nth-of-type(2)', snippet: '<p class="note">Second</p>' })
+  expect((await frameNow(id)).html).toContain(`<p class="note" data-doop-id="${note.elementId}">`)
+  const moved = await owner.patch(`/api/comments/${note.id}/anchor`, { frameId: id, elementId, x: 1, y: 1 })
+  expect(await moved.json()).toMatchObject({ elementId })
+  expect(await tool('export_layer', { frame_id: id, element_id: elementId })).toContain(`element=${elementId}`)
+})
+
 it('from a person’s editor', async () => {
   const { id } = await made(screen('Typed'))
   const response = await owner.patch(`/api/frames/${id}`, { html: screen('Pasted over', '<p>x</p>') })

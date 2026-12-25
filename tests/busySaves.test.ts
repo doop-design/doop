@@ -77,6 +77,20 @@ it('sends a new frame again until the server takes it', async () => {
   expect(requests.map(({ method }) => method)).toEqual(['POST', 'POST'])
 })
 
+it('sends a comment, a link to an element and a restore again until the server takes them', async () => {
+  const input = { snippet: '<p>', text: 'Look', x: 1, y: 2 }
+  const sent = [
+    api.addComment(frame.id, input),
+    api.moveComment('comment-1', { frameId: frame.id, ...input }),
+    api.ensureElementId(frame.id, 'body > p'),
+    api.restoreFrameVersion(frame.id, 'version-1'),
+  ]
+  for (const n of sent.keys()) busy(await request(n))
+  for (const n of sent.keys()) (await request(sent.length + n)).take()
+  await Promise.all(sent)
+  expect(requests).toHaveLength(2 * sent.length)
+})
+
 it('gives up after five tries, with what the server said', async () => {
   const saved = expect(api.updateFrame(frame.id, { x: 1 })).rejects.toMatchObject({ status: 503 })
   for (let n = 0; n < 5; n++) busy(await request(n))

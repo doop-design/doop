@@ -2,7 +2,7 @@ import type { ComponentDef } from '../../shared/components.ts'
 import { composeFrameHtml, type FrameResources } from '../../shared/frameCompose.ts'
 import { wakeFrame } from '../frameRest.ts'
 import type { FrameDocument } from '../frameSnapshot.ts'
-import { documentOf } from '../workerDocument.ts'
+import { documentOf, writtenOut } from '../workerDocument.ts'
 import { workerOperation } from '../workerOperation.ts'
 import { onCopy, prepareOnCopy, type CanvasCopy } from './canvasCopy.ts'
 
@@ -27,8 +27,7 @@ export function restoreFrame(input: RestoreInput) {
       return { edit, unchanged: html === prior }
     })
     if (restore.needs) return { needs: restore.needs }
-    /* written out here for a frame held as its references, so the main thread need not */
-    return { restored: restore.done, prior: 'html' in document ? undefined : prior }
+    return { restored: restore.done, prior: writtenOut(document, prior) }
   })
 }
 

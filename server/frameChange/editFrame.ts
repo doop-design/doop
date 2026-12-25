@@ -5,7 +5,7 @@ import { contextFor, type FrameWriteStore } from '../../shared/framePipeline.ts'
 import { newInlineData, type Surface } from '../../shared/inlineData.ts'
 import { WriteRefusedError } from '../../shared/writeRefusal.ts'
 import type { FrameDocument } from '../frameSnapshot.ts'
-import { documentOf } from '../workerDocument.ts'
+import { documentOf, writtenOut } from '../workerDocument.ts'
 import { workerOperation } from '../workerOperation.ts'
 import { onCopy, prepareOnCopy, type CanvasCopy } from './canvasCopy.ts'
 
@@ -31,8 +31,7 @@ export function editFrame(input: EditInput) {
     const html = documentOf(canvasId, document)
     const edit = onCopy(input, (snapshot, saved) => prepare(input, html, snapshot, saved))
     if (edit.needs) return { needs: edit.needs }
-    /* written out here for a frame held as its references, so the main thread need not */
-    return { edited: edit.done, prior: 'html' in document ? undefined : html }
+    return { edited: edit.done, prior: writtenOut(document, html) }
   })
 }
 
