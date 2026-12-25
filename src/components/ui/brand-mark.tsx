@@ -379,6 +379,7 @@ export type AppIconBrand =
   | 'deepseek'
   | 'kimi'
   | 'seedream'
+  | 'imagineart'
   | 'codex'
   | 'cursor'
   | 'mistral'
@@ -470,6 +471,8 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
       </>
     ),
   },
+  /* no tile of its own in the row yet: a plain dark tile, like mcp's */
+  imagineart: { tile: '#111', art: chromeGlyph(ImageIcon) },
   /* the OR is wider than tall: scaled into the 24 box and centred */
   openrouter: {
     tile: '#111',

@@ -288,7 +288,7 @@ export const DEFAULT_LECHAT_MODEL = 'mistral-large-4-0'
  * subscription cannot choose: it gets the one `openai` entry, and the models
  * an API key can pick are their own family.
  */
-export type ImageProvider = 'openai' | 'openai-api' | 'gemini' | 'ark'
+export type ImageProvider = 'openai' | 'openai-api' | 'gemini' | 'ark' | 'imagineart'
 
 export interface ImageModelOption {
   id: string
@@ -370,6 +370,12 @@ export const IMAGE_MODELS: ImageModelOption[] = [
     provider: 'ark',
   },
   { id: 'seedream-5-0-lite', name: 'Seedream 5 Lite', blurb: 'Faster, cheaper Seedream tier.', provider: 'ark' },
+  {
+    id: 'imagineart-2.0',
+    name: 'ImagineArt 2.0',
+    blurb: 'ImagineArt’s image model — posters, packaging and accurate text.',
+    provider: 'imagineart',
+  },
 ]
 
 /** One place for "what do we call this account kind" — Settings, meter lines. */
