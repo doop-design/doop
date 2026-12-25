@@ -5,9 +5,12 @@ import { propertyRequest, type PropertyPatch, type PropertySnapshot } from '../.
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
 import { cachedPropertySource } from '../../browserSource.ts'
 import { isActorCanvas } from '../../actorCanvasRegistry.ts'
+import type { PropertyInput } from '../../frameChange/editProperty.ts'
+import { runJob, type Lane } from '../../frameChange/run.ts'
 import { frameThread, WORKER_THRESHOLD } from '../../frameThread.ts'
 import type normalize from '../../propertySourceWorker.ts'
 import { chargeWorkerWork, WorkBudgetError } from '../../workBudget.ts'
+import { workerError, type WorkerReply } from '../../workerOperation.ts'
 import { componentRow } from '../contentRows.ts'
 import { db, type Db } from '../index.ts'
 import { canvases, components, frames, propertyEdits } from '../schema.ts'
@@ -122,12 +125,30 @@ const verify = frameThread<Parameters<typeof normalize>[0], ReturnType<typeof no
 const MAX_PENDING_VERIFICATIONS = 4
 let verifying = 0
 
+/** What a worker answered, its work charged to the request. */
+function answerOf<T>(reply: WorkerReply<T>, work: string, canvasId: string): T {
+  chargeWorkerWork(reply)
+  if (reply.ok) return reply.output
+  if (reply.reason) throw new WorkBudgetError(work, canvasId, reply.reason)
+  throw workerError(reply)
+}
+
+/** The edit of a large source, worked out on a worker. */
+async function preparedOnWorker(input: PropertyInput, lane: Lane) {
+  const { canvasId, components } = input.snapshot
+  const patch = answerOf(await runJob('prepareProperty', input, lane), 'edit a property', canvasId)
+  if (patch.kind !== 'ready' && patch.kind !== 'unchanged') return patch
+  /* the definitions themselves, not the worker's copies: a commit checks that these still stand */
+  const ids = new Set(patch.required.map((def) => def.id))
+  return { ...patch, required: components.filter((def) => ids.has(def.id)) }
+}
+
 /** Internal adapter. The authorized host writes the frame and its history on
  * tx, returning the new frame version. Recheck the receipt after lock races,
  * including when the winning edit made this snapshot stale. */
 export async function commitServerPropertyEdit(
   host: PropertySnapshot &
-    Pick<Dependencies, 'isCurrent' | 'beforeCommit'> & { principal: string; busy?: () => boolean },
+    Pick<Dependencies, 'isCurrent' | 'beforeCommit'> & { principal: string; lane?: Lane; busy?: () => boolean },
   input: unknown,
   write: (tx: Transaction, patch: PropertyPatch) => Promise<number>,
 ) {
@@ -162,18 +183,18 @@ export async function commitServerPropertyEdit(
         components: host.components,
         candidate,
       })
-      chargeWorkerWork(reply)
-      if (!reply.ok) {
-        if (reply.reason) throw new WorkBudgetError('verify stored instances', canvasId, reply.reason)
-        throw new Error(reply.message)
-      }
-      verified = reply.output
+      verified = answerOf(reply, 'verify stored instances', canvasId)
     } finally {
       verifying--
     }
     if (!isCurrent()) return (await previous()) ?? ({ kind: 'conflict' } as const)
   }
-  const patch = request.prepare(host, prior, verified)
+  const large = source.length >= WORKER_THRESHOLD
+  const { version, components } = host
+  const snapshot = { canvasId, frameId, version, source, components }
+  const patch = large
+    ? await preparedOnWorker({ snapshot, principal, command: input, prior, verified }, host.lane ?? 'editor')
+    : request.prepare(host, prior, verified)
   if (patch.kind !== 'ready' && patch.kind !== 'unchanged')
     return targetRequestId ? ((await previous()) ?? patch) : patch
   const race = new Error('Property request already committed')

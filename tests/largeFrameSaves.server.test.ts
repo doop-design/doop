@@ -246,6 +246,51 @@ it('instances placed in it, changed and cut loose', async () => {
   expect((await frameNow(id)).html).toMatch(/<span[^>]*>D<[\s\S]*<span[^>]*>C</)
 })
 
+it('a property of an instance in it, set in the editor and taken back', async () => {
+  const { id } = await made(plain('Properties').replace('</h1>', '</h1><p data-doop-id="para02">Text</p>'))
+  const placed = await owner.post(`/api/frames/${id}/instances`, {
+    component: 'Tag',
+    target: 'para02',
+    position: 'after',
+    props: { label: 'A' },
+  })
+  const { instanceId } = (await placed.json()) as { instanceId: string }
+  const tag = (await read()).components!.find((def) => def.name === 'Tag')!
+  const label = async () => /<span[^>]*>([^<]*)</.exec((await frameNow(id)).html)?.[1]
+  const target = { canvasId: canvas.id, frameId: id }
+  const issued = `server:${Date.now()}:`
+  /* "pending" asks for the same request again, once the save before it is in the database */
+  const send = async (command: Record<string, unknown>) => {
+    let answer: { kind?: string } = {}
+    const sent = async () => {
+      const response = await owner.patch(`/api/frames/${id}/component-property`, { command: { ...target, ...command } })
+      answer = (await response.json()) as typeof answer
+      return answer.kind
+    }
+    await expect.poll(sent, { timeout: 20_000 }).not.toBe('pending')
+    return answer
+  }
+  const set = {
+    type: 'set-component-property',
+    requestId: issued + 'set',
+    baseVersion: (await frameNow(id)).updatedAt,
+    componentId: tag.id,
+    revision: tag.rev,
+    instanceId,
+    property: 'label',
+    expected: { kind: 'literal', value: 'A' },
+    expectedValue: 'A',
+    next: { kind: 'literal', value: 'B' },
+  }
+  expect(await send(set)).toMatchObject({ kind: 'committed', changed: true })
+  expect(await label()).toBe('B')
+  expect(await send(set)).toMatchObject({ kind: 'repeated', changed: true })
+  expect(await send({ ...set, requestId: issued + 'late' })).toMatchObject({ kind: 'conflict' })
+  const undo = { type: 'reverse-component-property', requestId: issued + 'undo', targetRequestId: set.requestId }
+  expect(await send(undo)).toMatchObject({ kind: 'committed', changed: true })
+  expect(await label()).toBe('A')
+}, 60_000)
+
 it('an element of it made a component, which is changed, put back, deleted and brought back', async () => {
   const hero = '<header class="hero" data-doop-id="hero01"><h2>Hello</h2></header>'
   const { id } = await made(plain('Hero').replace('</h1>', `</h1>${hero}`))

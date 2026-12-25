@@ -169,6 +169,8 @@ page: [INDEX.md](INDEX.md).
   (`server/frameInstances.ts`, `server/frameChange/changeInstances.ts`): they run the command of
   `shared/componentCommands.ts` on the job's copy of the canvas. A frame whose turn in the detach queue was overtaken
   by another write has its turn again later. Tests in `frameInstances.test.ts`.
+  A guarded property edit of a large frame has its own transaction (`commitServerPropertyEdit`), and the change to the
+  source is worked out in a job before that takes its locks (`server/frameChange/editProperty.ts`).
   A component made of large markup or of an element of a large frame, and one changed, put back to a revision or
   brought back while its main is in a large frame, are jobs too (`server/frameComponents.ts`,
   `server/frameChange/changeComponent.ts`). The command runs on the job's copy of the canvas over a host that notes

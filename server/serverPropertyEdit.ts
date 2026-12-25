@@ -18,6 +18,7 @@ import { commitServerPropertyEdit } from './db/writes/componentTransaction.ts'
 import { outlineColumns, writeOutlined } from './db/writes/frameOutline.ts'
 import { syncAssetRefs } from './db/writes/frameRow.ts'
 import { versionCanvas } from './db/writes/versionQueue.ts'
+import { laneOf } from './frameChange/run.ts'
 import { htmlLoaded } from './frameHtml.ts'
 import { currentFrameMap, keepFrameMap } from './frameMaps.ts'
 import { detached, transaction } from './journal.ts'
@@ -88,7 +89,7 @@ export async function writeServerProperty(frame: Frame, input: unknown, actor: A
   let publish: (() => void) | undefined
   try {
     const result = await commitServerPropertyEdit(
-      { canvasId, frameId, source, version, principal, components, busy, isCurrent, beforeCommit },
+      { canvasId, frameId, source, version, principal, components, lane: laneOf(actor), busy, isCurrent, beforeCommit },
       input,
       async (tx, patch) => {
         const patched = patchView(html, patch, currentFrameMap(frame, components))
