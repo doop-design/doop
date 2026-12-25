@@ -129,7 +129,7 @@ One line each; the reference page has the detail.
 ## 9. CI/CD and Delivery
 
 - GitHub Actions:
-  - `.github/workflows/ci.yml` runs on PRs and pushes to `main`. It runs `typecheck`, `lint` (oxlint,
+  - `.github/workflows/ci.yml` runs on PRs, in the merge queue and on pushes to `main`. It runs `typecheck`, `lint` (oxlint,
     `format:check`, `doc-lint` and `knip`), `build`, four test shards and a separate actor job.
     The `commit-message` job checks the PR title. A new push cancels superseded PR runs.
   - `.github/dependabot.yml` - weekly updates for Bun, Cargo, Swift, Gradle and GitHub Actions,

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue tests a PR on top of main and what is queued ahead of it.
+  merge_group:
 
 # A new push to the same PR supersedes the run in flight; main is never cancelled.
 concurrency:
