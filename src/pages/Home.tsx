@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { ClientCanvas, CanvasMeta, WorkspaceSummary } from '../../shared/types'
 import { folderRoleAllows, type FolderSummary } from '../../shared/folders'
 import { colorFor } from '../../shared/types'
 import { MAX_CANVAS_NAME } from '../../shared/pages'
 import { api, errorMessage, paywalledWorkspace } from '../lib/api'
 import { authClient } from '../lib/auth'
-import { useUserEvents } from '../hooks/use-user-events'
+import { subscribeUserEvents } from '../lib/userEvents'
 import { navigate } from '../lib/navigate'
 import { timeAgo } from '../lib/time'
 import { useStore } from '../lib/store'
@@ -139,15 +139,15 @@ export function Home() {
     reload()
   }, [])
 
-  /* a canvas shared with (or taken from) this account, elsewhere: refetch so
-     "Shared with me" follows without a reload */
-  useUserEvents((event) => {
-    if (event.type !== 'canvases') return
+  const refreshShares = useEffectEvent(() => {
     reload()
-    /* a folder shared with them, or taken away */
     const workspaceId = workspaceOf(scope)
     if (workspaceId) loadFolders(workspaceId)
   })
+  const userId = session?.user.id
+  useEffect(() => {
+    if (userId) return subscribeUserEvents(userId, 'canvases', () => refreshShares())
+  }, [userId])
 
   /* ⌘/ hands the keyboard to the composer; ⌘K opens the rail's search */
   useEffect(() => {

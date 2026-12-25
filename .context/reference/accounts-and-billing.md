@@ -270,8 +270,11 @@ page: [INDEX.md](INDEX.md).
 - Outside a canvas room, `GET /api/me/events` (`server/userEvents.ts`, Server-Sent Events, one
   stream per tab) pings a user's open pages with `{ type: 'canvases' }` when a canvas or workspace
   membership adds or removes them (the workspace pings come from `addMember`, `removeMember`,
-  `acceptInvite` and `deleteWorkspace` themselves). Home (`src/hooks/use-user-events.ts`) refetches
-  on each ping and every time the stream opens, dropping a response older than one already shown.
+  `acceptInvite` and `deleteWorkspace` themselves). Home (`src/pages/Home.tsx`) refetches
+  on each membership ping and every time the stream opens, dropping a response older than one
+  already shown. The desktop relay shares this stream (`src/lib/userEvents.ts`) and checks for
+  queued work on a `local-agent` ping. If a proxy error closes the stream permanently, the client
+  opens a new stream with backoff while subscribers remain.
   Inviting someone to a canvas also emails them once (`server/canvasShares.ts`, SMTP only). Tests:
   `canvasShares.test.ts`, `userEvents.server.test.ts`.
 

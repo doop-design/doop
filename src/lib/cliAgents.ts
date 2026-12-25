@@ -47,20 +47,25 @@ export function resetCliAgents() {
   useCliAgents.setState({ preferences: null, native: {} })
 }
 
-async function readNative(userId: string, agent: CliAgentId, options: { models?: boolean; fresh?: boolean } = {}) {
+async function readNative(
+  userId: string,
+  agent: CliAgentId,
+  options: { models?: boolean; fresh?: boolean } = {},
+  signal?: AbortSignal,
+) {
   if (!shellRunsCliAgent(agent)) return undefined
   const native = await invokeShell<CliNativeStatus>('cli_agent_status', { userId, agent, ...options })
-  useCliAgents.setState((state) => ({ native: { ...state.native, [agent]: native } }))
+  if (!signal?.aborted) useCliAgents.setState((state) => ({ native: { ...state.native, [agent]: native } }))
   return native
 }
 
 /** Reads the account's settings and, in the desktop app, each agent on this computer. */
-export async function refreshCliAgents(userId: string, options: { fresh?: boolean } = {}) {
+export async function refreshCliAgents(userId: string, options: { fresh?: boolean } = {}, signal?: AbortSignal) {
   const [preferences] = await Promise.all([
     api.cliAgents(),
-    ...CLI_AGENTS.map((agent) => readNative(userId, agent, options)),
+    ...CLI_AGENTS.map((agent) => readNative(userId, agent, options, signal)),
   ])
-  useCliAgents.setState({ preferences })
+  if (!signal?.aborted) useCliAgents.setState({ preferences })
   return useCliAgents.getState()
 }
 
