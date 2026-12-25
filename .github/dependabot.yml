@@ -85,6 +85,7 @@ updates:
     directories:
       - /
       - /.github/actions/setup
+      - /.github/actions/setup-chrome
       - /.github/actions/setup-desktop
     schedule:
       interval: weekly

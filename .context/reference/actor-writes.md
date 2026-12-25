@@ -244,5 +244,6 @@ page: [INDEX.md](INDEX.md).
 
 - Tests: `tests/canvasActors.server.test.ts`, `tests/actorRenderedFrames.test.ts`, `tests/frameReadBudget.test.ts`,
   `tests/engineWorkBudget.fast.test.ts`, `tests/actorWriter.test.ts`.
-- `bun run test:actors [files]` starts an isolated local Durable Actors runtime for the tests.
+- `bun run test:actors [files]` starts an isolated local Durable Actors runtime for the tests: with no files named,
+  every test file gated on one ([TESTING.md](../TESTING.md)).
   On Windows, `bun run test:linux:actors [files]` runs them in the Linux test container with Docker.
