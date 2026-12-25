@@ -7,7 +7,8 @@ import { Input, type AtRule, type ChildNode, type Node, type Root, type Rule } f
 import tokenizer from 'postcss/lib/tokenize'
 import safeParse from 'postcss-safe-parser'
 import selectorParser, { type Node as SelectorNode } from 'postcss-selector-parser'
-import { parseHtml as parse } from './componentEngine.ts'
+import { carriedStyleRenamer } from './carriedStyleNames.ts'
+import { attrOf, escapeAttr, parseHtml as parse, type Located } from './componentEngine.ts'
 import { elementIs } from './parse5Select.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 
@@ -349,6 +350,7 @@ function compoundInState(wanted: Tokens, tokens: Tokens): boolean {
 /** What a main is made of: its own elements, and apart from them the components nested in it;
  *  and the elements it sits in, nearest first. */
 interface SubtreeTokens {
+  scopes: Set<string>
   own: Tokens
   nested: Tokens
   ancestors: Element[]
@@ -505,14 +507,16 @@ function addTokens(el: Element, tokens: Tokens) {
 function tokensOf(root: Element, isNested: (el: Element) => boolean): Omit<SubtreeTokens, 'ancestors'> {
   const own = noTokens()
   const nested = noTokens()
-  const add = addTokens
+  const scopes = new Set<string>()
   const stack: { el: Element; inside: boolean }[] = [{ el: root, inside: false }]
   for (let next = stack.pop(); next; next = stack.pop()) {
     const inside = next.inside || (next.el !== root && isNested(next.el))
-    add(next.el, inside ? nested : own)
+    addTokens(next.el, inside ? nested : own)
+    const scope = attrOf(next.el, DOOP_ATTR.carriedScope)
+    if (scope) scopes.add(scope)
     for (const child of next.el.childNodes) if ('tagName' in child) stack.push({ el: child, inside })
   }
-  return { own, nested }
+  return { own, nested, scopes }
 }
 
 const isInstanceRoot = (el: Element) => el.attrs.some((attr) => attr.name === DOOP_ATTR.instance)
@@ -520,7 +524,12 @@ const isInstanceRoot = (el: Element) => el.attrs.some((attr) => attr.name === DO
 function mainTokens(root: Element, variantAttrs: string[]): SubtreeTokens {
   const tokens = tokensOf(root, isInstanceRoot)
   for (const name of variantAttrs) tokens.own.attrs.add(name)
-  return { ...tokens, ancestors: ancestorsOf(root) }
+  const ancestors = ancestorsOf(root)
+  for (const el of ancestors) {
+    const scope = attrOf(el, DOOP_ATTR.carriedScope)
+    if (scope) tokens.scopes.add(scope)
+  }
+  return { ...tokens, ancestors }
 }
 
 /** Each element the main sits in, nearest first: what an ancestor compound may name. */
@@ -610,6 +619,133 @@ const MANAGED_STYLE_ATTRS = new Set<string>([
   DOOP_ATTR.componentSource,
 ])
 
+const CARRIED_SCOPE = new RegExp(`\\[${DOOP_ATTR.carriedScope}="([^"]+)"\\]`, 'g')
+
+function carriedScopes(text: string) {
+  return new Set([...text.matchAll(CARRIED_SCOPE)].map((m) => m[1]!))
+}
+
+function firstCarriedScope(text: string) {
+  return text.matchAll(CARRIED_SCOPE).next().value?.[1]
+}
+
+function remainingCarriedCss(css: string, keepSelector: (selector: string) => string, hasInline: boolean) {
+  const root = safeParse(css)
+  if (root.toString() !== css) return css
+  let changed = false
+  root.walkRules((rule) => {
+    const selectors = selectorsOf(rule.selector)
+    const keep = selectors.map(keepSelector).filter(Boolean)
+    if (keep.length === selectors.length && keep.every((part, i) => part === selectors[i])) return
+    changed = true
+    if (keep.length) rule.selector = keep.join(', ')
+    else rule.remove()
+  })
+  if (!changed) return css
+  root.walkAtRules((rule) => {
+    if (rule.nodes?.length === 0 && groupOf(rule)) rule.remove()
+  })
+  if (
+    !hasInline &&
+    root.nodes.every((node) => node.type === 'atrule' && ['font-face', 'keyframes'].includes(atName(`@${node.name}`)))
+  )
+    return ''
+  return root.toString()
+}
+
+export function carriedStyleEdits(doc: Tree.Document, main: Located, previous: string, css: string) {
+  const copied = carriedScopes(previous)
+  if (!copied.size && !/@(?:-webkit-)?(?:keyframes|font-face)\b/i.test(css)) return []
+  const component = attrOf(main.el, DOOP_ATTR.component)
+  const taken = carriedScopes(css)
+  const owned = new Set<string>()
+  const styles: Element[] = []
+  const others = new Map<Element, string>()
+  walkElements(doc, (el) => {
+    const offset = el.sourceCodeLocation?.startOffset
+    if (offset === undefined) return
+    const scope = attrOf(el, DOOP_ATTR.carriedScope)
+    if (scope) taken.add(scope)
+    if (offset >= main.start && offset < main.end) {
+      if (scope && copied.has(scope)) owned.add(scope)
+    } else if (el.tagName === 'style' && el.attrs.some((attr) => attr.name === DOOP_ATTR.carried)) {
+      styles.push(el)
+    } else if (scope && ![el, ...ancestorsOf(el)].some((node) => attrOf(node, DOOP_ATTR.instance) === component)) {
+      others.set(el, scope)
+    }
+  })
+  if (!styles.length) return []
+
+  const shared = new Set(others.values())
+  const copies = new Map<string, string>()
+  const keepSelector = (selector: string) => {
+    const scope = firstCarriedScope(selector)
+    if (!scope || !owned.has(scope)) return selector
+    if (!shared.has(scope)) return ''
+    if (!copies.has(scope)) {
+      const base = scope.replace(/[^\w-]/g, '-') + '-copy'
+      let next = base
+      for (let n = 2; taken.has(next); n++) next = `${base}-${n}`
+      taken.add(next)
+      copies.set(scope, next)
+    }
+    return selector.replaceAll(
+      `[${DOOP_ATTR.carriedScope}="${scope}"]`,
+      `[${DOOP_ATTR.carriedScope}="${copies.get(scope)}"]`,
+    )
+  }
+
+  const inline = new Map<Element, string>()
+  const remember = (node: Element) => {
+    const offset = node.sourceCodeLocation?.startOffset
+    if (offset === undefined || (offset >= main.start && offset < main.end)) return
+    const value = attrOf(node, 'style')
+    if (value) inline.set(node, `{${value}}`)
+  }
+  for (const other of others.keys()) {
+    remember(other)
+    walkElements(other, remember)
+  }
+
+  const edits: { start: number; end: number; text: string }[] = []
+  for (const el of styles) {
+    const loc = el.sourceCodeLocation
+    const first = el.childNodes[0]
+    if (!loc?.startTag || !loc.endTag || !first || !('value' in first)) continue
+    const remaining = owned.size ? remainingCarriedCss(first.value, keepSelector, inline.size > 0) : first.value
+    if (!remaining) {
+      edits.push({ start: loc.startOffset, end: loc.endOffset, text: '' })
+      continue
+    }
+    const rename = carriedStyleRenamer(
+      css,
+      remaining,
+      (firstCarriedScope(remaining) ?? 'carried').replace(/[^\w-]/g, '-'),
+      [...inline.values()].join('\n'),
+    )
+    if (!rename && remaining === first.value) continue
+    edits.push({
+      start: loc.startTag.endOffset,
+      end: loc.endTag.startOffset,
+      text: rename ? rename(remaining) : remaining,
+    })
+    if (rename) for (const [node, value] of inline) inline.set(node, rename(value))
+  }
+  for (const [node, scope] of others) {
+    const range = node.sourceCodeLocation?.attrs?.[DOOP_ATTR.carriedScope]
+    const next = copies.get(scope)
+    if (range && next)
+      edits.push({ start: range.startOffset, end: range.endOffset, text: `${DOOP_ATTR.carriedScope}="${next}"` })
+  }
+  for (const [node, value] of inline) {
+    const range = node.sourceCodeLocation?.attrs?.style
+    const next = value.slice(1, -1)
+    if (range && next !== attrOf(node, 'style'))
+      edits.push({ start: range.startOffset, end: range.endOffset, text: `style="${escapeAttr(next)}"` })
+  }
+  return edits
+}
+
 /** Everything in a frame's own stylesheets (never another component's copy, nor a managed block). */
 export function frameStylesheets(html: string): string {
   const doc = parse(html)
@@ -691,6 +827,10 @@ export function extractComponentCss(
       if (node.kind === 'atomic') return []
       const selectors = selectorsOf(node.selector).flatMap((selector) => {
         if (isDocumentSelector(selector)) return []
+        if (!trusted && selector.includes(DOOP_ATTR.carriedScope)) {
+          const mark = firstCarriedScope(selector)
+          if (mark && !tokens.scopes.has(mark)) return []
+        }
         const relevant: Kept | null =
           relevantSelector(selector, tokens) ??
           (trusted && anchored(selector, tokens.own, root.tagName)
