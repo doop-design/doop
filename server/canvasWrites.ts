@@ -50,6 +50,7 @@ import {
 } from './componentActions.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { createWithWorker, editWithWorker, saveWithWorker, type SavedFrame } from './frameEdit.ts'
+import { restoreWithWorker } from './frameRestore.ts'
 import { appendWithWorker, settleWithWorker, type InlineChunk } from './frameStream.ts'
 import { inOrder, writesAhead } from './frameChange/order.ts'
 import { frameAssets, INLINE_REFUSAL } from './frameAssets.ts'
@@ -203,7 +204,7 @@ export type DeleteFrameCommand = {
   ifUpdatedAt?: number
 }
 
-/** A frame put back to one of its recorded versions (actions.restoreFrameVersion). */
+/** A frame put back to one of its recorded versions (server/frameRestore.ts). */
 export type RestoreVersionCommand = {
   type: 'restore-version'
   frameId: string
@@ -758,8 +759,7 @@ const local = {
   'agent-approval': (_canvasId, command) =>
     actions.agentSetFrameApproval(command.frameId, command.status, command.user, command.actor),
   'delete-frame': (_canvasId, command) => actions.deleteFrame(command.frameId, command.actor),
-  'restore-version': (_canvasId, command) =>
-    actions.restoreFrameVersion(command.frameId, command.versionId, command.actor),
+  'restore-version': (_canvasId, command) => restoreWithWorker(command),
   'stamp-element-id': (_canvasId, command) =>
     actions.ensureElementId(command.frameId, command.selector, command.by, command.like, command.elementId),
   'stamp-element-ids': (_canvasId, command) => actions.stampElementIds(command.frameId, command.selectors, command.ids),

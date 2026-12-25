@@ -163,6 +163,8 @@ page: [INDEX.md](INDEX.md).
   `shared/streamCommands.ts`, and filed by `actions.commitStreamStep`; the small ones are worked out on the request
   thread. A chunk that is refused, or answered busy, leaves the stream open for the same chunk to come again
   (`chunkComesAgain`). A chunk that arrives while its idle stream settles waits for that.
+  Restoring a version of a large frame, or a large version, and showing one before it is restored are jobs too
+  (`server/frameRestore.ts`, `server/frameChange/restoreFrame.ts`; tests in `restoreVersions.test.ts`).
   Jobs that prepare a document share one private copy of the canvas (`server/frameChange/canvasCopy.ts`) and one
   way to answer what it lacks (`answers.ts`); `size.ts` says which frames are large.
   Local browser saves (frame PATCH with HTML, marked `browser` on `write-frame`) have a separate worker, so a
