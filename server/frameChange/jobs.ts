@@ -1,10 +1,16 @@
 import type { WorkerReply } from '../workerOperation.ts'
 import { editFrame } from './editFrame.ts'
+import { restoreFrame, showVersion } from './restoreFrame.ts'
+import { restyleFrames } from './restyleFrames.ts'
 import { reviewFrame } from './reviewFrame.ts'
+import { streamFrame } from './streamFrame.ts'
 
 /** The heavy work on frame HTML: plain functions of their input, run on a worker (run.ts). A new kind of work is
  *  a function here, not a worker file of its own. */
-export const jobs = { editFrame, reviewFrame } satisfies Record<string, (input: never) => WorkerReply<unknown>>
+export const jobs = { editFrame, restoreFrame, restyleFrames, reviewFrame, showVersion, streamFrame } satisfies Record<
+  string,
+  (input: never) => WorkerReply<unknown>
+>
 
 type Jobs = typeof jobs
 export type JobName = keyof Jobs

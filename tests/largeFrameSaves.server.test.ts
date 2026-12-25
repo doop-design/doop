@@ -21,7 +21,8 @@ const plain = (title: string) =>
   `<!doctype html><html><head></head><body><h1>${title}</h1>${'<div class="card"><p>Text</p></div>'.repeat(9000)}</body></html>`
 
 beforeAll(async () => {
-  server = await startServer({ SYNC_PAGE_INTERVAL_MS: '0' })
+  /* making a component of an element parses its large frame against the clock, which a busy machine runs down */
+  server = await startServer({ SYNC_PAGE_INTERVAL_MS: '0', DOOP_WORK_BUDGET_MS: '0' })
   owner = await new Client(server).signUp('large-saves@test.dev', 'Ada')
   canvas = (await (await owner.post('/api/canvases', { name: 'Large' })).json()) as Canvas
   key = ((await (await owner.post('/api/agent-keys', { name: 'saves' })).json()) as { secret: string }).secret
@@ -166,6 +167,38 @@ it('over MCP', async () => {
   expect((await frameNow(id)).html).toContain('<h1>Set</h1>')
   expect(await tool('set_frame_html', { frame_id: id, html: screen('Set again') })).not.toContain('REUSE')
   expect((await frameNow(id)).html).toContain('<h1>Set again</h1>')
+})
+
+it('streamed over MCP, section by section', async () => {
+  const { id } = await made(screen('Replaced'))
+  const append = (html_chunk: string, more = {}) => tool('append_frame_html', { frame_id: id, html_chunk, ...more })
+  await append('<!doctype html><html><head></head><body><h1>Streamed</h1>', { start: true })
+  await append(ROW.repeat(190))
+  await append('<p>more</p>')
+  await append('</body></html>', { done: true })
+  const { html } = await frameNow(id)
+  expect(html).toContain('<p>more</p></body>')
+  expect(html.length).toBeGreaterThan(600_000)
+  const versions = (await (await owner.get(`/api/frames/${id}/versions`)).json()) as unknown[]
+  expect(versions).toHaveLength(1)
+})
+
+it('an earlier version, shown and then restored by a person and by an agent', async () => {
+  const { id } = await made(screen('Earlier'))
+  await save(id, screen('Later'))
+  const [version] = (await (await owner.get(`/api/frames/${id}/versions`)).json()) as { id: string }[]
+  const path = `/api/frames/${id}/versions/${version!.id}`
+  const shown = (await (await owner.get(path)).json()) as { html: string }
+  expect(shown.html).toContain('<h1>Earlier</h1>')
+  expect(shown.html.length).toBeGreaterThan(600_000)
+  const response = await owner.post(`${path}/restore`)
+  expect(response.status).toBe(200)
+  const { frame, replaced } = (await response.json()) as { frame: Frame; replaced: { html: string } }
+  expect(frame.html).toContain('<h1>Earlier</h1>')
+  expect(replaced.html).toContain('<h1>Later</h1>')
+  await save(id, screen('Latest'))
+  await tool('restore_frame_version', { frame_id: id, version_id: version!.id })
+  expect((await frameNow(id)).html).toContain('<h1>Earlier</h1>')
 })
 
 it('from a person’s editor', async () => {

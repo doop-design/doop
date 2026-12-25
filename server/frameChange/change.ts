@@ -75,13 +75,19 @@ async function workOut<Name extends JobName>(
   { canvasId, job, lane, complete }: Pick<FrameChange<Name, unknown>, 'canvasId' | 'job' | 'lane' | 'complete'>,
   input: JobInput<Name>,
 ): Promise<JobOutput<Name>> {
-  const output = outputOf(await runJob(job, input, lane), canvasId)
+  const output = await jobOutput(canvasId, job, input, lane)
   const completed = complete?.(output, input)
   return completed ? workOut({ canvasId, job, lane, complete }, completed) : output
 }
 
-/** A worker's answer, its work charged to the operation in progress. */
-function outputOf<Output>(reply: WorkerReply<Output>, canvasId: string): Output {
+/** What a job answers, its work charged to the operation in progress. By itself, for work that changes nothing. */
+export async function jobOutput<Name extends JobName>(
+  canvasId: string,
+  job: Name,
+  input: JobInput<Name>,
+  lane: Lane,
+): Promise<JobOutput<Name>> {
+  const reply: WorkerReply<JobOutput<Name>> = await runJob(job, input, lane)
   chargeWorkerWork(reply)
   if (reply.ok) return reply.output
   if (reply.reason) throw new WorkBudgetError(currentOperation()?.name ?? 'change a frame', canvasId, reply.reason)

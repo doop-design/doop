@@ -50,6 +50,8 @@ import {
 } from './componentActions.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { createWithWorker, editWithWorker, saveWithWorker, type SavedFrame } from './frameEdit.ts'
+import { restoreWithWorker } from './frameRestore.ts'
+import { appendWithWorker, settleWithWorker, type InlineChunk } from './frameStream.ts'
 import { inOrder, writesAhead } from './frameChange/order.ts'
 import { frameAssets, INLINE_REFUSAL } from './frameAssets.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
@@ -202,7 +204,7 @@ export type DeleteFrameCommand = {
   ifUpdatedAt?: number
 }
 
-/** A frame put back to one of its recorded versions (actions.restoreFrameVersion). */
+/** A frame put back to one of its recorded versions (server/frameRestore.ts). */
 export type RestoreVersionCommand = {
   type: 'restore-version'
   frameId: string
@@ -724,7 +726,8 @@ const local = {
   },
   'write-frame': (canvasId, command) => saveLocally(canvasId, command),
   'append-frame-html': (_canvasId, command) => appendLocally(command),
-  'settle-stream': (_canvasId, command) => actions.settleStream(command.frameId, command.lastActivity),
+  'settle-stream': (_canvasId, command) =>
+    settleWithWorker(command, () => actions.settleStream(command.frameId, command.lastActivity)),
   'close-stream': (_canvasId, command) => actions.closeStream(command.frameId, command.lastActivity),
   /* the tokens are read in the same step as the write, so no other write can come between */
   'create-tokens': (canvasId, command) =>
@@ -756,8 +759,7 @@ const local = {
   'agent-approval': (_canvasId, command) =>
     actions.agentSetFrameApproval(command.frameId, command.status, command.user, command.actor),
   'delete-frame': (_canvasId, command) => actions.deleteFrame(command.frameId, command.actor),
-  'restore-version': (_canvasId, command) =>
-    actions.restoreFrameVersion(command.frameId, command.versionId, command.actor),
+  'restore-version': (_canvasId, command) => restoreWithWorker(command),
   'stamp-element-id': (_canvasId, command) =>
     actions.ensureElementId(command.frameId, command.selector, command.by, command.like, command.elementId),
   'stamp-element-ids': (_canvasId, command) => actions.stampElementIds(command.frameId, command.selectors, command.ids),
@@ -870,6 +872,8 @@ const WRITES_HTML: ReadonlySet<CanvasWrite['type']> = new Set([
   'write-frame',
   'edit-frame-html',
   'append-frame-html',
+  'settle-stream',
+  'close-stream',
   'change-instances',
   'restore-version',
   'stamp-element-id',
@@ -1097,7 +1101,16 @@ function heldOf(frame: Frame, surface: Surface): Existing {
 }
 
 /** A stream's chunk: the inline-data check the MCP tool made, then the append. */
-function appendLocally(command: AppendFrameHtmlCommand): AppendFrameHtmlResult {
+function appendLocally(command: AppendFrameHtmlCommand): AppendFrameHtmlResult | Promise<AppendFrameHtmlResult> {
+  const frame = store.getFrame(command.frameId)
+  if (!frame) return { ok: false, missing: true }
+  return appendWithWorker(frame, command, {
+    here: () => appendInline(command),
+    refused: (found) => chunkRefusal(found, command.inline),
+  })
+}
+
+function appendInline(command: AppendFrameHtmlCommand): AppendFrameHtmlResult {
   const current = store.getFrame(command.frameId)
   if (!current) return { ok: false, missing: true }
   /* the submitted text, joined to the end of its stream so far (shared/streamCommands.ts) */
@@ -1106,19 +1119,23 @@ function appendLocally(command: AppendFrameHtmlCommand): AppendFrameHtmlResult {
     stream: actions.streamState(command.frameId),
     html: current.html,
   })
-  if (found && !command.inline) throw new WriteRefusedError(INLINE_REFUSAL)
-  const refusal = found && describeInlineData(found.found, command.inline)
-  /* refused only for what it completes: the earlier pieces are in the frame already */
-  const inline =
-    refusal && found.completes
-      ? `${refusal.replace('Refused, nothing was written:', 'Refused, this chunk was not written:')}\nThe size above counts what your earlier chunks sent too: the start of that block is already in the frame. Begin the frame again (start=true) and stream it without the block.`
-      : refusal
-  if (inline) return { ok: false, inline }
+  if (found) return chunkRefusal(found, command.inline)
   const frame = actions.appendFrameHtml(command.frameId, command.chunk, command.actor, {
     ...(command.start !== undefined ? { start: command.start } : {}),
     ...(command.done !== undefined ? { done: command.done } : {}),
   })
   return frame ? { ok: true, frame } : { ok: false, missing: true }
+}
+
+function chunkRefusal({ found, completes }: InlineChunk, surface: Surface | undefined): InlineRefusal {
+  const refusal = surface && describeInlineData(found, surface)
+  if (!refusal) throw new WriteRefusedError(INLINE_REFUSAL)
+  if (!completes) return { ok: false, inline: refusal }
+  /* refused only for what it completes: the earlier pieces are in the frame already */
+  return {
+    ok: false,
+    inline: `${refusal.replace('Refused, nothing was written:', 'Refused, this chunk was not written:')}\nThe size above counts what your earlier chunks sent too: the start of that block is already in the frame. Begin the frame again (start=true) and stream it without the block.`,
+  }
 }
 
 /* ------------------------------------------------------------------ */

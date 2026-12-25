@@ -60,7 +60,9 @@ page: [INDEX.md](INDEX.md).
   prepared for a write (`shared/framePatch.ts`) or shown to an agent (`shared/agentFrame.ts`). The answer is
   always what the whole document gives. Where only that can tell, the map answers undefined and the caller
   reads all of it: a frame holding a component's main, a definition replaced since the map was made, markup
-  left open ahead of an instance, or too much changed to parse on the request thread (`MAX_PARSE_HERE`). A map
+  left open ahead of an instance, or too much changed to parse on the request thread (`MAX_PARSE_HERE`). A row's
+  save uses the map only when the HTML it is of is still in memory (`mapAtHand`): after a design is replaced whole,
+  a worker converts the new one rather than the request thread writing the old one out to compare. A map
   comes from a page read, a save or a re-render and goes when the page leaves memory. Beside a frame's HTML it
   holds the references and not the source, which it puts together when asked. A function that builds one must
   not close over the source. Tests: `frameLift.fast.test.ts`, `framePatch.fast.test.ts` (each edit against the
@@ -115,7 +117,12 @@ page: [INDEX.md](INDEX.md).
   A token write that renames nothing reads no frame at all unless its values (or the values they alias) name a
   font family the canvas can load, since only a font face or hosted-font link can then change one
   (`restylesNoFrame` in `shared/tokenCommands.ts`); any other restyle reads only frames whose text could change
-  (`mayRestyle`), on the server as in an actor. Large local passes run on a worker before the write. Every rename of
+  (`mayRestyle`), on the server as in an actor. A large local pass is worked out on a worker ahead of the write
+  (`server/tokenRestyle.ts`, the `restyleFrames` job), which writes each frame out from its references too. Frames that
+  changed meanwhile are done again there, and the whole pass where a token, font or component did, three times at most:
+  then nothing is written and the answer is a 503 (`CanvasBusyError`), which the editor sends again. The write takes
+  each frame by its version and never reads one it did not change. Tests in `largeTokenRename.server.test.ts` and
+  `largeCanvasOpen.server.test.ts`. Every rename of
   one write (a `set_tokens` batch, a `set_token_themes` list) is applied in the same pass, so a batch reads each frame
   once, the values it set included. On the server each frame of the pass is charged to the operation's restyle budget (`restyleWork` in
   `server/workBudget.ts`, `DOOP_WORK_BUDGET_RESTYLE_MS`, 20 s): a pass that goes over refuses the whole token write,
