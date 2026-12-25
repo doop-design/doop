@@ -68,8 +68,6 @@ export interface SubscriptionPatch {
   stripeSubscriptionId: string | null
   currentPeriodEnd: number | null
   cancelAtPeriodEnd: boolean
-  /** when it was read from Stripe (epoch s): of two reads, the older must not land last */
-  billingEventAt: number
 }
 
 /** A subscription as Stripe has it now. */
@@ -82,7 +80,7 @@ interface CurrentSubscription {
   patch: SubscriptionPatch
 }
 
-function subscriptionPatch(sub: Stripe.Subscription, readAt: number): SubscriptionPatch {
+function subscriptionPatch(sub: Stripe.Subscription): SubscriptionPatch {
   const item = sub.items.data[0]
   const interval = item?.price.recurring?.interval
   /* current_period_end moved from the subscription to its items in the
@@ -98,7 +96,6 @@ function subscriptionPatch(sub: Stripe.Subscription, readAt: number): Subscripti
     stripeSubscriptionId: sub.id,
     currentPeriodEnd: periodEnd ? periodEnd * 1000 : null,
     cancelAtPeriodEnd: sub.cancel_at_period_end,
-    billingEventAt: readAt,
   }
 }
 
@@ -166,14 +163,13 @@ export async function createPortal(ws: BillableWorkspace & { stripeCustomerId: s
 
 /** Ask Stripe for a subscription; null for one it does not know. */
 export async function readSubscription(id: string): Promise<CurrentSubscription | null> {
-  const readAt = Math.floor(Date.now() / 1000)
   try {
     const sub = await stripe().subscriptions.retrieve(id)
     return {
       id: sub.id,
       workspaceId: sub.metadata?.workspaceId,
       createdAt: sub.created,
-      patch: subscriptionPatch(sub, readAt),
+      patch: subscriptionPatch(sub),
     }
   } catch (err) {
     if (isUnknownToStripe(err)) return null

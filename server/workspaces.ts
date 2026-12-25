@@ -516,7 +516,9 @@ const BILLING_COLUMNS = {
 }
 
 type BillingFields = Pick<WorkspaceRecord, keyof typeof BILLING_COLUMNS>
-type BillingChange = Partial<billing.SubscriptionPatch & Pick<WorkspaceRecord, 'seatsBought' | 'updatedAt'>>
+type BillingChange = Partial<
+  billing.SubscriptionPatch & Pick<WorkspaceRecord, 'seatsBought' | 'billingEventAt' | 'updatedAt'>
+>
 
 /** The workspace with the billing fields Postgres holds: what a checkout, the portal, a sync and a
  *  seat change decide from. Undefined once its row is gone. */
@@ -578,8 +580,10 @@ const hasLiveSubscription = (row: BillingFields) => !!row.stripeSubscriptionId &
  *  subscription is cancelled first: once the row is written, nothing leads back to it. */
 function applySubscription(id: string, subscriptionId: string): Promise<billing.SubscriptionPatch | undefined> {
   return onBillingChain(id, async () => {
-    const [row, reported] = await Promise.all([billingFields(id), billing.readSubscription(subscriptionId)])
-    if (!row || !reported || (reported.workspaceId && reported.workspaceId !== id)) return undefined
+    /* the row first: what another server stores from here on makes Stripe's answer below an old one */
+    const row = await billingFields(id)
+    const reported = row && (await billing.readSubscription(subscriptionId))
+    if (!reported || (reported.workspaceId && reported.workspaceId !== id)) return undefined
     const onFile =
       row.stripeSubscriptionId && row.stripeSubscriptionId !== reported.id
         ? await billing.readSubscription(row.stripeSubscriptionId)
@@ -591,10 +595,11 @@ function applySubscription(id: string, subscriptionId: string): Promise<billing.
       if (!replaces) return undefined
     }
     const stored = await changeBilling(id, (now) => {
-      /* another server got here first: what was decided above no longer holds */
-      if (now.stripeSubscriptionId !== row.stripeSubscriptionId) throw new Error('the subscription on file changed')
-      if (now.billingEventAt !== null && reported.patch.billingEventAt < now.billingEventAt) return undefined
-      return { ...reported.patch, updatedAt: Date.now() }
+      if (now.billingEventAt !== row.billingEventAt) throw new Error('another server stored a subscription meanwhile')
+      const at = Date.now()
+      /* always past the last one, whatever the clocks say: a repeat would hide this write */
+      const billingEventAt = Math.max(Math.floor(at / 1000), (now.billingEventAt ?? 0) + 1)
+      return { ...reported.patch, billingEventAt, updatedAt: at }
     })
     return stored?.change
   })

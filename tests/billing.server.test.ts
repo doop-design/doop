@@ -429,24 +429,43 @@ describe('a billing change is stored before it is answered', () => {
     const id = await workspace('By hand')
     await server.sql(
       `update workspaces set stripe_customer_id = 'cus_by_hand', stripe_subscription_id = 'sub_by_hand',
-       status = 'active', billing_event_at = ${t0 + 1000} where id = '${id}'`,
+       status = 'active', billing_event_at = ${t0} where id = '${id}'`,
     )
     const portal = await owner.post(`/api/workspaces/${id}/billing/portal`)
     expect(await portal.json()).toEqual({ url: 'https://portal.example.test/cus_by_hand' })
     expect((await checkout(id, 1)).status).toBe(409)
 
-    /* the row says it holds a later answer from Stripe than the one this event gets */
-    const older = { workspaceId: id, status: 'canceled', subId: 'sub_by_hand' }
-    expect((await subscriptionChanges('evt_old', 'customer.subscription.deleted', t0 + 50, older)).status).toBe(200)
-    expect(await billingRow(id)).toMatchObject({ status: 'active' })
-
     stripe.subscriptions.set('sub_by_hand', { workspaceId: id, status: 'active', quantity: 3 })
     expect((await setSeats(id, 5)).status).toBe(200)
     expect(stripe.subscriptions.get('sub_by_hand')?.quantity).toBe(5)
 
-    await server.sql(`update workspaces set billing_event_at = 1 where id = '${id}'`)
     const synced = await owner.post(`/api/workspaces/${id}/billing/sync`)
     expect(await synced.json()).toMatchObject({ status: 'active', plan: 'team', seats: 5 })
+  })
+
+  it('takes what Stripe says now, however far the last stored answer is ahead of this clock', async () => {
+    const { id, subId } = await subscribed('Clock behind', 1)
+    await server.sql(`update workspaces set billing_event_at = ${t0 + 1000} where id = '${id}'`)
+    const ended = { workspaceId: id, status: 'canceled', subId }
+    expect((await subscriptionChanges('evt_end', 'customer.subscription.deleted', t0 + 1, ended)).status).toBe(200)
+    expect(await billingRow(id)).toMatchObject({ status: 'canceled' })
+  })
+
+  it('does not store an answer from Stripe when another server stored one since it asked', async () => {
+    const { id, subId } = await subscribed('Two servers', 1)
+    const news = { workspaceId: id, status: 'past_due', seats: 1, subId }
+    const release = stripe.hold()
+    const late = subscriptionChanges('evt_late', 'customer.subscription.updated', t0 + 1, news)
+    await expect.poll(() => stripe.held).toBe(1)
+    await server.sql(
+      `update workspaces set status = 'canceled', billing_event_at = billing_event_at + 1 where id = '${id}'`,
+    )
+    release()
+    /* not acknowledged, so Stripe sends it again and the server asks again */
+    expect((await late).status).toBe(500)
+    expect(await billingRow(id)).toMatchObject({ status: 'canceled' })
+    expect((await subscriptionEvent('evt_late', 'customer.subscription.updated', t0 + 1, news)).status).toBe(200)
+    expect(await billingRow(id)).toMatchObject({ status: 'past_due' })
   })
 
   it('unlocks the workspace whose checkout the browser comes back from, and no other', async () => {
@@ -496,6 +515,14 @@ describe('a billing change is stored before it is answered', () => {
       const { first, second, bought, onlySecondIsLeft } = await boughtTwice('Paid twice, reported backwards')
       expect((await bought(second, t0 + 5)).status).toBe(200)
       expect((await bought(first, t0)).status).toBe(200)
+      await onlySecondIsLeft()
+    })
+
+    it('when the row was last stored by a server whose clock is ahead', async () => {
+      const { id, first, second, bought, onlySecondIsLeft } = await boughtTwice('Paid twice, clock ahead')
+      expect((await bought(first, t0)).status).toBe(200)
+      await server.sql(`update workspaces set billing_event_at = ${t0 + 1000} where id = '${id}'`)
+      expect((await bought(second, t0 + 5)).status).toBe(200)
       await onlySecondIsLeft()
     })
 

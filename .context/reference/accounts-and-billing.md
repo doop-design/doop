@@ -316,6 +316,8 @@ page: [INDEX.md](INDEX.md).
   - The row mirrors Stripe, which is the truth. A webhook event only says which subscription to look at: what lands in
     the row is what Stripe answers for it then (`readSubscription`), so late or reordered events do no harm. The
     post-checkout sync does the same (`applySubscription`), one at a time per workspace, together with seat changes.
+    When another server stored one between the question and the write (`billing_event_at` moved), nothing is stored and
+    Stripe's next delivery asks again.
   - A workspace keeps one subscription. When Stripe reports another than the one on file, the live one stays, and of
     two live ones the one bought last. The other is cancelled before the row is written: if Stripe refuses that, the
     webhook answers 500 and the event's next delivery tries again.
