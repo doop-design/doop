@@ -525,7 +525,7 @@ function addFailureMessage(e: unknown, t: ReturnType<typeof useT>): string {
 
 type KindFilter = 'all' | AgentFeedbackKind
 
-/** What agents sent the Doop team: issues (report_issue) and ideas or praise
+/** Agent reports include issues (report_issue) and ideas or praise
  *  (share_feedback). Search and the kind filter run on the server, so older
  *  reports stay findable; the list loads a page at a time. */
 function AgentFeedbackList({ q }: { q: string }) {

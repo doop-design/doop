@@ -123,16 +123,20 @@ invisible draft shown on commit, a paged HTML read, and marking a person's reply
 
 The server registers the tools below. Integration tools check the person's connection when called.
 Nearly every tool also takes `agent_name`. **R** reads, **W** changes a canvas or other Doop
-state, **X** reaches outside Doop (a third-party service, the person's connected account, or the Doop team).
+state, **X** can reach a third-party service or the person's connected account.
 
-### Session and the Doop team (4)
+### Session and agent feedback (4)
+
+Both feedback tools save reports under **Admin → Agent feedback**. On `doop.design` and
+`www.doop.design`, the Doop team reads them. On other hosts, the instance admins read them.
+The guide, tool descriptions and receipts use the hostname in `BETTER_AUTH_URL` to name the reader.
 
 | Tool             | What it does                                                   | Kind |
 | ---------------- | -------------------------------------------------------------- | ---- |
 | `get_guide`      | Returns a guide topic; `doop-instructions` comes first         | R    |
 | `set_status`     | Shows what the agent is doing and starts a task in its history | W    |
-| `report_issue`   | Tells the Doop team where Doop got in the way                  | X    |
-| `share_feedback` | Ideas, improvements and praise for the Doop team               | X    |
+| `report_issue`   | Reports where Doop got in the way                              | W, X |
+| `share_feedback` | Shares ideas, improvements and praise about Doop               | W, X |
 
 ### Canvases and pages (16)
 

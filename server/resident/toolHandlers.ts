@@ -51,6 +51,7 @@ import { listedFrameVersions, sharedToolHandler } from '../sharedToolHandlers.ts
 import { runCanvasWrite } from '../canvasWrites.ts'
 import { websiteAccessErrorMessage } from '../websiteAccess.ts'
 import { recordAgentFeedback } from '../agentFeedback.ts'
+import { FEEDBACK_RECEIPT } from '../agentFeedbackReply.ts'
 import { pageInsights, topPages } from '../posthog/insights.ts'
 import { withPostHog } from '../posthog/extension.ts'
 import {
@@ -689,7 +690,7 @@ export async function runResidentTool(
           canvasId,
           userId: runState.payerId ?? store.getCanvas(canvasId)?.ownerId,
         })
-        return saved.ok ? ok('sent to the Doop team — carry on with the task') : fail(saved.error)
+        return saved.ok ? ok(FEEDBACK_RECEIPT) : fail(saved.error)
       }
       case 'list_posthog_pages':
       case 'get_page_insights': {

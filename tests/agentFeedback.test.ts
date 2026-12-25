@@ -1,8 +1,12 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { buildMcpServer } from '../server/mcp.ts'
 import { listAgentFeedback, recordAgentFeedback } from '../server/agentFeedback.ts'
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.resetModules()
+})
 
 vi.mock('../server/db/index.ts', async () => {
   const { migratedPglite } = await import('./support/pgliteSnapshot.ts')
@@ -12,6 +16,7 @@ vi.mock('../server/db/index.ts', async () => {
 })
 
 async function connectAs(userId: string) {
+  const { buildMcpServer } = await import('../server/mcp.ts')
   const server = buildMcpServer('Test Owner', userId)
   const client = new Client({ name: 'feedback-test-client', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()
@@ -72,6 +77,54 @@ it('stores ideas from share_feedback apart from issues', async () => {
   })
   expect(wrongKind.isError).toBe(true)
   await client.close()
+})
+
+it.each([
+  ['http://localhost:4300', "this instance's admins"],
+  ['https://design.example.org', "this instance's admins"],
+  ['https://staging.doop.design', "this instance's admins"],
+  ['https://doop.design.example.org', "this instance's admins"],
+  ['https://doop.design', 'the Doop team'],
+  ['https://www.doop.design', 'the Doop team'],
+  ['http://DOOP.design:8443', 'the Doop team'],
+])('names the same feedback recipient in the guide, tools and receipts on %s', async (origin, recipient) => {
+  // The guide and the resident tool descriptions are built at startup.
+  vi.stubEnv('BETTER_AUTH_URL', origin)
+  vi.resetModules()
+  const client = await connectAs('user-feedback')
+  try {
+    const { resolveActor } = await import('../server/actions.ts')
+    const { execTool, newRunState, RESIDENT_TOOLS } = await import('../server/resident.ts')
+    const actor = resolveActor({ name: 'Doop Agent', kind: 'agent' })
+    const { tools } = await client.listTools()
+    const guide = await client.callTool({ name: 'get_guide', arguments: { topic: 'doop-instructions' } })
+    expect(textOf(guide)).toContain(recipient)
+    for (const name of ['report_issue', 'share_feedback']) {
+      expect(tools.find((tool) => tool.name === name)?.description).toContain(recipient)
+      expect(RESIDENT_TOOLS.find((tool) => tool.name === name)?.description).toContain(recipient)
+      const input = { category: 'other', message: 'The ruler is hard to find' }
+      const result = await client.callTool({ name, arguments: input })
+      expect(result.isError).toBeFalsy()
+      const { note } = JSON.parse(textOf(result)) as { note: string }
+      expect(note).toContain(recipient)
+      if (recipient === 'the Doop team') {
+        expect(note).toBe('Thanks — the Doop team reads these. Carry on with your task.')
+      } else {
+        expect(note).toContain('Admin → Agent feedback')
+        expect(note).not.toContain('Doop team')
+      }
+      const resident = await execTool(
+        { type: 'tool_use', id: 'feedback', name, input },
+        'local-canvas',
+        actor,
+        newRunState({ payerId: 'user-resident' }),
+      )
+      expect(resident.is_error).toBeUndefined()
+      expect(resident.content).toBe(note)
+    }
+  } finally {
+    await client.close()
+  }
 })
 
 it('refuses a canvas the account cannot see', async () => {

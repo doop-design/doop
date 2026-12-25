@@ -9,7 +9,7 @@ import { env } from './env.ts'
  * does with what an agent made (deletes it, restores an earlier version,
  * writes back to it) — these decide what is worth investigating. From
  * agents: what an agent says about its own work (a tool that failed, a
- * report to the Doop team) — these explain why.
+ * report about Doop) — these explain why.
  *
  * Both are linked by the work item, which here is always the canvas, and by
  * the person. No key in the environment and every call quietly does

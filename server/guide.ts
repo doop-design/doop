@@ -9,6 +9,7 @@
 import { AGENT_ROLES } from '../shared/agents.ts'
 import { FREE_UPLOAD_BYTES, PRO_UPLOAD_BYTES } from '../shared/billing.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
+import { FEEDBACK_RECIPIENT } from './agentFeedbackReply.ts'
 
 export const IMAGE_UPLOAD_LIMITS = `max ${FREE_UPLOAD_BYTES / 1024 / 1024} MB on Free, ${PRO_UPLOAD_BYTES / 1024 / 1024} MB on Pro`
 
@@ -662,7 +663,8 @@ gives PNG, JPG or PDF, export_layer one element (get_guide export).
 
 ## Problems with Doop itself — report_issue and share_feedback
 
-Two tools reach the Doop team, never the humans on the canvas, and change no canvas:
+Both tools save reports for ${FEEDBACK_RECIPIENT}. They leave the canvas unchanged and
+send no message to anyone on it.
 
 - report_issue — Doop got in your way: a tool errored or did something other than its
   description says, this guide or a tool description left you guessing, a capability you
