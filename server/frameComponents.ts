@@ -99,10 +99,11 @@ export function updateComponentWithWorker(
 ): UpdateResult | Promise<UpdateResult> {
   const here = () => updateComponent(canvasId, ref, update, actor, ids)
   const { html, css, find, replace = '', props } = update
-  /* the rest of a component is not in its main */
-  if (html === undefined && css === undefined && find === undefined && props === undefined) return here()
   const frame = mainFrameOf(canvasId, ref)
-  if (!isWork(canvasId, frame, [html ?? replace, css ?? ''])) return here()
+  /* a new name or description leaves the main alone, but reads the component's own markup like any other change */
+  const writesMain = html !== undefined || css !== undefined || find !== undefined || props !== undefined
+  const texts = [...markupOf(definition(canvasId, ref)), html ?? replace, css ?? '']
+  if (!isWork(canvasId, writesMain ? frame : undefined, texts)) return here()
   const change = changeOf({ canvasId, frame, actor, ids, ref })
   return changeFrames<'updateComponent', UpdateResult>({
     ...change.shared,
@@ -123,7 +124,9 @@ export function restoreRevisionWithWorker(
 ): UpdateResult | Promise<UpdateResult> {
   const here = () => restoreComponentVersion(canvasId, ref, rev, actor, ids)
   const frame = mainFrameOf(canvasId, ref)
-  if (!isWork(canvasId, frame)) return here()
+  const def = definition(canvasId, ref)
+  const kept = def?.history.find((entry) => entry.rev === rev)
+  if (!isWork(canvasId, frame, [...markupOf(def), ...markupOf(kept)])) return here()
   const change = changeOf({ canvasId, frame, actor, ids, ref })
   return changeFrames<'restoreRevision', UpdateResult>({
     ...change.shared,
@@ -143,7 +146,7 @@ export function undeleteComponentWithWorker(
 ): RestoreResult | Promise<RestoreResult> {
   const here = () => restoreComponent(canvasId, ref, actor, ids)
   const frame = keptMain(canvasId, ref)
-  if (!isWork(canvasId, frame)) return here()
+  if (!isWork(canvasId, frame, markupOf(definition(canvasId, ref)))) return here()
   const change = changeOf({ canvasId, frame, actor, ids, ref })
   return changeFrames<'undeleteComponent', RestoreResult>({
     ...change.shared,
@@ -160,9 +163,16 @@ export function undeleteComponentWithWorker(
 
 /** The frame a component's own markup is in, as its definition says. */
 export function mainFrameOf(canvasId: string, ref: string): Frame | undefined {
-  const mainFrameId = findComponent(store.getCanvas(canvasId)?.components ?? [], ref)?.mainFrameId
+  const mainFrameId = definition(canvasId, ref)?.mainFrameId
   return mainFrameId ? frameOn(canvasId, mainFrameId) : undefined
 }
+
+const definition = (canvasId: string, ref: string): ComponentDef | undefined =>
+  findComponent(store.getCanvas(canvasId)?.components ?? [], ref)
+
+/** What a component is, or was at a revision, apart from the frame its main is in. */
+const markupOf = (def: Pick<ComponentDef, 'template' | 'rawCss'> | undefined): string[] =>
+  def ? [def.template, def.rawCss] : []
 
 function frameOn(canvasId: string, frameId: string): Frame | undefined {
   const frame = store.getFrame(frameId)

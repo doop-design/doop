@@ -3,6 +3,18 @@ import { create } from 'zustand'
 /** Includes queued editor drafts and requests in flight, across all controls. */
 export const useFrameSaves = create<{ pending: Record<string, number> }>(() => ({ pending: {} }))
 
+/** Resolves once none of the frame's saves is queued or in flight. */
+export function whenFrameSaved(frameId: string): Promise<void> {
+  if (!useFrameSaves.getState().pending[frameId]) return Promise.resolve()
+  return new Promise((resolve) => {
+    const stop = useFrameSaves.subscribe(({ pending }) => {
+      if (pending[frameId]) return
+      stop()
+      resolve()
+    })
+  })
+}
+
 export function beginFrameSave(frameId: string): () => void {
   useFrameSaves.setState(({ pending }) => ({ pending: { ...pending, [frameId]: (pending[frameId] ?? 0) + 1 } }))
   let finished = false

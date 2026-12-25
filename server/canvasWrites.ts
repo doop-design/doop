@@ -53,6 +53,7 @@ import { changeWithWorker, detachWithWorker, insertWithWorker } from './frameIns
 import { restoreWithWorker } from './frameRestore.ts'
 import { appendWithWorker, settleWithWorker, type InlineChunk } from './frameStream.ts'
 import { inOrder, writesAhead } from './frameChange/order.ts'
+import { onlyInPlace } from './frameChange/place.ts'
 import { frameAssets, INLINE_REFUSAL } from './frameAssets.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 import { componentReuseNotes } from './reuseNotes.ts'
@@ -891,11 +892,20 @@ function frameWritten(canvasId: string, command: CanvasWrite): Frame | undefined
   return 'frameId' in command && WRITES_HTML.has(command.type) ? store.getFrame(command.frameId) : undefined
 }
 
+/** The element a command names in the frame it changes. */
+function elementNamed(command: CanvasWrite): string | undefined {
+  if (command.type === 'insert-instance') return command.input.target
+  if (command.type === 'create-component' && command.from.kind === 'element') return command.from.element
+  return undefined
+}
+
 function takeTurn(canvasId: string, frame: Frame, command: CanvasWrite, write: () => unknown) {
   if (!writesAhead(frame)) return inOrder(frame, write)
+  const checkPlace = onlyInPlace(frame, elementNamed(command))
   return inOrder(frame, () => {
     /* what was so when it was submitted may not be so any more */
     checkCommand(canvasId, command)
+    checkPlace?.()
     if (isActorCanvas(canvasId)) throw new Error('Canvas moved to an actor during frame save')
     return write()
   })

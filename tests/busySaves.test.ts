@@ -38,6 +38,11 @@ let version: number
 /** The request sent as number `n`, once it is. */
 const request = (n: number) => vi.waitFor(() => requests[n] ?? Promise.reject(new Error(`request ${n} was not sent`)))
 const busy = (sent: Request) => sent.refuse(503, { 'Retry-After': '0' })
+/** No further request after the first `n`, with time to send one. */
+const nothingSent = async (n: number) => {
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(requests).toHaveLength(n)
+}
 const fieldsOf = ({ body: { actor: _actor, ...fields } }: Request) => fields
 
 beforeEach(() => {
@@ -124,12 +129,26 @@ it('makes a component of a picked element only while the frame is as it was pick
   promptMakeComponent(frame, 'body > p')
   busy(await request(0))
   ;(await request(1)).refuse(400)
+  const told = () => vi.waitFor(() => expect(useStore.getState().notice).not.toBeNull())
+  await told()
+  useStore.setState({ notice: null })
   promptMakeComponent(frame, 'body > p')
   const again = await request(2)
   useStore.setState({ canvas: { id: 'canvas-1', frames: [{ ...frame, html: '<p>new</p><p>held</p>' }] } as never })
   busy(again)
-  await vi.waitFor(() => expect(useStore.getState().notice).not.toBeNull())
+  await told()
   expect(requests).toHaveLength(3)
+})
+
+it('names a picked element to the server once that has the document it was picked in', async () => {
+  const save = api.updateFrame('frame-1', { html: '<h1>typed</h1><p>held</p>' })
+  promptMakeComponent(frame, 'body > p')
+  const typed = await request(0)
+  await nothingSent(1)
+  typed.take()
+  await save
+  expect((await request(1)).body).toMatchObject({ element: 'body > p' })
+  requests[1]!.refuse(400)
 })
 
 it('sends an instance edit again only during the visit it was made in', async () => {

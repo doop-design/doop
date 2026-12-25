@@ -24,6 +24,7 @@ import { elementPath, readDocument, rootPartKey } from './layers'
 import { isLayerLocked, linkedLayers, replaceLayerHtml } from './layerEdits'
 import { canEditOpenCanvas, useStore } from './store'
 import { actorHtmlCurrent, noteRoomHtml } from './actorReads'
+import { whenFrameSaved } from './frameSaves'
 import { frameHtmlReady } from './pages'
 import { queueInstanceEdit } from './instanceEdits'
 import { editorSession } from './editorSession'
@@ -288,11 +289,14 @@ function refuseLocked(frame: Frame, selector: string): boolean {
   return true
 }
 
-/** Is the frame still as it was when an element was picked in it? What names the element is its place there. */
-const unchanged =
-  ({ id, html }: Frame) =>
-  () =>
-    useStore.getState().canvas?.frames.find((frame) => frame.id === id)?.html === html
+/** An element picked in a frame is named by its place in the document on screen. Waits until the server has that
+ *  document, and answers whether it is still the one on screen. */
+async function savedWithPick({ id }: Frame): Promise<() => boolean> {
+  await whenFrameSaved(id)
+  const shown = () => useStore.getState().canvas?.frames.find((frame) => frame.id === id)?.html
+  const html = shown()
+  return () => shown() === html
+}
 
 async function makeComponent(frame: Frame, selector: string, name: string) {
   if (refuseLocked(frame, selector) || linkedLayers(frame, [selector])) return null
@@ -302,7 +306,7 @@ async function makeComponent(frame: Frame, selector: string, name: string) {
     const { component, frames } = await api.createComponent(
       frame.canvasId,
       { name, frameId: frame.id, element: selector },
-      unchanged(frame),
+      await savedWithPick(frame),
     )
     const items = frames.flatMap((after) => {
       const before = framesBefore.find((candidate) => candidate.id === after.id)
@@ -409,7 +413,11 @@ export async function placeComponent(def: WireComponentDef) {
         return
       }
       const { frame: next } = target
-        ? await api.insertInstance(frame.id, { component: def.id, target, position: 'after' }, unchanged(frame))
+        ? await api.insertInstance(
+            frame.id,
+            { component: def.id, target, position: 'after' },
+            await savedWithPick(frame),
+          )
         : await api.insertInstance(frame.id, { component: def.id })
       adopt(frame, next)
       return

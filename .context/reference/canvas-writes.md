@@ -174,8 +174,9 @@ page: [INDEX.md](INDEX.md).
   `server/frameChange/changeComponent.ts`). The command runs on the job's copy of the canvas over a host that notes
   down what it does, in order (`Effect`); the commit does the same on the live store. `create-components` still runs
   on the main thread. Tests in `frameComponents.test.ts`.
-  A command that names an element by its place in the document (`body > p:nth-of-type(2)`) is refused, not worked out
-  again, once the frame's document has changed (`onlyInPlace`, `server/frameChange/place.ts`).
+  A command that names an element by its place in the document (`body > p:nth-of-type(2)`) is refused once the frame's
+  document has changed since it was submitted, in the queue or on the worker (`onlyInPlace`,
+  `server/frameChange/place.ts`). The editor first waits for its own saves of the frame (`whenFrameSaved`).
   An element's id is stamped into a large frame, or looked for in one, by a job too (`server/actions/annotations.ts`,
   `server/frameElement.ts`, `server/frameChange/stampElement.ts`): for a comment, a link to an element, a layer export
   and the boot backfill, which sends a large frame's comments a few at a time. A job that had to write the frame out

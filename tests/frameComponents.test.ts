@@ -195,7 +195,7 @@ it('leaves an element alone that is named by its place in a frame that changed m
     })
   const { html } = frame
   meanwhile(() => actions.updateFrame(frame.id, { html: html.replace('<body>', '<body><div>First</div>') }, user))
-  await expect(pick('body > div:nth-of-type(1)')).rejects.toThrow('The frame changed while this was being worked out')
+  await expect(pick('body > div:nth-of-type(1)')).rejects.toThrow('The frame changed in the meantime')
   expect(store.getComponents(canvasId)).toEqual([])
   /* moved, it has the same element in that place */
   meanwhile(() => {
@@ -203,6 +203,63 @@ it('leaves an element alone that is named by its place in a frame that changed m
   })
   await pick('body > div:nth-of-type(1)')
   expect(store.getComponents(canvasId)[0]!.template).toContain('First')
+})
+
+it('leaves it alone also where the frame changed while the command waited its turn', async () => {
+  const pick = (frame: Frame, element: string) =>
+    runCanvasWrite(canvasId, {
+      type: 'create-component',
+      from: { kind: 'element', name: 'Card', frameId: frame.id, element },
+      actor: user,
+    })
+  const save = (frame: Frame, to: string) =>
+    runCanvasWrite(canvasId, {
+      type: 'write-frame',
+      frameId: frame.id,
+      patch: { html: frame.html.replace('<body>', to) },
+      actor: user,
+    })
+  /* `div` is the first one of the page, `header` an element's id in the last frame */
+  for (const element of ['body > div:nth-of-type(1)', 'div']) {
+    const frame = screen()
+    const saved = save(frame, '<body><div>First</div>')
+    await expect(pick(frame, element)).rejects.toThrow('The frame changed in the meantime')
+    await saved
+    expect(frame.html).toContain('<div>First</div>')
+  }
+  expect(store.getComponents(canvasId)).toEqual([])
+  const frame = screen(LARGE.replace('card01', 'header'))
+  const saved = save(frame, '<body><header>First</header>')
+  const { component } = await pick(frame, 'header')
+  await saved
+  expect(component.template).toContain('Title')
+})
+
+it('gives a component that is large by itself to a worker, wherever its main is', async () => {
+  const large = `<section class="long">${FILLER}</section>`
+  const { component } = await runCanvasWrite(canvasId, {
+    type: 'create-component',
+    from: { kind: 'html', name: 'Card', html: large },
+    actor: user,
+  })
+  await update({ description: 'Long' })
+  await update({ html: '<section>Short</section>' })
+  await update({ description: 'Short' })
+  await restoreRevision(1)
+  components.deleteComponent(canvasId, 'Card', user)
+  actions.deleteFrame(component.mainFrameId!, user)
+  await undelete()
+  expect(jobsRun()).toEqual([
+    'componentFromHtml',
+    'updateComponent',
+    'updateComponent',
+    'restoreRevision',
+    'undeleteComponent',
+  ])
+  expect(store.getComponents(canvasId)[0]).toMatchObject({
+    template: expect.stringContaining(FILLER.trim()),
+    description: 'Short',
+  })
 })
 
 it('is refused as on this thread, with nothing written', async () => {
