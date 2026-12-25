@@ -59,6 +59,11 @@ page: [INDEX.md](INDEX.md).
 
 ## Images and icons
 
+- Before sending a Design Sync snapshot, `public/doop-sync.js` checks the signatures of
+  same-origin images and fonts. It keeps the original URL for unrecognized bytes, including
+  login pages with leading comments served as images with HTTP 200. Real images and fonts
+  served as `application/octet-stream` can still be embedded. Covered by `tests/syncCss.browser.test.ts`.
+
 - For full browser saves, imports and Design Sync, `server/frameAssets.ts` moves base64
   images (up to 5 MB) and fonts (up to 10 MB) to absolute `/a/` URLs, preserving the document's
   own font descriptors. Each write moves up to 256 distinct files: with more, an import is refused
