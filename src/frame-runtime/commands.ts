@@ -338,6 +338,12 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'doop:style': (d) => {
     if (!d.styles || typeof d.styles !== 'object') return
     const applied = applyStyle(d.selector, d.styles, d.uniformText === true)
+    // The frame inspector only needs its background. Avoid a full element
+    // inspection plus a second round trip on every gradient preview.
+    if (d.rootFillOnly) {
+      answer('doop:style-result', d.reqId, { ok: applied, info: null, fill: rootFill() })
+      return
+    }
     answer('doop:style-result', d.reqId, { ok: applied, info: applied ? inspect(d.selector) : null })
   },
   'doop:replace-image': (d) => {

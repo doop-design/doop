@@ -50,16 +50,34 @@ export function useFillGesture() {
     if (e.button !== 0 || !e.isPrimary || active.current) return
     e.currentTarget.setPointerCapture(e.pointerId)
     const { start, finish, signal } = begin(e)
-    function update(event: PointerEvent) {
-      if (event.pointerId !== e.pointerId) return
+    // Pointer samples can arrive much faster than the frame can paint.
+    // Flush the final sample before committing, discard it on cancellation.
+    let pending: PointerEvent | undefined
+    let frame: number | undefined
+    function flush() {
+      frame = undefined
+      if (!pending) return
+      const event = pending
+      pending = undefined
       start()
       move(event)
+    }
+    signal.addEventListener('abort', () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+    })
+    function update(event: PointerEvent) {
+      if (event.pointerId !== e.pointerId) return
+      pending = event
+      frame ??= requestAnimationFrame(flush)
     }
     window.addEventListener('pointermove', update, { signal })
     window.addEventListener(
       'pointerup',
       (event) => {
-        if (event.pointerId === e.pointerId) finish(false)
+        if (event.pointerId !== e.pointerId) return
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        flush()
+        finish(false)
       },
       { signal },
     )

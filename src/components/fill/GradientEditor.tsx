@@ -2,9 +2,9 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/button'
-import { ArrowLeftIcon, ArrowRightIcon, MinusIcon, PlusIcon, RotationIcon } from '../ui/icons'
+import { ArrowLeftIcon, ArrowRightIcon, MinusIcon, PlusIcon, RotationIcon, HistoryIcon } from '../ui/icons'
 import { Pressable } from '../ui/pressable'
-import { NumberField } from '../ui/property-field'
+import { NumberField, SelectField } from '../ui/property-field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { gradientCss, insertStop, type Gradient, type Stop } from './gradient'
 import { percent, useFillGesture } from './useFillGesture'
@@ -78,7 +78,7 @@ export function GradientEditor({
           <SelectTrigger
             aria-label={t('inspector.gradientType')}
             size="field"
-            className="w-full shadow-none! hover:shadow-none!"
+            className="min-w-0 flex-1 shadow-none! hover:shadow-none!"
           >
             <SelectValue />
           </SelectTrigger>
@@ -90,6 +90,28 @@ export function GradientEditor({
             ))}
           </SelectContent>
         </Select>
+        {type === 'radial' ? (
+          <SelectField
+            label={t('colorPicker.radialShape')}
+            value={g.circle ? 'circle' : 'ellipse'}
+            options={[
+              { value: 'circle', label: t('colorPicker.circle') },
+              { value: 'ellipse', label: t('colorPicker.ellipse') },
+            ]}
+            onChange={(shape) => change({ circle: shape === 'circle' })}
+          />
+        ) : (
+          <Button
+            variant="bare"
+            size="icon-sm"
+            className="h-[26px] w-[30px] min-h-0 rounded-row bg-sub p-0 text-ink-soft"
+            title={t('colorPicker.rotateGradient')}
+            aria-label={t('colorPicker.rotateGradient')}
+            onClick={() => change({ angle: (g.angle + 630) % 360 })}
+          >
+            <HistoryIcon size="rail" />
+          </Button>
+        )}
         <Button
           variant="bare"
           size="icon-sm"
@@ -184,7 +206,13 @@ export function GradientEditor({
           const index = Number(button.dataset.index)
           e.preventDefault()
           button.focus({ preventScroll: true })
-          drag(e, (event) => focus(put({ ...stops[index]!, position: position(event.clientX) }, index)))
+          let last = stops[index]!.position
+          drag(e, (event) => {
+            const next = position(event.clientX)
+            if (next === last) return
+            last = next
+            focus(put({ ...stops[index]!, position: next }, index))
+          })
         }}
       >
         {stops.map((stop, i) => (

@@ -61,6 +61,18 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
     await page.setViewport({ width: 1000, height: 800 })
     await page.setRequestInterception(true)
     page.on('request', async (request) => {
+      if (new URL(request.url()).pathname === '/api/canvases/c/tokens' && request.method() === 'POST') {
+        const { tokens } = JSON.parse(request.postData()!)
+        await request.respond({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            results: tokens.map((t: { name: string }) => ({ name: t.name, result: 'created' })),
+            tokens,
+          }),
+        })
+        return
+      }
       if (new URL(request.url()).pathname === '/api/frames/f' && request.method() === 'PATCH') {
         saved = { ...saved, ...JSON.parse(request.postData()!) }
         await holdSave
@@ -71,7 +83,7 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
     await page.waitForFunction(() => 'elementPanelHarness' in window)
   }, 60_000)
 
-  async function format(name: 'Hex' | 'RGB' | 'HSL') {
+  async function format(name: 'Hex' | 'RGB' | 'HSL' | 'HSB' | 'CSS') {
     await page.click('[aria-label="Color format"]')
     const option = await page.waitForSelector(`[role="option"] ::-p-text(${name})`)
     await option!.click()
@@ -84,6 +96,116 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
     await page.keyboard.type(value)
     await page.keyboard.press('Enter')
   }
+
+  it('creates and binds a token from the current picker value', async () => {
+    const frame = await open('<body style="--accent:#336699;background-color:#336699"><div id="content"></div></body>')
+    await page.click('[aria-label="Edit fill"]')
+    await page.click('[aria-label="Create color token"]')
+    expect(await page.$eval('input[aria-label="Value"]', (el) => (el as HTMLInputElement).value)).toBe('#336699')
+    await page.click('input[aria-label="Name"]', { count: 3 })
+    await page.keyboard.type('accent')
+    await page.click('[data-slot="popover-content"] button[type="submit"]')
+    await frame.waitForFunction(() => document.body.style.backgroundColor === 'var(--accent)')
+    await expect.poll(() => saved.html).toContain('var(--accent)')
+  })
+
+  it('rotates a gradient, changes its blend and edits its CSS without replacing the base', async () => {
+    const frame = await open(
+      '<body style="background:linear-gradient(90deg,red,blue) white"><div id="content"></div></body>',
+    )
+    await page.click('[aria-label="Edit fill"]')
+    await page.click('[aria-label="Rotate 90° counterclockwise"]')
+    await frame.waitForFunction(() =>
+      getComputedStyle(document.body).backgroundImage.startsWith('linear-gradient(0deg'),
+    )
+    await page.select('select[aria-label="Blend"]', 'multiply')
+    await frame.waitForFunction(() => getComputedStyle(document.body).backgroundBlendMode === 'multiply')
+    await channel('Gradient CSS', 'radial-gradient(circle, red, blue)')
+    await page.waitForSelector('select[aria-label="Radial shape"]')
+    await frame.waitForFunction(() =>
+      getComputedStyle(document.body).backgroundImage.startsWith('radial-gradient(circle'),
+    )
+    await page.select('select[aria-label="Radial shape"]', 'ellipse')
+    // Chromium omits ellipse, the default radial shape, when serializing CSS.
+    await expect.poll(() => saved.html).toMatch(/radial-gradient\((?:ellipse )?rgb/)
+    expect(saved.html).toContain('background-blend-mode: multiply')
+    expect(await frame.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(255, 255, 255)')
+  })
+
+  it('batches stop movement before paint and flushes the final position on release', async () => {
+    const frame = await open(
+      '<body style="background:linear-gradient(red,green 40%,blue 70%)"><div id="content"></div></body>',
+    )
+    await page.click('[aria-label="Edit fill"]')
+    const handle = (await page.waitForSelector('[aria-label="Stop 2"]'))!
+    const rect = await handle.evaluate((el) => el.parentElement!.getBoundingClientRect().toJSON())
+    await frame.evaluate(() => {
+      let writes = 0
+      window.addEventListener('message', (e) => {
+        if (e.data?.type === 'doop:style') document.documentElement.dataset.writes = String(++writes)
+      })
+    })
+    await page.mouse.move(rect.left + 0.4 * rect.width, rect.top + rect.height / 2)
+    await page.evaluate(() =>
+      window.addEventListener(
+        'pointerdown',
+        (e) => {
+          for (let i = 1; i <= 100; i++)
+            window.dispatchEvent(
+              new PointerEvent('pointermove', { pointerId: e.pointerId, clientX: e.clientX + i * 0.4, buttons: 1 }),
+            )
+        },
+        { once: true },
+      ),
+    )
+    await page.mouse.down()
+    await page.mouse.up()
+    const last = Math.round(40 + 4000 / rect.width)
+    await expect.poll(() => saved.html).toContain(last + '%')
+    expect(await frame.evaluate(() => document.documentElement.dataset.writes)).toBe('1')
+  })
+
+  it('edits HSB, CSS and opacity and remembers the preferred format', async () => {
+    const frame = await open('<body style="background:#ff0000"><div id="content" style="color:#112233"></div></body>')
+    await page.click('[aria-label="Edit fill"]')
+    const color = () => frame.evaluate(() => getComputedStyle(document.body).backgroundColor)
+    await (await page.waitForSelector('[aria-label="#112233"]'))!.click()
+    await expect.poll(color).toBe('rgb(17, 34, 51)')
+    await format('CSS')
+    await channel('CSS', 'rgb(255 0 0 / 50%)')
+    await expect.poll(color).toBe('rgba(255, 0, 0, 0.5)')
+    await format('HSB')
+    await channel('Brightness', '60')
+    await expect.poll(color).toBe('rgba(153, 0, 0, 0.5)')
+    await page.focus('input[type=range][aria-label="Opacity"]')
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(color).toBe('rgba(153, 0, 0, 0.51)')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.react-colorful', { hidden: true })
+    await page.click('[aria-label="Edit fill"]')
+    await page.waitForSelector('input[aria-label="Brightness"]')
+  })
+
+  it('searches and binds a library color from a gradient stop', async () => {
+    const frame = await open(
+      '<body style="--brand:#123456;background:linear-gradient(red,blue)"><div id="content"></div></body>',
+    )
+    await page.evaluate(() =>
+      (window as unknown as FillWindow).elementPanelHarness.tokens([
+        { name: '--brand', type: 'color', value: '#123456', order: 0, updatedAt: 0, updatedBy: 'Tester' },
+        { name: '--other', type: 'color', value: '#222222', order: 1, updatedAt: 0, updatedBy: 'Tester' },
+      ]),
+    )
+    await page.click('[aria-label="Edit fill"]')
+    await (await page.waitForSelector('[aria-label="Pick stop color"]'))!.click()
+    await (await page.waitForSelector('[aria-label="Color picker"] button:nth-child(2)'))!.click()
+    await page.type('[aria-label="Search tokens"]', 'brand')
+    await page.click('[aria-label="Grid view"]')
+    expect(await page.$('[aria-label="other"]')).toBeNull()
+    await page.click('[aria-label="brand"]')
+    await frame.waitForFunction(() => document.body.style.backgroundImage.includes('var(--brand)'))
+    await expect.poll(() => saved.html).toContain('var(--brand)')
+  })
 
   it('edits a translucent gradient stop with the shared picker and keeps the gradient open on Escape', async () => {
     const frame = await open(

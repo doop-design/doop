@@ -53,14 +53,7 @@ import { normalizeRotation } from '../../shared/frameRotation'
 import { MIN_FRAME_SIZE } from '../lib/frameResize'
 import { useT } from '../lib/i18n'
 import { trackExport, trackPngCopy } from '../lib/exportEvents'
-import {
-  onFrameChange,
-  readFrameFill,
-  styleElement,
-  styleGesture,
-  type FrameFill,
-  type StylePatch,
-} from '../lib/frameBridge'
+import { onFrameChange, readFrameFill, styleGesture, type FrameFill, type StylePatch } from '../lib/frameBridge'
 import { isCanvasElement } from '../lib/drawing'
 import { SlotDraftRecovery } from './ComponentSection'
 import { FillSection } from './ElementPanel'
@@ -421,9 +414,14 @@ type FillRead = { frameId: string; fill: FrameFill }
 /* Read the frame's fill into state. Every read takes a ticket, and only the
    newest one's answer lands: reads after an edit and after a render can
    come back out of order, and a stale answer must not move the field. */
-function readFillInto(latest: { current: number }, frameId: string, setRead: (read: FillRead) => void) {
+function readFillInto(
+  latest: { current: number },
+  frameId: string,
+  setRead: (read: FillRead) => void,
+  edit?: { selector: string; styles: StylePatch },
+) {
   const ticket = ++latest.current
-  readFrameFill(frameId)
+  readFrameFill(frameId, edit)
     .then((fill) => {
       if (fill && ticket === latest.current) setRead({ frameId, fill })
     })
@@ -467,9 +465,7 @@ function FrameFillSection({ frame }: { frame: Frame }) {
   const { selector } = fill
 
   function apply(styles: StylePatch) {
-    styleElement(frame.id, selector, styles)
-      .then(() => readFillInto(latest, frame.id, setRead))
-      .catch(console.error)
+    readFillInto(latest, frame.id, setRead, { selector, styles })
   }
   function scrub(phase: 'begin' | 'commit' | 'cancel') {
     styleGesture(frame.id, selector, phase)

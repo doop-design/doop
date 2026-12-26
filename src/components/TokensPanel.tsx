@@ -29,6 +29,7 @@ import { usePageCanvas } from '../lib/pages'
 import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
 import { Input } from './ui/input'
+import { parseColor, cssColor, parseHex } from '@/lib/colorModel'
 import { ColorSwatch } from './ui/property-field'
 import { ListHint } from './ui/list'
 import { Modal, ModalActions, ModalLede, ModalSpacer, ModalTitle } from './ui/modal'
@@ -744,6 +745,11 @@ function ValueInput({
 
   let control: ReactNode
   if (kind === 'color') {
+    const alpha = parseColor(value)?.a ?? 1
+    const change = (hex: string, a: number) => {
+      const rgb = parseHex(hex)
+      if (rgb) onChange(cssColor({ ...rgb, a }))
+    }
     control = (
       <>
         <ColorSwatch
@@ -751,7 +757,9 @@ function ValueInput({
           label={t('inspector.pickColor')}
           value={value}
           disabled={disabled}
-          onCommit={onChange}
+          alpha={alpha}
+          onPaint={change}
+          onCommit={(hex) => change(hex, alpha)}
         />
         {withReset(
           <Input

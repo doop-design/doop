@@ -120,6 +120,7 @@ import {
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { LayerExportSection } from './LayerExportSection'
 import { BackgroundFill } from './fill/BackgroundFill'
+import type { ColorLibrary } from './ui/picker-tools'
 import { StopOpacity } from './fill/GradientEditor'
 import { paint as stopPaint, type Stop } from './fill/gradient'
 
@@ -585,6 +586,35 @@ function fieldToken(
   }
 }
 
+async function createFieldToken(canvasId: string, name: string, type: TokenType, value: string) {
+  const { results, tokens: next } = await api.createTokens(canvasId, [{ name, type, value }])
+  const [result] = results
+  if (result?.result === 'error') throw new Error(result.message)
+  /* the room will send the same list; applying it now shows the chip at once */
+  const state = useStore.getState()
+  if (state.canvas?.id === canvasId) state.setTokensLocal(next, state.canvas.tokenThemes ?? [])
+}
+function colorLibrary(
+  frame: Frame,
+  tokens: readonly DesignToken[],
+  bound: string | undefined,
+  onPick: (name: string) => void,
+): ColorLibrary {
+  return {
+    tokens,
+    theme: frameTheme(frame.html) ?? undefined,
+    bound,
+    onPick,
+    async onCreate(name, value) {
+      await createFieldToken(frame.canvasId, name, 'color', value)
+      if (useStore.getState().canvas?.id === frame.canvasId) onPick(name)
+    },
+  }
+}
+function stopLibrary(frame: Frame, tokens: readonly DesignToken[], stop: Stop, edit: (patch: Partial<Stop>) => void) {
+  return colorLibrary(frame, tokens, stop.token, (token) => edit({ token, overrideAlpha: stop.alpha !== 1 }))
+}
+
 /** The trailing menu of a field: a popover listing the canvas's tokens of
  *  the field's types; its + opens a card beside it that makes a new token
  *  from the field's current value and binds the field to it. On a bound
@@ -656,12 +686,7 @@ function TokenMenu({
     setBusy(true)
     setError(null)
     try {
-      const { results, tokens: next } = await api.createTokens(canvasId, [{ name: typed, type, value: value.trim() }])
-      const [result] = results
-      if (result?.result === 'error') throw new Error(result.message)
-      /* the room will send the same list; applying it now shows the chip at once */
-      const state = useStore.getState()
-      if (state.canvas?.id === canvasId) state.setTokensLocal(next, state.canvas.tokenThemes ?? [])
+      await createFieldToken(canvasId, typed, type, value.trim())
       onPick(typed)
       close()
     } catch (e) {
@@ -900,7 +925,11 @@ function useTokenFields<T extends PaintInfo>(
       onDetach={detach(property, literal)}
     />
   )
-  return { chip, menu }
+  const colors = (property: string, extra: StylePatch = {}) =>
+    colorLibrary(frame, tokens, bound(property)?.name, (name) =>
+      apply(() => ({ [property]: `var(${name})`, ...extra })),
+    )
+  return { chip, menu, colors, tokens }
 }
 
 /* a color and its number (fill opacity, stroke width): the number's column
@@ -943,7 +972,15 @@ function StopColor({
     <ColorField
       swatch={swatch}
       label={swatch ? t('inspector.fillColor') : t('inspector.stopColor')}
-      picker={{ commitOnEnd, sideOffset: 85, opacity: <StopOpacity stop={stop} edit={edit} /> }}
+      picker={{
+        commitOnEnd,
+        library: swatch ? undefined : stopLibrary(frame, tokens, stop, edit),
+        alpha: stop.alpha,
+        onAlpha: (alpha) => edit({ alpha, overrideAlpha: true }),
+        onPaint: (color, alpha) => edit({ color, alpha, token: undefined, literal: undefined, overrideAlpha: false }),
+        sideOffset: 85,
+        opacity: <StopOpacity stop={stop} edit={edit} />,
+      }}
       value={stop.color}
       className={
         bound ? '[&>span:last-child]:pointer-events-none' : '[&>span:last-child]:right-1 [&>input]:group-hover:pr-4'
@@ -1006,12 +1043,17 @@ export function FillSection({
     const { fill, fillAlpha, fillColor } = fillOf(el)
     return fill && fillAlpha < 1 ? fillColor : fill
   }
-  const { chip, menu } = useTokenFields(frame, selection, editPaint)
+  const { chip, menu, colors, tokens } = useTokenFields(frame, selection, editPaint)
   const solid = (
     <div className={COLOR_ROW}>
       <ColorField
         label={t('inspector.fillColor')}
-        picker={{ commitOnEnd: !!picked }}
+        picker={{
+          commitOnEnd: !!picked,
+          library: samePaint ? colors(paint.fill, info.vector ? { 'fill-opacity': '1' } : {}) : undefined,
+          alpha: alpha === null ? 1 : alpha / 100,
+          onPaint: (hex, a) => editPaint((item) => fillPatch(item, hex, a)),
+        }}
         value={shown || null}
         mixed={shown === null}
         placeholder={shown === null ? t('inspector.mixed') : undefined}
@@ -1063,6 +1105,7 @@ export function FillSection({
         info={info}
         apply={apply}
         guarded={!!picked}
+        libraryFor={(stop, edit) => stopLibrary(frame, tokens, stop, edit)}
         renderColor={(stop, edit, swatch) => (
           <StopColor frame={frame} stop={stop} edit={edit} swatch={swatch} commitOnEnd={!!picked} />
         )}
@@ -1331,7 +1374,7 @@ function DesignTab({
   const selection = picked ?? [info]
   const library = useCanvasFonts((state) => state.fonts)
   const customFamilies = libraryFamilies(library)
-  const { chip, menu } = useTokenFields(frame, selection, apply)
+  const { chip, menu, colors } = useTokenFields(frame, selection, apply)
   /* a library family offers only the weights it was uploaded with; picking
      one it lacks would just show the browser's faux bold */
   const weights = familyWeights(library, fontName(info.fontFamily)) ?? WEIGHTS
@@ -1636,7 +1679,20 @@ function DesignTab({
           <div className={COLOR_ROW}>
             <ColorField
               label={t('inspector.borderColor')}
-              picker={{ commitOnEnd: !!picked }}
+              picker={{
+                commitOnEnd: !!picked,
+                library: sameStroke ? colors(paint.stroke, strokeOn) : undefined,
+                alpha: colorAlpha(info.vector ? info.vector.stroke : info.borderColor),
+                onPaint: (hex, a) =>
+                  apply((el): StylePatch =>
+                    el.vector
+                      ? { stroke: colorWithAlpha(hex, a) }
+                      : {
+                          'border-color': colorWithAlpha(hex, a),
+                          ...(el.borderStyle === 'none' ? { 'border-style': 'solid' } : {}),
+                        },
+                  ),
+              }}
               value={sharedStroke || null}
               mixed={sharedStroke === null}
               placeholder={sharedStroke === null ? t('inspector.mixed') : undefined}
@@ -1734,7 +1790,12 @@ function DesignTab({
           <PropertyRow label={t('inspector.rowColor')}>
             <ColorField
               value={textMixed('color') ? null : rgbToHex(info.color)}
-              picker={{ commitOnEnd: !!picked }}
+              picker={{
+                commitOnEnd: !!picked,
+                library: colors('color'),
+                alpha: colorAlpha(info.color),
+                onPaint: (hex, a) => apply({ color: colorWithAlpha(hex, a) }),
+              }}
               mixed={multiple && textMixed('color')}
               placeholder={t('inspector.mixed')}
               token={chip('color', textLiteral)}
