@@ -8,6 +8,7 @@ import type { Frame } from '../../../shared/types'
 import { canvasPages } from '../../../shared/pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { normalizeRotation } from '../../../shared/frameRotation'
+import { eyeDropper } from '../eyeDropper'
 import { t } from '../i18n'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../store'
 import { currentPageCanvas } from '../pages'
@@ -797,14 +798,12 @@ export function pasteProperties(): boolean {
 
 /* ---- pick a color from anywhere on screen ---- */
 
-type EyeDropperCtor = new () => { open(): Promise<{ sRGBHex: string }> }
-
-export const canPickColor = () => typeof (window as { EyeDropper?: EyeDropperCtor }).EyeDropper === 'function'
+export const canPickColor = () => !!eyeDropper()
 
 /** ⌃C: the eyedropper. The color fills the picked layers (text layers take
  *  it as their ink) and lands on the clipboard either way. */
 export async function pickColor(): Promise<void> {
-  const Dropper = (window as { EyeDropper?: EyeDropperCtor }).EyeDropper
+  const Dropper = eyeDropper()
   if (!Dropper) return
   let hex: string
   try {

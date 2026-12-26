@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { resolveToken } from '../../../shared/designTokens'
 import type { Frame } from '../../../shared/types'
 import { useT } from '@/lib/i18n'
 import type { StylePatch } from '@/lib/frameBridge'
-import { withOpacity } from '@/lib/fillOpacity'
+import { withOpacity, splitCss } from '@/lib/fillOpacity'
 import { cn } from '@/lib/utils'
 import { ImageFill, ImageSettings, ImageSizing, resolveImage } from '../ImageFill'
 import { Button } from '../ui/button'
 import { GripVerticalIcon, ImageIcon, LayersIcon, MinusIcon, PlusIcon, XIcon } from '../ui/icons'
 import { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger } from '../ui/popover'
-import { ColorPicker, NumberField, PropertySection } from '../ui/property-field'
+import type { ColorLibrary } from '../ui/picker-tools'
+import { ColorPicker, NumberField, PropertySection, SelectField, TextField } from '../ui/property-field'
 import { Segmented, SegmentedItem } from '../ui/segmented'
 import { gradientCss, paint, type Stop } from './gradient'
 import { GradientEditor } from './GradientEditor'
@@ -21,8 +23,28 @@ type Props = {
   selector: string
   info: Background
   apply: (patch: StylePatch) => void
+  libraryFor: (stop: Stop, edit: (patch: Partial<Stop>) => void) => ColorLibrary
   renderColor: (stop: Stop, edit: (patch: Partial<Stop>) => void, swatch?: ReactNode) => ReactNode
 }
+
+const BLENDS = [
+  'normal',
+  'multiply',
+  'screen',
+  'overlay',
+  'darken',
+  'lighten',
+  'color-dodge',
+  'color-burn',
+  'hard-light',
+  'soft-light',
+  'difference',
+  'exclusion',
+  'hue',
+  'saturation',
+  'color',
+  'luminosity',
+] as const
 
 const white = { color: '#ffffff', alpha: 1, position: 0 }
 const action = 'size-5 rounded-tag text-ink-faint'
@@ -200,10 +222,24 @@ type RowProps = Omit<Props, 'info' | 'apply'> & {
   remove: () => void
 }
 
+function validGradient(source: string, fill: Fill, library: ColorLibrary) {
+  if (!/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(source) || splitCss(source).length !== 1) return false
+  const resolved = source.replace(/var\(\s*(--[\w-]+)\s*\)/gi, (ref, name: string) => {
+    const stop = fill.kind === 'gradient' && fill.gradient.stops.find((item) => item.token === name)
+    return stop ? stop.color : (resolveToken(library.tokens, name, library.theme) ?? ref)
+  })
+  return (
+    !/\b(?:var|env|attr)\(/i.test(resolved) &&
+    CSS.supports('background-image', resolved) &&
+    !CSS.supports('background-image', resolved + ')')
+  )
+}
+
 function FillRow({
   frame,
   selector,
   guarded,
+  libraryFor,
   open,
   setOpen,
   multiple,
@@ -417,6 +453,12 @@ function FillRow({
               ) : fill.kind === 'solid' ? (
                 <ColorPicker
                   color={stop.color}
+                  alpha={stop.alpha}
+                  library={libraryFor(stop, edit)}
+                  onAlpha={(alpha) => edit({ alpha, overrideAlpha: true })}
+                  onPaint={(color, alpha) =>
+                    edit({ color, alpha, literal: undefined, token: undefined, overrideAlpha: false })
+                  }
                   commitOnEnd={guarded}
                   onChange={(color) => edit({ color, token: undefined, literal: undefined })}
                   hexField={renderColor(
@@ -431,6 +473,36 @@ function FillRow({
                 />
               ) : (
                 <p className="text-label text-ink-soft">{t('inspector.replaceFill')}</p>
+              )}
+            </div>
+          )}
+          {type === fill.kind && (
+            <div className="flex flex-col gap-2 border-t border-line-soft p-3 empty:hidden">
+              {!guarded &&
+                (multiple || fill.kind !== 'solid' || fill.settings['background-blend-mode'] !== 'normal') && (
+                  <div className="flex items-center gap-2 text-label text-ink-soft">
+                    {t('colorPicker.blend')}
+                    <SelectField
+                      label={t('colorPicker.blend')}
+                      value={fill.settings['background-blend-mode']}
+                      options={BLENDS.map((value) => ({ value, label: t(`colorPicker.blend-${value}`) }))}
+                      onChange={(mode) =>
+                        replace({ ...fill, settings: { ...fill.settings, 'background-blend-mode': mode } })
+                      }
+                    />
+                  </div>
+                )}
+              {(fill.kind === 'gradient' || fill.kind === 'other') && (
+                <TextField
+                  label={t('colorPicker.gradientCss')}
+                  resetOnCommit
+                  value={fill.source ?? (fill.kind === 'gradient' ? gradientCss(fill.gradient) : '')}
+                  onCommit={(text) => {
+                    const source = text.trim()
+                    if (!validGradient(source, fill, libraryFor(stop, edit))) return
+                    replace({ ...fill, source })
+                  }}
+                />
               )}
             </div>
           )}
