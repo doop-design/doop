@@ -46,28 +46,38 @@ export function useFillGesture() {
     return { start, finish, signal }
   }
 
-  function drag(e: ReactPointerEvent, move: (event: PointerEvent) => void, immediate = false) {
+  function drag(
+    e: ReactPointerEvent,
+    preview: (event: PointerEvent) => (() => void) | undefined,
+    clearPreview: () => void,
+    immediate = false,
+  ) {
     if (e.button !== 0 || !e.isPrimary || active.current) return
     e.currentTarget.setPointerCapture(e.pointerId)
     const { start, finish, signal } = begin(e)
     // Pointer samples can arrive much faster than the frame can paint.
     // Flush the final sample before committing, discard it on cancellation.
-    let pending: PointerEvent | undefined
+    let pending: (() => void) | undefined
     let frame: number | undefined
     function flush() {
       frame = undefined
       if (!pending) return
-      const event = pending
+      const write = pending
       pending = undefined
       start()
-      move(event)
+      write()
     }
     signal.addEventListener('abort', () => {
       if (frame !== undefined) cancelAnimationFrame(frame)
+      clearPreview()
     })
     function update(event: PointerEvent) {
       if (event.pointerId !== e.pointerId) return
-      pending = event
+      // Update the picker before the next paint, even when the iframe is
+      // slow to answer. Only the document write needs to be coalesced.
+      const write = preview(event)
+      if (!write) return
+      pending = write
       frame ??= requestAnimationFrame(flush)
     }
     window.addEventListener('pointermove', update, { signal })

@@ -156,7 +156,8 @@ function Swatches({ library, pick }: { library?: ColorLibrary; pick: (css: strin
       ) : (
         <span className="text-caption text-ink-soft">{t('colorPicker.onThisPage')}</span>
       )}
-      <div className="grid max-h-[108px] grid-cols-8 gap-1.5 overflow-y-auto p-1">
+      {/* Keep the spectrum under the pointer when page colors finish loading. */}
+      <div className="grid h-[62px] grid-cols-8 content-start gap-1.5 overflow-y-auto p-1">
         {tokens && library
           ? tokens.map((token) => (
               <SwatchButton

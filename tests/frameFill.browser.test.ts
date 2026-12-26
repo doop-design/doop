@@ -132,6 +132,27 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
     expect(await frame.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(255, 255, 255)')
   })
 
+  it('previews a snapped angle during a drag and restores both controls and canvas on Escape', async () => {
+    const frame = await open('<body style="background:linear-gradient(45deg,red,blue)"><div id="content"></div></body>')
+    await page.click('[aria-label="Edit fill"]')
+    const area = (await page.waitForSelector('[aria-label="Edit fill"] .cursor-crosshair'))!
+    const rect = (await area.boundingBox())!
+    const angle = () => page.$eval('input[aria-label="Gradient angle"]', (el) => (el as HTMLInputElement).value)
+    const background = () => frame.evaluate(() => getComputedStyle(document.body).backgroundImage)
+    const original = await background()
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + 8)
+    await page.mouse.down()
+    await page.keyboard.down('Shift')
+    await page.mouse.move(rect.x + rect.width - 8, rect.y + rect.height / 2 + 5, { steps: 5 })
+    await expect.poll(angle).toBe('90')
+    await expect.poll(background).toContain('90deg')
+    await page.keyboard.press('Escape')
+    await page.keyboard.up('Shift')
+    await page.mouse.up()
+    await expect.poll(angle).toBe('45')
+    await expect.poll(background).toBe(original)
+  })
+
   it('batches stop movement before paint and flushes the final position on release', async () => {
     const frame = await open(
       '<body style="background:linear-gradient(red,green 40%,blue 70%)"><div id="content"></div></body>',

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/button'
@@ -26,7 +26,7 @@ export function StopOpacity({ stop, edit }: { stop: Stop; edit: (patch: Partial<
 }
 
 export function GradientEditor({
-  gradient: g,
+  gradient,
   selected,
   select,
   change,
@@ -40,6 +40,13 @@ export function GradientEditor({
 }) {
   const t = useT()
   const { drag, nudge } = useFillGesture()
+  const [draft, setDraft] = useState<Gradient | null>(null)
+  const g = draft ?? gradient
+  function preview(patch: Partial<Gradient>) {
+    setDraft({ ...gradient, ...patch })
+    return () => change(patch)
+  }
+  const clearPreview = () => setDraft(null)
   const { stops, type } = g
   const linear = type === 'linear'
   const ramp = useRef<HTMLDivElement>(null)
@@ -53,13 +60,17 @@ export function GradientEditor({
     pendingFocus.current = null
     ramp.current?.querySelectorAll('button')[index]?.focus({ preventScroll: true })
   }, [stops])
-  function put(stop: Stop, index?: number) {
+  function place(stop: Stop, index?: number) {
     const next = stops.slice()
     if (index === undefined) next.push(stop)
     else next[index] = stop
     next.sort((a, b) => a.position - b.position)
     const at = next.indexOf(stop)
     select(at)
+    return { at, next }
+  }
+  function put(stop: Stop, index?: number) {
+    const { at, next } = place(stop, index)
     change({ stops: next })
     return at
   }
@@ -146,15 +157,16 @@ export function GradientEditor({
               (event) => {
                 const x = event.clientX - rect.left,
                   y = event.clientY - rect.top
-                if (!linear) change({ x: percent((100 * x) / rect.width), y: percent((100 * y) / rect.height) })
-                else {
-                  const step = event.shiftKey ? 15 : 1
-                  const dx = x - rect.width / 2,
-                    dy = y - rect.height / 2
-                  if (Math.hypot(dx, dy) > 3)
-                    change({ angle: (Math.round((Math.atan2(dx, -dy) * 180) / Math.PI / step) * step + 360) % 360 })
-                }
+                if (!linear) return preview({ x: percent((100 * x) / rect.width), y: percent((100 * y) / rect.height) })
+                const step = event.shiftKey ? 15 : 1
+                const dx = x - rect.width / 2,
+                  dy = y - rect.height / 2
+                if (Math.hypot(dx, dy) <= 3) return
+                return preview({
+                  angle: (Math.round((Math.atan2(dx, -dy) * 180) / Math.PI / step) * step + 360) % 360,
+                })
               },
+              clearPreview,
               true,
             )
           }}
@@ -207,12 +219,18 @@ export function GradientEditor({
           e.preventDefault()
           button.focus({ preventScroll: true })
           let last = stops[index]!.position
-          drag(e, (event) => {
-            const next = position(event.clientX)
-            if (next === last) return
-            last = next
-            focus(put({ ...stops[index]!, position: next }, index))
-          })
+          drag(
+            e,
+            (event) => {
+              const next = position(event.clientX)
+              if (next === last) return
+              last = next
+              const moved = place({ ...stops[index]!, position: next }, index)
+              focus(moved.at)
+              return preview({ stops: moved.next })
+            },
+            clearPreview,
+          )
         }}
       >
         {stops.map((stop, i) => (
