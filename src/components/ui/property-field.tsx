@@ -775,10 +775,12 @@ export function ColorSwatch({
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [initial, setInitial] = useState('#ffffff')
+  // Token opacity edits replace hex with rgba while the popover stays open.
+  const liveHex = value ? cssHex(value, true) : '#ffffff'
   return (
     <Popover
       onOpenChange={(open) => {
-        if (open && value && !hexToRgb(value) && button.current) {
+        if (open && !liveHex && button.current) {
           setInitial(cssHex(getComputedStyle(button.current).backgroundColor, true) ?? '#ffffff')
         }
         if (!open) onPreview?.(null)
@@ -805,7 +807,7 @@ export function ColorSwatch({
         onEscapeKeyDown={(e) => e.stopPropagation()}
       >
         <ColorPicker
-          color={!value ? '#ffffff' : hexToRgb(value) ? value : initial}
+          color={liveHex ?? initial}
           opacity={opacity}
           library={library}
           alpha={alpha}

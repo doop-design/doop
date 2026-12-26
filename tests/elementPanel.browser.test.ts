@@ -136,6 +136,25 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     expect(errors).toEqual([])
   })
 
+  it.each([
+    ['Pick color', 'color'],
+    ['Pick border color', 'borderTopColor'],
+  ] as const)('preserves opacity when changing RGB in %s', async (label, property) => {
+    const frame = (await (await page.$('iframe'))!.contentFrame())!
+    await page.click(`button[aria-label="${label}"]`)
+    const slider = await page.waitForSelector('input[type=range][aria-label="Opacity"]')
+    await slider!.focus()
+    await page.keyboard.press('End')
+    await page.keyboard.press('ArrowLeft')
+    const color = () => frame.$eval('#text', (el, key) => getComputedStyle(el)[key], property)
+    await expect.poll(color).toContain('0.99)')
+    const hex = await page.waitForSelector('input[aria-label="Hex color"]')
+    await hex!.click({ count: 3 })
+    await page.keyboard.type('ff0000')
+    await page.keyboard.press('Enter')
+    await expect.poll(color, { timeout: 2500 }).toBe('rgba(255, 0, 0, 0.99)')
+  })
+
   it('accepts an inspector edit after ignoring a public frame-save notification', async () => {
     await page.evaluate(() => {
       const source = document.querySelector('iframe')!.contentWindow

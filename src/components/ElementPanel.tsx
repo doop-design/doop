@@ -553,13 +553,18 @@ function parentLayout(info: ElementInfo): string {
   return p.display
 }
 
-/** The token a property is bound to inline, if any. */
+function replaceRgb(value: string | null, current: string) {
+  const alpha = colorAlpha(current)
+  return value && alpha < 1 ? colorWithAlpha(value, alpha) : value
+}
+
 /** The properties the Fill and Stroke sections write: SVG paint on a vector,
  *  the box's background and border elsewhere. */
 function paintProperties(info: Pick<ElementInfo, 'vector'>) {
   return info.vector ? { fill: 'fill', stroke: 'stroke' } : { fill: 'background-color', stroke: 'border-color' }
 }
 
+/** The token a property is bound to inline, if any. */
 function boundToken(
   info: Pick<ElementInfo, 'inline'>,
   property: string,
@@ -1394,7 +1399,7 @@ function DesignTab({
      SVG's fill and stroke, as Figma's vectors do; any other layer with its
      box's background and border. */
   const paint = paintProperties(info)
-  const sharedStroke = common((el) => rgbToHex(el.vector ? el.vector.stroke : el.borderColor) ?? '')
+  const sharedStroke = common((el) => rgbToHex(el.vector ? el.vector.stroke : el.borderColor, true) ?? '')
   const sameStroke = selection.every(
     (el) => !!el.vector === !!info.vector && (el.borderStyle === 'none') === (info.borderStyle === 'none'),
   )
@@ -1701,8 +1706,11 @@ function DesignTab({
               onCommit={(v) =>
                 apply((el): StylePatch =>
                   el.vector
-                    ? { stroke: v ?? 'none' }
-                    : { 'border-color': v, ...(v && el.borderStyle === 'none' ? { 'border-style': 'solid' } : {}) },
+                    ? { stroke: replaceRgb(v, el.vector.stroke) ?? 'none' }
+                    : {
+                        'border-color': replaceRgb(v, el.borderColor),
+                        ...(v && el.borderStyle === 'none' ? { 'border-style': 'solid' } : {}),
+                      },
                 )
               }
             />
@@ -1789,7 +1797,7 @@ function DesignTab({
           </PropertyRow>
           <PropertyRow label={t('inspector.rowColor')}>
             <ColorField
-              value={textMixed('color') ? null : rgbToHex(info.color)}
+              value={textMixed('color') ? null : rgbToHex(info.color, true)}
               picker={{
                 commitOnEnd: !!picked,
                 library: colors('color'),
@@ -1800,7 +1808,7 @@ function DesignTab({
               placeholder={t('inspector.mixed')}
               token={chip('color', textLiteral)}
               trailing={menu('color', ['color'], textLiteral)}
-              onCommit={(v) => apply({ color: v })}
+              onCommit={(v) => apply((el) => ({ color: replaceRgb(v, el.color) }))}
             />
           </PropertyRow>
           <PropertyRow label={t('inspector.rowAlign')}>
