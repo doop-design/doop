@@ -303,3 +303,22 @@ it('gives a component a main of its own where its frame no longer has it', async
   expect(store.getFrame(component.mainFrameId!)!.html).toContain('class="other"')
   expect(frame.html).toBe(html)
 })
+
+it.each(['~', '+'])('keeps the condition of a %s sibling on create and update (#1048)', async (joiner) => {
+  const html = '<div class="nav"><button class="toggle">Menu</button><div class="menu">x</div></div>'
+  const css = `.toggle.is-on ${joiner} .menu{display:block}.elsewhere ${joiner} .nav{color:red}`
+  const { component } = components.createComponentFromHtml(canvasId, { name: 'Nav', html, css }, user)
+  const stored = () => store.getComponents(canvasId).find((def) => def.id === component.id)!.css
+  const check = () => {
+    expect(stored()).toContain(`.toggle.is-on ${joiner} .menu`)
+    expect(stored()).not.toMatch(/\) \.menu\b/)
+    expect(stored()).not.toContain('color:red')
+    expect(actions.peekComponentIssues(component.mainFrameId!)).toContainEqual(
+      expect.objectContaining({ code: 'css_not_kept', message: expect.stringContaining(`.elsewhere ${joiner} .nav`) }),
+    )
+  }
+  check()
+  await propagation.whenIdle()
+  components.updateComponent(canvasId, 'Nav', { css }, user)
+  check()
+})

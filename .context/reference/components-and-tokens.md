@@ -116,7 +116,10 @@ page: [INDEX.md](INDEX.md).
   write reads its page's sheet once per main; a broken `sourceMappingURL` comment is never loaded. The CSS written for a component (its `data-doop-component-source`
   block) is kept apart from the page's: a rule of it naming nothing in the main is kept, scoped by
   its subject, when it is anchored to the component (a state, a script-added element), and left out
-  as `css_not_kept` when not (`extractComponentCss`'s `own`, `sortUnmatched`, #517). Tests: `componentCssEscapes.fast.test.ts`,
+  as `css_not_kept` when not (`extractComponentCss`'s `own`, `sortUnmatched`, #517). A sibling condition (`+`, `~`) is never
+  cut off a selector: it stays in it (an own element in any state, a nested component beside an inner element), or the rule
+  is kept as written when anchored, or left out. One waiting on a sibling of the root other than the main itself is always
+  left out, as that sibling is outside the component. Tests: `componentCssSiblings.fast.test.ts`, `componentCssEscapes.fast.test.ts`,
   the state and script-added cases in `componentTools.chrome.test.ts`.
 - Rewriting a main (`update_component` html, `updateComponentIn`): `alignParts` reserves explicit part
   keys first. A slot with a nonempty name unique in both templates keeps its unclaimed key across

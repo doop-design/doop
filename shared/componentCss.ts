@@ -348,12 +348,25 @@ function compoundInState(wanted: Tokens, tokens: Tokens): boolean {
 }
 
 /** What a main is made of: its own elements, and apart from them the components nested in it;
- *  and the elements it sits in, nearest first. */
+ *  and the elements it sits in, nearest first. `root` is what its root element alone names,
+ *  `inner` what its own elements below the root do. */
 interface SubtreeTokens {
+  root: Tokens
+  inner: Tokens
   own: Tokens
   nested: Tokens
   ancestors: Element[]
 }
+
+/** `+` or `~`: what stands before it is a condition of the rule, never where the main sits. */
+const isSibling = (combinator: string) => combinator === '+' || combinator === '~'
+
+const namesElement = (wanted: Tokens, tokens: Tokens) =>
+  compoundMatches(wanted, tokens) || compoundInState(wanted, tokens)
+
+/** Whether only the root can be meant: an inner `div` may be the target under a `div` root. */
+const namesOnlyRoot = (wanted: Tokens, { root, inner }: Pick<SubtreeTokens, 'root' | 'inner'>) =>
+  namesElement(wanted, root) && !namesElement(wanted, inner)
 
 /** A selected subtree: the selector as far as it concerns it, and a condition on the document
  *  it keeps (a theme), to be written before the scope. */
@@ -382,12 +395,18 @@ function scopeSubject(selector: string, scope: string): string {
  *  Null when its subject is not in the subtree at all. A subject inside a nested component counts
  *  only when the selector reaches it from one of the main's own elements (`.plan .btn`): that is
  *  this component restyling what it holds, where a bare `.btn` is the nested component's business. */
-function relevantSelector(selector: string, { own, nested, ancestors }: SubtreeTokens): Relevant | null {
+function relevantSelector(selector: string, tokens: SubtreeTokens): Relevant | null {
+  const { own, nested, ancestors } = tokens
   const compounds = compoundsOf(selector)
   if (!compounds.length) return null
   const isOwn = (index: number) => compoundMatches(compounds[index]!.wanted, own)
   const inState = (index: number) => compoundInState(compounds[index]!.wanted, own)
   const isNested = (index: number) => compoundMatches(compounds[index]!.wanted, nested)
+  /* a nested component beside one of the main's own inner elements; the root has its siblings outside */
+  const isNestedSibling = (index: number) =>
+    isSibling(compounds[index + 1]!.combinator) &&
+    isNested(index) &&
+    !namesOnlyRoot(compounds[index + 1]!.wanted, tokens)
   let first = compounds.length - 1
   if (!isOwn(first) && !inState(first)) {
     if (!isNested(first)) return null
@@ -398,7 +417,7 @@ function relevantSelector(selector: string, { own, nested, ancestors }: SubtreeT
   let prefix = keptAncestors(compounds, first, ancestors)
   /* what the main sits in is read first; a compound left over that names one of its own
      elements in another state stays in the selector as its condition */
-  while (prefix === null && first > 0 && inState(first - 1)) {
+  while (prefix === null && first > 0 && (inState(first - 1) || isNestedSibling(first - 1))) {
     first--
     while (first > 0 && isOwn(first - 1)) first--
     prefix = keptAncestors(compounds, first, ancestors)
@@ -423,7 +442,7 @@ function joinCompounds(pieces: { compound: string; combinator: string }[]): stri
  * card) the rule is someone else's: null. A theme condition that does not hold now, wherever
  * it sits (`html.dark .bar`, `.shell [data-doop-theme="dark"] .bar`), stays as the rule's
  * condition when the rest holds; the rest is cut: the prefix returned. A sibling (`+`, `~`) is
- * not checked, as it never was.
+ * never cut: null, so the selector keeps it or the rule is left out (#1048).
  */
 function keptAncestors(
   compounds: { compound: string; combinator: string }[],
@@ -432,7 +451,7 @@ function keptAncestors(
 ): string | null {
   if (first === 0) return ''
   const joiner = compounds[first]!.combinator
-  if (joiner === '+' || joiner === '~') return ''
+  if (isSibling(joiner)) return null
   const candidates = joiner === '>' ? ancestors.slice(0, 1) : ancestors
   const meets = (pieces: { compound: string; combinator: string }[]) =>
     candidates.some((el) => elementIs(el, joinCompounds(pieces)))
@@ -503,7 +522,8 @@ function addTokens(el: Element, tokens: Tokens) {
   }
 }
 
-function tokensOf(root: Element, isNested: (el: Element) => boolean): Omit<SubtreeTokens, 'ancestors'> {
+function tokensOf(root: Element, isNested: (el: Element) => boolean): Pick<SubtreeTokens, 'own' | 'inner' | 'nested'> {
+  const inner = noTokens()
   const own = noTokens()
   const nested = noTokens()
   const add = addTokens
@@ -511,17 +531,23 @@ function tokensOf(root: Element, isNested: (el: Element) => boolean): Omit<Subtr
   for (let next = stack.pop(); next; next = stack.pop()) {
     const inside = next.inside || (next.el !== root && isNested(next.el))
     add(next.el, inside ? nested : own)
+    if (!inside && next.el !== root) add(next.el, inner)
     for (const child of next.el.childNodes) if ('tagName' in child) stack.push({ el: child, inside })
   }
-  return { own, nested }
+  return { own, inner, nested }
 }
 
 const isInstanceRoot = (el: Element) => el.attrs.some((attr) => attr.name === DOOP_ATTR.instance)
 
 function mainTokens(root: Element, variantAttrs: string[]): SubtreeTokens {
   const tokens = tokensOf(root, isInstanceRoot)
-  for (const name of variantAttrs) tokens.own.attrs.add(name)
-  return { ...tokens, ancestors: ancestorsOf(root) }
+  const rootOnly = noTokens()
+  addTokens(root, rootOnly)
+  for (const name of variantAttrs) {
+    tokens.own.attrs.add(name)
+    rootOnly.attrs.add(name)
+  }
+  return { ...tokens, root: rootOnly, ancestors: ancestorsOf(root) }
 }
 
 /** Each element the main sits in, nearest first: what an ancestor compound may name. */
@@ -533,9 +559,17 @@ function ancestorsOf(root: Element): Element[] {
 
 /** Whether a selector is about this component: one of its compounds names a class or an id the
  *  main's own elements have, or the main's root tag in an attribute state (`details[open]`). A
- *  rule that is not is a page's, a typo, or a nested component's, never kept on trust. */
-function anchored(selector: string, own: Tokens, rootTag: string): boolean {
-  return compoundsOf(selector).some(({ wanted }) => {
+ *  rule that is not is a page's, a typo, or a nested component's, never kept on trust. Nor is one
+ *  waiting on a sibling of the root that is not the main itself: that sibling is outside (#1048). */
+function anchored(selector: string, tokens: SubtreeTokens, rootTag: string): boolean {
+  const { own, root } = tokens
+  const compounds = compoundsOf(selector)
+  const outsideSibling = compounds.some(
+    ({ combinator, wanted }, index) =>
+      isSibling(combinator) && namesOnlyRoot(wanted, tokens) && !namesElement(compounds[index - 1]!.wanted, root),
+  )
+  if (outsideSibling) return false
+  return compounds.some(({ wanted }) => {
     if ([...wanted.classes].some((name) => own.classes.has(name))) return true
     if ([...wanted.ids].some((id) => own.ids.has(id))) return true
     return wanted.tags.has(rootTag) && wanted.attrs.size > 0 && wanted.classes.size === 0
@@ -549,8 +583,8 @@ export function sortUnmatched(
   root: Element,
   variantAttrs: string[] = [],
 ): { kept: string[]; dropped: string[] } {
-  const { own } = mainTokens(root, variantAttrs)
-  const kept = selectors.filter((selector) => anchored(selector, own, root.tagName))
+  const tokens = mainTokens(root, variantAttrs)
+  const kept = selectors.filter((selector) => anchored(selector, tokens, root.tagName))
   return { kept, dropped: selectors.filter((selector) => !kept.includes(selector)) }
 }
 
@@ -694,7 +728,7 @@ export function extractComponentCss(
         if (isDocumentSelector(selector)) return []
         const relevant: Kept | null =
           relevantSelector(selector, tokens) ??
-          (trusted && anchored(selector, tokens.own, root.tagName)
+          (trusted && anchored(selector, tokens, root.tagName)
             ? { selector: selector.trim(), prefix: '', subject: true }
             : null)
         return relevant ? [write(relevant)] : []
