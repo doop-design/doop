@@ -137,22 +137,29 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
   })
 
   it.each([
-    ['Pick color', 'color'],
-    ['Pick border color', 'borderTopColor'],
-  ] as const)('preserves opacity when changing RGB in %s', async (label, property) => {
+    ['Pick color', 'color', 'ArrowLeft', 'rgba(255, 0, 0, 0.99)'],
+    ['Pick border color', 'borderTopColor', 'ArrowLeft', 'rgba(255, 0, 0, 0.99)'],
+    ['Pick border color', 'borderTopColor', 'Home', 'rgb(255, 0, 0)'],
+  ] as const)('edits RGB in %s after setting opacity with %s %s', async (label, property, key, expected) => {
     const frame = (await (await page.$('iframe'))!.contentFrame())!
     await page.click(`button[aria-label="${label}"]`)
     const slider = await page.waitForSelector('input[type=range][aria-label="Opacity"]')
     await slider!.focus()
-    await page.keyboard.press('End')
-    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press(key)
     const color = () => frame.$eval('#text', (el, key) => getComputedStyle(el)[key], property)
-    await expect.poll(color).toContain('0.99)')
+    await expect.poll(color).toContain(key === 'Home' ? ', 0)' : '0.99)')
     const hex = await page.waitForSelector('input[aria-label="Hex color"]')
     await hex!.click({ count: 3 })
     await page.keyboard.type('ff0000')
     await page.keyboard.press('Enter')
-    await expect.poll(color, { timeout: 2500 }).toBe('rgba(255, 0, 0, 0.99)')
+    await expect.poll(color, { timeout: 2500 }).toBe(expected)
+  })
+
+  it('offers color replacement but no destructive opacity edit for mixed text runs', async () => {
+    await seedPanel('<body><p id="mix" style="width:120px">Black <span style="color:red">red</span></p></body>', '#mix')
+    await page.click('button[aria-label="Pick color"]')
+    await page.waitForSelector('input[aria-label="Hex color"]')
+    expect(await page.$('input[type=range][aria-label="Opacity"]')).toBeNull()
   })
 
   it('accepts an inspector edit after ignoring a public frame-save notification', async () => {

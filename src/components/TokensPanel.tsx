@@ -29,6 +29,7 @@ import { usePageCanvas } from '../lib/pages'
 import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
 import { Input } from './ui/input'
+import { withPaintAlpha } from './fill/gradient'
 import { parseColor, cssColor, parseHex } from '@/lib/colorModel'
 import { ColorSwatch } from './ui/property-field'
 import { ListHint } from './ui/list'
@@ -745,7 +746,8 @@ function ValueInput({
 
   let control: ReactNode
   if (kind === 'color') {
-    const alpha = parseColor(value)?.a ?? 1
+    const color = parseColor(value)
+    const alpha = color?.a ?? 1
     const change = (hex: string, a: number) => {
       const rgb = parseHex(hex)
       if (rgb) onChange(cssColor({ ...rgb, a }))
@@ -759,7 +761,12 @@ function ValueInput({
           disabled={disabled}
           alpha={alpha}
           onPaint={change}
-          onCommit={(hex) => change(hex, alpha)}
+          onAlpha={(a) => {
+            if (!color) return
+            const css = value.trim()
+            onChange(/^(?:oklch|oklab|lab|lch|color)\(/.test(css) ? withPaintAlpha(css, a) : cssColor({ ...color, a }))
+          }}
+          onCommit={(hex) => change(hex, alpha || 1)}
         />
         {withReset(
           <Input

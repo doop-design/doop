@@ -111,7 +111,7 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
 
   it('rotates a gradient, changes its blend and edits its CSS without replacing the base', async () => {
     const frame = await open(
-      '<body style="background:linear-gradient(90deg,red,blue) white"><div id="content"></div></body>',
+      '<body style="--brand:red;background-image:linear-gradient(90deg,var(--brand),blue),linear-gradient(black,white);background-color:white"><div id="content"></div></body>',
     )
     await page.click('[aria-label="Edit fill"]')
     await page.click('[aria-label="Rotate 90° counterclockwise"]')
@@ -119,15 +119,28 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
       getComputedStyle(document.body).backgroundImage.startsWith('linear-gradient(0deg'),
     )
     await page.select('select[aria-label="Blend"]', 'multiply')
-    await frame.waitForFunction(() => getComputedStyle(document.body).backgroundBlendMode === 'multiply')
-    await channel('Gradient CSS', 'radial-gradient(circle, red, blue)')
+    await frame.waitForFunction(() => getComputedStyle(document.body).backgroundBlendMode === 'multiply, normal')
+    const gradient = () => page.$eval('input[aria-label="Gradient CSS"]', (el) => (el as HTMLInputElement).value)
+    const before = await gradient()
+    for (const invalid of [
+      'linear-gradient(red,)',
+      'linear-gradient(var(--brand), bleu)',
+      'linear-gradient(red,blue',
+      'linear-gradient(var(--a),rgb(0,0,0)',
+    ]) {
+      await channel('Gradient CSS', invalid)
+      expect(await gradient()).toBe(before)
+    }
+    await channel('Gradient CSS', 'radial-gradient(circle, var(--brand), blue)')
     await page.waitForSelector('select[aria-label="Radial shape"]')
     await frame.waitForFunction(() =>
       getComputedStyle(document.body).backgroundImage.startsWith('radial-gradient(circle'),
     )
     await page.select('select[aria-label="Radial shape"]', 'ellipse')
     // Chromium omits ellipse, the default radial shape, when serializing CSS.
-    await expect.poll(() => saved.html).toMatch(/radial-gradient\((?:ellipse )?rgb/)
+    await frame.waitForFunction(() => getComputedStyle(document.body).backgroundImage.startsWith('radial-gradient(rgb'))
+    await expect.poll(() => saved.html).toContain('var(--brand) 0%')
+    expect(saved.html).toMatch(/linear-gradient\(black,\s*white\)/)
     expect(saved.html).toContain('background-blend-mode: multiply')
     expect(await frame.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(255, 255, 255)')
   })
@@ -135,7 +148,7 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
   it('previews a snapped angle during a drag and restores both controls and canvas on Escape', async () => {
     const frame = await open('<body style="background:linear-gradient(45deg,red,blue)"><div id="content"></div></body>')
     await page.click('[aria-label="Edit fill"]')
-    const area = (await page.waitForSelector('[aria-label="Edit fill"] .cursor-crosshair'))!
+    const area = (await page.waitForSelector('[title="Drag to set the angle"]'))!
     const rect = (await area.boundingBox())!
     const angle = () => page.$eval('input[aria-label="Gradient angle"]', (el) => (el as HTMLInputElement).value)
     const background = () => frame.evaluate(() => getComputedStyle(document.body).backgroundImage)
@@ -187,20 +200,26 @@ describe.skipIf(!findBrowserPath())('frame fill', () => {
   })
 
   it('edits HSB, CSS and opacity and remembers the preferred format', async () => {
-    const frame = await open('<body style="background:#ff0000"><div id="content" style="color:#112233"></div></body>')
+    const frame = await open(
+      '<body style="background:#ff0000"><a id="content" href="#add" style="color:#112233;border-color:#123">it&#8217;s</a></body>',
+    )
     await page.click('[aria-label="Edit fill"]')
     const color = () => frame.evaluate(() => getComputedStyle(document.body).backgroundColor)
     await (await page.waitForSelector('[aria-label="#112233"]'))!.click()
     await expect.poll(color).toBe('rgb(17, 34, 51)')
+    expect(await page.$('[aria-label="#AADDDD"]')).toBeNull()
     await format('CSS')
+    await channel('CSS', 'not-a-color')
+    expect(await page.$eval('input[aria-label="CSS"]', (el) => (el as HTMLInputElement).value)).toBe('#112233')
     await channel('CSS', 'rgb(255 0 0 / 50%)')
     await expect.poll(color).toBe('rgba(255, 0, 0, 0.5)')
     await format('HSB')
     await channel('Brightness', '60')
     await expect.poll(color).toBe('rgba(153, 0, 0, 0.5)')
     await page.focus('input[type=range][aria-label="Opacity"]')
-    await page.keyboard.press('ArrowRight')
-    await expect.poll(color).toBe('rgba(153, 0, 0, 0.51)')
+    for (let i = 0; i < 5; i++) await page.keyboard.down('ArrowRight')
+    await page.keyboard.up('ArrowRight')
+    await expect.poll(color).toBe('rgba(153, 0, 0, 0.55)')
     await page.keyboard.press('Escape')
     await page.waitForSelector('.react-colorful', { hidden: true })
     await page.click('[aria-label="Edit fill"]')

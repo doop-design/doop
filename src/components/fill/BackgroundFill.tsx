@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { resolveToken } from '../../../shared/designTokens'
 import type { Frame } from '../../../shared/types'
 import { useT } from '@/lib/i18n'
 import type { StylePatch } from '@/lib/frameBridge'
@@ -219,6 +220,19 @@ type RowProps = Omit<Props, 'info' | 'apply'> & {
   canCrop: boolean
   replace: (fill: Fill) => void
   remove: () => void
+}
+
+function validGradient(source: string, fill: Fill, library: ColorLibrary) {
+  if (!/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(source) || splitCss(source).length !== 1) return false
+  const resolved = source.replace(/var\(\s*(--[\w-]+)\s*\)/gi, (ref, name: string) => {
+    const stop = fill.kind === 'gradient' && fill.gradient.stops.find((item) => item.token === name)
+    return stop ? stop.color : (resolveToken(library.tokens, name, library.theme) ?? ref)
+  })
+  return (
+    !/\b(?:var|env|attr)\(/i.test(resolved) &&
+    CSS.supports('background-image', resolved) &&
+    !CSS.supports('background-image', resolved + ')')
+  )
 }
 
 function FillRow({
@@ -481,15 +495,11 @@ function FillRow({
               {(fill.kind === 'gradient' || fill.kind === 'other') && (
                 <TextField
                   label={t('colorPicker.gradientCss')}
+                  resetOnCommit
                   value={fill.source ?? (fill.kind === 'gradient' ? gradientCss(fill.gradient) : '')}
                   onCommit={(text) => {
                     const source = text.trim()
-                    if (
-                      !/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(source) ||
-                      !CSS.supports('background-image', source) ||
-                      splitCss(source).length !== 1
-                    )
-                      return
+                    if (!validGradient(source, fill, libraryFor(stop, edit))) return
                     replace({ ...fill, source })
                   }}
                 />

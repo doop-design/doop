@@ -97,11 +97,11 @@ export function hsvToRgb({ h, s, v, a }: Hsva): Rgba {
   return { r: Math.round(f(5) * 255), g: Math.round(f(3) * 255), b: Math.round(f(1) * 255), a }
 }
 
-export function rgbToHsv({ r, g, b, a }: Rgba, keepHue = 0): Hsva {
+export function rgbToHsv({ r, g, b, a }: Rgba): Hsva {
   const [rn, gn, bn] = [r / 255, g / 255, b / 255]
   const max = Math.max(rn, gn, bn)
   const d = max - Math.min(rn, gn, bn)
-  let h = keepHue
+  let h = 0
   if (d > 0) {
     if (max === rn) h = 60 * (((gn - bn) / d) % 6)
     else if (max === gn) h = 60 * ((bn - rn) / d + 2)
@@ -109,7 +109,7 @@ export function rgbToHsv({ r, g, b, a }: Rgba, keepHue = 0): Hsva {
     if (h < 0) h += 360
   }
   const s = max === 0 ? 0 : d / max
-  return { h: max === 0 || d === 0 ? keepHue : h, s, v: max, a }
+  return { h, s, v: max, a }
 }
 
 export function cssColor(color: Rgba): string {

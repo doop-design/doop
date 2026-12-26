@@ -1,9 +1,10 @@
-import { useState, useMemo, useEffect, type ReactNode, type CSSProperties } from 'react'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, type ReactNode, type CSSProperties } from 'react'
 import { IconButton } from './icon-button'
 import { Segmented, SegmentedItem } from './segmented'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 import { parseColor } from '@/lib/colorModel'
+import { eyeDropper } from '@/lib/eyeDropper'
 import { loadPageColors } from '@/lib/pageColors'
 import {
   isTokenName,
@@ -20,8 +21,9 @@ export interface ColorLibrary {
   tokens: readonly DesignToken[]
   theme?: string
   bound?: string
+  literal: string | null
   onPick: (name: string) => void
-  onCreate?: (name: string, value: string) => Promise<void>
+  onCreate: (name: string, value: string) => Promise<void>
 }
 
 const CHECKER: CSSProperties = {
@@ -44,22 +46,17 @@ export function remember(key: string, value: string) {
   try {
     localStorage.setItem(key, value)
   } catch {
-    /* Private browsing can deny localStorage writes. */
+    return
   }
 }
 
-type EyeDropperCtor = new () => { open(): Promise<{ sRGBHex: string }> }
-const eyeDropper = () => (window as { EyeDropper?: EyeDropperCtor }).EyeDropper
-
 export function PickerTools({
   library,
-  color,
   children,
   pick,
   sample,
 }: {
   library?: ColorLibrary
-  color: string
   children: ReactNode
   pick: (css: string) => void
   sample: (hex: string) => void
@@ -68,13 +65,13 @@ export function PickerTools({
   const [tab, setTab] = useState('custom')
   const [creating, setCreating] = useState(false)
   const Dropper = eyeDropper()
-  if (creating && library?.onCreate)
+  if (creating && library)
     return (
       <>
         <IconButton aria-label={t('colorPicker.back')} onClick={() => setCreating(false)}>
           <ArrowLeftIcon size="rail" />
         </IconButton>
-        <CreateToken library={library} color={color} onDone={() => setCreating(false)} />
+        <CreateToken key={library.literal} library={library} onDone={() => setCreating(false)} />
       </>
     )
   return (
@@ -103,15 +100,13 @@ export function PickerTools({
                 void new Dropper()
                   .open()
                   .then(({ sRGBHex }) => sample(sRGBHex))
-                  .catch(() => {
-                    /* Escape cancels sampling */
-                  })
+                  .catch(() => undefined)
               }}
             >
               <EyedropperIcon size="rail" />
             </IconButton>
           )}
-          {library?.onCreate && (
+          {library && (
             <IconButton aria-label={t('colorPicker.createToken')} onClick={() => setCreating(true)}>
               <PlusIcon size="rail" />
             </IconButton>
@@ -156,19 +151,12 @@ function Swatches({ library, pick }: { library?: ColorLibrary; pick: (css: strin
       ) : (
         <span className="text-caption text-ink-soft">{t('colorPicker.onThisPage')}</span>
       )}
-      {/* Keep the spectrum under the pointer when page colors finish loading. */}
       <div className="grid h-[62px] grid-cols-8 content-start gap-1.5 overflow-y-auto p-1">
-        {tokens && library
-          ? tokens.map((token) => (
-              <SwatchButton
-                key={token.name}
-                label={tokenLabel(token.name)}
-                css={resolveToken(library.tokens, token.name, library.theme) ?? 'transparent'}
-                selected={library.bound === token.name}
-                onClick={() => library.onPick(token.name)}
-              />
-            ))
-          : page.map((css) => <SwatchButton key={css} label={css.toUpperCase()} css={css} onClick={() => pick(css)} />)}
+        {tokens && library ? (
+          <TokenSwatches tokens={tokens} library={library} />
+        ) : (
+          page.map((css) => <SwatchButton key={css} label={css.toUpperCase()} css={css} onClick={() => pick(css)} />)
+        )}
         {!(tokens ?? page).length && (
           <p className="col-span-full text-caption text-ink-faint">
             {tokens ? t('colorPicker.noTokens') : t('colorPicker.noPageColors')}
@@ -178,6 +166,18 @@ function Swatches({ library, pick }: { library?: ColorLibrary; pick: (css: strin
     </div>
   )
 }
+function TokenSwatches({ tokens, library }: { tokens: DesignToken[]; library: ColorLibrary }) {
+  return tokens.map((token) => (
+    <SwatchButton
+      key={token.name}
+      label={tokenLabel(token.name)}
+      css={resolveToken(library.tokens, token.name, library.theme) ?? 'transparent'}
+      selected={library.bound === token.name}
+      onClick={() => library.onPick(token.name)}
+    />
+  ))
+}
+
 function SwatchButton({
   label,
   css,
@@ -278,30 +278,21 @@ function LibraryTab({ library }: { library: ColorLibrary }) {
           <p className="px-1 pt-3 text-caption text-ink-faint">{t('colorPicker.noMatch', { query })}</p>
         ) : (
           groups.map(({ group, tokens }) => (
-            <section key={group || '-'} className="pt-2">
+            <section key={group || '-'} role="group" aria-label={group || t('colorPicker.ungrouped')} className="pt-2">
               <h4 className="px-1 pb-1 text-caption text-ink-faint">{group || t('colorPicker.ungrouped')}</h4>
               {view === 'grid' ? (
                 <div className="grid grid-cols-8 gap-1.5 px-1">
-                  {tokens.map((token) => (
-                    <SwatchButton
-                      key={token.name}
-                      label={tokenLabel(token.name)}
-                      css={swatch(token)}
-                      selected={library.bound === token.name}
-                      onClick={() => library.onPick(token.name)}
-                    />
-                  ))}
+                  <TokenSwatches tokens={tokens} library={library} />
                 </div>
               ) : (
-                <div role="listbox" aria-label={group || t('colorPicker.ungrouped')} className="flex flex-col">
+                <div className="flex flex-col">
                   {tokens.map((token) => {
                     const bound = library.bound === token.name
                     return (
                       <button
                         key={token.name}
                         type="button"
-                        role="option"
-                        aria-selected={bound}
+                        aria-pressed={bound}
                         onClick={() => library.onPick(token.name)}
                         className={cn(
                           'flex h-7 items-center gap-2 rounded-[7px] px-1.5 text-left hover:bg-sub',
@@ -329,10 +320,17 @@ function LibraryTab({ library }: { library: ColorLibrary }) {
   )
 }
 
-function CreateToken({ library, color, onDone }: { library: ColorLibrary; color: string; onDone: () => void }) {
+function CreateToken({ library, onDone }: { library: ColorLibrary; onDone: () => void }) {
   const t = useT()
   const [name, setName] = useState(() => tokenLabel(nextTokenName(library.tokens, 'color')))
-  const [value, setValue] = useState(color)
+  const [value, setValue] = useState(library.literal ?? '')
+  const target = useRef<ColorLibrary | null>(null)
+  useLayoutEffect(() => {
+    target.current = library
+    return () => {
+      target.current = null
+    }
+  }, [library])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const typed = normalizeTokenName(name)
@@ -342,12 +340,16 @@ function CreateToken({ library, color, onDone }: { library: ColorLibrary; color:
       className="flex flex-col gap-2 p-3"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!ready || !library.onCreate) return
+        if (!ready) return
         setBusy(true)
         setError(null)
         library
           .onCreate(typed, value.trim())
-          .then(onDone)
+          .then(() => {
+            if (!target.current) return
+            target.current.onPick(typed)
+            onDone()
+          })
           .catch((err: unknown) =>
             setError(err instanceof Error ? err.message.replace(/^\d+\s*/, '') : t('colorPicker.createFailed')),
           )

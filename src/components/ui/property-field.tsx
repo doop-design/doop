@@ -417,6 +417,7 @@ export function TextField({
   readOnly,
   scrub: scrubbable = false,
   min,
+  resetOnCommit,
   disabled,
 }: {
   label?: string
@@ -432,6 +433,7 @@ export function TextField({
   readOnly?: boolean
   scrub?: boolean
   min?: number
+  resetOnCommit?: boolean
   disabled?: boolean
 }) {
   const t = useT()
@@ -460,8 +462,9 @@ export function TextField({
   function commit() {
     setTyped(false)
     if (scrub.scrubbing) return
-    if (typed && (mixed || draft !== value)) onCommit(draft)
-    else setDraft(value)
+    const changed = typed && (mixed || draft !== value)
+    if (changed) onCommit(draft)
+    if (!changed || resetOnCommit) setDraft(value)
   }
   return (
     <label className={cn(fieldCls, className)}>
@@ -622,8 +625,8 @@ export function SelectField<T extends string>({
   )
 }
 
-const formats = ['Hex', 'RGB', 'HSL', 'HSB', 'CSS'] as const
-const formatKey = 'doop:color-format'
+const FORMATS = ['Hex', 'RGB', 'HSL', 'HSB', 'CSS'] as const
+const FORMAT_KEY = 'doop:color-format'
 type PickerOptions = {
   library?: ColorLibrary
   alpha?: number
@@ -775,13 +778,13 @@ export function ColorSwatch({
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [initial, setInitial] = useState('#ffffff')
-  // Token opacity edits replace hex with rgba while the popover stays open.
   const liveHex = value ? cssHex(value, true) : '#ffffff'
   return (
     <Popover
       onOpenChange={(open) => {
         if (open && !liveHex && button.current) {
-          setInitial(cssHex(getComputedStyle(button.current).backgroundColor, true) ?? '#ffffff')
+          const computed = parseColor(getComputedStyle(button.current).backgroundColor)
+          setInitial(computed ? toHex(computed) : '#ffffff')
         }
         if (!open) onPreview?.(null)
       }}
@@ -841,7 +844,7 @@ export function ColorPicker({
   hexField?: ReactNode
 }) {
   const t = useT()
-  const [format, setFormat] = useState<string>(() => stored(formatKey, formats, 'Hex'))
+  const [format, setFormat] = useState<string>(() => stored(FORMAT_KEY, FORMATS, 'Hex'))
   const [preview, setPreview] = useState<string | null>(null)
   const shown = preview ?? color
   const rgb = hexToRgb(shown) ?? [255, 255, 255]
@@ -887,7 +890,7 @@ export function ColorPicker({
         if (!e.metaKey && !e.ctrlKey) e.stopPropagation()
       }}
     >
-      <PickerTools library={library} color={cssColor(rgba)} pick={pick} sample={onChange}>
+      <PickerTools library={library} pick={pick} sample={onChange}>
         <HexColorPicker
           className="fill-picker"
           color={shown}
@@ -908,13 +911,13 @@ export function ColorPicker({
               : undefined
           }
         />
-        {onPaint && <AlphaSlider color={shown} alpha={alpha} commit={onAlpha ?? ((a) => onPaint(shown, a))} />}
+        {onAlpha && <AlphaSlider color={shown} alpha={alpha} commit={onAlpha} />}
         <div className="flex items-center gap-1.5">
           <Select
             value={format}
             onValueChange={(next) => {
               setFormat(next)
-              remember(formatKey, next)
+              remember(FORMAT_KEY, next)
             }}
           >
             <SelectTrigger
@@ -925,7 +928,7 @@ export function ColorPicker({
               <SelectValue />
             </SelectTrigger>
             <SelectContent onEscapeKeyDown={(e) => e.stopPropagation()}>
-              {formats.map((name) => (
+              {FORMATS.map((name) => (
                 <SelectItem key={name} value={name}>
                   {name}
                 </SelectItem>
@@ -934,13 +937,22 @@ export function ColorPicker({
           </Select>
           <div className="flex min-w-0 flex-1 gap-px overflow-hidden rounded-row bg-line-soft focus-within:ring-1 focus-within:ring-brand [&_[data-field]]:rounded-none [&_[data-field]]:px-1.5">
             {format === 'CSS' ? (
-              <CssInput key={cssColor(rgba)} value={cssColor(rgba)} commit={pick} />
+              <TextField
+                label="CSS"
+                value={cssColor(rgba)}
+                resetOnCommit
+                onCommit={(text) => {
+                  const css = text.trim()
+                  if (CSS.supports('color', css) && !/^(var\(|currentcolor|inherit|initial|unset|revert)/i.test(css))
+                    pick(css)
+                }}
+              />
             ) : format === 'Hex' ? (
               ((preview === null ? hexField : undefined) ?? (
                 <ColorField
                   label={t('inspector.hexColor')}
                   clearable={false}
-                  value={shown}
+                  value={alpha === 0 ? null : shown}
                   swatch={
                     <span
                       className="size-4 shrink-0 rounded-tag inset-ring inset-ring-line"
@@ -973,36 +985,16 @@ export function ColorPicker({
   )
 }
 
-function CssInput({ value, commit }: { value: string; commit: (css: string) => void }) {
-  return (
-    <input
-      className={cn(fieldCls, 'outline-none')}
-      aria-label="CSS"
-      defaultValue={value}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur()
-      }}
-      onBlur={(e) => {
-        const input = e.currentTarget
-        const css = input.value.trim()
-        input.value = value
-        if (
-          css !== value &&
-          CSS.supports('color', css) &&
-          !/^(var\(|currentcolor|inherit|initial|unset|revert)/i.test(css)
-        )
-          commit(css)
-      }}
-    />
-  )
-}
-
 function AlphaSlider({ color, alpha, commit }: { color: string; alpha: number; commit: (value: number) => void }) {
   const t = useT()
-  const dragging = useRef(false)
+  const editing = useRef<'pointer' | 'key' | null>(null)
   const [draft, setDraft] = useState<number | null>(null)
+  function finish() {
+    if (editing.current && draft !== null) commit(draft / 100)
+    cancel()
+  }
   function cancel() {
-    dragging.current = false
+    editing.current = null
     setDraft(null)
   }
   return (
@@ -1021,18 +1013,22 @@ function AlphaSlider({ color, alpha, commit }: { color: string; alpha: number; c
       }}
       onPointerDown={(e) => {
         if (e.button !== 0) return
-        dragging.current = true
+        editing.current = 'pointer'
         e.currentTarget.setPointerCapture(e.pointerId)
       }}
       onChange={(e) => {
         const n = e.target.valueAsNumber
-        if (dragging.current) setDraft(n)
+        if (editing.current) setDraft(n)
         else commit(n / 100)
       }}
-      onPointerUp={(e) => {
-        if (dragging.current && draft !== null) commit(e.currentTarget.valueAsNumber / 100)
-        cancel()
+      onKeyDown={(e) => {
+        if (e.key.startsWith('Arrow') && !editing.current) editing.current = 'key'
       }}
+      onKeyUp={(e) => {
+        if (e.key.startsWith('Arrow') && editing.current === 'key') finish()
+      }}
+      onBlur={() => (editing.current === 'key' ? finish() : cancel())}
+      onPointerUp={finish}
       onLostPointerCapture={cancel}
       onPointerCancel={cancel}
     />

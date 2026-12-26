@@ -55,8 +55,6 @@ export function useFillGesture() {
     if (e.button !== 0 || !e.isPrimary || active.current) return
     e.currentTarget.setPointerCapture(e.pointerId)
     const { start, finish, signal } = begin(e)
-    // Pointer samples can arrive much faster than the frame can paint.
-    // Flush the final sample before committing, discard it on cancellation.
     let pending: (() => void) | undefined
     let frame: number | undefined
     function flush() {
@@ -73,8 +71,6 @@ export function useFillGesture() {
     })
     function update(event: PointerEvent) {
       if (event.pointerId !== e.pointerId) return
-      // Update the picker before the next paint, even when the iframe is
-      // slow to answer. Only the document write needs to be coalesced.
       const write = preview(event)
       if (!write) return
       pending = write
