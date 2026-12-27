@@ -1,6 +1,7 @@
 import { bleed, viewX } from './bleed'
 import { isTrusted, postToEditor, sendToEditor, runtimePort } from './channel'
 import { candidate } from './textCandidate'
+import { noteEditSent } from './findMarks'
 import { hitInfo, type HitInfo } from './hit'
 import { serialize } from './serialize'
 import { applyCursor } from './sheets'
@@ -137,6 +138,7 @@ export function postEdited(discrete?: boolean): void {
   if (runtimePort) {
     editsSent++
     sendToEditor({ event: 'edited', html: serialize(), discrete: discrete === true, edit: editsSent })
+    noteEditSent()
   }
   /* typing can move/grow the element — keep the parent's toolbar anchored */
   if (editing && activeEl) postActive()

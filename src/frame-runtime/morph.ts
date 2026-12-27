@@ -1,5 +1,6 @@
 import { markDesignHeadNode, isScriptMadeStyle } from './designHead'
 import { syncCropVisibility } from './cropVisibility'
+import { noteDesignText } from './findMarks'
 import { syncPathVisibility } from './paths'
 import { replayScript } from './replay'
 import { holdStill, releaseStill, vSheet } from './sheets'
@@ -173,6 +174,7 @@ function morph(html: string): void {
     syncAttrs(document.body, doc.body)
     morphChildren(document.head, doc.head)
     morphChildren(document.body, doc.body)
+    noteDesignText()
     activateScripts()
     syncPathVisibility()
     syncCropVisibility(true)
@@ -180,6 +182,7 @@ function morph(html: string): void {
     if (doc) {
       document.documentElement.innerHTML = doc.documentElement.innerHTML
       for (const node of document.head.childNodes) markDesignHeadNode(node)
+      noteDesignText()
     }
   }
   rebaseStyleEdits()

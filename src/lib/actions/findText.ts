@@ -6,13 +6,7 @@
 import { elementPath, readDocument } from '../layers'
 import { USE_TAG } from '../../../shared/components'
 import { DOOP_ATTR } from '../../../shared/doopAttrs'
-
-const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TITLE', 'TEXTAREA'])
-
-export interface FindOptions {
-  matchCase?: boolean
-  wholeWords?: boolean
-}
+import { matchesIn, readableText, type FindOptions, type TextPlace } from '../../../shared/textMatch'
 
 /** One text node of a frame: what a search reads, kept without the document. */
 export interface TextRun {
@@ -24,6 +18,8 @@ export interface TextRun {
 }
 
 export interface TextMatch {
+  /** where the match is, for the live frame to find it by */
+  place: TextPlace
   /** the element whose text holds the match, as the Layers panel paths it */
   selector: string
   /** the text around the match, for the results list */
@@ -38,43 +34,15 @@ function parse(html: string): Document {
   return new DOMParser().parseFromString(html, 'text/html')
 }
 
+/** The document's texts, one node each: the parser itself splits a very long one into nodes side by side. */
 function textNodes(doc: Document): Text[] {
-  const out: Text[] = []
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) => {
-      for (let el = node.parentElement; el; el = el.parentElement) {
-        if (SKIPPED.has(el.tagName)) return NodeFilter.FILTER_REJECT
-      }
-      return NodeFilter.FILTER_ACCEPT
-    },
-  })
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n as Text)
-  return out
+  doc.body.normalize()
+  return readableText(doc).map(([node]) => node!)
 }
 
 // Linked text is searchable. Only the guarded editor can change its assignments.
 const protectedText = `[${DOOP_ATTR.locked}], [${DOOP_ATTR.instance}], [${DOOP_ATTR.lostUse}], ${USE_TAG}`
 const isLocked = (node: Text) => !!node.parentElement?.closest(protectedText)
-
-const WORD = '[\\p{L}\\p{N}_]'
-const startsWord = new RegExp(`^${WORD}`, 'u')
-const endsWord = new RegExp(`${WORD}$`, 'u')
-
-/** The pattern a query searches with, its characters taken literally. A case-insensitive regular expression rather
- *  than lower-casing both sides: lower-casing can change a string's length (İ becomes i plus a dot), which would
- *  shift every offset after it. Whole words are bounded only where the query itself starts or ends in one. */
-export function queryPattern(query: string, { matchCase, wholeWords }: FindOptions, flags = ''): RegExp {
-  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const before = wholeWords && startsWord.test(query) ? `(?<!${WORD})` : ''
-  const after = wholeWords && endsWord.test(query) ? `(?!${WORD})` : ''
-  return new RegExp(before + literal + after, `${flags}${matchCase ? '' : 'i'}u`)
-}
-
-/** Every match of `query` in `text`, left to right, never overlapping, as offsets and lengths in `text` itself. */
-function matchesIn(text: string, query: string, options: FindOptions): { at: number; length: number }[] {
-  if (!query) return []
-  return [...text.matchAll(queryPattern(query, options, 'g'))].map((m) => ({ at: m.index, length: m[0].length }))
-}
 
 /* what a narrow results row shows around a match: a little before it, so the match itself stays in view */
 const BEFORE = 16
@@ -88,21 +56,22 @@ function textBefore(text: string, at: number): string {
   return `…${word === -1 ? cut : cut.slice(word).trimStart()}`
 }
 
-/** Every text node of the frame, in reading order. */
+/** Every text a person reads in the frame, in reading order: a match's `place.node` counts them. */
 export function textRuns(html: string): TextRun[] {
   if (!html) return []
-  return textNodes(readDocument(html)).flatMap((node) =>
-    node.parentElement && node.data.trim()
-      ? [{ selector: elementPath(node.parentElement), text: node.data, locked: isLocked(node) }]
-      : [],
-  )
+  return textNodes(readDocument(html)).map((node) => ({
+    selector: elementPath(node.parentElement!),
+    text: node.data,
+    locked: isLocked(node),
+  }))
 }
 
 /** Every match of `query` in the frame's text, in reading order. */
 export function findInRuns(runs: TextRun[], query: string, options: FindOptions = {}): TextMatch[] {
   if (!query.trim()) return []
-  return runs.flatMap(({ selector, text, locked }) =>
+  return runs.flatMap(({ selector, text, locked }, node) =>
     matchesIn(text, query, options).map(({ at, length }) => ({
+      place: { node, at },
       selector,
       before: textBefore(text, at),
       text: text.slice(at, at + length),

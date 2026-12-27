@@ -109,6 +109,13 @@ export function frameWorldPoint(design: { x: number; y: number }, frame: TurnedR
   return { x: frame.x + c.x + turned.x, y: frame.y + c.y + turned.y }
 }
 
+/** The world box a design box in the frame covers. */
+export function frameWorldRect(rect: { x: number; y: number; width: number; height: number }, frame: TurnedRect) {
+  const { width, height } = rect
+  const c = frameWorldPoint({ x: rect.x + width / 2, y: rect.y + height / 2 }, frame)
+  return rotatedBounds({ x: c.x - width / 2, y: c.y - height / 2, width, height }, frame.rotation ?? 0)
+}
+
 /** The 2D matrix [a, b, c, d, e, f] that turns world points by the frame's
  *  rotation about its centre: the identity for an unturned frame. */
 export function frameTurnMatrix(frame: TurnedRect): [number, number, number, number, number, number] {

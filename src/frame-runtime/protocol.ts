@@ -14,6 +14,7 @@
 
    Types only: nothing here is in the runtime's bundle. */
 
+import type { FindOptions, TextPlace } from '../../shared/textMatch'
 import type { Interaction, SideButtonStep } from '../../shared/prototype'
 import type {
   ElementInfo,
@@ -102,6 +103,12 @@ export interface FrameRequests {
   }
   'doop:visibility': { send: { selector: string; hidden: boolean }; reply: { ok: boolean } }
   'doop:lock': { send: { selector: string; locked: boolean }; reply: { ok: boolean } }
+  /** ⌘F's matches highlighted in the frame (the one at `current` set apart), their boxes answered, and
+   *  the visible part of the current one's (null when none of it shows); '' clears */
+  'doop:find-marks': {
+    send: { query: string; options: FindOptions; current: TextPlace | null }
+    reply: { rects: Rect[]; current: Rect | null }
+  }
   /** what a click at (x, y) picks; `grouped` picks a group as a whole */
   'doop:probe': { send: { x: number; y: number; grouped?: boolean } & Picked; reply: { hit: HitInfo | null } }
   'doop:link-hit': { send: { x: number; y: number }; reply: { href: string | null } }

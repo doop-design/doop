@@ -326,6 +326,11 @@ export function unregisterFrameWindow(frameId: string, win: Window) {
   shownDocuments.delete(frameId)
 }
 
+/** Whether the frame is on the page with its runtime up, so it can be asked anything. */
+export function frameIsLive(frameId: string): boolean {
+  return windows.has(frameId)
+}
+
 /* The HTML each frame's runtime has acknowledged showing; absent while a
    newer document is still on its way there. */
 const shownDocuments = new Map<string, string>()
