@@ -54,6 +54,11 @@ page: [INDEX.md](INDEX.md).
   failed their last try (now only in memory) apart, on `/healthz/store` under `writeFailures`
   (`{ canvases: { failed, gaveUp } }`); each is logged as `[db] <table> write failed`. Tests:
   `persistShutdown.test.ts`, `componentPersistOrder.test.ts`.
+- A section move registers the canvas save before the individual frame updates. For local
+  canvases, the row queue waits for older frame writes and saves the page and existing frame
+  positions in one database transaction. Later full frame saves wait for that transaction.
+  The position update leaves the stored version and HTML together until the full save lands.
+  Actor canvases recover moves through the [actor index](canvas-actors.md).
 - Writes stored before they are answered (`mustSave(where, write)` in `server/notSaved.ts`): resolves once Postgres has
   the write, and only then does the caller change memory and tell the room. One that fails is reported under `where`
   and rejects with `NotSaved` ("Couldn't save that change. Try again."): over REST a 503 with `code: 'not_saved'` (the
@@ -68,7 +73,7 @@ page: [INDEX.md](INDEX.md).
   every U+0000 out of the command's strings (`shared/nulBytes.ts`: Postgres stores none, so a frame holding
   one failed every save and was lost at the next restart). It is a typed
   command carrying intent (`create-frame`, `write-frame`, `edit-frame-html` with its find and
-  replace, `frame-meta`, `restack-frames`, `set-approval`, `agent-approval`, `delete-frame`,
+  replace, `frame-meta`, `move-frames`, `restack-frames`, `set-approval`, `agent-approval`, `delete-frame`,
   `restore-version`, `stamp-element-id`, `copy-page` (a page with its frames, from
   `actions.duplicatePage`), and for streams `append-frame-html`,
   `settle-stream`, `close-stream`, and for tokens `create-tokens`, `set-tokens` (a rename rewrites

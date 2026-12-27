@@ -1,0 +1,257 @@
+import { useMemo, type CSSProperties } from 'react'
+import {
+  alignSectionContents,
+  DEFAULT_SECTION_PADDING,
+  DEFAULT_SECTION_RADIUS,
+  MAX_SECTION_RADIUS,
+  type SectionAlignment,
+} from '../../shared/sectionGeometry'
+import type { CanvasSection } from '../../shared/types'
+import { useSectionFields } from '../hooks/use-section-fields'
+import { useT } from '../lib/i18n'
+import { editSections, selectedSection, useSectionDraft } from '../lib/sectionEdits'
+import { contentsOf, fitSection, focusSection, sectionOpacity, selectableFrameIds } from '../lib/sections'
+import { useStore } from '../lib/store'
+import { cn } from '../lib/utils'
+import { SectionMarker, SectionName } from './SectionName'
+import { Button } from './ui/button'
+import { IconButton } from './ui/icon-button'
+import {
+  AlignCenterHorizontalIcon,
+  AlignCenterVerticalIcon,
+  AlignEndHorizontalIcon,
+  AlignEndVerticalIcon,
+  AlignStartHorizontalIcon,
+  AlignStartVerticalIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  RadiusIcon,
+  SquareDashedIcon,
+  ZoomInIcon,
+} from './ui/icons'
+import { Panel, PanelBody, PanelClose, PanelHeader, type PanelSurface } from './ui/panel'
+import { ColorField, NumberField, PropertyRow, PropertyScrubContext, PropertySection } from './ui/property-field'
+import { Pressable } from './ui/pressable'
+import { Tooltip } from './ui/tooltip'
+
+const ALIGNMENTS = [
+  ['left', 'actions.alignLeft', AlignStartVerticalIcon],
+  ['center', 'actions.alignHorizontalCenters', AlignCenterVerticalIcon],
+  ['right', 'actions.alignRight', AlignEndVerticalIcon],
+  ['top', 'actions.alignTop', AlignStartHorizontalIcon],
+  ['middle', 'actions.alignVerticalCenters', AlignCenterHorizontalIcon],
+  ['bottom', 'actions.alignBottom', AlignEndHorizontalIcon],
+] as const
+
+const BOX_FIELDS = [
+  ['x', 'inspector.xPosition', 'X'],
+  ['y', 'inspector.yPosition', 'Y'],
+  ['width', 'inspector.width', 'W'],
+  ['height', 'inspector.height', 'H'],
+] as const
+
+type PanelProps = { surface: PanelSurface; style?: CSSProperties }
+
+export function SectionPanel(props: PanelProps) {
+  const section = useStore(selectedSection)
+  const pageId = useStore((s) => s.activePageId)
+  return section && pageId ? <SectionProperties key={section.id} {...props} section={section} pageId={pageId} /> : null
+}
+
+function SectionProperties({
+  section,
+  pageId,
+  surface,
+  style,
+}: PanelProps & { section: CanvasSection; pageId: string }) {
+  const t = useT()
+  const draft = useSectionDraft()
+  const shown = draft?.sections.get(section.id) ?? section
+  const canvas = useStore((s) => draft?.original ?? s.canvas)
+  const contents = useMemo(() => contentsOf(section, canvas, pageId), [section, canvas, pageId])
+  const { scrub, number, color, paddingRevision } = useSectionFields(section, pageId, contents)
+  const ids = selectableFrameIds(contents)
+  const { parent, children } = contents
+  const nested = children.length > 0
+  const canAlign = nested || contents.frames.some((f) => !f.locked)
+  const canWrap = nested || !!contents.frames.length
+  const inline = surface === 'inline'
+  function close() {
+    const s = useStore.getState()
+    if (inline) return s.setInspectorOpen(false)
+    s.setPagePanelOpen(false)
+    s.closeProperties()
+  }
+  function align(direction: SectionAlignment) {
+    const move = alignSectionContents(contents, direction)
+    editSections(move.changes, move.frames)
+  }
+  return (
+    <Panel
+      aria-label={t('stage.sectionProperties')}
+      surface={surface}
+      style={style}
+      className={cn(
+        surface === 'floating' && 'top-2.5 bottom-3.5 w-[244px] transition-[right] duration-150',
+        surface === 'docked' && 'w-[244px] border-l',
+      )}
+    >
+      <PanelHeader className="gap-1 pl-2.5">
+        <SectionMarker section={shown} />
+        <SectionName section={section} />
+        <Tooltip label={t('stage.sectionZoom')}>
+          <IconButton size="sm" aria-label={t('stage.sectionZoom')} onClick={() => focusSection(pageId, section.id)}>
+            <ZoomInIcon size="rail" />
+          </IconButton>
+        </Tooltip>
+        <PanelClose onClick={close} />
+      </PanelHeader>
+      <PanelBody
+        onKeyDown={(e) => {
+          if (e.target instanceof HTMLInputElement) e.stopPropagation()
+        }}
+      >
+        {parent && (
+          <div className="border-b border-line-soft px-2 py-1">
+            <Pressable
+              className="flex h-7 items-center gap-1 rounded-row px-1 text-label text-ink-soft hover:bg-sub hover:text-ink phone:h-10"
+              title={t('stage.sectionSelectParent')}
+              onClick={() => focusSection(pageId, parent.id)}
+            >
+              <ChevronLeftIcon size="rail" className="shrink-0" />
+              <span className="truncate">{t('stage.sectionInside', { name: parent.name })}</span>
+            </Pressable>
+          </div>
+        )}
+        <PropertyScrubContext.Provider value={scrub}>
+          <PropertySection title={t('inspector.sectionPosition')}>
+            <div className="grid grid-cols-2 gap-1.5">
+              {BOX_FIELDS.map(([key, label, prefix]) => (
+                <NumberField
+                  key={key}
+                  label={t(label)}
+                  prefix={prefix}
+                  unit="px"
+                  min={key === 'x' || key === 'y' ? -1_000_000 : 1}
+                  max={1_000_000}
+                  value={shown[key]}
+                  className="phone:h-10"
+                  onCommit={number(key)}
+                />
+              ))}
+            </div>
+          </PropertySection>
+          <PropertySection title={t('stage.alignContents')}>
+            <div className="flex items-center justify-between">
+              {ALIGNMENTS.map(([direction, label, Icon]) => (
+                <Tooltip key={direction} label={t(label)}>
+                  <IconButton
+                    aria-label={t(label)}
+                    className="phone:size-10"
+                    disabled={!canAlign}
+                    onClick={() => align(direction)}
+                  >
+                    <Icon />
+                  </IconButton>
+                </Tooltip>
+              ))}
+            </div>
+            <PropertyRow label={t('inspector.padding')}>
+              <NumberField
+                key={paddingRevision}
+                label={t('inspector.padding')}
+                unit="px"
+                className="phone:h-10"
+                max={10_000}
+                value={shown.padding ?? DEFAULT_SECTION_PADDING}
+                onCommit={number('padding')}
+              />
+            </PropertyRow>
+            <Button size="sm" block className="mt-2 phone:h-10" disabled={!canWrap} onClick={() => fitSection(section)}>
+              <SquareDashedIcon size="rail" />
+              {t('stage.wrapContents')}
+            </Button>
+          </PropertySection>
+          <PropertySection title={t('inspector.pageBackground')}>
+            <div className="grid grid-cols-[1fr_68px] gap-1.5">
+              <ColorField
+                label={t('inspector.fillColor')}
+                placeholder={t('inspector.sizeAuto')}
+                className="phone:h-10"
+                {...color('color')}
+              />
+              <NumberField
+                label={t('inspector.fillOpacity')}
+                value={sectionOpacity(shown)}
+                unit="%"
+                max={100}
+                slider={[0, 100]}
+                className="phone:h-10"
+                onCommit={number('fillOpacity')}
+              />
+            </div>
+          </PropertySection>
+          <PropertySection title={t('inspector.sectionStroke')}>
+            <div className="grid grid-cols-[1fr_68px] gap-1.5">
+              <ColorField
+                label={t('inspector.borderColor')}
+                placeholder={t('inspector.sizeAuto')}
+                className="phone:h-10"
+                {...color('stroke')}
+              />
+              <NumberField
+                label={t('inspector.borderWidth')}
+                value={shown.strokeWidth ?? 1}
+                unit="px"
+                max={20}
+                className="phone:h-10"
+                onCommit={number('strokeWidth')}
+              />
+            </div>
+          </PropertySection>
+          <PropertySection title={t('inspector.cornerRadius')}>
+            <NumberField
+              label={t('inspector.cornerRadius')}
+              prefix={<RadiusIcon size="rail" />}
+              value={shown.borderRadius ?? DEFAULT_SECTION_RADIUS}
+              unit="px"
+              slider={[0, 100]}
+              max={MAX_SECTION_RADIUS}
+              className="phone:h-10"
+              onCommit={number('borderRadius')}
+            />
+          </PropertySection>
+        </PropertyScrubContext.Provider>
+        {nested && (
+          <PropertySection title={t('stage.nestedSections')}>
+            <div className="-mx-1 max-h-36 overflow-y-auto">
+              {children.map((child) => (
+                <Pressable
+                  key={child.id}
+                  title={child.name}
+                  className="flex h-7 items-center gap-1.5 rounded-row px-1 text-label text-ink hover:bg-sub phone:h-10"
+                  onClick={() => focusSection(pageId, child.id)}
+                >
+                  <SectionMarker section={child} />
+                  <span className="min-w-0 flex-1 truncate">{child.name}</span>
+                  <ChevronRightIcon size="rail" className="shrink-0 text-ink-faint" />
+                </Pressable>
+              ))}
+            </div>
+          </PropertySection>
+        )}
+        <div className="px-3 py-2.5">
+          <Button
+            block
+            size="sm"
+            className="phone:h-10"
+            disabled={!ids.length}
+            onClick={() => useStore.getState().selectMany(ids)}
+          >
+            {t('stage.sectionSelect')} <span className="text-ink-faint">({ids.length})</span>
+          </Button>
+        </div>
+      </PanelBody>
+    </Panel>
+  )
+}

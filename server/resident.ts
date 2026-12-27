@@ -1,4 +1,4 @@
-import { scopeTargets } from '../shared/cardScope.ts'
+import { scopedSection, scopeTargets } from '../shared/cardScope.ts'
 import { isAgentsTask } from '../shared/agentIdentity.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from './store.ts'
@@ -295,6 +295,12 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     }
     function describeScope(scope: AgentTask['scope']): string {
       if (!scope) return ''
+      if ('sectionId' in scope) {
+        const section = scopedSection(canvas, scope)
+        if (!section) return '\n  The selected section was deleted. Report this and leave the canvas unchanged.'
+        const target = JSON.stringify({ section_id: section.id, pageId: scope.pageId })
+        return `\n  Selected section ${JSON.stringify(section.name)} ${target}. Check its contents with list_sections. Use update_section for the section itself. Place new frames within its bounds on this page.`
+      }
       const targets: string[] = []
       const missing = new Set<string>()
       for (const { frameId, selector } of scopeTargets(scope)) {
@@ -646,10 +652,11 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
             missingWork() &&
             runState.blockedWebsites.size === 0 &&
             !mutationNudgeSent &&
-            cards.some(
-              (card) =>
-                !card.scope || scopeTargets(card.scope).some((t) => store.getFrame(t.frameId)?.canvasId === canvasId),
-            )
+            cards.some(({ scope }) => {
+              if (!scope) return true
+              if ('sectionId' in scope) return !!scopedSection(store.getCanvas(canvasId), scope)
+              return scopeTargets(scope).some((t) => store.getFrame(t.frameId)?.canvasId === canvasId)
+            })
           ) {
             mutationNudgeSent = true
             messages.push({
@@ -658,7 +665,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
                 (runState.noChange
                   ? 'If the person only wants an answer or a pause, call finish_without_changes with your reply. '
                   : '') +
-                'If an edit was requested, it has not been delivered yet. Imported source frames do not count. Make only the requested change, then verify it with screenshot_frame.',
+                'If an edit was requested, it has not been delivered yet. Imported source frames do not count. Make only the requested change. Verify frame edits with screenshot_frame and section edits with list_sections.',
             })
             continue
           }

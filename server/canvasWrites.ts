@@ -2,10 +2,11 @@ import { pendingPropertyCommit } from './propertyCommit.ts'
 import { env } from './env.ts'
 import { writeServerProperty } from './serverPropertyEdit.ts'
 import { withTokenRestyles } from './tokenRestyle.ts'
-import type { Actor, Frame } from '../shared/types.ts'
+import type { Actor, CanvasSection, Frame } from '../shared/types.ts'
 import { newIdSeed } from '../shared/elementId.ts'
 import type { TokenCommand } from '../shared/tokenCommands.ts'
 import { carriedFor } from '../shared/libraryCommands.ts'
+import type { SectionFrameMove } from '../shared/sectionMoves.ts'
 import type { StackWrite } from '../shared/frameStack.ts'
 import type { FrameStatus } from '../shared/frameStatuses.ts'
 import * as actions from './actions.ts'
@@ -168,6 +169,14 @@ export type FrameMetaCommand = {
   type: 'frame-meta'
   frameId: string
   patch: FrameMetaPatch
+  actor: Actor
+}
+
+type MoveFramesCommand = {
+  type: 'move-frames'
+  pageId: string
+  frames: SectionFrameMove[]
+  sections: CanvasSection[]
   actor: Actor
 }
 
@@ -435,6 +444,7 @@ export type CanvasWrite =
   | WriteFrameCommand
   | EditFrameHtmlCommand
   | FrameMetaCommand
+  | MoveFramesCommand
   | RestackFramesCommand
   | SetApprovalCommand
   | AgentApprovalCommand
@@ -750,6 +760,8 @@ const local = {
     if (!canvas) return { ok: false as const, error: 'canvas not found' }
     return updateFrameMeta(canvas, command.frameId, command.patch, command.actor)
   },
+  'move-frames': (canvasId, command) =>
+    actions.moveFrames(canvasId, command.pageId, command.frames, command.sections, command.actor),
   'restack-frames': (canvasId, command) => actions.restackFrames(canvasId, command.frames, command.actor),
   'set-approval': (_canvasId, command) =>
     'status' in command

@@ -4,6 +4,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import * as actions from '../../actions.ts'
+import { sectionToolDescriptions } from '../../sectionToolShapes.ts'
 import { captureFeature } from '../../featureEvents.ts'
 import { text, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
@@ -16,7 +17,7 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Set canvas pages',
       description:
-        'Rename, reorder or delete canvas pages by sending the complete ordered page list back (read get_canvas first; keep the ids it returned). To add a page, call create_canvas_page instead. A page containing frames cannot be deleted: move its frames with update_frame first.',
+        'Rename, reorder or delete canvas pages by sending the complete ordered page list back (read get_canvas first; keep the ids it returned). To add a page, call create_canvas_page instead. Before deleting a page, move its frames with update_frame and remove its sections with delete_section.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -42,6 +43,34 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
     },
     sharedHandler('create_canvas_page'),
   )
+
+  for (const [name, title] of [
+    ['list_sections', 'List canvas sections'],
+    ['create_section', 'Create a section'],
+    ['update_section', 'Update a section'],
+    ['delete_section', 'Delete a section'],
+  ] as const) {
+    const read = name === 'list_sections'
+    server.registerTool(
+      name,
+      {
+        title,
+        description: sectionToolDescriptions[name],
+        annotations: {
+          readOnlyHint: read,
+          destructiveHint: name === 'delete_section',
+          idempotentHint: read || name === 'delete_section',
+          openWorldHint: false,
+        },
+        inputSchema: {
+          canvas_id: z.string(),
+          ...TOOL_SHAPES[name],
+          agent_name: read ? agentName.optional() : agentName,
+        },
+      },
+      sharedHandler(name),
+    )
+  }
 
   server.registerTool(
     'set_page_background',

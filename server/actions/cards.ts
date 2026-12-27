@@ -1,4 +1,4 @@
-import { parseCardScope } from '../../shared/cardScope.ts'
+import { parseCardScope, scopedSection } from '../../shared/cardScope.ts'
 import { nanoid } from 'nanoid'
 import { store } from '../store.ts'
 import {
@@ -37,10 +37,13 @@ function planQueuedCardNow(
   runner?: unknown,
 ): CardPlan | undefined {
   const clean = title.trim().slice(0, MAX_CARD_CHARS)
-  if (!clean || !store.getCanvas(canvasId)) return undefined
+  const canvas = store.getCanvas(canvasId)
+  if (!clean || !canvas) return undefined
   const pipeline = normalizePipeline(agents, canvasRoster(canvasId))
   const target = parseCardScope(scope, (id) => store.getFrame(id)?.canvasId === canvasId)
-  if (!target && scope && typeof scope === 'object' && 'additionalTargets' in scope) return undefined
+  if (!target && scope && typeof scope === 'object' && ('additionalTargets' in scope || 'sectionId' in scope))
+    return undefined
+  if (target && 'sectionId' in target && !scopedSection(canvas, target)) return undefined
   const pick = parseRunnerPick(runner)
   /* reference-image frame ids: only frames that actually live on this canvas */
   const refs = (Array.isArray(attachments) ? attachments : [])

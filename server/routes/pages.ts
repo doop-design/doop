@@ -1,5 +1,10 @@
 import { canvasPages, framePageId, samePages } from '../../shared/pages.ts'
 import { normalizePageBackground } from '../../shared/pageBackground.ts'
+import { sameSection } from '../../shared/sectionWrites.ts'
+import type { CanvasPageInfo } from '../../shared/types.ts'
+import { restoredSections, sectionEdit } from '../sectionSchemas.ts'
+import { writeSections } from '../sectionWrites.ts'
+import { validated } from '../validated.ts'
 import type express from 'express'
 import { GuideLimitError, PageLimitError, store } from '../store.ts'
 import { answeredCopies } from '../frameCopies.ts'
@@ -10,7 +15,7 @@ import * as actions from '../actions.ts'
 import { captureFeature } from '../featureEvents.ts'
 import { reportError } from '../errorReports.ts'
 import { userActor, requireCanvas } from '../middleware/canvasAccess.ts'
-import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
+import { loadCanvas, loadCanvasContent, loadStackFrames } from '../middleware/canvasLoading.ts'
 
 export function mountPageRoutes(app: express.Express): void {
   app.put('/api/canvases/:id/pages', loadCanvas, async (req, res) => {
@@ -35,7 +40,15 @@ export function mountPageRoutes(app: express.Express): void {
     ) {
       return res.status(400).json({ error: 'Provide 1–100 pages with unique IDs and names of up to 100 characters.' })
     }
-    if (!samePages(req.body?.expectedPages, canvasPages(canvas)))
+    const current = canvasPages(canvas)
+    const expected = req.body?.expectedPages
+    const removingChangedSections = (page: CanvasPageInfo, i: number) => {
+      if (pages.some((p) => p.id === page.id)) return false
+      const before = expected[i].sections ?? []
+      const now = page.sections ?? []
+      return !Array.isArray(before) || before.length !== now.length || now.some((s, j) => !sameSection(s, before[j]))
+    }
+    if (!samePages(expected, current) || current.some(removingChangedSections))
       return res
         .status(409)
         .json({ error: 'Pages changed since you opened them. Please try again.', pages: canvasPages(canvas) })
@@ -43,9 +56,37 @@ export function mountPageRoutes(app: express.Express): void {
     if (canvas.frames.some((f) => !pages.some((p) => p.id === (f.pageId ?? firstId)))) {
       return res.status(400).json({ error: 'Move the frames to another page before deleting this page.' })
     }
-    const clean = pages.map((p) => ({ id: p.id, name: p.name.trim() }))
+    const clean: CanvasPageInfo[] = []
+    for (const p of pages) {
+      const page: CanvasPageInfo = { id: p.id, name: p.name.trim() }
+      if (p.sections !== undefined && !current.some((kept) => kept.id === page.id)) {
+        const sections = validated(res, restoredSections, p.sections)
+        if (!sections) return
+        page.sections = sections
+      }
+      clean.push(page)
+    }
     const actor = userActor(req)
     res.json(actions.setCanvasPages(canvas.id, clean, actor))
+  })
+
+  app.put('/api/canvases/:id/pages/:pageId/sections', loadStackFrames, async (req, res) => {
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
+    if (!canvas) return
+    const body = validated(res, sectionEdit, req.body)
+    if (!body) return
+    const actor = userActor(req)
+    const result = await store.queuePageWrite(canvas.id, () => writeSections(canvas, req.params.pageId, body, actor))
+    if (result.ok) return res.json(result.sections)
+    const { status, error, sections } = result
+    if (status !== 409) return res.status(status).json({ error })
+    const positions = body.frames.flatMap(({ id }) => {
+      const frame = store.getFrame(id)
+      if (!frame || frame.canvasId !== canvas.id) return []
+      const { x, y, pageId, locked, updatedAt } = frame
+      return [{ id, x, y, pageId, locked, updatedAt }]
+    })
+    res.status(status).json({ error, sections, positions })
   })
 
   /* a page's own canvas color (`#rrggbb`); null puts the theme paper back */

@@ -3,7 +3,7 @@ import { nanoid } from 'nanoid'
 import { atomic } from '../journal.ts'
 import { MAX_PAGES, PageLimitError, store, type PageCopy, type PageCopyPlan } from '../store.ts'
 import { canvasPages } from '../../shared/pages.ts'
-import type { Actor, CanvasGuide } from '../../shared/types.ts'
+import type { Actor, CanvasGuide, CanvasSection } from '../../shared/types.ts'
 import { broadcast, emitEvent, logActivity, touch } from './effects.ts'
 
 /* ------------------------------------------------------------------ */
@@ -45,6 +45,17 @@ export function setPageBackground(canvasId: string, pageId: string, background: 
   return pages
 }
 
+export function setSections(
+  canvasId: string,
+  pageId: string,
+  sections: CanvasSection[],
+  actor: Actor,
+  revision?: number,
+) {
+  const pages = store.setSections(canvasId, pageId, sections, revision)
+  if (pages) broadcast(canvasId, { type: 'canvas:pages', pages, actor })
+}
+
 /** Add or move a ruler guide; peers see it at once. Guides are view
  *  furniture, not design content, so the canvas stays as recently edited
  *  as it was and no activity is logged. */
@@ -69,7 +80,7 @@ export function deleteGuide(canvasId: string, guideId: string, actor: Actor) {
  *  canvas run one after another, whichever host makes them (the canvas write entry's
  *  `copy-page`: this server's store, or the canvas's actor for one kept in an actor). */
 export function duplicatePage(canvasId: string, pageId: string, actor: Actor): Promise<PageCopy | undefined> {
-  return store.queuePageCopy(canvasId, async () => {
+  return store.queuePageWrite(canvasId, async () => {
     /* the source page first: on an actor canvas its first load settles which
        frames there are against the actor, which a copy's plan reads (a row lost in a crash) */
     await store.loadPages(canvasId, [pageId])

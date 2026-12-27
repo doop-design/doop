@@ -1,0 +1,205 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { KeyInput, Page } from 'puppeteer-core'
+import { findBrowserPath } from '../server/screenshot'
+import { pagePerTest, waitForFrameZoom } from './browser'
+import { canvasFrame, openCanvasPage } from './canvasPageFixture'
+
+describe.skipIf(!findBrowserPath())('canvas sections', () => {
+  const pages = pagePerTest()
+  let page: Page
+  const title = '[data-section-title]'
+  const box = '[data-section]'
+  const screens = '[data-frame-box]'
+  beforeEach(async () => {
+    page = await pages.open()
+    page.setDefaultTimeout(6000)
+    await page.setViewport({ width: 1500, height: 940 })
+    const frames = ['Email', 'Verification', 'Welcome'].map((name, i) =>
+      canvasFrame({ id: name, name, x: 200 * i, y: 0, width: 160, height: 240 }),
+    )
+    await openCanvasPage(page, frames, '', { pages: [{ id: 'p', name: 'App' }] })
+    await waitForFrameZoom(page, frames.length)
+  })
+
+  const rect = (selector: string) => page.$eval(selector, (el) => el.getBoundingClientRect().toJSON() as DOMRect)
+  const positions = () => page.$$eval(screens, (els) => els.map((el) => el.getBoundingClientRect().left))
+  const names = () => page.$$eval(title, (els) => els.map((el) => el.textContent))
+  async function drag(x: number, y: number, dx: number, dy: number, cancel = false) {
+    const before = cancel ? await positions() : null
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 5 })
+    if (before) {
+      await expect.poll(positions).not.toEqual(before)
+      await page.keyboard.press('Escape')
+    }
+    await page.mouse.up()
+  }
+  async function dragTitle(dx: number, cancel = false) {
+    const r = await rect(title)
+    await drag(r.left + 20, r.top + 12, dx, 0, cancel)
+  }
+  async function shortcut(key: KeyInput, modifier: 'Shift' | 'Meta' = 'Shift') {
+    await page.keyboard.down(modifier)
+    await page.keyboard.press(key)
+    await page.keyboard.up(modifier)
+  }
+
+  it('draws around two frames, renames, repeatedly moves only the contents, cancels and undoes a group drag', async () => {
+    const first = await rect(screens)
+    const lefts = await positions()
+    await shortcut('s')
+    await page.waitForSelector('[data-drawing-hint]')
+    await drag(first.x - 20, first.y - 40, lefts[1]! - first.x + first.width + 40, first.height + 60)
+    await page.waitForSelector(title)
+    expect(await names()).toEqual(['Section 1'])
+    await page.click(title, { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Rename section)').click()
+    await page.waitForSelector('input[aria-label="Rename section"]:focus')
+    await page.keyboard.type('Sign in')
+    await page.keyboard.press('Enter')
+    await expect.poll(names).toEqual(['Sign in'])
+    const from = await rect(box)
+    for (const offset of [-40, -80]) {
+      await dragTitle(-40)
+      await expect.poll(async () => (await rect(box)).left - from.left).toBeCloseTo(offset, 0)
+    }
+    const after = await positions()
+    expect(after[0]! - lefts[0]!).toBeCloseTo(-80, 0)
+    expect(after[1]! - lefts[1]!).toBeCloseTo(-80, 0)
+    expect(after[2]).toBe(lefts[2])
+    await dragTitle(95, true)
+    expect(await positions()).toEqual(after)
+    await shortcut('z', 'Meta')
+    await expect.poll(async () => (await rect(box)).left - from.left).toBeCloseTo(-40, 0)
+    expect((await positions())[1]! - lefts[1]!).toBeCloseTo(-40, 0)
+    await page.click(title)
+    const before = await positions()
+    await page.keyboard.press('Backspace')
+    await expect.poll(names).toEqual([])
+    expect(await positions()).toEqual(before)
+    await shortcut('z', 'Meta')
+    await expect.poll(names).toEqual(['Sign in'])
+  })
+
+  it('wraps selected frames from the frame menu and resizes without scaling them', async () => {
+    await shortcut('a', 'Meta')
+    await page.click('[data-frame-title]', { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Wrap in new section)').click()
+    await page.waitForSelector(title)
+    await waitForFrameZoom(page, 3)
+    const frames = await positions()
+    const before = await rect(box)
+    const frameWidth = (await rect(screens)).width
+    expect(before.left).toBeLessThan(frames[0]!)
+    expect(before.right).toBeGreaterThan(frames[2]! + frameWidth)
+    const corner = await rect('[data-section] [data-frame-resize-handle="se"]')
+    await drag(corner.x + 7, corner.y + 7, 50, 50)
+    expect((await rect(box)).width - before.width).toBeCloseTo(50, 0)
+    expect(await positions()).toEqual(frames)
+    expect((await rect(screens)).width).toBe(frameWidth)
+    const resized = await rect('[data-section] [data-frame-resize-handle="se"]')
+    await page.mouse.click(resized.x + 7, resized.y + 7, { count: 2 })
+    await expect.poll(async () => (await rect(box)).width).toBeCloseTo(before.width, 0)
+  })
+
+  it('previews an inspector drag with its frames and cancels or undoes the whole change', async () => {
+    await shortcut('a', 'Meta')
+    await page.click('[data-frame-title]', { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Wrap in new section)').click()
+    const handle = await rect('[data-field]:has(input[aria-label="X position"]) [data-scrub]')
+    const before = await positions()
+    const start = (await rect(box)).left
+    await page.mouse.move(handle.x + 4, handle.y + 4)
+    await page.mouse.down()
+    await page.keyboard.down('Shift')
+    await page.mouse.move(handle.x + 94, handle.y + 4, { steps: 5 })
+    await page.keyboard.up('Shift')
+    expect((await rect(box)).left).toBeGreaterThan(start + (await rect(box)).width)
+    const select = await page.waitForSelector('button::-p-text(Select frames)')
+    expect(await select?.evaluate((el) => el.textContent)).toContain('(3)')
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    expect(await positions()).toEqual(before)
+    expect((await rect(box)).left).toBe(start)
+    await drag(handle.x + 4, handle.y + 4, 25, 0)
+    const delta = (await rect(box)).left - start
+    expect(delta).toBeGreaterThan(0)
+    expect((await positions())[0]! - before[0]!).toBeCloseTo(delta, 0)
+    await shortcut('z', 'Meta')
+    await expect.poll(positions).toEqual(before)
+    expect((await rect(box)).left).toBe(start)
+  })
+
+  it('keeps a tight stack of titles reachable and walks up one parent at a time', async () => {
+    await page.evaluate(() =>
+      window.canvasPageHarness.setPages([
+        {
+          id: 'p',
+          name: 'App',
+          sections: [
+            { id: 'leaf', name: 'Enter email', x: -20, y: -50, width: 200, height: 320 },
+            { id: 'middle', name: 'Verify identity', x: -28, y: -56, width: 390, height: 340 },
+            { id: 'outer', name: 'Sign up', x: -35, y: -64, width: 620, height: 360, fillOpacity: 100 },
+          ],
+        },
+      ]),
+    )
+    const selected = () =>
+      page.$$eval('[data-section-title][aria-pressed=true]', (els) => els.map((el) => el.textContent))
+    await page.waitForSelector(title)
+    for (let i = 0; i < 6; i++) await shortcut('-', 'Meta')
+    await expect.poll(async () => (await rect('[data-section="outer"]')).width).toBeLessThan(230)
+    await waitForFrameZoom(page, 3)
+    const leaf = '[data-section-title="leaf"]'
+    await page.click(leaf)
+    await page.waitForSelector('button::-p-text(Inside Verify identity)')
+    await page.focus('[data-section-title="middle"]')
+    await page.keyboard.press('Delete')
+    expect(await selected()).toEqual(['Enter email'])
+    await page.focus(leaf)
+    const control = (id: string) => rect(`[data-section-controls]:has([data-section-title="${id}"])`)
+    const middle = await control('middle')
+    expect((await control('outer')).bottom).toBeLessThan(middle.top)
+    expect(middle.bottom).toBeLessThan((await control('leaf')).top)
+    await dragTitle(25, true)
+    expect(await selected()).toEqual(['Enter email'])
+    await page.keyboard.press('Escape')
+    await expect.poll(selected).toEqual(['Verify identity'])
+    await page.waitForSelector('[aria-label="Section properties"] button[title="Enter email"]')
+    await page.click('[aria-label="Section options"]')
+    await page.waitForSelector('[role="menu"]')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[role="menu"]', { hidden: true })
+    expect(await selected()).toEqual(['Verify identity'])
+    await page.click('[aria-label="Section options"]')
+    await page.locator('[role="menuitem"]::-p-text(Select parent section)').click()
+    await expect.poll(selected).toEqual(['Sign up'])
+    await page.keyboard.press('Escape')
+    await expect.poll(selected).toEqual([])
+  })
+
+  it('keeps neighbouring flow names legible and separate when zoomed out', async () => {
+    await page.evaluate(() =>
+      window.canvasPageHarness.setPages([
+        {
+          id: 'p',
+          name: 'App',
+          sections: [
+            { id: 'first', name: 'Explore destinations', x: -20, y: -60, width: 360, height: 400 },
+            { id: 'second', name: 'Book a trip', x: 380, y: -60, width: 230, height: 400 },
+          ],
+        },
+      ]),
+    )
+    await page.waitForSelector(title)
+    const height = (await rect(title)).height
+    for (let i = 0; i < 6; i++) await shortcut('-', 'Meta')
+    await expect.poll(async () => (await rect(box)).width).toBeLessThan(135)
+    const first = await rect(title)
+    expect(first.height).toBe(height)
+    expect(first.right).toBeLessThan((await rect('[data-section-title="second"]')).left)
+    expect(await names()).toEqual(['Explore destinations', 'Book a trip'])
+  })
+})

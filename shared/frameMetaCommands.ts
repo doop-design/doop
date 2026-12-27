@@ -35,6 +35,7 @@ import {
   type FrameMetaRefusal,
 } from './frameFields.ts'
 import { restingHtml } from './frameRest.ts'
+import { framesForMove, validSectionMoves, type SectionFrameMove } from './sectionMoves.ts'
 import { MAX_STACK_WRITES, stackOf, type StackWrite } from './frameStack.ts'
 import { namesFrame, opensFrame, remapFrameTargets } from './prototype.ts'
 
@@ -66,6 +67,7 @@ import { namesFrame, opensFrame, remapFrameTargets } from './prototype.ts'
 /** The commands, as a host that keeps the canvas takes them. `by` is the writer's name. */
 export type FrameMetaCommand =
   | { type: 'frame-meta'; frameId: string; patch: FrameMetaPatch; by: string }
+  | { type: 'move-frames'; pageId: string; frames: SectionFrameMove[]; sections?: string; by: string }
   | { type: 'restack-frames'; frames: StackWrite[]; by: string }
   /** a person's sign-off (`ready`) or its withdrawal; `by` is the name it is written under */
   | {
@@ -122,6 +124,7 @@ type FrameMetaCommandType = FrameMetaCommand['type']
 
 const TYPES: readonly string[] = [
   'frame-meta',
+  'move-frames',
   'restack-frames',
   'set-approval',
   'agent-approval',
@@ -202,6 +205,8 @@ export function runFrameMetaCommand(
   switch (command.type) {
     case 'frame-meta':
       return frameMeta(store, command, now)
+    case 'move-frames':
+      return moveFrames(store, command, now)
     case 'restack-frames':
       return restack(store, command, now)
     case 'set-approval':
@@ -233,6 +238,17 @@ function frameMeta(store: FrameMetaCommandStore, command: Of<'frame-meta'>, now:
   const next = fieldsAfter(store, before, patch, command.by, now, isDesignChange(patch, { ...before, html: '' }))
   store.updateFrame(next)
   return { ok: true, frames: [next], wrote: true, ...nothing }
+}
+
+function moveFrames(store: FrameMetaCommandStore, command: Of<'move-frames'>, now: () => number): FrameMetaOutcome {
+  const checked = framesForMove(store.canvasId, store.pages(), command.pageId, command.frames, (id) => store.frame(id))
+  if (!checked) return { ok: false, missing: true }
+  const frames = checked.map(({ frame, patch }) => {
+    const next = fieldsAfter(store, frame, patch, command.by, now, false)
+    store.updateFrame(next)
+    return next
+  })
+  return { ok: true, frames, wrote: frames.length > 0, ...nothing }
 }
 
 /** actions.restackFrames: every frame checked before any is written. */
@@ -537,7 +553,11 @@ function user(value: unknown) {
 export function checkFrameMetaCommand(command: unknown): asserts command is FrameMetaCommand {
   checkCommandObject(command)
   if (!isFrameMetaCommand(command)) throw new InvalidCommandError(`unknown type ${String(command.type)}`)
-  if (command.type === 'restack-frames') {
+  if (command.type === 'move-frames') {
+    text(command.pageId, 'pageId')
+    if (command.sections !== undefined) text(command.sections, 'sections')
+    if (!validSectionMoves(command.frames)) throw new InvalidCommandError('invalid frame moves')
+  } else if (command.type === 'restack-frames') {
     const { frames } = command
     if (!Array.isArray(frames) || frames.length > MAX_STACK_WRITES)
       throw new InvalidCommandError(`frames is not a list of at most ${MAX_STACK_WRITES} places`)

@@ -1,3 +1,4 @@
+import { readPage } from '../actorSections.ts'
 import { awaited, swallow, stopRetryDelays, writeCounts, waitForWrites } from './writes/lifecycle.ts'
 import { componentCount, componentWritePending, pendingComponentWrites } from './writes/componentQueue.ts'
 import { forgetRevisionsFiled, noteStored } from './writes/componentRows.ts'
@@ -78,14 +79,39 @@ export function noteActorSettings(c: Canvas) {
 }
 
 /** The canvas's content columns; its row is made with every column the first time. */
-export function saveCanvas(c: Canvas) {
+export function saveCanvas(c: Canvas, moved?: readonly Pick<Frame, 'id' | 'x' | 'y' | 'updatedAt'>[]) {
   noteActorSettings(c)
   /* the row as committed now: a later operation may change the canvas and be undone before a
      queued or retried write runs */
   const row = insertColumns(c)
   const set = canvasColumns(c)
-  queueRowWrite(t.canvases, c.id, c.id, () =>
-    db.insert(t.canvases).values(row).onConflictDoUpdate({ target: t.canvases.id, set }),
+  const upsert = (writer: Pick<typeof db, 'insert'>) =>
+    writer.insert(t.canvases).values(row).onConflictDoUpdate({ target: t.canvases.id, set })
+  if (!moved?.length) return queueRowWrite(t.canvases, c.id, c.id, () => upsert(db))
+
+  const values = sql.join(
+    moved.map(
+      ({ id, x, y, updatedAt }) =>
+        sql`(${id}::text, ${x}::double precision, ${y}::double precision, ${updatedAt}::bigint)`,
+    ),
+    sql`, `,
+  )
+  frameQueue.queuePlacement(
+    moved.map((frame) => frame.id),
+    (ready) => {
+      queueRowWrite(t.canvases, c.id, c.id, async () => {
+        await ready
+        await db.transaction(async (tx) => {
+          await upsert(tx)
+          await tx.execute(sql`
+          update frames f set x = moved.x, y = moved.y
+          from (values ${values}) as moved(id, x, y, version)
+          where f.canvas_id = ${c.id} and f.id = moved.id and f.updated_at <= moved.version
+        `)
+        })
+      })
+      return pendingRow(t.canvases, c.id)!
+    },
   )
 }
 
@@ -1569,7 +1595,7 @@ export async function readCanvas(canvasId: string): Promise<Canvas | undefined> 
   const canvas: Canvas = {
     id: c.id,
     name: c.name,
-    pages: c.pages ?? undefined,
+    pages: c.pages?.map(readPage),
     ...(c.guides?.length ? { guides: c.guides } : {}),
     ...(c.printColors?.length ? { printColors: c.printColors } : {}),
     ...(c.tokenThemes?.length ? { tokenThemes: c.tokenThemes } : {}),

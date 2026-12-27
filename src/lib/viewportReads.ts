@@ -202,7 +202,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
       snapshots.delete(id)
       session.references.delete(id)
     },
-    roomFrame(frame: WireFrame, own: boolean) {
+    roomFrame(frame: WireFrame, own: boolean, placement = false) {
       // The receipt carries the full frame. Keep the pre-command version
       // usable for idempotent retry while its room echo is ahead of HTTP.
       const saving = own && session.instanceEdits.get(frame.id)
@@ -231,6 +231,14 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
       )
         return
       state.upsertFrameMeta(frame)
+      if (
+        placement &&
+        prior &&
+        !state.pendingFrames[frame.id] &&
+        !state.streams[frame.id] &&
+        (prior.rendered ?? 0) === (frame.rendered ?? 0)
+      )
+        return
       invalidate([frame.id])
     },
     stop() {

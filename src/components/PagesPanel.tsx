@@ -1,18 +1,31 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+} from 'react'
 import { nanoid } from 'nanoid'
+import { shallow } from 'zustand/shallow'
 import { canvasPages } from '../../shared/pages'
-import type { CanvasPageInfo } from '../../shared/types'
+import { sectionHierarchy } from '../../shared/sectionGeometry'
+import type { CanvasPageInfo, CanvasSection } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { savePages, duplicatePage, moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { copyPageLink } from '../lib/pageUrl'
+import { focusSection } from '../lib/sections'
 import { actionById } from '../lib/actions/registry'
 import { chordHint, firstChord } from '../lib/actions/chords'
 import { ApiError } from '../lib/api'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
+import { SectionMarker } from './SectionName'
 import { PageIcon, PlusIcon, SearchIcon } from './ui/icons'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 import { Tooltip } from './ui/tooltip'
 import { cn } from '../lib/utils'
 import {
@@ -35,7 +48,15 @@ export const sectionHeading = 'text-caption font-normal text-ink-faint'
 const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
 /** `onFind` opens Find in the page list's and layer tree's place (`FindPanel`). */
-export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () => void }) {
+export function PagesPanel({
+  canvasId,
+  onFind,
+  onSectionFocus,
+}: {
+  canvasId: string
+  onFind: () => void
+  onSectionFocus?: () => void
+}) {
   const [pagesPct, setPagesPct] = usePagesPct(canvasId)
   /* the pages and whether the selection has a frame to move, not the frames:
      a drag does not draw the list again */
@@ -231,11 +252,11 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
     <>
       {pages.map((page) => (
         <ContextMenu key={page.id}>
-          <ContextMenuTrigger asChild>
+          <PageRow page={page} active={page.id === activePageId} onSectionFocus={onSectionFocus}>
             <div
               data-page-id={page.id}
               className={cn(
-                'group relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
+                'relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
                 page.id === activePageId && 'bg-paper-deep text-ink hover:bg-paper-deep',
                 drag?.id === page.id && 'opacity-40',
               )}
@@ -308,8 +329,16 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
                   {page.name}
                 </Pressable>
               )}
+              {!!page.sections?.length && (
+                <CollapsibleTrigger
+                  aria-label={t('panels.pagesSections', { name: page.name, count: page.sections.length })}
+                  className="h-6 flex-none cursor-pointer gap-1 rounded-tag px-1 text-caption tabular-nums text-ink-soft hover:bg-ink/10 hover:text-ink"
+                >
+                  {page.sections.length}
+                </CollapsibleTrigger>
+              )}
             </div>
-          </ContextMenuTrigger>
+          </PageRow>
           <ContextMenuContent
             onCloseAutoFocus={(e) => {
               if (renaming !== page.id) return
@@ -406,6 +435,138 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
     </div>
   )
 }
+
+function PageRow({
+  page,
+  active,
+  children,
+  onSectionFocus,
+}: {
+  page: CanvasPageInfo
+  active: boolean
+  children: ReactElement
+  onSectionFocus?: () => void
+}) {
+  const [open, setOpen] = useState<boolean>()
+  const [folded, setFolded] = useState(() => new Set<string>())
+  const [lastPath, setLastPath] = useState<string[]>([])
+  const selected = useStore((s) => (s.activePageId === page.id ? s.selectedSectionId : null))
+  const expanded = open ?? active
+  const sections = expanded || selected ? page.sections : undefined
+  const { roots, parentById, childrenById } = useMemo(() => sectionHierarchy(sections ?? []), [sections])
+
+  const path: string[] = []
+  for (let id = selected; id; id = parentById.get(id)?.id ?? null) path.push(id)
+  if (!shallow(lastPath, path)) {
+    setLastPath(path)
+    if (selected) {
+      if (open === false) setOpen(undefined)
+      const parents = path.slice(1)
+      if (parents.some((id) => folded.has(id))) {
+        const next = new Set(folded)
+        for (const id of parents) next.delete(id)
+        setFolded(next)
+      }
+    }
+  }
+
+  const row = <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+  if (!page.sections?.length) return row
+  function branch(section: CanvasSection, depth: number): ReactElement {
+    const nested = childrenById.get(section.id)
+    const link = (
+      <SectionLink
+        key={section.id}
+        pageId={page.id}
+        section={section}
+        selected={selected === section.id}
+        depth={depth}
+        count={nested?.length ?? 0}
+        onSectionFocus={onSectionFocus}
+      />
+    )
+    if (!nested) return link
+    const unfolded = !folded.has(section.id)
+    return (
+      <Collapsible
+        key={section.id}
+        open={unfolded}
+        onOpenChange={(show) => {
+          const next = new Set(folded)
+          if (show) next.delete(section.id)
+          else next.add(section.id)
+          setFolded(next)
+        }}
+      >
+        {link}
+        <CollapsibleContent role="group" aria-label={section.name}>
+          {unfolded && nested.map((child) => branch(child, depth + 1))}
+        </CollapsibleContent>
+      </Collapsible>
+    )
+  }
+
+  return (
+    <Collapsible open={expanded} onOpenChange={setOpen}>
+      {row}
+      <CollapsibleContent role="group" aria-label={page.name}>
+        {expanded && roots.map((section) => branch(section, 0))}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+const SectionLink = memo(function SectionLink({
+  pageId,
+  section,
+  selected,
+  depth,
+  count,
+  onSectionFocus,
+}: {
+  pageId: string
+  section: CanvasSection
+  selected: boolean
+  depth: number
+  count: number
+  onSectionFocus?: () => void
+}) {
+  const t = useT()
+  const ref = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (selected) ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [selected])
+  return (
+    <div
+      className={cn(
+        'flex h-[27px] items-center rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
+        selected && 'bg-paper-deep font-medium text-ink hover:bg-paper-deep',
+      )}
+      style={{ paddingLeft: 8 + Math.min(depth, 5) * 16 }}
+    >
+      {count > 0 && (
+        <CollapsibleTrigger
+          aria-label={t('panels.pagesSections', { name: section.name, count })}
+          className="size-5 flex-none cursor-pointer justify-center rounded-tag text-ink-faint hover:bg-ink/10 hover:text-ink"
+        />
+      )}
+      <Pressable
+        ref={ref}
+        data-section-link={section.id}
+        aria-current={selected ? 'location' : undefined}
+        title={section.name}
+        className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-row', !count && 'pl-5')}
+        onClick={() => {
+          focusSection(pageId, section.id)
+          onSectionFocus?.()
+        }}
+      >
+        <SectionMarker section={section} />
+        <span className="truncate">{section.name}</span>
+      </Pressable>
+    </div>
+  )
+})
 
 /** The Pages section's bottom edge: dragged, or moved with the arrow keys, Home and End. Each step measures the
  *  section and its rail again, so it starts from what is on screen. The separator's value and range are those

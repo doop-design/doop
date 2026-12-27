@@ -112,7 +112,7 @@ interface $CanvasActorContract {
          *  to count its characters, most of a second on the largest canvases. A size in
          *  bytes is never below the length in characters (UTF-8 against UTF-16), so a
          *  read sized by it stays within its bound. */
-        index(): Promise<FramesIndex>
+        index(pages?: SectionCursor[]): Promise<FramesIndex>
         /** Maintenance RPC for an offline writer. Never exposed as a socket
          * command. No history, approval or user attribution changes. */
         maintainComponentFrame(backup: ConversionBackup, action: "apply" | "restore"): Promise<MaintenanceResult>
@@ -344,6 +344,7 @@ type CommittedWrite = {
         | {
               kind: "command"
               requestId: string
+              sectionMove?: true
           }
         | {
               kind: "browser"
@@ -702,6 +703,23 @@ type DryRunFrameMetaCommand =
           type: "frame-meta"
           frameId: string
           patch: DryRunFrameMetaPatch
+          by: string
+      }
+    | {
+          type: "move-frames"
+          pageId: string
+          sections?: string
+          frames: {
+              id: string
+              before: {
+                  x: number
+                  y: number
+              }
+              after: {
+                  x: number
+                  y: number
+              }
+          }[]
           by: string
       }
     | {
@@ -1293,6 +1311,7 @@ type FramesIndex = {
     type: "frames-index"
     revision: number
     frames: FrameEntry[]
+    moves?: SectionSnapshot[]
 }
 type FramesRead = {
     type: "frames-read"
@@ -1404,6 +1423,14 @@ type RunResult =
           effects: RunEffects
           repeated?: true
       }
+type SectionCursor = {
+    pageId: string
+    revision: number
+}
+type SectionSnapshot = SectionCursor & {
+    requestId: string
+    sections: string
+}
 type SeedOptions = {
     seedId: string
     done: boolean

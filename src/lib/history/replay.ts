@@ -1,3 +1,4 @@
+import { saveSections } from '../sectionEdits'
 import { loadFramePages } from '../ws'
 import { reverseProperty } from '../propertyEdits'
 import { discardCopies } from '../copiedFrames'
@@ -190,6 +191,20 @@ export async function apply(e: Entry, direction: Direction, guarded = false): Pr
     }
     case 'pages':
       return applyPages(e, direction)
+    case 'sections': {
+      const session = editorSession()
+      try {
+        await saveSections(e, direction === 'undo')
+        return e
+      } catch (error) {
+        if (session.disposed) return null
+        if (isConflict(error)) {
+          useStore.getState().pushNotice(t('stage.sectionConflict'))
+          return null
+        }
+        throw new PrerequisiteFailed(e, null, error, e.canvasId)
+      }
+    }
     case 'guide':
       await applyGuide(e, direction)
       return e

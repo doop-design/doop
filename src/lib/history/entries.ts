@@ -1,3 +1,5 @@
+import type { SectionChange } from '../../../shared/sectionWrites'
+import type { SectionFrameMove } from '../../../shared/sectionMoves'
 import type { StackWrite } from '../../../shared/frameStack'
 import type { CanvasGuide, CanvasPageInfo, Frame } from '../../../shared/types'
 
@@ -13,6 +15,7 @@ export type Snapshot = Pick<
 export type Replacement = { cleanup: Pick<Frame, 'id' | 'updatedAt'>[] }
 
 export type Entry =
+  | { type: 'sections'; canvasId: string; pageId: string; changes: SectionChange[]; frames: SectionFrameMove[] }
   | {
       type: 'property'
       canvasId: string

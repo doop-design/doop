@@ -1,0 +1,221 @@
+import { create } from 'zustand'
+import { canvasPages, framePageId } from '../../shared/pages'
+import { applySectionChanges, type SectionChange } from '../../shared/sectionWrites'
+import type { SectionFrameMove } from '../../shared/sectionMoves'
+import type { CanvasPageInfo, CanvasSection, WireCanvas } from '../../shared/types'
+import { api, ApiError } from './api'
+import { beginMutation } from './editorMutation'
+import { editorSession } from './editorSession'
+import type { Command } from './history/entries'
+import { push } from './history/push'
+import { t } from './i18n'
+import { reservePlacement } from './saveOrder'
+import { canEditOpenCanvas, useStore, type State } from './store'
+
+export function pageSections(s: State, pageId = s.activePageId) {
+  return s.canvas?.pages?.find((p) => p.id === pageId)?.sections
+}
+
+export function selectedSection(s: State) {
+  return s.selectedSectionId ? pageSections(s)?.find((section) => section.id === s.selectedSectionId) : undefined
+}
+
+type Edit = Command<'sections'>
+
+function inverse(edit: Edit): Edit {
+  return {
+    ...edit,
+    changes: edit.changes.map((change) => ({ ...change, before: change.after, after: change.before })),
+    frames: edit.frames.map(({ id, before, after }) => ({ id, before: after, after: before })),
+  }
+}
+
+function positionFrames(moves: SectionFrameMove[], pageId: string, reverse = false) {
+  if (!moves.length) return true
+  const s = useStore.getState()
+  const canvas = s.canvas
+  if (!canvas) return false
+  const byId = new Map(canvas.frames.map((f) => [f.id, f]))
+  const patches: Record<string, { x: number; y: number }> = {}
+  let complete = true
+  for (const move of moves) {
+    const frame = byId.get(move.id)
+    const from = reverse ? move.after : move.before
+    if (
+      !frame ||
+      (!reverse && frame.locked) ||
+      framePageId(canvas, frame) !== pageId ||
+      frame.x !== from.x ||
+      frame.y !== from.y
+    ) {
+      complete = false
+      continue
+    }
+    patches[move.id] = reverse ? move.before : move.after
+  }
+  if (complete || reverse) s.patchFramesLocal(patches)
+  return complete
+}
+
+function applyLocal({ canvasId, pageId, changes, frames }: Edit) {
+  const state = useStore.getState()
+  if (state.canvas?.id !== canvasId || !canEditOpenCanvas(state)) return false
+  const page = canvasPages(state.canvas).find((p) => p.id === pageId)
+  const sections = page && applySectionChanges(page.sections ?? [], changes)
+  if (!sections || !positionFrames(frames, pageId)) return false
+  state.setSectionsLocal(pageId, sections)
+  return true
+}
+
+type SectionDraft = { original: State['canvas']; sections: ReadonlyMap<string, CanvasSection> }
+export const useSectionDraft = create<SectionDraft | null>(() => null)
+
+export function beginSectionPreview(pageId: string, cancel: () => void) {
+  const session = editorSession()
+  session.sectionPreview?.cancel()
+  const original = useStore.getState().canvas
+  const draft = { pageId, frames: [] as SectionFrameMove[], cancel }
+  session.sectionPreview = draft
+  return {
+    move({ frames, changes }: { frames: SectionFrameMove[]; changes: { after: CanvasSection }[] }) {
+      if (session.sectionPreview !== draft) return false
+      const step = frames.map((move, i) => ({ ...move, before: draft.frames[i]?.after ?? move.before }))
+      if (!positionFrames(step, pageId)) return false
+      draft.frames = frames
+      useSectionDraft.setState({ original, sections: new Map(changes.map(({ after }) => [after.id, after])) }, true)
+      return true
+    },
+    clear() {
+      if (session.sectionPreview !== draft) return
+      session.sectionPreview = undefined
+      useSectionDraft.setState(null, true)
+      if (useStore.getState().canvas?.id === original?.id) positionFrames(draft.frames, pageId, true)
+    },
+  }
+}
+
+export function withPendingSections(pages: CanvasPageInfo[]) {
+  const { sectionEdits } = editorSession()
+  if (!sectionEdits.size) return pages
+  return pages.map((page) => {
+    let sections = page.sections
+    for (const edit of sectionEdits) {
+      if (page.id !== edit.pageId) continue
+      sections = applySectionChanges(sections ?? [], edit.changes) ?? sections
+    }
+    return sections === page.sections ? page : { ...page, sections }
+  })
+}
+
+export function installSavedPages(canvasId: string, saved: CanvasPageInfo[], refreshFrom?: CanvasPageInfo[]) {
+  const state = useStore.getState()
+  if (state.canvas?.id !== canvasId) return
+  const live = canvasPages(state.canvas)
+  const pages = saved.map((page) => {
+    const current = live.find((p) => p.id === page.id)
+    if (!current || current.sections === page.sections) return page
+    if (refreshFrom && current.sections === refreshFrom.find((p) => p.id === page.id)?.sections) return page
+    const { sections: _old, ...rest } = page
+    return current.sections ? { ...rest, sections: current.sections } : rest
+  })
+  state.setPages(refreshFrom ? withPendingSections(pages) : pages, canvasId)
+}
+
+export function rejoinWithSections(canvas: WireCanvas): WireCanvas {
+  const { sectionPreview, sectionEdits } = editorSession()
+  sectionPreview?.cancel()
+  if (!sectionEdits.size) return canvas
+  return { ...canvas, pages: withPendingSections(canvasPages(canvas)) }
+}
+
+function refreshConflict(edit: Edit, error: unknown) {
+  if (!(error instanceof ApiError) || error.status !== 409 || !Array.isArray(error.body.sections)) return
+  const s = useStore.getState()
+  const current = pageSections(s, edit.pageId) ?? []
+  const saved = error.body.sections as CanvasSection[]
+  const changes = edit.changes
+    .map(({ before, after }) => {
+      const id = (before ?? after)!.id
+      const index = saved.findIndex((section) => section.id === id)
+      return { before, after: saved[index] ?? null, index }
+    })
+    .filter(({ before, after }) => before || after)
+  const restored = applySectionChanges(current, changes)
+  if (restored) s.setSectionsLocal(edit.pageId, restored)
+  if (!Array.isArray(error.body.positions)) return
+  const frames = new Map(s.canvas?.frames.map((frame) => [frame.id, frame]))
+  const moves = new Map(edit.frames.map((move) => [move.id, move.before]))
+  for (const { id, x, y, locked, pageId, updatedAt } of error.body.positions) {
+    const frame = frames.get(id)
+    const before = moves.get(id)
+    if (frame && before && frame.updatedAt <= updatedAt && frame.x === before.x && frame.y === before.y)
+      s.patchFrameLocal(id, { x, y, locked, pageId })
+  }
+}
+
+function rollback(edit: Edit, error: unknown) {
+  const { sectionEdits, sectionPreview } = editorSession()
+  if (sectionPreview?.pageId === edit.pageId) sectionPreview.cancel()
+  const queued = [...sectionEdits].filter((e) => e.pageId === edit.pageId)
+  for (const item of [...queued].reverse()) {
+    const s = useStore.getState()
+    const restored = applySectionChanges(pageSections(s, item.pageId) ?? [], inverse(item).changes)
+    if (restored) s.setSectionsLocal(item.pageId, restored)
+    positionFrames(item.frames, item.pageId, true)
+  }
+  refreshConflict(edit, error)
+  for (const item of queued) {
+    if (item !== edit && !applyLocal(item)) sectionEdits.delete(item)
+  }
+}
+
+export function saveSections(entry: Edit, undo = false) {
+  const edit = undo ? inverse(entry) : entry
+  if (!applyLocal(edit)) return Promise.reject(new ApiError(409, t('stage.sectionConflict')))
+  const { canvasId, pageId, changes, frames } = edit
+  const { current, track } = beginMutation(canvasId)
+  const { sectionEditClientId, sectionEdits } = editorSession()
+  sectionEdits.add(edit)
+  const placement = reservePlacement(['sections:' + canvasId, ...frames.map((f) => f.id)])
+  const task = (async () => {
+    try {
+      await placement.ready
+      if (!sectionEdits.has(edit)) throw new ApiError(409, t('stage.sectionConflict'))
+      await api.setSections(canvasId, pageId, changes, frames, sectionEditClientId)
+    } catch (error) {
+      if (current() && sectionEdits.has(edit)) rollback(edit, error)
+      throw error
+    } finally {
+      sectionEdits.delete(edit)
+      placement.finish()
+    }
+  })()
+  return track(task)
+}
+
+export function editSections(changes: SectionChange[], frames: SectionFrameMove[] = []) {
+  const { canvas, activePageId: pageId } = useStore.getState()
+  if (!canvas || !pageId || !changes.length) return
+  const entry: Edit = {
+    type: 'sections',
+    canvasId: canvas.id,
+    pageId,
+    frames,
+    changes: changes.map((change) => {
+      if (change.after) return change
+      const index = pageSections(useStore.getState())?.findIndex((s) => s.id === change.before?.id)
+      return { ...change, index }
+    }),
+  }
+  const session = editorSession()
+  push(entry)
+  void saveSections(entry).catch((error: unknown) => {
+    if (session.disposed) return
+    session.history.undo = session.history.undo.filter((item) => item !== entry)
+    useStore
+      .getState()
+      .pushNotice(
+        error instanceof ApiError && error.status === 409 ? t('stage.sectionConflict') : t('stage.sectionSaveFailed'),
+      )
+  })
+}

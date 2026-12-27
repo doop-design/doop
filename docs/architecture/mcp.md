@@ -1,7 +1,7 @@
 # MCP tools
 
 Outside AI agents (Claude Code, Codex, Cursor, ChatGPT, a script) design on Doop canvases through its MCP server,
-which offers tools for canvases, frames, components, tokens, comments and assets. An agent's edits take
+which offers tools for canvases, sections, frames, components, tokens, comments and assets. An agent's edits take
 the same write path as a person's, so everyone on the canvas watches them land live, with the agent's face beside
 them. See the [overview](README.md) for where this sits in the system and [data stores](data-stores.md) for where
 its writes end up.
@@ -113,7 +113,7 @@ Doop also runs its own agent on a canvas, started by an @mention in a comment, a
 its earlier work, or an automation step. It is not an MCP client, but it has nearly 60 tools, mostly the same ones
 under the same names and descriptions. It needs no `get_guide`, guideline reads, `get_comments`, `get_feedback` or
 canvas listing, since a run is scoped to one canvas and its prompt already carries the guide, comments and
-feedback. It writes only to its own canvas, but its reads (`get_canvas`, `get_tokens`, the frame
+feedback. It writes only to its own canvas, but its reads (`get_canvas`, `list_sections`, `get_tokens`, the frame
 screenshot, inspection and HTML reads) can look at any other canvas the person it works for can view. It lacks
 `delete_frame`, `set_page_background`, `export_frame`, `upload_asset` and the
 Linear and Storybook tools. It has a few of its own: frame rewrites as an
@@ -134,7 +134,7 @@ state, **X** reaches outside Doop (a third-party service, the person's connected
 | `report_issue`   | Tells the Doop team where Doop got in the way                  | X    |
 | `share_feedback` | Ideas, improvements and praise for the Doop team               | X    |
 
-### Canvases and pages (16)
+### Canvases, pages and sections (20)
 
 | Tool                   | What it does                                                                   | Kind |
 | ---------------------- | ------------------------------------------------------------------------------ | ---- |
@@ -152,8 +152,21 @@ state, **X** reaches outside Doop (a third-party service, the person's connected
 | `get_canvas`           | Pages, frame summaries, components, tokens, fonts, guidelines, notes (no HTML) | R    |
 | `set_canvas_pages`     | Saves the ordered page list: rename, reorder, delete                           | W    |
 | `create_canvas_page`   | Adds an empty page                                                             | W    |
+| `list_sections`        | Lists section bounds, styles, nested sections and member frame IDs             | R    |
+| `create_section`       | Wraps frames on one page or marks out an area with explicit bounds             | W    |
+| `update_section`       | Renames, styles, moves, resizes, fits or aligns a section’s contents           | W    |
+| `delete_section`       | Removes only the section, keeping its contents in place                        | W    |
 | `set_page_background`  | Sets or clears a page's paper colour                                           | W    |
 | `set_canvas_thumbnail` | Picks the frame that previews the canvas                                       | W    |
+
+A section belongs to one page. Use `create_section` with `frame_ids` and an optional `padding` to group a flow.
+Membership follows geometry, so moving a frame into or out of the area updates the group automatically.
+In `list_sections`, `parent_section_id` is null at the root and `child_section_ids` lists immediate children.
+The `section_ids` and `frame_ids` arrays cover all levels below the section. Locked frames stay put on a move.
+Wrapping frames with the same direct parent creates a child. Wrapping or fitting grows enclosing sections when
+needed. If a fit would change the section hierarchy, try smaller padding.
+Pass `fit_to_content: true` to `update_section` to wrap its current contents, or `align` to position them as a group.
+Changing the section's width or height leaves its contents at their original size.
 
 ### Frames (12)
 

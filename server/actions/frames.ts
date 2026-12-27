@@ -5,7 +5,9 @@ import { warmHostedIcons } from '../iconProxy.ts'
 import { afterCommit, atomic } from '../journal.ts'
 import type { ComponentDef } from '../../shared/components.ts'
 import { store } from '../store.ts'
+import { setSections } from './pages.ts'
 import * as thumbs from '../thumbs.ts'
+import type { SectionFrameMove } from '../../shared/sectionMoves.ts'
 import type { StackWrite } from '../../shared/frameStack.ts'
 import {
   DEFAULT_FRAME_STATUSES,
@@ -24,7 +26,7 @@ import { WriteRefusedError } from '../writeRefusal.ts'
 import { frameMeta, loadedHtmlLength, unloadHtml } from '../frameHtml.ts'
 import { WORKER_THRESHOLD } from '../frameThread.ts'
 import { keepFrameMap } from '../frameMaps.ts'
-import type { Actor, Frame } from '../../shared/types.ts'
+import type { Actor, CanvasSection, Frame } from '../../shared/types.ts'
 import { broadcast, emitEvent, logActivity, resolveActor, touch } from './effects.ts'
 import { priorState, planHtmlChange, noteHtmlChange, startFrameHistory, forgetFrameHistory } from './versions.ts'
 import { recordFrameWork, type FrameWork } from './tasks.ts'
@@ -249,6 +251,25 @@ export const updateFrame = atomic(function updateFrame(
   return frame
 })
 
+export const moveFrames = atomic(function moveFrames(
+  canvasId: string,
+  pageId: string,
+  moves: SectionFrameMove[],
+  sections: CanvasSection[],
+  actor: Actor,
+): Frame[] | undefined {
+  const frames = store.moveSectionFrames(canvasId, pageId, moves, actor.name)
+  if (!frames) return
+  announcePlacement(canvasId, frames, actor)
+  setSections(canvasId, pageId, sections, actor)
+  return frames
+})
+
+function announcePlacement(canvasId: string, frames: Frame[], actor: Actor) {
+  for (const frame of frames) broadcast(canvasId, { type: 'frame:updated', frame: frameForViewers(frame), actor })
+  touch(canvasId, actor, frames[0]?.id)
+}
+
 /** Several frames' places in the stack at once (the Layers panel renumbering
  *  a page, or undoing that): every frame is checked before any is written,
  *  so the order changes whole or not at all. Undefined when a frame is
@@ -260,8 +281,7 @@ export const restackFrames = atomic(function restackFrames(
 ): Frame[] | undefined {
   if (writes.some((w) => store.getFrame(w.id)?.canvasId !== canvasId)) return undefined
   const frames = writes.map((w) => store.updateFrame(w.id, { z: w.z }, actor.name)!)
-  for (const frame of frames) broadcast(canvasId, { type: 'frame:updated', frame: frameForViewers(frame), actor })
-  touch(canvasId, actor, frames[0]?.id)
+  announcePlacement(canvasId, frames, actor)
   return frames
 })
 

@@ -15,6 +15,10 @@ vi.mock('../server/db/persist.ts', () => ({
   saveFrameVersion: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
+  saveToken: () => {},
+  saveGuideline: () => {},
+  saveGuidelineVersion: () => {},
+  deleteGuideline: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
@@ -211,6 +215,37 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
     expect(saved).toEqual({ error: false, body: { ok: true, pages: renamed } })
     /* the run saves the same list over the one the MCP call left: the same answer */
     expect(await inRun('set_canvas_pages', { expectedPages: pages(), pages: renamed })).toEqual(saved)
+  })
+
+  it('keeps section edits in sync between agents and protects a page containing only sections', async () => {
+    await inRun('create_canvas_page', { name: 'Other' })
+    const pageId = pages()[1]!.id
+    const created = await inRun('create_section', {
+      pageId,
+      name: 'Launch',
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600,
+      stroke: '#ffeeaa',
+      borderRadius: 12,
+    })
+    expect(created.error).toBe(false)
+    const { section } = created.body as { section: { id: string } }
+    const target = { section_id: section.id, pageId }
+    const read = await both('list_sections', { pageId })
+    expect(read.run).toEqual(read.mcp)
+    expect(read.run.body).toMatchObject({ sections: [{ id: section.id, stroke: '#ffeeaa', borderRadius: 12 }] })
+    const update = await inRun('update_section', { ...target, stroke: null, borderRadius: null })
+    expect(update.error).toBe(false)
+    expect(update.body).not.toHaveProperty('section.stroke')
+    expect(update.body).not.toHaveProperty('section.borderRadius')
+    const remove = { expectedPages: pages(), pages: pages().slice(0, 1) }
+    const refused = await both('set_canvas_pages', remove)
+    expect(refused.run).toEqual({ error: true, body: expect.stringContaining('delete_section') })
+    expect(refused.mcp).toEqual(refused.run)
+    expect((await inRun('delete_section', target)).error).toBe(false)
+    expect((await overMcp('set_canvas_pages', remove)).error).toBe(false)
   })
 
   it('get_prototype and set_prototype_start', async () => {

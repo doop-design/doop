@@ -94,6 +94,7 @@ beforeEach(() => {
     flyTo: null,
     selectedId: null,
     selectedIds: [],
+    selectedSectionId: null,
     selectedElement: null,
     selectedElements: [],
   })
@@ -157,6 +158,25 @@ describe('the Agents tab composer', () => {
     await press('Enter')
     expect(composer().value).toBe('')
     expect(useStore.getState().composerSend?.status).toBe('sent')
+  })
+
+  it('sends the selected section with its page unless the scope is dismissed', async () => {
+    const section = { id: 'flow', name: 'Checkout', x: 0, y: 0, width: 600, height: 900 }
+    useStore.setState({
+      canvas: { ...canvas, pages: [{ id: 'mobile', name: 'Mobile', sections: [section] }] },
+      activePageId: 'mobile',
+    })
+    useStore.getState().selectSection(section.id)
+    await render()
+    expect(container.textContent).toContain('Checkout')
+    await type('wrap this')
+    await press('Enter')
+    const scope = { pageId: 'mobile', sectionId: 'flow' }
+    expect(mocks.addCard).toHaveBeenCalledWith('c1', 'wrap this', ['doop'], [], scope, undefined)
+    await press('Escape')
+    await type('add a new page')
+    await press('Enter')
+    expect(mocks.addCard).toHaveBeenLastCalledWith('c1', 'add a new page', ['doop'], [], undefined, undefined)
   })
 
   it('scopes the card to the selected frame', async () => {

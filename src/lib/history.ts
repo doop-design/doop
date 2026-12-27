@@ -436,7 +436,14 @@ export function deleteFramesTracked(frames: Frame[]) {
    so undo/redo displays the page where the affected designs now live. */
 function selectionIds(e: Entry, direction: Direction): string[] {
   if (e.type === 'group' || e.type === 'transfer') return e.entries.flatMap((child) => selectionIds(child, direction))
-  if (e.type === 'pages' || e.type === 'guide' || e.type === 'page-background' || e.type === 'stack') return []
+  if (
+    e.type === 'sections' ||
+    e.type === 'pages' ||
+    e.type === 'guide' ||
+    e.type === 'page-background' ||
+    e.type === 'stack'
+  )
+    return []
   if (e.type === 'update' && 'pageId' in (direction === 'redo' ? e.after : e.before)) return [e.frameId]
   return recreates(e, direction) ? [e.frameId] : []
 }

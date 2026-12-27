@@ -205,6 +205,12 @@ export function beforeFiling(command: CanvasWrite, before: Before) {
 /** How the feeder files what the command committed: who did it, and as what. */
 export function filingOf(command: CanvasWrite, answer: DryRunAnswer | undefined, before: Before): Filing {
   switch (command.type) {
+    case 'move-frames':
+      return {
+        actor: command.actor,
+        kind: 'write',
+        sectionMoves: [{ pageId: command.pageId, sections: command.sections }],
+      }
     case 'set-approval':
       return {
         actor: actions.resolveActor({ name: command.user.name, kind: 'user' }),
@@ -430,6 +436,7 @@ export function answerFor(canvasId: string, command: CanvasWrite, answer: DryRun
       const frame = store.getFrame(command.frameId)
       return frame ? { ok: true, value: frame } : { ok: false, error: `frame ${command.frameId} not found` }
     }
+    case 'move-frames':
     case 'restack-frames':
       return command.frames.map((entry) => store.getFrame(entry.id)!)
     case 'set-approval':

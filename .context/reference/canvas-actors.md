@@ -123,14 +123,18 @@ page: [INDEX.md](INDEX.md).
   narrower than the rule), read as the server's memory holds them, a lost reference as its placeholder),
   answering `kind: 'tokens'` (results, tokens and themes after, the restyled frames; everything counted against
   `RENDERED_ANSWER_CHARS`, documents left out first, then frames, `omitted`) or a refused theme list
-  (`refusal: themes`). The commands beyond a frame's HTML (`frame-meta`, `restack-frames`, `set-approval`,
+  (`refusal: themes`). The commands beyond a frame's HTML (`frame-meta`, `move-frames`, `restack-frames`, `set-approval`,
   `agent-approval`, `delete-frame`, `restore-version`, `stamp-element-id`, `stamp-element-ids`) run by
   `runFrameMetaCommand` (`shared/frameMetaCommands.ts`) over `ActorCommandStore` and answer `kind: 'frames'`
   (`DryRunFramesAnswer`: the frames written, a deletion, the HTML of a restore or a stamp, mains a deletion
   released, element ids, what a restore replaced; everything counted, documents and definitions left out
   first); what only the server knows comes in the command (`streaming`; a restored version's stored HTML and
   size, since versions stay in Postgres; the element ids a stamp writes, which the server minted and its local
-  host writes too, so both hosts stamp the same ids), and sign-off is kept on the actor's frame rows. Whether an
+  host writes too, so both hosts stamp the same ids), and sign-off is kept on the actor's frame rows.
+  For a section move, the actor saves the resulting section list, request ID and revision with the
+  frame positions. The server saves the applied revision alongside the page in Postgres. On recovery
+  and cold open, the server's index read requests only newer snapshots. A late move event triggers
+  the same recovery. Browser index reads omit these snapshots. Whether an
   agent wrote what a restore replaced stays the server's. A stamp is made into the frame rendered whole (a
   frame that cannot be is refused, never stamped as placeholders), at most `MAX_STAMPS_PER_WRITE` selectors a
   write (the boot backfill sends a frame's comments in writes of that size); in the actor its parses go through

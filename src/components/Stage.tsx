@@ -5,6 +5,7 @@ import { CanvasViews } from '../lib/canvasViews'
 import { editorViews } from '../lib/editorSession'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
+import { chordHint } from '../lib/actions/chords'
 import { onViewCommand } from '../lib/viewMenu'
 import type { Frame } from '../../shared/types'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
@@ -60,11 +61,12 @@ import {
   FrameIcon,
   HandIcon,
   PrototypeModeIcon,
+  SectionIcon,
   TextIcon,
   VectorIcon,
   ZoomInIcon,
 } from './ui/icons'
-import { TOOLS, isDrawingTool, toolForKey, type Tool } from '../lib/tools'
+import { TOOLS, isCreationTool, toolForKey, type Tool } from '../lib/tools'
 import { useCanvasDrawing } from './CanvasDrawing'
 import { CommentThreadLayer, FrameLabelLayer, FramePopoverLayer } from './FrameLabelLayer'
 import { pixelGridLines } from './PixelGrid'
@@ -76,6 +78,8 @@ import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, fitColumnStart, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
 import { useCameraHover } from './stage/useCameraHover'
+import { pageSections, selectedSection } from '../lib/sectionEdits'
+import { CanvasSections } from './stage/CanvasSections'
 import { useStageGestures } from './stage/useStageGestures'
 
 /* The Comment tool's cursor wins over everything under the stage — frames
@@ -134,7 +138,8 @@ const PRESSABLE = 'button, [role="button"], [role="switch"], [role="checkbox"], 
 function leaveOutsideField(e: React.PointerEvent<HTMLElement>) {
   const field = document.activeElement
   if (e.button !== 0 || !e.isPrimary || !(field instanceof HTMLElement)) return
-  if (!e.currentTarget.contains(field)) field.blur()
+  const leavingSection = field.closest('[data-section-controls]') && !field.contains(e.target as Node)
+  if (!e.currentTarget.contains(field) || leavingSection) field.blur()
 }
 
 /* zoom to an absolute level pivoting on the view center — the world point in
@@ -162,6 +167,7 @@ const TOOL_ICONS: Record<Tool, React.ReactNode> = {
   path: <VectorIcon />,
   text: <TextIcon />,
   frame: <FrameIcon />,
+  section: <SectionIcon />,
 }
 
 const sendCursor = throttle((x: number, y: number) => sendWs({ type: 'cursor', x, y }), 50)
@@ -563,6 +569,7 @@ export function Stage({
     el: HTMLDivElement,
     from: { x: number; y: number; zoom: number },
   ): { x: number; y: number; zoom: number } | undefined {
+    if ('section' in req) return fitView(el, req.section, 1.25)
     if ('point' in req) {
       return {
         x: el.clientWidth / 2 - req.point.x * from.zoom,
@@ -580,16 +587,30 @@ export function Stage({
      snapping, so the new design streams in on-screen with a bit of drama.
      The request object stays in the store; only a NEW request re-runs this. */
   const flyTo = useStore((s) => s.flyTo)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!flyTo) return
     const el = ref.current
     if (!el) return
     const from = useCamera.getState().viewport
+    if ('section' in flyTo && flyTo.reveal) {
+      const { x, y, width, height } = flyTo.section
+      const { left, top, right, bottom } = insetsRef.current
+      const screenX = from.x + x * from.zoom
+      const screenY = from.y + y * from.zoom
+      if (
+        screenX < left + 8 ||
+        screenY < top + 40 ||
+        screenX + width * from.zoom > el.clientWidth - right - 8 ||
+        screenY + height * from.zoom > el.clientHeight - bottom - 8
+      )
+        setViewport(fitView(el, flyTo.section, from.zoom))
+      return
+    }
     const target = flyTargetFor(flyTo, el, from)
     if (!target) return
     /* the page it flies to is focused on the frame: fitting the whole page when
        it arrives would take the camera off it */
-    if ('frameId' in flyTo) cameraPage.current = useStore.getState().activePageId
+    if (!('point' in flyTo)) cameraPage.current = useStore.getState().activePageId
     const start = performance.now()
     const DURATION = 700
     const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
@@ -715,13 +736,16 @@ export function Stage({
 
   const fit = useCallback(() => {
     const c = currentPageCanvas()
-    if (c) fitFrames(c.frames)
+    if (c) fitFrames([...c.frames, ...(pageSections(useStore.getState()) ?? [])])
   }, [fitFrames])
 
   /* zoom to the selected frames — with nothing selected there is nothing to
      fit, so the view stays put */
   const fitSelection = useCallback(() => {
-    const { selectedIds } = useStore.getState()
+    const state = useStore.getState()
+    const section = selectedSection(state)
+    if (section) return fitFrames([section])
+    const { selectedIds } = state
     const frames = currentPageCanvas()?.frames.filter((f) => selectedIds.includes(f.id)) ?? []
     if (frames.length) fitFrames(frames)
   }, [fitFrames])
@@ -767,7 +791,7 @@ export function Stage({
     cameraPage.current = activePageId
     const saved = pageCameras.get(activePageId, stageSizeRef.current)
     if (saved) setViewport(saved)
-    else fitFrames(currentPageCanvas()?.frames ?? [], true)
+    else fitFrames([...(currentPageCanvas()?.frames ?? []), ...(pageSections(state) ?? [])], true)
   }, [canvasId, activePageId, pageLoading, fitFrames, focusFrame, focusPoint, linkSearch, setViewport, pageCameras])
 
   /* wheel: pan / pinch-zoom — needs a non-passive listener. Trackpads fire
@@ -926,13 +950,6 @@ export function Stage({
     }
   }, [])
 
-  /* Bare shortcut keys pick a tool, Esc returns to Select — bare keys
-     only (no modifiers), and never while typing in a field. Esc is the one
-     exception for canvas composers: it drops their draft and returns to Select.
-     Other fields keep Escape for their own editing behavior. Z is the Zoom
-     tool only while it is held: letting go returns to the tool
-     before it. The key-up is read by `code` too, since ⌥ held for a zoom-out
-     changes the typed character on macOS. */
   useEffect(() => {
     function release() {
       const held = zoomHeld.current
@@ -945,10 +962,10 @@ export function Stage({
       if (e.code === 'KeyZ' || pressedKey(e) === 'z') release()
     }
     function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat) return
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
       /* an open menu's typeahead keeps its letters, and its Esc only closes it */
       if (isMenuTarget(e.target)) return
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.shiftKey) {
         if (isTypingTarget(e.target) && !e.target.closest('[data-comment-ui], [data-drawing-input]')) return
         if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('[data-slot=modal]'))) return
         const state = useStore.getState()
@@ -957,7 +974,7 @@ export function Stage({
         return
       }
       if (pageLoading || isTypingTarget(e.target)) return
-      const next = toolForKey(pressedKey(e))
+      const next = toolForKey(pressedKey(e), e.shiftKey)
       if (!next) return
       e.preventDefault()
       const previous = useStore.getState().tool
@@ -1041,7 +1058,7 @@ export function Stage({
                   ? ZOOM_CURSOR[altHeld ? 'out' : 'in']
                   : tool === 'comment'
                     ? COMMENT_CURSOR
-                    : isDrawingTool(tool)
+                    : isCreationTool(tool)
                       ? tool === 'text'
                         ? 'cursor-text! [&_:not([data-comment-ui]_*)]:cursor-text!'
                         : tool === 'path'
@@ -1088,6 +1105,7 @@ export function Stage({
             <CommentThreadLayer.Provider value={threadLayer}>
               <FrameLabelLayer.Provider value={labelLayer}>
                 <FramePopoverLayer.Provider value={popoverLayer}>
+                  <CanvasSections key={activePageId} stage={ref} insets={insets} />
                   <FrameStack layoutZoom={layoutZoom} onFollowLink={followFrameLink} onDrawn={framesDrawn} />
                 </FramePopoverLayer.Provider>
               </FrameLabelLayer.Provider>
@@ -1137,7 +1155,7 @@ export function Stage({
           (uiHidden || hideTools) && 'hidden',
         )}
       >
-        {!pageLoading && isDrawingTool(tool) && (
+        {!pageLoading && isCreationTool(tool) && (
           <div
             data-drawing-hint
             className={cn(
@@ -1152,7 +1170,9 @@ export function Stage({
                   ? t('stage.hintText', { mod: MOD_KEY })
                   : tool === 'circle'
                     ? t('stage.hintCircle')
-                    : t('stage.hintShape')}
+                    : tool === 'section'
+                      ? t('stage.hintSection')
+                      : t('stage.hintShape')}
             </span>
             {drawing.pathActive && (
               <>
@@ -1204,7 +1224,7 @@ export function Stage({
               ).map((entry) => (
                 <Tooltip
                   key={entry.id}
-                  label={t('stage.toolTooltip', { label: t(entry.label), key: entry.key })}
+                  label={t('stage.toolTooltip', { label: t(entry.label), key: chordHint(entry) })}
                   side="right"
                 >
                   <ToolbarButton

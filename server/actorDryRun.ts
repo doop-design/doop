@@ -147,6 +147,14 @@ export function dryRunOf(command: CanvasWrite, before: Known): DryRunCommand | u
       return { ...pick(command, ['type', 'frameId', 'find', 'replace', 'inline']), by: by! } as DryRunCommand
     case 'frame-meta':
       return { type: 'frame-meta', frameId: command.frameId, patch: command.patch, by: by! }
+    case 'move-frames':
+      return {
+        type: 'move-frames',
+        pageId: command.pageId,
+        frames: command.frames,
+        sections: JSON.stringify(command.sections),
+        by: command.actor.name,
+      }
     case 'restack-frames':
       return { type: 'restack-frames', frames: command.frames, by: by! }
     case 'set-approval':

@@ -1,7 +1,7 @@
 import type { ComponentDef } from '../shared/components.ts'
 import type { DesignToken } from '../shared/designTokens.ts'
 import type { FrameMap } from '../shared/frameMap.ts'
-import type { Canvas, Frame, FrameVersion } from '../shared/types.ts'
+import type { Canvas, CanvasSection, Frame, FrameVersion } from '../shared/types.ts'
 import { actorBackend } from './actorBackend.ts'
 import { isActorCanvas } from './actorCanvasRegistry.ts'
 import { placeCanvas as placeOnActor } from './actorFrames.ts'
@@ -101,6 +101,7 @@ export interface CanvasBackend {
 export interface CanvasMemory {
   canvas(canvasId: string): Canvas | undefined
   frame(frameId: string): Frame | undefined
+  setSections(canvasId: string, pageId: string, sections: CanvasSection[], revision: number): void
   /** These are the canvas's frames now. `unread`: the ones that changed and whose HTML was not read with
    *  them, so what is filed of it is worked out again. */
   setFrames(canvas: Canvas, frames: readonly Frame[], unread: readonly Frame[]): void

@@ -13,6 +13,8 @@ import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
 import { frameSource } from './frameCompose'
 import { EditConflict, actorTakes, editOnActor } from './actorFrames'
+import type { SectionFrameMove } from '../../shared/sectionMoves'
+import type { SectionChange } from '../../shared/sectionWrites'
 import type { StackWrite } from '../../shared/frameStack'
 import type { FrameStatus } from '../../shared/frameStatuses'
 import type {
@@ -47,6 +49,8 @@ import type {
   AgentTask,
   ClientCanvas,
   CanvasMeta,
+  CanvasPageInfo,
+  CanvasSection,
   CardScope,
   CommunityCategory,
   CommunityItem,
@@ -466,7 +470,7 @@ export interface IntegrationsStatus {
 }
 import { getIdentity } from './identity'
 import { editorSession } from './editorSession'
-import { saveInOrder } from './saveOrder'
+import { reserveFrameSave, saveInOrder } from './saveOrder'
 import { watchTheirSaves } from './theirSaves'
 
 function agentScope(workspaceId: string | undefined): string {
@@ -894,25 +898,40 @@ export const api = {
     }
     return res.json() as Promise<{ url: string; mime: string; size: number }>
   },
-  setPages: (
-    canvasId: string,
-    pages: import('../../shared/types').CanvasPageInfo[],
-    expectedPages: import('../../shared/types').CanvasPageInfo[],
-  ) =>
-    req<import('../../shared/types').CanvasPageInfo[]>(`/api/canvases/${canvasId}/pages`, {
+  setPages: (canvasId: string, pages: CanvasPageInfo[], expectedPages: CanvasPageInfo[]) => {
+    const current = new Set(expectedPages.map((page) => page.id))
+    const kept = new Set(pages.map((page) => page.id))
+    return req<CanvasPageInfo[]>(`/api/canvases/${canvasId}/pages`, {
       method: 'PUT',
-      body: JSON.stringify({ pages, expectedPages }),
-    }),
+      body: JSON.stringify({
+        pages: pages.map(({ id, name, sections }) => (current.has(id) ? { id, name } : { id, name, sections })),
+        expectedPages: expectedPages.map(({ id, name, sections }) =>
+          kept.has(id) ? { id, name } : { id, name, sections },
+        ),
+      }),
+    })
+  },
   setFlowStart: (canvasId: string, pageId: string, frameId: string | null) =>
-    req<import('../../shared/types').CanvasPageInfo[]>(
-      `/api/canvases/${canvasId}/pages/${encodeURIComponent(pageId)}/flow-start`,
-      { method: 'PUT', body: JSON.stringify({ frameId }) },
-    ),
+    req<CanvasPageInfo[]>(`/api/canvases/${canvasId}/pages/${encodeURIComponent(pageId)}/flow-start`, {
+      method: 'PUT',
+      body: JSON.stringify({ frameId }),
+    }),
+  setSections: (
+    canvasId: string,
+    pageId: string,
+    changes: readonly SectionChange[],
+    frames: SectionFrameMove[],
+    clientId: string,
+  ) =>
+    req<CanvasSection[]>(`/api/canvases/${canvasId}/pages/${encodeURIComponent(pageId)}/sections`, {
+      method: 'PUT',
+      body: JSON.stringify({ changes, frames, actor: { clientId } }),
+    }),
   setPageBackground: (canvasId: string, pageId: string, color: string | null) =>
-    req<import('../../shared/types').CanvasPageInfo[]>(
-      `/api/canvases/${canvasId}/pages/${encodeURIComponent(pageId)}/background`,
-      { method: 'PUT', body: JSON.stringify({ color }) },
-    ),
+    req<CanvasPageInfo[]>(`/api/canvases/${canvasId}/pages/${encodeURIComponent(pageId)}/background`, {
+      method: 'PUT',
+      body: JSON.stringify({ color }),
+    }),
   putGuide: (canvasId: string, guide: import('../../shared/types').CanvasGuide) =>
     req<import('../../shared/types').CanvasGuide>(`/api/canvases/${canvasId}/guides/${guide.id}`, {
       method: 'PUT',
@@ -936,8 +955,8 @@ export const api = {
   /** The frames of a large page come without their HTML: it is read when the page is shown. */
   duplicatePage: (canvasId: string, pageId: string) =>
     req<{
-      page: import('../../shared/types').CanvasPageInfo
-      pages: import('../../shared/types').CanvasPageInfo[]
+      page: CanvasPageInfo
+      pages: CanvasPageInfo[]
       frames: import('../../shared/types').WireFrame[]
     }>(`/api/canvases/${canvasId}/pages/${pageId}/duplicate`, {
       method: 'POST',
@@ -960,6 +979,7 @@ export const api = {
     const finish = ['html', 'width', 'height'].some((key) => key in patch) ? beginFrameSave(frameId) : () => {}
     /* no read from the canvas's actor is laid over this frame until the edit's answer is in */
     const settled = beginLocalEdit(frameId)
+    const placement = reserveFrameSave(frameId, patch)
     /* only ever a frame's source leaves this browser: on a canvas on an actor the edit
        is stored as sent, with no server pass to take composed blocks out again */
     const sent = patch.html === undefined ? patch : { ...patch, html: frameSource(patch.html) }
@@ -980,6 +1000,7 @@ export const api = {
          Capture its source and destination before waiting for the prior write. */
       const canvas = useStore.getState().canvas
       if (after) await after
+      if (placement?.ready) await placement.ready
       if (canvas?.frameStore === 'actor' && actorTakes(sent)) {
         const edited = await editOnActor(
           canvas.id,
@@ -1015,6 +1036,7 @@ export const api = {
         save(fields, expectedUpdatedAt ?? overtaken()),
       )
     } finally {
+      placement?.finish()
       finish()
       settled()
     }

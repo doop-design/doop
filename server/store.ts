@@ -3,6 +3,7 @@ import { CanvasLifecycle, type HoldScope, type PageScope, framesOf } from './can
 import { upsertTokens, keepThemes, moveTheme } from './tokenState.ts'
 import type { PrintColor } from '../shared/printColors.ts'
 import { nanoid } from 'nanoid'
+import { framesForMove, type SectionFrameMove } from '../shared/sectionMoves.ts'
 import { canvasPages, copyPageName, framePageId, pageFrames } from '../shared/pages.ts'
 import * as persist from './db/persist.ts'
 import { revokeActorAccess } from './actorFrames.ts'
@@ -48,6 +49,7 @@ import {
 } from './frameHtml.ts'
 import { afterCommit, inTransaction, recordUndo, requireBoundary } from './journal.ts'
 import { accessWrite } from './accessReads.ts'
+import { markSectionRevision, sectionRevision } from './actorSections.ts'
 import { appliedRevision, requireFeeder } from './actorWriters.ts'
 import { retainCompactRead, type ResidentRefresh } from './compactResident.ts'
 import { unpackMap } from '../shared/frameMap.ts'
@@ -63,7 +65,15 @@ import type preparePageFrame from './pageFrameWorker.ts'
 import { needsWaking, wakeFrame, readsKeptRevisions, type ReadIds, type WakeReport } from './frameRest.ts'
 import { forgetCounts } from './componentUsage.ts'
 import type { DesignToken } from '../shared/designTokens.ts'
-import type { Canvas, CanvasGuide, CanvasPageInfo, CommunityCategory, Frame, GuidelineDoc } from '../shared/types.ts'
+import type {
+  Canvas,
+  CanvasGuide,
+  CanvasPageInfo,
+  CanvasSection,
+  CommunityCategory,
+  Frame,
+  GuidelineDoc,
+} from '../shared/types.ts'
 
 export type { HoldScope } from './canvasLifecycle.ts'
 
@@ -204,8 +214,7 @@ interface KeptPerCanvas {
 class Store {
   canvases = new Map<string, Canvas>()
   private frameIndex = new Map<string, string>() // frameId -> canvasId
-  /** the page copy in flight per canvas, so the next one waits for it */
-  private pageCopies = new Map<string, Promise<unknown>>()
+  private pageWrites = new Map<string, Promise<unknown>>()
   /** canvases whose components and tokens did not come with their rows and are not in memory yet
    *  (server/canvasContent.ts) -> how they are read; and the reads in flight */
   private contentAsleep = new Map<string, () => Promise<LoadedContent>>()
@@ -236,6 +245,7 @@ class Store {
     canvas: (id) => this.canvases.get(id),
     frame: (id) => this.getFrame(id),
     setFrames: (canvas, frames, unread) => this.setFrames(canvas, frames, unread),
+    setSections: (canvasId, pageId, sections, revision) => this.setSections(canvasId, pageId, sections, revision),
     takeHtml: (frame, stored, keepUpgrade) => this.takeStoredHtml(frame, stored, keepUpgrade),
     readRevisionsFor: (canvasId, stored) => this.revisionsToRead(canvasId, stored),
   }
@@ -280,11 +290,11 @@ class Store {
   }
 
   /** The canvas row is written once per transaction, with what the canvas holds by then. */
-  private saveCanvasLater(c: Canvas) {
+  private saveCanvasLater(c: Canvas, moved?: Parameters<typeof persist.saveCanvas>[1]) {
     afterCommit(() => {
       if (this.canvases.get(c.id) !== c) return
       this.refreshPreview(c)
-      persist.saveCanvas(c)
+      persist.saveCanvas(c, moved)
     }, `canvas:${c.id}`)
   }
 
@@ -865,7 +875,7 @@ class Store {
       idleMs,
       now,
       (canvas) =>
-        this.pageCopies.has(canvas.id) || this.revisionsReading.has(canvas.id) || this.actorFeeding(canvas.id),
+        this.pageWrites.has(canvas.id) || this.revisionsReading.has(canvas.id) || this.actorFeeding(canvas.id),
     )
     if (!idle.length) return
     const reached = this.reachedFromOthers(new Set(idle.map((canvas) => canvas.id)))
@@ -1285,17 +1295,15 @@ class Store {
    * limit; memory changes only once the copy is durable, as with
    * duplicateCanvas. Rejects with PageLimitError when the canvas is full. */
   duplicatePage(canvasId: string, pageId: string, by: string): Promise<PageCopy | undefined> {
-    return this.queuePageCopy(canvasId, () => this.copyPage(canvasId, pageId, by))
+    return this.queuePageWrite(canvasId, () => this.copyPage(canvasId, pageId, by))
   }
 
-  /** Run a page copy of the canvas once the copy before it has settled, whichever host makes
-   *  it (this store, or the canvas's actor: server/actorHostCommands.ts). */
-  queuePageCopy<T>(canvasId: string, copy: () => Promise<T>): Promise<T> {
-    const previous = this.pageCopies.get(canvasId) ?? Promise.resolve()
-    const task = previous.then(copy, copy)
-    this.pageCopies.set(canvasId, task)
+  queuePageWrite<T>(canvasId: string, write: () => Promise<T>): Promise<T> {
+    const previous = this.pageWrites.get(canvasId) ?? Promise.resolve()
+    const task = previous.then(write, write)
+    this.pageWrites.set(canvasId, task)
     const release = () => {
-      if (this.pageCopies.get(canvasId) === task) this.pageCopies.delete(canvasId)
+      if (this.pageWrites.get(canvasId) === task) this.pageWrites.delete(canvasId)
     }
     void task.then(release, release)
     return task
@@ -1319,6 +1327,7 @@ class Store {
       name: copyPageName(source.name, names(pages)),
       ...(start ? { startFrameId: start } : {}),
       ...(source.background ? { background: source.background } : {}),
+      ...(source.sections ? { sections: source.sections.map((section) => ({ ...section })) } : {}),
     }
     const guides: CanvasGuide[] = (canvas.guides ?? [])
       .filter((guide) => guide.pageId === pageId)
@@ -1452,18 +1461,20 @@ class Store {
         this.saveFrameLater(frame, true)
       }
     }
-    /* a page-list save renames, reorders, adds or deletes pages — it never
-       moves a flow start or recolors a page, which only setFlowStart and
-       setPageBackground change */
     const current = canvasPages(canvas)
-    const merged = pages.map(({ startFrameId: _start, background: _background, ...page }) => {
+    const merged = pages.map(({ startFrameId: _start, background: _background, sections: restored, ...page }) => {
       const kept = current.find((p) => p.id === page.id)
-      return {
-        ...page,
-        ...(kept?.figmaSource && !page.figmaSource ? { figmaSource: kept.figmaSource } : {}),
-        ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),
-        ...(kept?.background ? { background: kept.background } : {}),
-      }
+      const sections = kept ? kept.sections : restored
+      return markSectionRevision(
+        {
+          ...page,
+          ...(kept?.figmaSource && !page.figmaSource ? { figmaSource: kept.figmaSource } : {}),
+          ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),
+          ...(kept?.background ? { background: kept.background } : {}),
+          ...(sections?.length ? { sections } : {}),
+        },
+        kept ? sectionRevision(kept) : appliedRevision(canvasId),
+      )
     })
     canvas.pages = merged
     /* a deleted page takes its guides with it */
@@ -1475,40 +1486,62 @@ class Store {
     return { pages: merged, dropped }
   }
 
-  /** Set (frameId) or clear (null) the frame a page's prototype starts on. */
-  setFlowStart(canvasId: string, pageId: string, frameId: string | null) {
+  private setPageField<K extends 'startFrameId' | 'background' | 'sections'>(
+    canvasId: string,
+    pageId: string,
+    key: K,
+    value: CanvasPageInfo[K] | null,
+    revision?: number,
+  ) {
     const canvas = this.getCanvas(canvasId)
     if (!canvas) return undefined
     const pages = canvasPages(canvas)
-    if (!pages.some((p) => p.id === pageId)) return undefined
-    requireBoundary('store.setFlowStart')
+    const current = pages.find((p) => p.id === pageId)
+    if (!current || (revision !== undefined && sectionRevision(current) >= revision)) return undefined
+    requireBoundary('store.setPageField')
     this.remember(canvas, ['pages', 'updatedAt'])
     canvas.pages = pages.map((page) => {
       if (page.id !== pageId) return page
-      const { startFrameId: _previous, ...rest } = page
-      return frameId ? { ...rest, startFrameId: frameId } : rest
+      const next = { ...page }
+      if (value) next[key] = value
+      else delete next[key]
+      return markSectionRevision(next, revision ?? sectionRevision(page))
     })
     canvas.updatedAt = Date.now()
     this.saveCanvasLater(canvas)
     return canvas.pages
   }
 
+  setFlowStart(canvasId: string, pageId: string, frameId: string | null) {
+    return this.setPageField(canvasId, pageId, 'startFrameId', frameId)
+  }
+
   /** Set (a `#rrggbb`) or clear (null) a page's own canvas color. */
   setPageBackground(canvasId: string, pageId: string, background: string | null) {
+    return this.setPageField(canvasId, pageId, 'background', background)
+  }
+
+  moveSectionFrames(canvasId: string, pageId: string, moves: SectionFrameMove[], by: string) {
     const canvas = this.getCanvas(canvasId)
-    if (!canvas) return undefined
-    const pages = canvasPages(canvas)
-    if (!pages.some((p) => p.id === pageId)) return undefined
-    requireBoundary('store.setPageBackground')
-    this.remember(canvas, ['pages', 'updatedAt'])
-    canvas.pages = pages.map((page) => {
-      if (page.id !== pageId) return page
-      const { background: _previous, ...rest } = page
-      return background ? { ...rest, background } : rest
-    })
-    canvas.updatedAt = Date.now()
-    this.saveCanvasLater(canvas)
-    return canvas.pages
+    if (!canvas) return
+    const checked = framesForMove(
+      canvasId,
+      canvasPages(canvas).map((page) => page.id),
+      pageId,
+      moves,
+      (id) => this.getFrame(id),
+    )
+    if (!checked) return
+    // The journal keeps the first save per canvas, including those queued by updateFrame.
+    this.saveCanvasLater(
+      canvas,
+      checked.map(({ frame }) => frame),
+    )
+    return checked.map(({ frame, patch }) => this.updateFrame(frame.id, patch, by)!)
+  }
+
+  setSections(canvasId: string, pageId: string, sections: CanvasSection[], revision?: number) {
+    return this.setPageField(canvasId, pageId, 'sections', sections.length ? sections : null, revision)
   }
 
   /** Add a ruler guide, or move one that exists. Undefined when the canvas

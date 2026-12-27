@@ -263,6 +263,34 @@ page: [INDEX.md](INDEX.md).
 
 ## Selection, stacking and commands
 
+- Sections live on one page. Draw one with Shift+S or use **Wrap in new section** on selected
+  frames. In `src/components/stage/CanvasSections.tsx` the backdrop is in world coordinates and
+  the title is in the screen-space label layer. Parents paint behind children regardless of creation
+  order. `useSectionTitles.ts` stacks crowded titles at a constant screen size as the camera moves.
+  Drag a title to move the whole branch. A dashed outline previews the receiving parent.
+  Escape cancels a drag, steps up one level on a selected section or clears a root selection.
+  Shift+Enter also selects the parent. Double-click a title to rename it. Delete removes only
+  the section. Pages shows a collapsible tree. Click an entry there or a parent or child link
+  in the inspector to zoom to that section.
+  The section inspector edits position, size, background, opacity, stroke, corner radius and padding.
+  A single radius applies to all four corners and stays constant on screen at every zoom. It defaults
+  to 8 px. Set it to 0 for square corners. Open the inspector from the section menu on a phone.
+  **Wrap to contents** or a double-click on a handle fits the
+  bounds to enclosed frames and nested sections with the saved padding (80 px by default).
+  Changing padding refits the section. When fitting a nested section or wrapping frames that
+  share a direct parent, enclosing sections grow as needed in the same undo step. A fit that
+  would change the hierarchy or any frame's owner is rejected. A new wrapper must include
+  all selected frames. It can include intervening screens under the same parent.
+  Alignment moves the contents as a group.
+  `shared/sectionGeometry.ts` determines membership from full containment at the start of an
+  action. The smallest enclosing section owns an overlap, with the last drawn breaking a tie.
+  Locked frames stay put. A resize changes membership without scaling any frames.
+  The editor, MCP and the Doop Agent share these rules. Selecting a section also scopes the
+  next agent prompt to its page and section ID until that scope is dismissed.
+  `src/lib/sectionEdits.ts` saves a move as one history entry. The page route checks section
+  changes and the frame host checks all starting positions before moving any frame.
+  See `sections.browser.test.ts`, `sectionEdits.test.ts` and `sections.server.test.ts`.
+
 - Each canvas visit owns an editor session (`src/lib/editorSession.ts`). `CanvasPage` opens it
   before connecting and disposes it on exit, including when returning to the same canvas.
   Start an async command with `beginMutation` in `src/lib/editorMutation.ts`. Its `submit`

@@ -1,3 +1,4 @@
+import { storedPage } from '../../actorSections.ts'
 import { eq } from 'drizzle-orm'
 import { storedLinkAccess } from '../../../shared/canvasRole.ts'
 import type { Canvas, Frame } from '../../../shared/types.ts'
@@ -12,7 +13,7 @@ import * as t from '../schema.ts'
 export function canvasColumns(c: Canvas) {
   return {
     name: c.name,
-    pages: c.pages ?? null,
+    pages: c.pages?.map(storedPage) ?? null,
     guides: c.guides?.length ? c.guides : null,
     printColors: c.printColors?.length ? c.printColors : null,
     tokenThemes: c.tokenThemes?.length ? c.tokenThemes : null,

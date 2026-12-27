@@ -27,6 +27,8 @@ import { claimNewCanvas, ensureTab, openExternal } from '../lib/desktop'
 import { Stage } from '../components/Stage'
 import { FrameTemplatesPanel } from '../components/FrameTemplatesPanel'
 import { Inspector } from '../components/Inspector'
+import { SectionPanel } from '../components/SectionPanel'
+import { selectedSection } from '../lib/sectionEdits'
 import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
 import { ActivityPanel } from '../components/ActivityPanel'
@@ -290,7 +292,10 @@ export function CanvasPage({
   const present = () => {
     const state = useStore.getState()
     const from = presentStartFrame(state.canvas, state.selectedId, state.activePageId)
-    if (from) setPresenting(from)
+    if (from) {
+      if (state.selectedSectionId) state.selectSection(null)
+      setPresenting(from)
+    }
   }
   /* what this person can do from the bar, for each layout to draw (CanvasActions) */
   const offered: (CanvasAction | false)[] = [
@@ -578,6 +583,7 @@ export function CanvasPage({
   )
 
   /* whether a frame is selected; the frame itself is read by the panel that shows it (SelectedFrame) */
+  const sectionSelected = useStore((s) => !!selectedSection(s))
   const frameSelected = useStore((s) => !!s.selectedId && !!s.canvas?.frames.some((f) => f.id === s.selectedId))
   /* the panel only shows when a frame-name click (or deep link) opened it —
      selecting a frame by clicking its surface must not slide it in */
@@ -604,10 +610,10 @@ export function CanvasPage({
   const pagePanelOpen = useStore((s) => s.pagePanelOpen)
   const frameToolActive = useStore((s) => s.tool === 'frame')
   const templatesShown = editorReady && frameToolActive && propertiesFit
-  const pageShown = !templatesShown && !readOnly && !frameSelected && pagePanelOpen && !deferPanel
-  /* the frame Inspector, the element panel or the Page panel, whichever has the slot */
-  const propertiesShown =
-    templatesShown || (!readOnly && frameSelected && !deferPanel && (!!panelElement || inspectorOpen)) || pageShown
+  const canShowProperties = !templatesShown && !readOnly && !deferPanel
+  const inspectorShown = canShowProperties && (frameSelected || sectionSelected) && inspectorOpen
+  const pageShown = canShowProperties && !frameSelected && !sectionSelected && pagePanelOpen
+  const propertiesShown = templatesShown || (canShowProperties && !!panelElement) || inspectorShown || pageShown
   /* ⇧R docks the rulers on the canvas's top and left edges; the bar and the
      floating chrome step in past them (the same test Stage draws them by) */
   const rulers = useStore((s) => s.rulers)
@@ -941,7 +947,7 @@ export function CanvasPage({
                 insets={stageInsets}
               />
             )}
-            {!isPhone && !templatesShown && !readOnly && panelElement && !deferPanel && (
+            {!isPhone && canShowProperties && panelElement && (
               <SelectedFrame>
                 {(frame) => (
                   <ElementPanel
@@ -955,7 +961,10 @@ export function CanvasPage({
                 )}
               </SelectedFrame>
             )}
-            {!isPhone && !templatesShown && !readOnly && inspectorOpen && !panelElement && !deferPanel && (
+            {!isPhone && inspectorShown && sectionSelected && (
+              <SectionPanel surface={panelSurface} style={{ right: chrome.properties }} />
+            )}
+            {!isPhone && inspectorShown && frameSelected && !panelElement && (
               <SelectedFrame>
                 {(frame) => <Inspector frame={frame} surface={panelSurface} style={{ right: chrome.properties }} />}
               </SelectedFrame>
@@ -986,10 +995,12 @@ export function CanvasPage({
                 onToggleAgents={() => setAgentsOpen(!agentsOpen)}
                 inspectorOpen={propertiesShown}
                 inspectorAvailable={!readOnly}
-                inspectTarget={frameSelected ? (elementPicked ? 'element' : 'frame') : 'page'}
+                inspectTarget={
+                  sectionSelected ? 'section' : frameSelected ? (elementPicked ? 'element' : 'frame') : 'page'
+                }
                 onToggleInspector={() => {
                   const s = useStore.getState()
-                  if (!frameSelected) {
+                  if (!frameSelected && !sectionSelected) {
                     s.setPagePanelOpen(!pageShown)
                     return
                   }
@@ -1034,7 +1045,7 @@ export function CanvasPage({
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
           <Sheet
-            open={!templatesShown && !readOnly && frameSelected && inspectorOpen && !deferPanel && !uiHidden}
+            open={inspectorShown && !uiHidden}
             /* closing the sheet keeps the frame selected: tapping its name
                brings the properties back, as it first opened them */
             onOpenChange={(open) => {
@@ -1049,8 +1060,14 @@ export function CanvasPage({
               onOpenAutoFocus={(e) => e.preventDefault()}
               className="max-h-[calc(100svh-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
-              <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
-              <SelectedFrame>{(frame) => <Inspector frame={frame} surface="inline" />}</SelectedFrame>
+              <SheetTitle className="sr-only">
+                {sectionSelected ? t('stage.sectionProperties') : t('canvas.frameInspector')}
+              </SheetTitle>
+              {sectionSelected ? (
+                <SectionPanel surface="inline" />
+              ) : (
+                <SelectedFrame>{(frame) => <Inspector frame={frame} surface="inline" />}</SelectedFrame>
+              )}
             </SheetContent>
           </Sheet>
           <Sheet open={agentsOpen && !uiHidden} onOpenChange={setAgentsOpen}>

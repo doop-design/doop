@@ -8,6 +8,7 @@ import { useStore } from '../store'
 import { currentMe, offersUpgrade } from '../me'
 import { openUpgrade } from '../upgrade'
 import { offersFeedback, openFeedback } from '../feedback'
+import { wrapInSection } from '../sections'
 import { currentPageCanvas } from '../pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
@@ -618,7 +619,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'view',
     section: 2,
     keys: [code('Digit2', { shift: true })],
-    enabled: hasSelection,
+    enabled: () => hasSelection() || !!store().selectedSectionId,
     run: () => runViewCommand('zoom-selection'),
   },
   {
@@ -688,6 +689,15 @@ export const ACTIONS: readonly CanvasAction[] = [
     edit: true,
     enabled: hasInnerPick,
     run: () => groupSelection('frame'),
+  },
+  {
+    id: 'wrap-in-section',
+    label: 'stage.wrapInSection',
+    menu: 'object',
+    section: 0,
+    edit: true,
+    enabled: () => selectedFrames().length > 0,
+    run: () => wrapInSection(store().selectedIds),
   },
   {
     /* ⌘⌥K, pen.dev's and Figma's key: the picked layer becomes a component's main */
@@ -1215,6 +1225,7 @@ const placementCommands = new Set([
   'toggle-locked',
   'group',
   'frame-selection',
+  'wrap-in-section',
 ])
 
 function blockedLayerEdit(action: CanvasAction) {

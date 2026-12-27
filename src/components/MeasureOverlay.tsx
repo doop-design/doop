@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { boundsOf } from '../../shared/bounds'
 import { frameDesignPoint, rotatedBounds } from '../../shared/frameRotation'
 import type { Frame } from '../../shared/types'
 import { clientToWorld, frameAtPoint } from '@/lib/commentMove'
@@ -12,7 +13,6 @@ import {
   type MeasureRect,
 } from '@/lib/measure'
 import { measurePointer, useMeasureKey, type MeasurePointer } from '@/lib/measureKey'
-import { boundsOf } from '@/lib/rulers'
 import { pickedSelectors, useStore } from '@/lib/store'
 import { useCamera } from '@/lib/camera'
 

@@ -5,6 +5,7 @@ import { copyFrames, duplicateFrames, hasFrameClip } from '../lib/frameClipboard
 import { pasteFrameClip } from '../lib/elementClipboard'
 import { writeCanvasClipboard } from '../lib/canvasClipboard'
 import { copyFramePng } from '../lib/frameExport'
+import { wrapInSection } from '../lib/sections'
 import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
 import { cutFrames, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
@@ -270,6 +271,7 @@ function FrameMenuItems({
             </ContextMenuSubContent>
           </ContextMenuSub>
           <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => wrapInSection(groupIds)}>{t('stage.wrapInSection')}</ContextMenuItem>
           <MoveToPageMenu frames={groupFrames()} />
           <ContextMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>
             {groupSize > 1

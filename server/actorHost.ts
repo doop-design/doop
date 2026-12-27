@@ -2,13 +2,14 @@ import { reportRender } from './componentRenderReports.ts'
 import { nanoid } from 'nanoid'
 import { actors } from './actorClient.ts'
 import { newIdSeed } from '../shared/elementId.ts'
-import type { Actor, Frame } from '../shared/types.ts'
+import type { Actor, CanvasSection, Frame } from '../shared/types.ts'
 import type {
   ActorComponent,
   ActorFrame,
   ActorRevision,
   CanvasContent,
   RevisionKey,
+  SectionCursor,
   CommittedWrite,
   DryRunAnswer,
   DryRunCommand,
@@ -26,6 +27,7 @@ import type {
 import * as actions from './actions.ts'
 import { dryRunSettingsFor } from './actorDryRun.ts'
 import { noteActorFrame } from './actorFrames.ts'
+import { readSectionMove, sectionCursors } from './actorSections.ts'
 import { appliedRevision, asFeeder, noteAppliedBaseline } from './actorWriters.ts'
 import type { CanvasWrite } from './canvasWrites.ts'
 import { refreshResident } from './compactResident.ts'
@@ -90,7 +92,7 @@ import { bumpRevision } from '../shared/framePipeline.ts'
 export type HostActor = {
   run(command: DryRunCommand, settings: DryRunSettings, options: RunOptions): Promise<RunResult>
   renderedFrames(ids: string[]): Promise<RenderedFrames>
-  index(): Promise<FramesIndex>
+  index(pages?: SectionCursor[]): Promise<FramesIndex>
   /** a new canvas's actor, filled with nothing */
   seed(part: ActorSeed, options: SeedOptions): Promise<SeedResult>
   /** what the canvas's frames are rendered from: the tokens a command created besides a token
@@ -247,25 +249,26 @@ async function runAwaited(
   awaited: Awaited,
 ): Promise<unknown> {
   const actor = actorFor(canvasId)
-  const send = async (): Promise<RunResult> => {
-    try {
-      const { result } = await runResolvingLibraries(
-        canvasId,
-        dry as DryRunCommand & { library?: never },
-        async (sent) => {
-          const result = await withRetries('run', () => actor.run(sent, settings, { requestId }))
-          const answer = 'answer' in result ? result.answer : undefined
-          return { ok: !answer || answer.ok, ...(answer && !answer.ok ? { refusal: answer.refusal } : {}), result }
-        },
-      )
-      return result
-    } catch (error) {
-      /* it may have landed: memory is brought to the actor whatever became of the reply */
-      if (isTransient(error)) recoverLater(canvasId)
-      throw budgetRefusal(error, canvasId) ?? error
+  let result: RunResult
+  try {
+    const resolved = await runResolvingLibraries(canvasId, dry as DryRunCommand & { library?: never }, async (sent) => {
+      const result = await withRetries('run', () => actor.run(sent, settings, { requestId }))
+      const answer = 'answer' in result ? result.answer : undefined
+      return { ok: !answer || answer.ok, ...(answer && !answer.ok ? { refusal: answer.refusal } : {}), result }
+    })
+    result = resolved.result
+  } catch (error) {
+    if (isTransient(error)) {
+      if (command.type === 'move-frames') {
+        if (!awaited.move) await recover(canvasId)
+        if (awaited.move) {
+          await awaited.move
+          return command.frames.map(({ id }) => store.getFrame(id))
+        }
+      } else recoverLater(canvasId)
     }
+    throw budgetRefusal(error, canvasId) ?? error
   }
-  const result = await send()
   if ('refused' in result) throw new ActorRefusedError(canvasId, result.refused.kind)
   if (!result.committed) return refusedAnswer(canvasId, command, result.answer)
   /* its event, filed first, read what the server knew before it was applied: the reply's
@@ -292,6 +295,7 @@ export type Filing = {
   kind: 'write' | 'approval' | 'annotation' | 'stream' | 'restore'
   /** Direct property edits file the actor's durable predecessor separately. */
   property?: boolean
+  sectionMoves?: { pageId: string; sections: CanvasSection[]; revision?: number }[]
   /** a deliberate whole-document write (set_frame_html): always opens a history burst */
   replace?: boolean
   /** an approval's person and agent */
@@ -639,6 +643,8 @@ async function applyCommitted(canvasId: string, commit: Commit): Promise<void> {
             afterCommit(() => noteActorFrame(entry.id, null))
           }
         }
+        for (const { pageId, sections, revision } of how.sectionMoves ?? [])
+          actions.setSections(canvasId, pageId, sections, how.actor, revision ?? commit.revision)
         if (how.stream) fileStreamStep(how, streamed, streamed && documents.get(streamed.id), unrenderable)
         if (ofComponents) for (const def of told) actions.broadcastComponent(canvasId, def, how.actor)
         for (const line of commit.effects.activity) actions.logComponent(canvasId, how.actor, line)
@@ -656,16 +662,27 @@ async function applyCommitted(canvasId: string, commit: Commit): Promise<void> {
  *  is applied, `replacedOf`). */
 export function applyCommittedWrite(canvasId: string, event: CommittedWrite): Promise<void> {
   if (event.source.kind === 'browser') return deliver(canvasId, browserCommit(event))
-  return deliver(canvasId, {
+  const awaited = awaiting.get(event.source.requestId)
+  if (event.source.sectionMove && !awaited) {
+    if ((appliedRevision(canvasId) ?? 0) >= event.revision) return Promise.resolve()
+    return recover(canvasId)
+  }
+  const applied = deliver(canvasId, {
     revision: event.revision,
     effects: { frames: event.frames, designChanged: event.designChanged, activity: event.activity },
-    how: unattributedFiling(),
+    how:
+      awaited?.command.type === 'move-frames'
+        ? filingOf(awaited.command, undefined, awaited.before)
+        : unattributedFiling(),
     backstop: { requestId: event.source.requestId },
   })
+  if (awaited?.command.type === 'move-frames') awaited.move = applied
+  return applied
 }
 
 /** A command this server sent to an actor and is still awaiting the reply of. */
 type Awaited = {
+  move?: Promise<void>
   command: CanvasWrite
   before: Before
   /** what the server knew before it, as its event was filed (the reply's answer reads it) */
@@ -1205,9 +1222,10 @@ export function recover(canvasId: string): Promise<void> {
  */
 async function recoverNow(canvasId: string, lane: Lane): Promise<void> {
   /* a canvas that left memory has nothing to bring in line: it is read from its actor when it opens */
-  if (!store.canvasIfLoaded(canvasId)) return
+  const before = store.canvasIfLoaded(canvasId)
+  if (!before) return
   const actor = actorFor(canvasId)
-  const index = await withRetries('index', () => actor.index())
+  const index = await withRetries('index', () => actor.index(sectionCursors(before)))
   const canvas = store.canvasIfLoaded(canvasId)
   if (!canvas) return
   const held = new Map(index.frames.map((entry) => [entry.id, entry.updatedAt]))
@@ -1226,8 +1244,15 @@ async function recoverNow(canvasId: string, lane: Lane): Promise<void> {
   await applyCommitted(canvasId, {
     revision: index.revision,
     effects: { frames: entries as EventEffects['frames'], designChanged: [], activity: [] },
-    how: unattributedFiling(),
+    how: {
+      ...unattributedFiling(),
+      sectionMoves: index.moves?.map(readSectionMove),
+    },
   })
+  for (const { requestId } of index.moves ?? []) {
+    const awaited = awaiting.get(requestId)
+    if (awaited) awaited.move = Promise.resolve()
+  }
   noteAppliedBaseline(canvasId, Math.max(appliedRevision(canvasId) ?? index.revision, index.revision))
 }
 

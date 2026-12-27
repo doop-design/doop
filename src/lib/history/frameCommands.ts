@@ -85,7 +85,9 @@ export async function saveStack(canvasId: string, before: StackWrite[], after: S
 function remapId(oldId: string, newId: string) {
   const visit = (e: Entry) => {
     if (e.type === 'group' || e.type === 'transfer') e.entries.forEach(visit)
-    else if (e.type === 'stack') {
+    else if (e.type === 'sections') {
+      for (const frame of e.frames) if (frame.id === oldId) frame.id = newId
+    } else if (e.type === 'stack') {
       for (const w of [...e.before, ...e.after]) if (w.id === oldId) w.id = newId
     } else if (e.type !== 'pages' && e.type !== 'guide' && e.type !== 'page-background' && e.frameId === oldId)
       e.frameId = newId

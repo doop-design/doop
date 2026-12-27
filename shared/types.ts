@@ -152,9 +152,25 @@ export interface CommunityItem {
   frames: { id: string; name: string; width: number; height: number }[]
 }
 
+export interface CanvasSection {
+  id: string
+  name: string
+  x: number
+  y: number
+  width: number
+  height: number
+  color?: string
+  fillOpacity?: number
+  stroke?: string
+  strokeWidth?: number
+  borderRadius?: number
+  padding?: number
+}
+
 export interface CanvasPageInfo {
   id: string
   name: string
+  sections?: CanvasSection[]
   /** The Figma page whose coordinates this page uses across import requests. */
   figmaSource?: { fileKey: string; pageId: string }
   /** the frame this page's prototype flow starts on (shared/prototype.ts).
@@ -507,7 +523,6 @@ export interface AgentTask {
   attachments?: string[]
   /** index into pipeline of the stage that is queued or running right now */
   stage?: number
-  /** The frames or elements selected when this card was queued. */
   scope?: CardScope
   /** structured board cards the resident runner dispatches on, instead of
    *  handing the title to the chat agent. Absent on prompt cards. */
@@ -525,9 +540,16 @@ export interface CardTarget {
 }
 
 /** The primary target stays at the top level for saved cards and older clients. */
-export interface CardScope extends CardTarget {
+export interface FrameCardScope extends CardTarget {
   additionalTargets?: CardTarget[]
 }
+
+export interface SectionCardScope {
+  pageId: string
+  sectionId: string
+}
+
+export type CardScope = FrameCardScope | SectionCardScope
 
 export type RepoCardKind = 'sketch' | 'design-system'
 

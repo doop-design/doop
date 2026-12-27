@@ -529,6 +529,9 @@ ${FRAME_STYLES}
   by name across pages, or page_id to see one page. The full view includes the design system.
   set_canvas_pages renames, reorders or deletes pages, and update_canvas renames the canvas
   itself. A link to a page is /c/<canvas_id>?page=<page_id>.
+- Group related screens on one page with create_section and frame_ids. Use list_sections to
+  see which frames each section contains. Use update_section to move or style a section,
+  align its contents or wrap them with fit_to_content. delete_section keeps the frames.
 - Element links: /c/<canvas_id>?frame=<frame_id>&element=<element_id> points at the one
   element carrying data-doop-id="<element_id>" in that frame's HTML. Find that attribute with
   get_frame before applying the feedback; if no element carries it any more, ask for an

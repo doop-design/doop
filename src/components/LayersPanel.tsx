@@ -826,7 +826,12 @@ export function LayersPanel({
           {/* Figma's order: the pages at the top, the frames of the active page
           under them */}
           {canvasId && (
-            <PagesPanel key={canvasId} canvasId={canvasId} onFind={() => useStore.getState().openFind('find')} />
+            <PagesPanel
+              key={canvasId}
+              canvasId={canvasId}
+              onFind={() => useStore.getState().openFind('find')}
+              onSectionFocus={onClose}
+            />
           )}
           <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
             <span data-slot="frame-section-heading" className={sectionHeading}>
