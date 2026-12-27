@@ -29,8 +29,10 @@ switch (canvas.frameStore) {
 }
 const { frameStore } = canvas
 export const i = frameStore === 'actor'
+export const j = found ? canvas.frameStore === 'actor' : false
+export const k = !!found && found.frameStore === 'actor'
 `
-const ASKING_LINES = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19]
+const ASKING_LINES = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 21]
 
 const QUIET = `import { backendNamed, backendOf } from './canvasBackend.ts'
 declare const canvas: { id: string; frameStore?: 'actor' }
@@ -43,6 +45,9 @@ export const c = backendNamed(found?.frameStore)
 export const d = canvas.frameStore ?? 'server'
 export const e = { frameStore: 'actor' }
 export const f = eq(t.canvases.frameStore, 'actor')
+export const g = backendNamed(found ? found.frameStore : undefined)
+export const h = backendNamed(found ? undefined : canvas.frameStore)
+export const i = backendNamed(found && found.frameStore)
 `
 
 const ENV_READ = 'export const port = process.env.PORT\n'
@@ -94,7 +99,8 @@ describe('asking which kind of canvas it is', () => {
 
   it('is allowed outside the server', () => expect(lines('tests/probe.ts')).toEqual([]))
 
-  it('leaves finding the backend, SQL and labels alone', () => expect(lines('server/quiet.ts')).toEqual([]))
+  it('leaves finding the backend, passing the value on, SQL and labels alone', () =>
+    expect(lines('server/quiet.ts')).toEqual([]))
 
   it('can be allowed on a line, for as long as the line asks', () => {
     expect(lines('server/allowed.ts')).toEqual([])

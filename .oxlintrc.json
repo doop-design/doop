@@ -227,8 +227,8 @@
       //
       // What differs between a Postgres and an actor canvas is behind `CanvasBackend` (server/canvasBackend.ts), so the
       // other two selectors report code that asks which one it has: `isActorCanvas`, or a test of `frameStore`. A line
-      // that has to ask says why in its disable comment. Not covered: SQL on the column, and `frameStore ?? 'server'`,
-      // which makes a label.
+      // that has to ask says why in its disable comment. Not covered: SQL on the column, `frameStore ?? 'server'`, which
+      // makes a label, and `canvas ? canvas.frameStore : undefined`, which passes it on.
       "files": ["server/**/*.ts"],
       "excludeFiles": ["server/env.ts", "server/geminiCloudWorker.ts", "server/geminiCloudWorkerMain.ts"],
       "jsPlugins": [{ "name": "eslint-js", "specifier": "oxlint-plugin-eslint" }],
@@ -244,7 +244,7 @@
             "message": "Ordinary server code does not ask which kind of canvas it has: use backendOf(canvasId) or backendNamed(canvas.frameStore) from server/canvasBackend.ts, and runCanvasWrite to write. See .context/reference/canvas-actors.md, Backends."
           },
           {
-            "selector": ":matches(BinaryExpression[operator=/^[!=]==?$/], UnaryExpression[operator='!'], LogicalExpression[operator!='??'], IfStatement, ConditionalExpression, SwitchStatement) > :matches(MemberExpression[property.name='frameStore'], ChainExpression[expression.property.name='frameStore'], Identifier[name='frameStore'])",
+            "selector": ":matches(BinaryExpression[operator=/^[!=]==?$/], UnaryExpression[operator='!'], LogicalExpression[operator!='??'], IfStatement, ConditionalExpression, SwitchStatement) > :matches(MemberExpression[property.name='frameStore'], ChainExpression[expression.property.name='frameStore'], Identifier[name='frameStore']):not(ConditionalExpression > .consequent):not(ConditionalExpression > .alternate):not(LogicalExpression > .right)",
             "message": "Ordinary server code does not ask which kind of canvas it has: use backendOf(canvasId) or backendNamed(canvas.frameStore) from server/canvasBackend.ts, and runCanvasWrite to write. See .context/reference/canvas-actors.md, Backends."
           }
         ]
