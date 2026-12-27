@@ -26,6 +26,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { IconButton } from '../ui/icon-button'
 import { MoreHorizontalIcon, SectionIcon } from '../ui/icons'
 import { Pressable } from '../ui/pressable'
+import { SectionMembershipPreview } from './SectionMembershipPreview'
 import { useSectionDrag } from './useSectionDrag'
 import { useSectionTitles } from './useSectionTitles'
 
@@ -250,14 +251,9 @@ export const CanvasSections = memo(function CanvasSections({
   const interactive = tool === 'select' && !pan
   const moving = selectedId && draft?.sections.get(selectedId)
   const original = moving && sections.find((s) => s.id === selectedId)
-  const target =
-    moving &&
-    original &&
-    moving.width === original.width &&
-    moving.height === original.height &&
-    (moving.x !== original.x || moving.y !== original.y)
-      ? moving
-      : drawing
+  const resizing = moving && original && (moving.width !== original.width || moving.height !== original.height)
+  const translating = moving && original && !resizing && (moving.x !== original.x || moving.y !== original.y)
+  const target = translating ? moving : drawing
   const receivingId = target && sectionParent(target, sections)?.id
   return (
     <>
@@ -293,6 +289,17 @@ export const CanvasSections = memo(function CanvasSections({
           </div>
         )
       })}
+      {labels &&
+        createPortal(
+          <div className="pointer-events-none absolute inset-0" role="status">
+            <SectionMembershipPreview
+              sections={sections}
+              drawing={drawing}
+              draft={translating || resizing ? draft : null}
+            />
+          </div>,
+          labels,
+        )}
       {labels &&
         sections.length > 0 &&
         createPortal(

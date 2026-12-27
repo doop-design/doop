@@ -26,15 +26,19 @@ export function focusSection(pageId: string, sectionId: string) {
   useStore.setState({ flyTo: { section, at: Date.now() } })
 }
 
+export function nextSectionName(sections: readonly CanvasSection[]) {
+  const names = new Set(sections.map((s) => s.name))
+  let n = 1
+  while (names.has(t('stage.sectionName', { n }))) n++
+  return t('stage.sectionName', { n })
+}
+
 export function createSection(box: WorldBox, frames?: readonly Frame[]) {
   const state = useStore.getState()
   if (!state.canvas || !state.activePageId || !canEditOpenCanvas(state)) return
   const sections = pageSections(state) ?? []
   if (sections.length >= MAX_SECTIONS) return state.pushNotice(t('stage.sectionLimit', { count: MAX_SECTIONS }))
-  const names = new Set(sections.map((s) => s.name))
-  let n = 1
-  while (names.has(t('stage.sectionName', { n }))) n++
-  const section = { ...box, id: nanoid(10), name: t('stage.sectionName', { n }) }
+  const section = { ...box, id: nanoid(10), name: nextSectionName(sections) }
   const changes = insertSection(
     section,
     sections,

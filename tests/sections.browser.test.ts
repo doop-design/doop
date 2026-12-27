@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { KeyInput, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
+import type { CanvasSection } from '../shared/types'
 import { pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 
@@ -24,6 +25,23 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
   const rect = (selector: string) => page.$eval(selector, (el) => el.getBoundingClientRect().toJSON() as DOMRect)
   const positions = () => page.$$eval(screens, (els) => els.map((el) => el.getBoundingClientRect().left))
   const names = () => page.$$eval(title, (els) => els.map((el) => el.textContent))
+  const changes = () =>
+    page.$$eval('[data-section-change]', (els) =>
+      els.map((el) => [
+        el.getAttribute('data-section-change'),
+        el.getAttribute('data-from-section'),
+        el.getAttribute('data-to-section'),
+      ]),
+    )
+  const waitForPreviewToClear = () =>
+    page.waitForSelector('[data-section-change], [data-section-child-change], [data-section-drop-target]', {
+      hidden: true,
+    })
+  const entry = { id: 'entry', name: 'Sign in', x: -20, y: -60, width: 200, height: 320 }
+  async function setSections(sections: CanvasSection[]) {
+    await page.evaluate((sections) => window.canvasPageHarness.setPages([{ id: 'p', name: 'App', sections }]), sections)
+    await page.waitForSelector(title)
+  }
   async function drag(x: number, y: number, dx: number, dy: number, cancel = false) {
     const before = cancel ? await positions() : null
     await page.mouse.move(x, y)
@@ -101,6 +119,71 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     const resized = await rect('[data-section] [data-frame-resize-handle="se"]')
     await page.mouse.click(resized.x + 7, resized.y + 7, { count: 2 })
     await expect.poll(async () => (await rect(box)).width).toBeCloseTo(before.width, 0)
+  })
+
+  it('previews a nested frame moving or copying into its parent, leaving and returning before Escape', async () => {
+    await setSections([entry, { id: 'flow', name: 'Onboarding', x: -40, y: -100, width: 420, height: 400 }])
+    const before = await positions()
+    const label = await rect('[data-frame-title]')
+    const width = (await rect(screens)).width
+    const x = label.left + 8
+    const y = label.top + label.height / 2
+    const move = (dx: number) => page.mouse.move(x + dx, y, { steps: 4 })
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await move(width / 2)
+    await expect.poll(changes).toEqual([['Email', 'entry', 'flow']])
+    await page.waitForSelector('[data-section-drop-target="flow"]')
+    await page.keyboard.down('Alt')
+    await expect.poll(changes).toEqual([['Email', null, 'flow']])
+    expect(await page.$eval('[data-section-change] [data-slot=badge]', (el) => el.textContent)).toContain('Onboarding')
+    await page.keyboard.up('Alt')
+    await move(width * 1.5)
+    await expect.poll(changes).toEqual([['Email', 'entry', null]])
+    expect(await page.$eval('[data-section-change] [data-slot=badge]', (el) => el.textContent)).toContain('Sign in')
+    await page.waitForSelector('[data-section-drop-target]', { hidden: true })
+    await move(0)
+    await waitForPreviewToClear()
+    await move(width / 2)
+    await expect.poll(changes).toEqual([['Email', 'entry', 'flow']])
+    await page.keyboard.press('Escape')
+    await waitForPreviewToClear()
+    await page.mouse.up()
+    await expect.poll(positions).toEqual(before)
+  })
+
+  it('previews only frames gained or lost as a section resizes and clears the cue on release', async () => {
+    await setSections([entry])
+    await page.click(title)
+    const corner = await rect('[data-section] [data-frame-resize-handle="se"]')
+    const x = corner.x + 7
+    const y = corner.y + 7
+    const width = (await rect(box)).width
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + width, y, { steps: 4 })
+    await expect.poll(changes).toEqual([['Verification', null, 'entry']])
+    await page.mouse.move(x - width / 3, y, { steps: 4 })
+    await expect.poll(changes).toEqual([['Email', 'entry', null]])
+    await page.mouse.up()
+    await waitForPreviewToClear()
+    expect((await rect(box)).width).toBeLessThan(width)
+  })
+
+  it('marks a detached branch once and ignores an unrelated peer move during the resize', async () => {
+    await setSections([entry, { id: 'flow', name: 'Onboarding', x: -40, y: -100, width: 420, height: 400 }])
+    await page.click('[data-section-title="flow"]')
+    const corner = await rect('[data-section] [data-frame-resize-handle="se"]')
+    const width = (await rect('[data-section="entry"]')).width
+    await page.mouse.move(corner.x + 7, corner.y + 7)
+    await page.mouse.down()
+    await page.mouse.move(corner.x + 7 - width * 1.1, corner.y + 7, { steps: 4 })
+    await page.waitForSelector('[data-section-child-change="entry"][data-from-section="flow"]')
+    await page.evaluate(() => window.canvasPageHarness.patchFrame('Welcome', { x: 0 }))
+    await expect.poll(changes).toEqual([['Verification', 'flow', null]])
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await waitForPreviewToClear()
   })
 
   it('previews an inspector drag with its frames and cancels or undoes the whole change', async () => {

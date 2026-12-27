@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { applySectionChanges, type SectionChange } from '../../shared/sectionWrites'
 import type { SectionFrameMove } from '../../shared/sectionMoves'
-import type { CanvasPageInfo, CanvasSection, WireCanvas } from '../../shared/types'
+import type { CanvasPageInfo, CanvasSection, Frame, WireCanvas } from '../../shared/types'
 import { api, ApiError } from './api'
 import { beginMutation } from './editorMutation'
 import { editorSession } from './editorSession'
@@ -67,7 +67,28 @@ function applyLocal({ canvasId, pageId, changes, frames }: Edit) {
   return true
 }
 
-type SectionDraft = { original: State['canvas']; sections: ReadonlyMap<string, CanvasSection> }
+type FrameDrag = { frames: readonly Frame[]; copy: boolean }
+export const useFrameSectionDrag = create<FrameDrag | null>(() => null)
+
+/** Only the gesture and its mode live here. The overlay reads snapped positions from the canvas. */
+export function beginFrameSectionDrag(frames: readonly Frame[]) {
+  if (!pageSections(useStore.getState())?.length) return
+  const modes = { move: { frames, copy: false }, copy: { frames, copy: true }, embed: null }
+  return {
+    update(mode: keyof typeof modes) {
+      useFrameSectionDrag.setState(modes[mode], true)
+    },
+    clear() {
+      if (useFrameSectionDrag.getState()?.frames === frames) useFrameSectionDrag.setState(null, true)
+    },
+  }
+}
+
+export type SectionDraft = {
+  original: State['canvas']
+  sections: ReadonlyMap<string, CanvasSection>
+  frames: readonly SectionFrameMove[]
+}
 export const useSectionDraft = create<SectionDraft | null>(() => null)
 
 export function beginSectionPreview(pageId: string, cancel: () => void) {
@@ -82,7 +103,10 @@ export function beginSectionPreview(pageId: string, cancel: () => void) {
       const step = frames.map((move, i) => ({ ...move, before: draft.frames[i]?.after ?? move.before }))
       if (!positionFrames(step, pageId)) return false
       draft.frames = frames
-      useSectionDraft.setState({ original, sections: new Map(changes.map(({ after }) => [after.id, after])) }, true)
+      useSectionDraft.setState(
+        { original, frames, sections: new Map(changes.map(({ after }) => [after.id, after])) },
+        true,
+      )
       return true
     },
     clear() {

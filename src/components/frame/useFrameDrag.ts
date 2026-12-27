@@ -28,6 +28,7 @@ import { replayWithKeys, snapBypassHeld, swallowAltKeyupOnce } from '../../lib/k
 import { standaloneSelector } from '../../lib/layerEdits'
 import { framePageId } from '../../../shared/pages'
 import { currentPageCanvas } from '../../lib/pages'
+import { beginFrameSectionDrag } from '../../lib/sectionEdits'
 import { snapFrame } from '../../lib/snap'
 import { useStore } from '../../lib/store'
 import { throttle } from '../../lib/throttle'
@@ -189,9 +190,8 @@ export function useFrameDrag({
        Layers-panel selection may hold one); a resize is this frame only */
     const frames = currentPageCanvas()?.frames ?? []
     const selectedIds = mode === 'move' ? useStore.getState().selectedIds : [frame.id]
-    const group = frames
-      .filter((f) => selectedIds.includes(f.id) && !f.locked)
-      .map((f) => ({ id: f.id, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
+    const moving = frames.filter((f) => selectedIds.includes(f.id) && !f.locked)
+    const group = moving.map((f) => ({ id: f.id, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
     const groupIds = new Set(group.map((g) => g.id))
     const world = stage?.querySelector('.world') ?? null
     /* a standalone element is one thing on the canvas: a drag of it alone
@@ -205,6 +205,8 @@ export function useFrameDrag({
     let target: Frame | null = null
     let cancelled = false
 
+    const sectionDrag = beginFrameSectionDrag(moving)
+    const previewSections = () => sectionDrag?.update(altHeld && moved ? 'copy' : target ? 'embed' : 'move')
     const copies = createDragCopies(frames, group, sendDrag)
     const setAlt = (held: boolean) => {
       if (held) altSeen = true
@@ -212,6 +214,7 @@ export function useFrameDrag({
       altHeld = held
       if (mode === 'move') setDuping(held)
       copies.sync(altHeld && moved)
+      if (moved) previewSections()
     }
     const { activePageId: pageId, canvas } = useStore.getState()
     const framePage = canvas && framePageId(canvas, frame)
@@ -227,6 +230,7 @@ export function useFrameDrag({
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
       unsubscribe()
+      sectionDrag?.clear()
       if (imageAtPress) setImageDrag(null)
       const current = useStore.getState().canvas
       for (const g of group) {
@@ -359,6 +363,7 @@ export function useFrameDrag({
           setDropTarget(next && world ? { frame: next, world } : null)
         }
       }
+      previewSections()
     }
     function onUp(ev?: PointerEvent) {
       if (cancelled || (ev && ev.pointerId !== e.pointerId)) return
@@ -368,6 +373,7 @@ export function useFrameDrag({
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
       unsubscribe()
+      sectionDrag?.clear()
       setDropTarget(null)
       setDragging(false)
       setShapeMoving(false)

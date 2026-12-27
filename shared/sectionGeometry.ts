@@ -34,6 +34,10 @@ function enclosingSection(box: Box, sections: readonly CanvasSection[], minArea 
   return owner
 }
 
+export function frameSection(frame: TurnedRect, sections: readonly CanvasSection[]) {
+  return enclosingSection(frameBounds(frame), sections)
+}
+
 export function sectionParent(section: Box, sections: readonly CanvasSection[]) {
   return enclosingSection(section, sections, area(section))
 }
@@ -204,7 +208,7 @@ export function insertSection(
   const insert = { before: null, after }
   if (!wrap || !sections.length) return [insert]
   const { selected, pageFrames } = wrap
-  const owners = new Set(selected.map((frame) => enclosingSection(frameBounds(frame), sections)))
+  const owners = new Set(selected.map((frame) => frameSection(frame, sections)))
   const parent = owners.size === 1 ? owners.values().next().value : undefined
   const proposed = [...sections, after]
   const { parentById } = sectionHierarchy(sections)

@@ -268,6 +268,10 @@ page: [INDEX.md](INDEX.md).
   the title is in the screen-space label layer. Parents paint behind children regardless of creation
   order. `useSectionTitles.ts` stacks crowded titles at a constant screen size as the camera moves.
   Drag a title to move the whole branch. A dashed outline previews the receiving parent.
+  During a frame drag the receiving section lights up. Moving, drawing or resizing a section
+  also previews changes on the affected frames. A plus marks entry, a minus marks exit and
+  an arrow points from the previous section to the next. A nested section that changes parents
+  gets one marker for the whole branch. Holding Alt while moving frames previews the copy alone.
   Escape cancels a drag, steps up one level on a selected section or clears a root selection.
   Shift+Enter also selects the parent. Double-click a title to rename it. Delete removes only
   the section. Pages shows a collapsible tree. Click an entry there or a parent or child link
