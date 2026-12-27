@@ -1,5 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
+import { activeComponents } from '../../shared/components.ts'
+import { store } from '../store.ts'
 import { db } from '../db/index.ts'
 import { storybookSources } from '../db/schema.ts'
 import type { StorybookRunResult, StorybookSourceComponent, StorybookSourceView } from '../../shared/storybookSource.ts'
@@ -26,8 +28,16 @@ const view = (row: Row): StorybookSource => ({
   syncedAt: row.syncedAt ?? null,
 })
 
-/** What the import section shows: everything but the token bookkeeping. */
-export const publicView = ({ tokens: _tokens, ...source }: StorybookSource): StorybookSourceView => source
+/** A reserved id is a link only once its definition exists on the canvas. */
+export function publicView({ tokens: _tokens, ...source }: StorybookSource): StorybookSourceView {
+  const live = new Set(activeComponents(store.getComponents(source.canvasId)).map((def) => def.id))
+  const components = source.components.map((pick) => {
+    if (!pick.componentId || live.has(pick.componentId)) return pick
+    const { componentId: _id, hash: _hash, fontRenames: _renames, ...selection } = pick
+    return selection
+  })
+  return { ...source, components }
+}
 
 export async function sourcesOf(canvasId: string): Promise<StorybookSource[]> {
   const rows = await db
@@ -67,7 +77,7 @@ export async function upsertSource(
     const known = new Map(existing.components.map((component) => [component.title, component]))
     for (const pick of picked) known.set(pick.title, { ...known.get(pick.title), ...pick })
     const components = [...known.values()]
-    await db.update(storybookSources).set({ components }).where(eq(storybookSources.id, existing.id))
+    await recordRun(existing.id, { components }, existing.components)
     return { ...existing, components }
   }
   const row = {
@@ -89,8 +99,10 @@ export async function upsertSource(
 export async function recordRun(
   id: string,
   update: { components?: StorybookSourceComponent[]; tokens?: string[]; result?: StorybookRunResult },
+  previous?: StorybookSourceComponent[],
 ): Promise<void> {
-  await db
+  // A deleted source or a competing edit must stop creation before it can leave an unlinked definition.
+  const [saved] = await db
     .update(storybookSources)
     .set({
       components: update.components,
@@ -98,7 +110,9 @@ export async function recordRun(
       lastResult: update.result,
       syncedAt: update.result?.at,
     })
-    .where(eq(storybookSources.id, id))
+    .where(and(eq(storybookSources.id, id), previous && eq(storybookSources.components, previous)))
+    .returning({ id: storybookSources.id })
+  if (!saved) throw new Error('Storybook source changed or was removed. Retry the import.')
 }
 
 export async function deleteSource(canvasId: string, id: string): Promise<boolean> {

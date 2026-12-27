@@ -325,6 +325,10 @@ describe('the feeder of an actor canvas', () => {
       name: 'ActorInvocationError',
       code: 'outcome_unknown',
     }),
+    Object.assign(new Error('it needed more HTML parsed than one piece of work may have parsed'), {
+      name: 'ActorInvocationError',
+      code: 'outcome_unknown',
+    }),
   ])('recovers a lost commit reply from its event or the actor’s index after %s', async (failure) => {
     const [one, two] = frameIds
     /* the reply never comes; the command's event stands in for it */
