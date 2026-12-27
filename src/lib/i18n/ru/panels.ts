@@ -240,6 +240,8 @@ export const panels: Catalog['panels'] = {
   shareAnyoneCan: 'Всем по ссылке доступно…',
   shareLinkAria: 'Права по ссылке',
   shareLinkTitle: 'Нет доступа — открыть холст можете только вы, приглашённые и участники пространства',
+  shareSection: 'Открывать ссылку на секции «{name}»',
+  shareSectionAccess: 'Права доступа распространяются на весь холст.',
   shareCopyLink: 'Копировать ссылку',
   shareUpgradeReason: 'Переносить холсты в пространство можно на тарифе Pro.',
   shareGalleryTitle:

@@ -55,6 +55,7 @@ export const actions: Catalog['actions'] = {
 
   /* View */
   rulers: '标尺',
+  canvasSnapping: '画布吸附',
   pixelGrid: '像素网格',
   comments: '评论',
   outlines: '轮廓',

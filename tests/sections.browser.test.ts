@@ -274,6 +274,70 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await expect.poll(selected).toEqual([])
   })
 
+  it('moves a selection once per branch and restores all originals when an Alt copy is cancelled', async () => {
+    const outer = { id: 'outer', name: 'Flow', x: -60, y: -130, width: 250, height: 420 }
+    const sibling = { ...entry, id: 'other', name: 'Other', x: 180 }
+    await setSections([outer, entry, sibling])
+    await zoomTo(100, entry)
+    await page.click('[data-section-title="outer"]')
+    await page.keyboard.down('Shift')
+    await page.click('[data-section-title="entry"]')
+    await page.click('[data-section-title="other"]')
+    await page.keyboard.up('Shift')
+    const picked = () => page.$$eval('[data-section-title][aria-pressed=true]', (els) => els.length)
+    await expect.poll(picked).toBe(3)
+    const before = await positions()
+    await dragTitle(-48)
+    const lefts = [before[0]! - 48, before[1]! - 48, before[2]]
+    await expect.poll(positions).toEqual(lefts)
+    expect(await picked()).toBe(3)
+    const handle = await rect(title)
+    await page.mouse.move(handle.left + 16, handle.top + 10)
+    await page.mouse.down()
+    await page.mouse.move(handle.left - 35, handle.top + 10)
+    await expect.poll(positions).not.toEqual(lefts)
+    await page.keyboard.down('Alt')
+    await page.waitForSelector('[data-section-copy]')
+    await expect.poll(positions).toEqual(lefts)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.keyboard.up('Alt')
+    await page.waitForSelector('[data-section-copy]', { hidden: true })
+    expect(await positions()).toEqual(lefts)
+    expect(await names()).toEqual(['Flow', 'Sign in', 'Other'])
+    await shortcut('z', 'Meta')
+    await expect.poll(positions).toEqual(before)
+  })
+
+  it('limits export to the selected branch and never falls back to the page for an empty section', async () => {
+    const outer = { id: 'outer', name: 'Flow', x: -50, y: -110, width: 460, height: 410 }
+    const empty = { id: 'empty', name: 'Empty', x: 412, y: 270, width: 130, height: 80 }
+    await setSections([outer, entry, empty])
+    async function open(id: string) {
+      await page.click(`[data-section-title="${id}"]`)
+      await page.keyboard.down('Meta')
+      await shortcut('e')
+      await page.keyboard.up('Meta')
+    }
+    for (const [id, expected] of [
+      ['entry', ['Email']],
+      ['outer', ['Email', 'Verification']],
+    ] as const) {
+      await open(id)
+      await page.locator('button::-p-text(PDF document)').click()
+      const rows = '[aria-label="Frames to export"] label'
+      await page.waitForSelector(rows)
+      expect(await page.$$eval(rows, (els) => els.map((e) => e.querySelector('.truncate')?.textContent))).toEqual(
+        expected,
+      )
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[role=dialog]', { hidden: true })
+    }
+    await open('empty')
+    await page.waitForSelector('::-p-text(No frames to export)')
+    expect(await page.$('[role=dialog]')).toBeNull()
+  })
+
   it('pans a title offscreen with its corner while the bottom of the section is still visible', async () => {
     await setSections([entry])
     const before = await rect(box)
@@ -356,6 +420,30 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await page.mouse.up()
     await page.waitForSelector('[data-snap-guide]', { hidden: true })
     expect(await right()).toBeCloseTo(section.right + 90, 0)
+  })
+
+  it('snaps a nested section between siblings and shows both matching gaps until Ctrl is held', async () => {
+    const parent = { id: 'row', name: 'Row', x: -80, y: -150, width: 720, height: 480 }
+    const left = { ...entry, width: 190 }
+    const middle = { ...left, id: 'middle', name: 'Code', x: 155 }
+    const right = { ...left, id: 'right', name: 'Done', x: 400 }
+    await setSections([parent, left, middle, right])
+    await zoomTo(100, left)
+    const label = await rect('[data-section-title="middle"]')
+    const before = await rect('[data-section="middle"]')
+    const x = label.left + 12
+    const y = label.top + 12
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 37, y, { steps: 4 })
+    const gaps = () => page.$$eval('[data-spacing-guide="h"]', (els) => els.map((e) => e.textContent))
+    await expect.poll(gaps).toEqual(['20', '20'])
+    expect((await rect('[data-section="middle"]')).left - before.left).toBe(35)
+    await page.keyboard.down('Control')
+    await expect.poll(gaps).toEqual([])
+    await page.keyboard.up('Control')
+    await page.mouse.up()
+    await expect.poll(gaps).toEqual([])
   })
 
   it('draws a section in reverse with both corners snapped to frame edges', async () => {

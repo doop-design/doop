@@ -29,6 +29,7 @@ import { FrameTemplatesPanel } from '../components/FrameTemplatesPanel'
 import { Inspector } from '../components/Inspector'
 import { SectionPanel } from '../components/SectionPanel'
 import { selectedSection } from '../lib/sectionEdits'
+import { sectionExportFrames } from '../lib/sections'
 import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
 import { ActivityPanel } from '../components/ActivityPanel'
@@ -45,6 +46,7 @@ import { ErrorBoundary } from '../components/ui/error-boundary'
 import { useOnboardingAsk } from '../hooks/use-onboarding'
 import { AccessBanner } from '../components/AccessBanner'
 import { ShareModal } from '../components/ShareModal'
+import { sectionLink } from '../lib/sectionLink'
 import { ExportModal } from '../components/ExportModal'
 import { CardFailureNotices } from '../components/CardFailureNotices'
 import type { Frame } from '../../shared/types'
@@ -446,7 +448,12 @@ export function CanvasPage({
   function openExport() {
     const s = useStore.getState()
     if (!s.canvas) return
-    const frames = s.activePageId ? pageFrames(s.canvas, s.activePageId) : s.canvas.frames
+    const branch = sectionExportFrames()
+    if (branch && !branch.length) {
+      const loading = s.activePageId && s.stalePages[s.activePageId]
+      return s.pushNotice(loading ? t('stage.pageLoading') : t('stage.sectionExportEmpty'))
+    }
+    const frames = branch ?? (s.activePageId ? pageFrames(s.canvas, s.activePageId) : s.canvas.frames)
     setExporting({ frames, selected: s.selectedIds.filter((id) => frames.some((f) => f.id === id)) })
   }
 
@@ -625,7 +632,7 @@ export function CanvasPage({
   /* docked, the rulers sit on the stage's own edges inside the columns, so
      nothing steps in past them */
   const rulerInset = rulersShown && !docked ? RULER_PX : 0
-  const hasSelection = useStore((s) => s.selectedIds.length > 0)
+  const hasSelection = useStore((s) => s.selectedIds.length > 0 || !!s.selectedSectionId)
 
   const fixedChrome = chromeLayout({
     layersOpen,
@@ -1344,11 +1351,14 @@ function SelectedFrame({ children }: { children: (frame: Frame) => ReactNode }) 
 /* The share modal, which reads the whole canvas only while it is open. */
 function CanvasShare({ canvasId, onClose, onCopied }: { canvasId: string; onClose: () => void; onCopied: () => void }) {
   const canvas = useStore((s) => s.canvas)
+  const pageId = useStore((s) => s.activePageId)
+  const section = useStore((s) => (s.selectedSectionIds.length === 1 ? selectedSection(s) : undefined))
   if (!canvas) return null
   return (
     <ShareModal
       key={canvas.id}
       canvas={canvas}
+      section={pageId && section ? { name: section.name, url: sectionLink(canvas.id, pageId, section.id) } : undefined}
       onChange={(patch) => {
         const current = useStore.getState().canvas
         if (current?.id === canvasId) useStore.getState().setCanvas({ ...current, ...patch })

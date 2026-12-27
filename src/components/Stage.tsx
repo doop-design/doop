@@ -19,6 +19,7 @@ import { CanvasComments } from './CanvasComments'
 import { isCanvasComment, type CanvasComment } from '../../shared/comments'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
 import { resolveFrameLink } from '../lib/elementLink'
+import { linkedSection } from '../lib/pageLink'
 import { openExternal } from '../lib/desktop'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { FlowOverlay } from './FlowOverlay'
@@ -44,6 +45,7 @@ import { useCanvasLayout } from '../hooks/use-mobile'
 import { isMenuTarget, isTypingTarget, MOD_KEY, pressedKey } from '../lib/keys'
 import { cn } from '../lib/utils'
 import { commentCursorStyle } from '../lib/commentCursor'
+import { hasSectionClip, pasteSections } from '../lib/sectionClipboard'
 import { hasFrameClip, pasteFrameAtScreen } from '../lib/frameClipboard'
 import { hasElementClip, pasteLayersOnCanvas } from '../lib/elementClipboard'
 import { MenuHint } from './ui/menu'
@@ -78,7 +80,8 @@ import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, fitColumnStart, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
 import { useCameraHover } from './stage/useCameraHover'
-import { pageSections, selectedSection } from '../lib/sectionEdits'
+import { pageSections } from '../lib/sectionEdits'
+import { focusSection, selectedSections } from '../lib/sections'
 import { CanvasSections } from './stage/CanvasSections'
 import { useStageGestures } from './stage/useStageGestures'
 
@@ -671,6 +674,7 @@ export function Stage({
         return
       }
       if (target.kind === 'anchor') return // the frame scrolls itself (FrameView)
+      if (target.kind === 'section') return focusSection(target.pageId, target.sectionId)
       if (target.kind === 'page') {
         /* as a pick in the Pages panel: the Stage fits the page it opens */
         useStore.getState().setActivePage(target.pageId)
@@ -746,8 +750,8 @@ export function Stage({
      fit, so the view stays put */
   const fitSelection = useCallback(() => {
     const state = useStore.getState()
-    const section = selectedSection(state)
-    if (section) return fitFrames([section])
+    const sections = selectedSections(state)
+    if (sections.length) return fitFrames(sections)
     const { selectedIds } = state
     const frames = currentPageCanvas()?.frames.filter((f) => selectedIds.includes(f.id)) ?? []
     if (frames.length) fitFrames(frames)
@@ -787,7 +791,17 @@ export function Stage({
     const whole = state.canvas
     if (page && whole && page !== activePageId && canvasPages(whole).some((p) => p.id === page)) {
       /* The page switch re-runs this effect on the requested page. */
+      deepLinkHandled.current = false
       useStore.getState().setActivePage(page)
+      return
+    }
+    const targetSection = whole && params && linkedSection(whole, params)
+    if (targetSection) {
+      cameraPage.current = activePageId
+      state.selectSection(targetSection.section.id)
+      const fit = () => fitFrames([targetSection.section])
+      fit()
+      refitRef.current = fit
       return
     }
     if (cameraPage.current === activePageId) return
@@ -1023,11 +1037,11 @@ export function Stage({
       canvasId && (
         <ContextMenuContent>
           <PasteItem
-            onSelect={() =>
-              hasElementClip()
-                ? pasteLayersOnCanvas(canvasId, bgAt.current)
-                : pasteFrameAtScreen(canvasId, bgAt.current.x, bgAt.current.y)
-            }
+            onSelect={() => {
+              if (hasSectionClip()) pasteSections(bgAt.current)
+              else if (hasElementClip()) pasteLayersOnCanvas(canvasId, bgAt.current)
+              else pasteFrameAtScreen(canvasId, bgAt.current.x, bgAt.current.y)
+            }}
           />
           <ContextMenuItem onSelect={onAddFrame}>{t('stage.newFrame')}</ContextMenuItem>
         </ContextMenuContent>
@@ -1261,11 +1275,11 @@ export function Stage({
 }
 
 /** The empty canvas's Paste, drawn when its menu opens: whether there is a
- *  frame or layer to paste is read then, as the Stage is not drawn again on a copy. */
+ *  section, frame or layer to paste is read then, as the Stage is not drawn again on a copy. */
 function PasteItem({ onSelect }: { onSelect: () => void }) {
   const t = useT()
   return (
-    <ContextMenuItem disabled={!hasFrameClip() && !hasElementClip()} onSelect={onSelect}>
+    <ContextMenuItem disabled={!hasSectionClip() && !hasFrameClip() && !hasElementClip()} onSelect={onSelect}>
       {t('stage.paste')}
       <MenuHint>{MOD_KEY}V</MenuHint>
     </ContextMenuItem>

@@ -55,6 +55,7 @@ export const actions = {
 
   /* View */
   rulers: 'Rulers',
+  canvasSnapping: 'Canvas snapping',
   pixelGrid: 'Pixel grid',
   comments: 'Comments',
   outlines: 'Outlines',

@@ -242,6 +242,8 @@ export const panels = {
   shareAnyoneCan: 'Anyone with the link can…',
   shareLinkAria: 'What anyone with the link can do',
   shareLinkTitle: 'No access = only you, invited people and workspace members can open this canvas',
+  shareSection: 'Open link at {name}',
+  shareSectionAccess: 'Sharing permissions apply to the entire canvas.',
   shareCopyLink: 'Copy link',
   shareUpgradeReason: 'Moving a canvas into a workspace needs a Pro plan.',
   shareGalleryTitle: 'Anyone on doop can preview and copy a listed canvas. The canvas itself stays private.',

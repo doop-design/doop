@@ -8,12 +8,13 @@ import { useStore } from '../store'
 import { currentMe, offersUpgrade } from '../me'
 import { openUpgrade } from '../upgrade'
 import { offersFeedback, openFeedback } from '../feedback'
-import { wrapInSection } from '../sections'
+import { sectionExportFrames, wrapInSection } from '../sections'
 import { currentPageCanvas } from '../pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
 import { runViewCommand } from '../viewMenu'
 import { downloadFramesPdf } from '../frameExport'
+import { duplicateSections } from '../sectionClipboard'
 import { duplicateFrames, hasFrameClip, pasteFramesOver, replaceFramesWithClip } from '../frameClipboard'
 import { hasElementClip, pasteLayer, replaceWithClip } from '../elementClipboard'
 import {
@@ -24,8 +25,9 @@ import {
   toggleLockSelection,
   toggleSelectionHidden,
 } from '../layerEdits'
-import { enterSelection, exitSelection, reorderSelection, selectAll } from '../selectionKeys'
+import { enterSelection, exitSelection, reorderSelection, selectAll, selectedParentSection } from '../selectionKeys'
 import { copyElementLink } from '../elementLink'
+import { copySectionLink } from '../sectionLink'
 import { copyElementPng, copyFramePng } from '../frameExport'
 import { getExportSettings } from '../exportSettings'
 import { trackPngCopy } from '../exportEvents'
@@ -158,6 +160,8 @@ const pasteable = () => hasFrameClip() || hasElementClip()
 
 /* the frames a PDF export takes: the selection, else the whole page, in reading order */
 function pdfFrames() {
+  const branch = sectionExportFrames()
+  if (branch) return readingOrder(branch)
   const selected = selectedFrames()
   return selected.length ? selected : readingOrder(currentPageCanvas()?.frames ?? [])
 }
@@ -179,6 +183,10 @@ function pasteReplace(): boolean {
 }
 
 function duplicate(): boolean {
+  if (store().selectedSectionId) {
+    duplicateSections()
+    return true
+  }
   const p = pickedLayers()
   if (p) {
     duplicateLayers(p.frame, p.selectors)
@@ -190,8 +198,12 @@ function duplicate(): boolean {
   return true
 }
 
-/** ⌘L: a link to the picked layer, else to the one selected frame. */
 function copyLink(): boolean {
+  const { selectedSectionIds } = store()
+  if (selectedSectionIds.length === 1) {
+    void copySectionLink(selectedSectionIds[0]!)
+    return true
+  }
   const p = pickedLayers()
   const selector = p?.selectors[p.selectors.length - 1]
   if (p && selector) {
@@ -365,7 +377,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'edit',
     section: 1,
     keys: [mod('l')],
-    enabled: () => !!pickedLayers() || selectedFrames().length === 1,
+    enabled: () => store().selectedSectionIds.length === 1 || !!pickedLayers() || selectedFrames().length === 1,
     run: copyLink,
   },
   {
@@ -384,7 +396,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 1,
     keys: [mod('d')],
     edit: true,
-    enabled: hasSelection,
+    enabled: () => !!store().selectedSectionId || hasSelection(),
     run: duplicate,
   },
   {
@@ -479,7 +491,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 5,
     keys: [{ key: 'Enter', shift: true }],
     hintOnly: true,
-    enabled: () => !!pickedLayers(),
+    enabled: () => hasInnerPick() || !!selectedParentSection(),
     run: exitSelection,
   },
   {
@@ -509,6 +521,14 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [{ key: 'r', shift: true }],
     checked: () => store().rulers,
     run: () => store().toggleRulers(),
+  },
+  {
+    id: 'canvas-snapping',
+    label: 'actions.canvasSnapping',
+    menu: 'view',
+    section: 0,
+    checked: () => store().viewOptions.canvasSnapping,
+    run: () => store().toggleViewOption('canvasSnapping'),
   },
   {
     id: 'print-guides',

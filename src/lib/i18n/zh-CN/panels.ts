@@ -240,6 +240,8 @@ export const panels: Catalog['panels'] = {
   shareAnyoneCan: '知道链接的任何人都可以…',
   shareLinkAria: '链接访问权限',
   shareLinkTitle: '无权限 = 只有你、受邀者和工作区成员可以打开此画布',
+  shareSection: '打开链接时定位到“{name}”',
+  shareSectionAccess: '共享权限适用于整个画布。',
   shareCopyLink: '复制链接',
   shareUpgradeReason: '将画布移入工作区需要 Pro 套餐。',
   shareGalleryTitle: 'Doop 上的任何人都可以预览并复制上架的画布，原画布本身保持私密。',

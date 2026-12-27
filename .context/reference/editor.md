@@ -264,7 +264,10 @@ page: [INDEX.md](INDEX.md).
   in the Stage's world and reads at most once a frame, on pointer events and on changes to the canvas,
   selection or camera; nothing shows during a drag, while typing in a field, or with ⌘ / Ctrl held, and
   letting ⌥ go over the canvas does not open the browser's menu bar. Turned frames and layers are
-  measured by their bounds. Tests: `measure.fast.test.ts`, `measure.browser.test.ts`.
+  measured by their bounds. Selected sections are measured together. Hover a section title,
+  border or bare background to measure to it. Hover the selection itself for the enclosing
+  section’s padding. A frame takes priority over the section behind it.
+  Tests: `measure.fast.test.ts`, `measure.browser.test.ts`.
 
 ## Selection, stacking and commands
 
@@ -278,15 +281,27 @@ page: [INDEX.md](INDEX.md).
   other sections and visible frames. Frames also snap to sections. `canvasSnapTargets` excludes
   moving descendants during a drag. Resizing leaves the contents in place and available for
   alignment. Hold Shift to move along one axis or preserve proportions during a resize.
-  Hold Ctrl to draw, move or resize freely.
+  Hold Ctrl to draw, move or resize freely. View and the zoom menu share the **Canvas snapping**
+  preference in `doop:view-options`. It affects frames, sections and rulers. When moving a
+  section or frame, labeled guides show equal gaps between siblings in the same row or column.
+  A closer edge or ruler takes precedence.
   During a frame drag the receiving section lights up. Moving, drawing or resizing a section
   also previews changes on the affected frames. A plus marks entry, a minus marks exit and
   an arrow points from the previous section to the next. A nested section that changes parents
   gets one marker for the whole branch. Holding Alt while moving frames previews the copy alone.
   Escape cancels a drag, steps up one level on a selected section or clears a root selection.
-  Shift+Enter also selects the parent. Double-click a title to rename it. Delete removes only
-  the section. Pages shows a collapsible tree. Click an entry there or a parent or child link
-  in the inspector to zoom to that section.
+  Shift+Enter walks from a frame to its owning section and up the tree. Double-click a title
+  on the stage or in Pages to rename it. F2 also works on a focused row. Delete removes only
+  the selected sections. Click a Pages entry or a parent or child link in the inspector to zoom
+  to that section.
+  Shift-click titles or Pages rows to toggle sections. A drag, arrow nudge or zoom acts on
+  the selection together. Descendants of multiple selected ancestors move only once.
+  Cmd/Ctrl+D, Alt-drag and copy/paste duplicate the selected branches with their styles and
+  frames. `sectionClipboard.ts` uses the frame copy machinery to remap internal prototype links,
+  then saves the new sections. History groups the operation into one step. A failed save
+  removes provisional frames. Undo checks for other people's edits before removing copies.
+  Cmd/Ctrl+L, the section menu and Share can link to `?page=<page>&section=<section>`.
+  A section link opens its page and zooms to the section. Permissions apply to the entire canvas.
   The section inspector edits position, size, background, opacity, stroke, corner radius and padding.
   Titles use the section's fill color at full opacity with black or white text for contrast.
   Sections without a custom fill use the theme surface. The corner radius scales with the section
@@ -303,7 +318,8 @@ page: [INDEX.md](INDEX.md).
   action. The smallest enclosing section owns an overlap, with the last drawn breaking a tie.
   Locked frames stay put. A resize changes membership without scaling any frames.
   The editor, MCP and the Doop Agent share these rules. Selecting a section also scopes the
-  next agent prompt to its page and section ID until that scope is dismissed.
+  next agent prompt to its page and section ID until that scope is dismissed. Multiple selected
+  sections use a single deduplicated list of their member frames as the prompt scope.
   `src/lib/sectionEdits.ts` saves a move as one history entry. The page route checks section
   changes and the frame host checks all starting positions before moving any frame.
   See `sections.browser.test.ts`, `sectionEdits.test.ts` and `sections.server.test.ts`.

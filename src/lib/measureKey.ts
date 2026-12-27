@@ -10,7 +10,7 @@ export interface MeasurePointer {
   y: number
   /** a button is down: a drag owns ⌥ (no snapping, a free handle) */
   pressed: boolean
-  /** over the canvas's world: a frame, or the furniture drawn on one */
+  /** Over a frame, the canvas paper or a section label. */
   onCanvas: boolean
 }
 
@@ -50,7 +50,9 @@ function start(): () => void {
       x: e.clientX,
       y: e.clientY,
       pressed: e.buttons !== 0,
-      onCanvas: e.target instanceof Element && e.target.closest('.world') !== null,
+      onCanvas:
+        e.target instanceof Element &&
+        (e.target.classList.contains('stage') || e.target.closest('.world, [data-section-title]') !== null),
     }
     /* a key-up the window never saw (⌥ let go in another app) is caught here */
     setHeld(measuring(e))

@@ -10,7 +10,15 @@ import type { CanvasSection } from '../../shared/types'
 import { useSectionFields } from '../hooks/use-section-fields'
 import { useT } from '../lib/i18n'
 import { editSections, selectedSection, useSectionDraft } from '../lib/sectionEdits'
-import { contentsOf, fitSection, focusSection, sectionOpacity, selectableFrameIds } from '../lib/sections'
+import { duplicateSections } from '../lib/sectionClipboard'
+import {
+  contentsOf,
+  fitSection,
+  focusSection,
+  removeSelectedSections,
+  sectionOpacity,
+  selectableFrameIds,
+} from '../lib/sections'
 import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
 import { SectionMarker, SectionName } from './SectionName'
@@ -55,7 +63,61 @@ type PanelProps = { surface: PanelSurface; style?: CSSProperties }
 export function SectionPanel(props: PanelProps) {
   const section = useStore(selectedSection)
   const pageId = useStore((s) => s.activePageId)
+  const ids = useStore((s) => s.selectedSectionIds)
+  if (ids.length > 1) return <SectionGroup {...props} />
   return section && pageId ? <SectionProperties key={section.id} {...props} section={section} pageId={pageId} /> : null
+}
+
+function panelClass(surface: PanelSurface) {
+  return cn(
+    surface === 'floating' && 'top-2.5 bottom-3.5 w-[244px] transition-[right] duration-150',
+    surface === 'docked' && 'w-[244px] border-l',
+  )
+}
+
+function closeSectionPanel(surface: PanelSurface) {
+  const s = useStore.getState()
+  if (surface === 'inline') return s.setInspectorOpen(false)
+  s.setPagePanelOpen(false)
+  s.closeProperties()
+}
+
+function SectionGroup({ surface, style }: PanelProps) {
+  const t = useT()
+  const ids = useStore((s) => s.selectedSectionIds)
+  const page = useStore((s) => s.canvas?.pages?.find((p) => p.id === s.activePageId))
+  const sections = page?.sections?.filter((s) => ids.includes(s.id)) ?? []
+  return (
+    <Panel aria-label={t('stage.sectionProperties')} surface={surface} style={style} className={panelClass(surface)}>
+      <PanelHeader>
+        <span className="flex-1 text-body font-medium">{t('stage.sectionCount', { count: sections.length })}</span>
+        <PanelClose onClick={() => closeSectionPanel(surface)} />
+      </PanelHeader>
+      <PanelBody>
+        <div className="flex flex-col gap-1 px-3 py-2.5">
+          {sections.map((section) => (
+            <Pressable
+              key={section.id}
+              className="flex h-7 items-center gap-1.5 rounded-row px-1 text-label hover:bg-sub phone:h-10"
+              onClick={() => useStore.getState().selectSection(section.id)}
+            >
+              <SectionMarker section={section} />
+              <span className="min-w-0 flex-1 truncate">{section.name}</span>
+              <ChevronRightIcon size="rail" className="shrink-0 text-ink-faint" />
+            </Pressable>
+          ))}
+        </div>
+        <div className="flex flex-col gap-2 border-t border-line-soft px-3 py-2.5">
+          <Button block size="sm" onClick={() => duplicateSections()}>
+            {t('actions.duplicate')}
+          </Button>
+          <Button block size="sm" onClick={removeSelectedSections}>
+            {t('stage.sectionRemoveMany')}
+          </Button>
+        </div>
+      </PanelBody>
+    </Panel>
+  )
 }
 
 function SectionProperties({
@@ -75,27 +137,12 @@ function SectionProperties({
   const nested = children.length > 0
   const canAlign = nested || contents.frames.some((f) => !f.locked)
   const canWrap = nested || !!contents.frames.length
-  const inline = surface === 'inline'
-  function close() {
-    const s = useStore.getState()
-    if (inline) return s.setInspectorOpen(false)
-    s.setPagePanelOpen(false)
-    s.closeProperties()
-  }
   function align(direction: SectionAlignment) {
     const move = alignSectionContents(contents, direction)
     editSections(move.changes, move.frames)
   }
   return (
-    <Panel
-      aria-label={t('stage.sectionProperties')}
-      surface={surface}
-      style={style}
-      className={cn(
-        surface === 'floating' && 'top-2.5 bottom-3.5 w-[244px] transition-[right] duration-150',
-        surface === 'docked' && 'w-[244px] border-l',
-      )}
-    >
+    <Panel aria-label={t('stage.sectionProperties')} surface={surface} style={style} className={panelClass(surface)}>
       <PanelHeader className="gap-1 pl-2.5">
         <SectionMarker section={shown} />
         <SectionName section={section} />
@@ -104,7 +151,7 @@ function SectionProperties({
             <ZoomInIcon size="rail" />
           </IconButton>
         </Tooltip>
-        <PanelClose onClick={close} />
+        <PanelClose onClick={() => closeSectionPanel(surface)} />
       </PanelHeader>
       <PanelBody
         onKeyDown={(e) => {

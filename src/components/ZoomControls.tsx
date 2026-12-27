@@ -153,6 +153,9 @@ export function ZoomControls({
             </>
           )}
           <DropdownMenuSeparator />
+          <DropdownMenuItem description={t('canvas.snappingScope')} onSelect={() => toggleViewOption('canvasSnapping')}>
+            {viewOptions.canvasSnapping ? t('canvas.disableSnapping') : t('canvas.enableSnapping')}
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => toggleViewOption('printGuides')}>
             {viewOptions.printGuides ? t('canvas.hidePrintGuides') : t('canvas.showPrintGuides')}
           </DropdownMenuItem>

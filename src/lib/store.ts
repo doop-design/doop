@@ -173,6 +173,7 @@ export interface State {
   /** the ruler guide clicked last, which Delete removes */
   selectedGuideId: string | null
   selectedSectionId: string | null
+  selectedSectionIds: string[]
   /** ⌘Y — frames drawn as outlines, fills off; nothing is saved */
   outlines: boolean
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
@@ -420,6 +421,8 @@ export interface State {
   requestCollapseLayers(): void
   selectGuide(id: string | null): void
   selectSection(id: string | null): void
+  selectSections(ids: string[]): void
+  toggleSection(id: string): void
   setSectionsLocal(pageId: string, sections: CanvasSection[]): void
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
   setGuideLocal(id: string, guide: CanvasGuide | null): void
@@ -498,6 +501,18 @@ function asSource<F extends { html?: string }>(frame: F, components: readonly Sh
   return html === frame.html ? frame : { ...frame, html }
 }
 
+const NO_SECTIONS = { selectedSectionId: null, selectedSectionIds: [] as string[] }
+
+function sectionSelection(ids: string[]) {
+  return { selectedSectionIds: ids, selectedSectionId: ids.at(-1) ?? null }
+}
+
+function retainSections(state: State, live: CanvasSection[] = []) {
+  if (!state.selectedSectionIds.length) return NO_SECTIONS
+  const ids = state.selectedSectionIds.filter((id) => live.some((section) => section.id === id))
+  return ids.length === state.selectedSectionIds.length ? {} : sectionSelection(ids)
+}
+
 /** ends a follow: the leader and, for an agent, its last-seen record */
 const UNFOLLOW = { following: null, followedAgent: null }
 
@@ -565,7 +580,7 @@ export const useStore = create<State>((set, get) => ({
   rulers: readFlag(RULERS_KEY, false),
   viewOptions: readViewOptions(),
   selectedGuideId: null,
-  selectedSectionId: null,
+  ...NO_SECTIONS,
   outlines: false,
   layersCollapseAt: 0,
   find: null,
@@ -603,7 +618,6 @@ export const useStore = create<State>((set, get) => ({
           commentReplyDrafts: {},
           openCommentThreadId: null,
           flyTo: null,
-          selectedSectionId: null,
           find: null,
           findQuery: '',
         }),
@@ -624,6 +638,9 @@ export const useStore = create<State>((set, get) => ({
         uiHidden: canvas ? s.uiHidden : false,
         /* an agent follow outlives the agent's presence, not the canvas */
         ...(s.following && canvas?.id !== s.canvas?.id ? UNFOLLOW : {}),
+        ...(canvas && canvas.id === s.canvas?.id
+          ? retainSections(s, canvas.pages?.find((p) => p.id === s.activePageId)?.sections)
+          : NO_SECTIONS),
         activePageId: canvas
           ? canvas.id === s.canvas?.id && canvasPages(canvas).some((p) => p.id === s.activePageId)
             ? s.activePageId
@@ -676,33 +693,34 @@ export const useStore = create<State>((set, get) => ({
       ...(opts?.keepFollow ? {} : UNFOLLOW),
       snapGuides: [],
       selectedGuideId: null,
-      selectedSectionId: null,
+      ...NO_SECTIONS,
     })
     useCamera.setState({ viewport: { x: 0, y: 0, zoom: 1 }, source: 'reset' })
   },
-  selectSection: (selectedSectionId) =>
-    set((s) =>
-      selectedSectionId
-        ? {
-            ...frameSelection(s, []),
-            selectedSectionId,
-            inspectorOpen: readCanvasLayout() !== 'phone' && (!s.propertiesClosed || s.pagePanelOpen),
-            selectedGuideId: null,
-            tool: 'select',
-            openCommentThreadId: null,
-          }
-        : { selectedSectionId },
-    ),
+  selectSection: (id) => get().selectSections(id ? [id] : []),
+  toggleSection: (id) => {
+    const { selectedSectionIds: ids, selectSections } = get()
+    selectSections(ids.includes(id) ? ids.filter((current) => current !== id) : [...ids, id])
+  },
+  selectSections: (ids) =>
+    set((s) => {
+      if (!ids.length) return NO_SECTIONS
+      return {
+        ...frameSelection(s, []),
+        ...sectionSelection([...new Set(ids)]),
+        inspectorOpen: readCanvasLayout() !== 'phone' && (!s.propertiesClosed || s.pagePanelOpen),
+        selectedGuideId: null,
+        tool: 'select',
+        openCommentThreadId: null,
+      }
+    }),
   setSectionsLocal: (pageId, sections) =>
     set((s) => {
       if (!s.canvas) return s
       const pages = canvasPages(s.canvas).map((page) => (page.id === pageId ? { ...page, sections } : page))
       return {
         canvas: { ...s.canvas, pages },
-        ...(pageId === s.activePageId &&
-          !sections.some((section) => section.id === s.selectedSectionId) && {
-            selectedSectionId: null,
-          }),
+        ...(pageId === s.activePageId && retainSections(s, sections)),
       }
     }),
   setPageBackgroundLocal: (pageId, background) =>
@@ -734,11 +752,9 @@ export const useStore = create<State>((set, get) => ({
         canvas,
         activePageId,
         selectedGuideId,
-        selectedSectionId:
-          activePageId === s.activePageId &&
-          pages.find((p) => p.id === activePageId)?.sections?.some((section) => section.id === s.selectedSectionId)
-            ? s.selectedSectionId
-            : null,
+        ...(activePageId === s.activePageId
+          ? retainSections(s, pages.find((p) => p.id === activePageId)?.sections)
+          : NO_SECTIONS),
         ...(activePageId !== s.activePageId
           ? {
               openCommentThreadId: null,
@@ -1101,7 +1117,7 @@ export const useStore = create<State>((set, get) => ({
       toolAllowed(tool, roleOf(s))
         ? {
             ...(tool === 'frame' && roomForPanel()),
-            ...(tool !== 'select' && tool !== 'zoom' && { selectedSectionId: null }),
+            ...(tool !== 'select' && tool !== 'zoom' && NO_SECTIONS),
             tool,
           }
         : {},
@@ -1141,7 +1157,7 @@ export const useStore = create<State>((set, get) => ({
         : {
             selectedElement,
             selectedElements: selectedElement ? [selectedElement.selector] : [],
-            ...(selectedElement && { selectedSectionId: null }),
+            ...(selectedElement && NO_SECTIONS),
           },
     ),
   /* `only` collapses a set onto the element — a plain click on one that is
@@ -1254,11 +1270,7 @@ export const useStore = create<State>((set, get) => ({
       return { viewOptions }
     }),
   selectGuide: (selectedGuideId) =>
-    set((s) =>
-      s.selectedGuideId === selectedGuideId
-        ? s
-        : { selectedGuideId, ...(selectedGuideId && { selectedSectionId: null }) },
-    ),
+    set((s) => (s.selectedGuideId === selectedGuideId ? s : { selectedGuideId, ...(selectedGuideId && NO_SECTIONS) })),
   setGuideLocal: (id, guide) =>
     set((s) => {
       if (!s.canvas) return {}
@@ -1302,7 +1314,7 @@ function frameSelection(s: State, selectedIds: string[], opts?: SelectionOptions
   return {
     selectedIds,
     selectedId,
-    selectedSectionId: null,
+    ...NO_SECTIONS,
     inspectorOpen: !!selectedId && (sameFrame || !!opts?.keepInspector) && s.inspectorOpen,
     selectedElement: null,
     elementPanelOpen: false,
@@ -1354,7 +1366,7 @@ export function toolAllowed(tool: Tool, role: CanvasRole): boolean {
  *  describe the frame while an element is picked, and hide the rail's way back). */
 function panelOnPick(s: State): Partial<State> {
   return {
-    selectedSectionId: null,
+    ...NO_SECTIONS,
     elementPanelOpen: !s.propertiesClosed,
     ...(s.propertiesClosed && { inspectorOpen: false }),
   }

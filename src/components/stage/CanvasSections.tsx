@@ -2,15 +2,18 @@ import { memo, useContext, useEffect, useMemo, useRef, useState, type RefObject 
 import { createPortal } from 'react-dom'
 import { backgroundTone } from '../../../shared/pageBackground'
 import { DEFAULT_SECTION_RADIUS, sectionParent } from '../../../shared/sectionGeometry'
-import type { CanvasSection } from '../../../shared/types'
+import type { CanvasSection, Frame } from '../../../shared/types'
 import { SectionName } from '../SectionName'
 import { editorSession } from '../../lib/editorSession'
 import { useT } from '../../lib/i18n'
 import { isControlTarget } from '../../lib/keys'
 import { screenPx } from '../../lib/layoutZoom'
+import { copySectionLink } from '../../lib/sectionLink'
+import { copySections, duplicateSections } from '../../lib/sectionClipboard'
 import { pageSections, useSectionDraft } from '../../lib/sectionEdits'
 import {
-  changeSection,
+  removeSelectedSections,
+  selectedBranch,
   contentsOf,
   fitSection,
   focusSection,
@@ -20,6 +23,7 @@ import {
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
 import type { WorldBox } from '../../lib/viewFit'
+import { composeFrame } from '../../lib/frameCompose'
 import { FrameLabelLayer } from '../FrameLabelLayer'
 import { FrameResizeHandles } from '../FrameResizeHandles'
 import { ContextMenuContent, ContextMenuItem, useContextMenu } from '../ui/context-menu'
@@ -37,6 +41,21 @@ function boxStyle(box: WorldBox) {
   return { left: box.x, top: box.y, width: box.width, height: box.height }
 }
 
+const CopyFrame = memo(function CopyFrame({ frame }: { frame: Frame }) {
+  return (
+    <iframe
+      title={frame.name}
+      aria-hidden
+      tabIndex={-1}
+      sandbox=""
+      loading="lazy"
+      className="pointer-events-none absolute border-0 opacity-80"
+      style={{ ...boxStyle(frame), rotate: `${frame.rotation ?? 0}deg` }}
+      srcDoc={composeFrame(frame.html)}
+    />
+  )
+})
+
 function SectionActions({
   section,
   rename,
@@ -50,8 +69,9 @@ function SectionActions({
   const pageId = useStore((s) => s.activePageId)
   const editable = useStore(canEditOpenCanvas)
   const inspectorOpen = useStore((s) => s.inspectorOpen)
+  const multiple = useStore((s) => s.selectedSectionIds.length > 1)
   const contents = contentsOf(section)
-  const ids = selectableFrameIds(contents)
+  const ids = selectableFrameIds(multiple ? selectedBranch() : contents)
   const parent = contents.parent
   const Item = context ? ContextMenuItem : DropdownMenuItem
   return (
@@ -59,7 +79,10 @@ function SectionActions({
       {editable && !inspectorOpen && (
         <Item onSelect={() => useStore.getState().openInspector()}>{t('stage.sectionProperties')}</Item>
       )}
-      {editable && <Item onSelect={rename}>{t('stage.sectionRename')}</Item>}
+      <Item onSelect={() => void copySections()}>{t('common.copy')}</Item>
+      {editable && <Item onSelect={() => void duplicateSections()}>{t('actions.duplicate')}</Item>}
+      <Item onSelect={() => void copySectionLink(section.id)}>{t('stage.copyLinkToSection')}</Item>
+      {editable && !multiple && <Item onSelect={rename}>{t('stage.sectionRename')}</Item>}
       <Item onSelect={() => pageId && focusSection(pageId, section.id)}>{t('stage.sectionZoom')}</Item>
       {parent && (
         <Item onSelect={() => useStore.getState().selectSection(parent.id)}>{t('stage.sectionSelectParent')}</Item>
@@ -69,11 +92,13 @@ function SectionActions({
       </Item>
       {editable && (
         <>
-          <Item disabled={!contents.frames.length && !contents.children.length} onSelect={() => fitSection(section)}>
-            {t('stage.sectionFit')}
-          </Item>
-          <Item tone="danger" onSelect={() => changeSection(section, null)}>
-            {t('stage.sectionRemove')}
+          {!multiple && (
+            <Item disabled={!contents.frames.length && !contents.children.length} onSelect={() => fitSection(section)}>
+              {t('stage.sectionFit')}
+            </Item>
+          )}
+          <Item tone="danger" onSelect={removeSelectedSections}>
+            {multiple ? t('stage.sectionRemoveMany') : t('stage.sectionRemove')}
           </Item>
         </>
       )}
@@ -127,6 +152,7 @@ function SectionTitle({
     function onKey(e: KeyboardEvent) {
       if (
         e.defaultPrevented ||
+        (e.key === 'F2' && e.target instanceof Element && e.target.closest('[data-section-link]')) ||
         e.ctrlKey ||
         e.metaKey ||
         e.altKey ||
@@ -141,7 +167,7 @@ function SectionTitle({
       const s = useStore.getState()
       if (s.selectedSectionId !== section.id || editorSession().sectionPreview) return
       if (e.key === 'Escape' || (e.key === 'Enter' && e.shiftKey)) {
-        const parent = sectionParent(section, pageSections(s) ?? [])
+        const parent = s.selectedSectionIds.length > 1 ? undefined : sectionParent(section, pageSections(s) ?? [])
         if (parent || e.key === 'Escape') s.selectSection(parent?.id ?? null)
         if (parent) {
           e.preventDefault()
@@ -150,8 +176,12 @@ function SectionTitle({
         return
       }
       if (!editable) return
-      if ((e.key === 'Delete' || e.key === 'Backspace') && !e.repeat) changeSection(section, null)
-      else if (e.key === 'F2' || (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement))) setEditing(true)
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !e.repeat) removeSelectedSections()
+      else if (
+        s.selectedSectionIds.length === 1 &&
+        (e.key === 'F2' || (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)))
+      )
+        setEditing(true)
       else if (!nudge(e, section)) return
       else if (e.target instanceof HTMLButtonElement) controls.current?.focus({ preventScroll: true })
       e.preventDefault()
@@ -189,7 +219,7 @@ function SectionTitle({
       }}
       onContextMenu={(e) => {
         if (!interactive || editing) return
-        useStore.getState().selectSection(section.id)
+        if (!selected) useStore.getState().selectSection(section.id)
         openMenu(e)
       }}
     >
@@ -211,7 +241,8 @@ function SectionTitle({
           }}
           onClick={(e) => {
             if (e.detail) return
-            useStore.getState().selectSection(section.id)
+            if (e.shiftKey) useStore.getState().toggleSection(section.id)
+            else useStore.getState().selectSection(section.id)
             controls.current?.focus({ preventScroll: true })
           }}
           onDoubleClick={() => editable && setEditing(true)}
@@ -245,12 +276,13 @@ export const CanvasSections = memo(function CanvasSections({ stage }: { stage: R
   const sections = useStore(pageSections) ?? EMPTY_SECTIONS
   const titleLayer = useSectionTitles(sections, labels)
   const backgrounds = useMemo(() => [...sections].sort((a, b) => b.width * b.height - a.width * a.height), [sections])
-  const selectedId = useStore((s) => s.selectedSectionId)
+  const selectedIds = useStore((s) => s.selectedSectionIds)
+  const selectedId = selectedIds.at(-1)
   const tool = useStore((s) => s.tool)
   const pan = useStore((s) => s.panMode)
   const editable = useStore(canEditOpenCanvas)
   const draft = useSectionDraft()
-  const { drawing, start, nudge } = useSectionDrag(stage)
+  const { drawing, copy, start, nudge } = useSectionDrag(stage)
   const interactive = tool === 'select' && !pan
   const moving = selectedId && draft?.sections.get(selectedId)
   const original = moving && sections.find((s) => s.id === selectedId)
@@ -262,7 +294,7 @@ export const CanvasSections = memo(function CanvasSections({ stage }: { stage: R
     <>
       {backgrounds.map((stored) => {
         const section = draft?.sections.get(stored.id) ?? stored
-        const selected = section.id === selectedId
+        const selected = selectedIds.includes(section.id)
         const radius = section.borderRadius ?? DEFAULT_SECTION_RADIUS
         const tint = section.color ?? 'var(--ink)'
         const stroke = section.stroke ?? `color-mix(in srgb, ${tint} 18%, transparent)`
@@ -299,7 +331,7 @@ export const CanvasSections = memo(function CanvasSections({ stage }: { stage: R
                 />
               </svg>
             )}
-            {selected && editable && interactive && (
+            {selected && selectedIds.length === 1 && editable && interactive && (
               <FrameResizeHandles
                 onDoubleClick={() => fitSection(section)}
                 onStart={(e, handle) => start(e, section, handle)}
@@ -332,7 +364,7 @@ export const CanvasSections = memo(function CanvasSections({ stage }: { stage: R
                 key={stored.id}
                 stored={stored}
                 section={draft?.sections.get(stored.id) ?? stored}
-                selected={stored.id === selectedId}
+                selected={selectedIds.includes(stored.id)}
                 receiving={stored.id === receivingId}
                 editable={editable}
                 interactive={interactive}
@@ -343,6 +375,29 @@ export const CanvasSections = memo(function CanvasSections({ stage }: { stage: R
           </div>,
           labels,
         )}
+      {copy && (
+        <div data-section-copy className="pointer-events-none absolute z-[3]" style={{ left: copy.x, top: copy.y }}>
+          {copy.sections.map((section) => (
+            <div
+              key={section.id}
+              className="absolute bg-brand/10"
+              style={{
+                ...boxStyle(section),
+                borderRadius: section.borderRadius ?? DEFAULT_SECTION_RADIUS,
+                outline: `${screenPx(2)} solid var(--brand)`,
+              }}
+            >
+              <span
+                className="absolute bottom-full left-0 mb-1 w-max origin-bottom-left rounded-control bg-brand px-2 py-1 text-label text-white"
+                style={{ scale: 'calc(1 / var(--zoom, 1))' }}
+              >
+                {section.name}
+              </span>
+            </div>
+          ))}
+          {copy.frames.map((frame) => !frame.hidden && <CopyFrame key={frame.id} frame={frame} />)}
+        </div>
+      )}
       {drawing && (
         <div
           className="pointer-events-none absolute z-[3] bg-brand/10"

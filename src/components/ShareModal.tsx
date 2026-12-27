@@ -79,6 +79,7 @@ const INVITE_ROLE_ORDER: readonly CanvasRole[] = ['view', 'comment', 'edit']
    state; this component reports optimistic access changes back to it. */
 export function ShareModal({
   canvas,
+  section,
   onChange,
   onClose,
   onCopied,
@@ -87,7 +88,9 @@ export function ShareModal({
   onChange: (patch: SharePatch) => void
   onClose: () => void
   onCopied: () => void
+  section?: { name: string; url: string }
 }) {
+  const [linkSection, setLinkSection] = useState(true)
   const { data: session } = authClient.useSession()
   const meId = session?.user?.id
   const isOwner = !!canvas.ownerId && canvas.ownerId === meId
@@ -257,7 +260,7 @@ export function ShareModal({
   async function copy() {
     setError(null)
     try {
-      await navigator.clipboard.writeText(`${location.origin}/c/${canvas.id}`)
+      await navigator.clipboard.writeText(section && linkSection ? section.url : `${location.origin}/c/${canvas.id}`)
       posthog.capture('canvas_link_shared')
       onCopied()
     } catch {
@@ -435,6 +438,15 @@ export function ShareModal({
             {t('panels.shareCopyLink')}
           </Button>
         </div>
+        {section && (
+          <div className="mt-3">
+            <label className="flex cursor-pointer items-center gap-2 text-body font-medium">
+              <Checkbox checked={linkSection} onChange={(e) => setLinkSection(e.target.checked)} />
+              <span className="truncate">{t('panels.shareSection', { name: section.name })}</span>
+            </label>
+            <p className="mt-1 pl-[26px] text-label text-ink-soft">{t('panels.shareSectionAccess')}</p>
+          </div>
+        )}
         {sharingOff && (
           <p className="mx-[2px] mt-2 text-label text-ink-faint">
             {t('panels.shareLinkSharingOff', { name: workspace.name })}

@@ -20,6 +20,9 @@ export const stage = {
   nestedSections: 'Nested sections',
   sectionFitConflict:
     'Wrapping would change which section owns a frame or flow. Try different padding or adjust the selection.',
+  sectionExportEmpty: 'No frames to export in this selection.',
+  sectionCount: '{count} sections',
+  sectionRemoveMany: 'Remove sections and keep frames',
   sectionSelect: 'Select frames',
   sectionSaveFailed: 'Couldn’t save the section. Please try again.',
   sectionConflict: 'This section or its frames changed. Please try again.',
@@ -97,6 +100,7 @@ export const stage = {
   copyHtml: 'Copy HTML',
   copySelector: 'Copy selector',
   copyLink: 'Copy link',
+  copyLinkToSection: 'Copy link to section',
   copyLinkToElement: 'Copy link to element',
   linkCopied: 'Link copied',
   copyPasteAs: 'Copy/Paste as',

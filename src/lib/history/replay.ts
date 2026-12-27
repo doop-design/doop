@@ -134,13 +134,24 @@ async function applyTransfer(e: Command<'transfer'>, direction: Direction) {
     const creating = direction === 'redo' ? 'create' : 'delete'
     const batch = entries.filter((child): child is Command<'create' | 'delete'> => child.type === creating)
     if (batch.length) {
+      // Keep the new screens provisional until their sections are saved too.
+      const branch = entries.find((child) => child.type === 'sections')
+      if (branch && !useStore.getState().canvas?.pages?.some((page) => page.id === branch.pageId)) {
+        useStore.getState().pushNotice(t('stage.sectionConflict'))
+        return null
+      }
       try {
-        await recreateReplacements(batch, e.replacement)
+        await recreateReplacements(batch, e.replacement, branch ? () => saveSections(branch) : undefined)
       } catch (error) {
         const cleanup = e.replacement.cleanup.length ? { ...e, entries: [] } : null
+        if (branch && !cleanup && isConflict(error)) {
+          useStore.getState().pushNotice(t('stage.sectionConflict'))
+          return null
+        }
         throw new PrerequisiteFailed(e, cleanup, error, e.canvasId)
       }
       applied.push(...batch)
+      if (branch) applied.push(branch)
     }
   }
   for (const child of entries.slice(applied.length)) {
@@ -148,7 +159,8 @@ async function applyTransfer(e: Command<'transfer'>, direction: Direction) {
     try {
       /* checked again before each write: a save can land between them */
       if (e.guarded && childChanged(child, direction)) throw new Error('Changed since')
-      await apply(child, direction, e.guarded)
+      const result = await apply(child, direction, e.guarded)
+      if (!result && child.type === 'sections') return null
       applied.push(child)
     } catch (err) {
       if (session.disposed) return null

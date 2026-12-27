@@ -130,7 +130,11 @@ function acceptFrame(e: Command<'create' | 'delete'>, f: Frame) {
   e.version = f.updatedAt
 }
 
-export async function recreateReplacements(entries: Command<'create' | 'delete'>[], replacement: Replacement) {
+export async function recreateReplacements(
+  entries: Command<'create' | 'delete'>[],
+  replacement: Replacement,
+  beforeAccept?: () => Promise<void>,
+) {
   const session = editorSession()
   const copies: { sourceId: string; frame: Frame; entry: Command<'create' | 'delete'> }[] = []
   try {
@@ -142,6 +146,8 @@ export async function recreateReplacements(entries: Command<'create' | 'delete'>
     const { ids, saved, failed } = await relinkCopies(copies)
     for (const copy of copies) copy.frame = saved.get(copy.frame.id) ?? copy.frame
     if (failed || session.disposed) throw new Error(t('inspector.saveFailed'))
+    if (beforeAccept) await beforeAccept()
+    if (session.disposed) return
     for (const { entry, frame } of copies) {
       acceptFrame(entry, frame)
       entry.snapshot.html = frame.html

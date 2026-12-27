@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { pickedSelectors, useStore, type ComposerSend } from '../lib/store'
+import { useShallow } from 'zustand/react/shallow'
 import { selectedSection } from '../lib/sectionEdits'
+import { selectedBranch } from '../lib/sections'
 import { api, type Allowance } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { formatMegabytes } from '../lib/planFeatures'
@@ -219,6 +221,9 @@ interface Attachment {
 export function PromptBar({ canvasId }: { canvasId: string }) {
   const t = useT()
   const sectionId = useStore((s) => s.selectedSectionId)
+  const branchIds = useStore(
+    useShallow((s) => (s.selectedSectionIds.length > 1 ? selectedBranch(s).frames.map((frame) => frame.id) : null)),
+  )
   const pageId = useStore((s) => s.activePageId)
   const sectionName = useStore((s) => selectedSection(s)?.name)
   const selectedIds = useStore((s) => s.selectedIds)
@@ -250,6 +255,11 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
      so a new selection brings the chip back. */
   const [dismissed, setDismissed] = useState<string | null>(null)
   const chip = useMemo<ScopeChip | null>(() => {
+    if (branchIds) {
+      const scope = scopeFromTargets(branchIds.map((frameId) => ({ frameId })))
+      if (!scope || dismissed === JSON.stringify(scope)) return null
+      return { scope, label: t('rail.frameCount', { count: branchIds.length }), kind: 'frame' }
+    }
     if (sectionId && pageId && sectionName) {
       const scope = { pageId, sectionId }
       return dismissed === JSON.stringify(scope) ? null : { scope, label: sectionName, kind: 'section' }
@@ -278,6 +288,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
     }
   }, [
     sectionId,
+    branchIds,
     pageId,
     sectionName,
     frameId,

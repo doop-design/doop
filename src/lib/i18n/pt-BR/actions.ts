@@ -55,6 +55,7 @@ export const actions: Catalog['actions'] = {
 
   /* View */
   rulers: 'Réguas',
+  canvasSnapping: 'Ajuste automático no canvas',
   pixelGrid: 'Grade de pixels',
   comments: 'Comentários',
   outlines: 'Contornos',

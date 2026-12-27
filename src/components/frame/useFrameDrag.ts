@@ -4,7 +4,7 @@ import { rotatedBounds, rotateVector, turnedDropRect } from '../../../shared/fra
 import type { Frame } from '../../../shared/types'
 import { readCanvasLayout } from '../../hooks/use-mobile'
 import { useCamera } from '../../lib/camera'
-import { canvasSnapTargets } from '../../lib/canvasSnap'
+import { canvasSnapTargets, spacingPeers } from '../../lib/canvasSnap'
 import { isCanvasElement } from '../../lib/drawing'
 import { drawingDropFrame, moveDrawing } from '../../lib/drawingMove'
 import type { ResizeHandle } from '../../lib/elementResize'
@@ -313,18 +313,17 @@ export function useFrameDrag({
           : ev.altKey
             ? resized
             : keepAnchorTurned(handle, from, resized, turn)
-      const free = (mode === 'move' ? snapBypassHeld(ev) : ev.altKey || (!imageAtPress && snapBypassHeld(ev))) || !!turn
+      const free =
+        !useStore.getState().viewOptions.canvasSnapping ||
+        (mode === 'move' ? snapBypassHeld(ev) : ev.altKey || (!imageAtPress && snapBypassHeld(ev))) ||
+        !!turn
       const bounds = mode === 'move' && frame.rotation ? rotatedBounds(raw, frame.rotation) : raw
-      let snapped = free
-        ? { ...bounds, guides: [] }
-        : snapFrame(
-            mode,
-            bounds,
-            canvasSnapTargets({ frames: groupIds, includeSections: moved }),
-            zoom,
-            visibleGuides(),
-            handle,
-          )
+      const targets = free ? null : canvasSnapTargets({ frames: groupIds, includeSections: moved })
+      let snapped = targets
+        ? snapFrame(mode, bounds, targets.all, zoom, visibleGuides(), handle, {
+            peers: moved && mode === 'move' && group.length === 1 ? spacingPeers(bounds, targets, 'frame') : undefined,
+          })
+        : { ...bounds, guides: [] }
       /* with Shift the ratio wins: the snapped axis leads, the other follows */
       if (mode === 'resize' && keepRatio && !free) snapped = keepRatioAfterSnap(handle, from, raw, snapped)
       /* the guides and every frame of the group change in one store update: each one

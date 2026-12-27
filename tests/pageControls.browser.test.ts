@@ -398,6 +398,66 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     expect(await page.$('[data-section-title][aria-pressed="true"]')).toBeNull()
   }, 20_000)
 
+  it('duplicates the selected flow with Cmd+D and pastes the complete selection on a new page', async () => {
+    await wrapCheckout()
+    const counts = () =>
+      page.evaluate(() => [
+        document.querySelectorAll('[data-section]').length,
+        document.querySelectorAll('[data-frame-box]').length,
+      ])
+    await page.keyboard.down('Meta')
+    await page.keyboard.press('d')
+    await page.keyboard.up('Meta')
+    await expect.poll(counts).toEqual([2, 4])
+    await page.waitForSelector('[data-section-title][aria-pressed=true]::-p-text(Section 1 copy)')
+    const token = await page.evaluate(() => {
+      const clipboardData = new DataTransfer()
+      document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }))
+      return clipboardData.getData('text/plain')
+    })
+    expect(token).toBeTruthy()
+    await shortcut()
+    await expect.poll(counts).toEqual([1, 2])
+    await page.click('button[aria-label="Add page"]')
+    await expect.poll(counts).toEqual([0, 0])
+    await page.evaluate((token) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', token)
+      document.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+    }, token)
+    await page.waitForSelector('[data-section-title][aria-pressed=true]::-p-text(Section 1 copy)')
+    await expect.poll(counts).toEqual([1, 2])
+    await page.reload()
+    await expect.poll(counts).toEqual([1, 2])
+  }, 20_000)
+
+  it('lands an Alt-dragged section and its screens together without moving the original', async () => {
+    await page.setViewport({ width: 2000, height: 960 })
+    await wrapCheckout()
+    await waitForFrameZoom(page, 2)
+    const xPositions = (selector: string) =>
+      page.$$eval(selector, (boxes) => boxes.map((box) => (box as HTMLElement).offsetLeft).sort((a, b) => a - b))
+    const title = await page.$eval('[data-section-title]', (el) => el.getBoundingClientRect().toJSON() as DOMRect)
+    const x = title.left + 15
+    const y = title.top + 12
+    await page.mouse.move(x, y)
+    await page.keyboard.down('Alt')
+    await page.mouse.down()
+    await page.mouse.move(x + 680, y, { steps: 5 })
+    await page.waitForSelector('[data-section-copy]')
+    expect(await xPositions('[data-frame-box]')).toEqual([120, 380])
+    await page.mouse.up()
+    await page.keyboard.up('Alt')
+    await expect.poll(() => xPositions('[data-section]')).toHaveLength(2)
+    const [a, b] = await xPositions('[data-section]')
+    const dx = b! - a!
+    expect(dx).toBeGreaterThan(0)
+    await expect.poll(() => xPositions('[data-frame-box]')).toEqual([120, 380, 120 + dx, 380 + dx])
+    await shortcut()
+    await expect.poll(() => xPositions('[data-frame-box]')).toEqual([120, 380])
+    expect(await xPositions('[data-section]')).toEqual([a])
+  }, 20_000)
+
   it('transfers a nested section and its screen between flows as one undoable drag', async () => {
     await page.setViewport({ width: 1920, height: 960 })
     await page.evaluate(async () => {

@@ -210,7 +210,7 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
     expect((await state()).guides).toEqual([{ id: expect.any(String), pageId: 'first', axis: 'v', at: 300 }])
   })
 
-  it('snaps a ruler guide to a section center, then its left edge to the guide until Escape', async () => {
+  async function seedSection() {
     await page.evaluate((frame) => {
       const section = { id: 'flow', name: 'Flow', x: 400, y: 300, width: 121, height: 160 }
       window.rulersHarness.seed({
@@ -222,6 +222,43 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
         updatedAt: 0,
       })
     }, FRAME)
+  }
+
+  it('remembers free placement of sections, frames and guides across reloads', async () => {
+    async function toggleSnap(label: string) {
+      await page.click('button[aria-label="Zoom level"]')
+      await page.locator(`[role="menuitem"]::-p-text(${label})`).click()
+      await page.waitForSelector('[role="menu"]', { hidden: true })
+    }
+    await toggleSnap('Disable snapping')
+    await page.reload()
+    await page.waitForFunction(() => !!window.rulersHarness)
+    await seedSection()
+    await page.waitForSelector('[data-section-title="flow"]')
+    await page.evaluate((vp) => window.rulersHarness.viewport(vp), CAMERA)
+    await showRulers()
+    const at = screen(456, 360)
+    await drag([10, at[1]], at)
+    await expect.poll(lastGuideRequest).toMatchObject({ method: 'PUT', body: { at: 456 } })
+
+    await page.mouse.move(...screen(412, 276))
+    await page.mouse.down()
+    await page.mouse.move(...screen(464, 276), { steps: 6 })
+    const left = () => page.$eval('[data-section="flow"]', (el) => el.getBoundingClientRect().left)
+    await expect.poll(left).toBe(screen(452, 0)[0])
+    expect((await state()).snapGuides).toEqual([])
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+
+    await drag(screen(70, 40), screen(216, 40))
+    await expect.poll(() => frame.x).toBe(196)
+    await toggleSnap('Enable snapping')
+    await drag(screen(216, 40), screen(222, 40))
+    await expect.poll(() => frame.x).toBe(200)
+  })
+
+  it('snaps a ruler guide to a section center, then its left edge to the guide until Escape', async () => {
+    await seedSection()
     await showRulers()
     const at = screen(456, 360)
     await drag([10, at[1]], at)

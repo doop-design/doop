@@ -95,6 +95,7 @@ beforeEach(() => {
     selectedId: null,
     selectedIds: [],
     selectedSectionId: null,
+    selectedSectionIds: [],
     selectedElement: null,
     selectedElements: [],
   })
@@ -177,6 +178,35 @@ describe('the Agents tab composer', () => {
     await type('add a new page')
     await press('Enter')
     expect(mocks.addCard).toHaveBeenLastCalledWith('c1', 'add a new page', ['doop'], [], undefined, undefined)
+  })
+
+  it('targets the union of the frames when several sections are selected', async () => {
+    const first = { id: 'one', name: 'Start', x: 0, y: 0, width: 100, height: 100 }
+    const second = { ...first, id: 'two', name: 'End', x: 200 }
+    useStore.setState({
+      canvas: {
+        ...canvas,
+        pages: [{ id: 'mobile', name: 'Mobile', sections: [first, second] }],
+        frames: [frameOn('c1', 'a'), { ...frameOn('c1', 'b'), x: 210 }, { ...frameOn('c1', 'other'), x: 500 }],
+      },
+      activePageId: 'mobile',
+    })
+    useStore.getState().selectSections(['one', 'two'])
+    await render()
+    expect(container.textContent).toContain('2 frames')
+    await type('update both flows')
+    await press('Enter')
+    expect(mocks.addCard).toHaveBeenCalledWith(
+      'c1',
+      'update both flows',
+      ['doop'],
+      [],
+      {
+        frameId: 'b',
+        additionalTargets: [{ frameId: 'a' }],
+      },
+      undefined,
+    )
   })
 
   it('scopes the card to the selected frame', async () => {

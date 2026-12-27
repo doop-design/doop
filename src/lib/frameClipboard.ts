@@ -9,7 +9,7 @@ import { frameHtmlReady } from './pages'
 import { t } from './i18n'
 import { posthog } from './posthog'
 import { recordCreates, replaceFramesTracked } from './history'
-import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY as CLIP_KEY } from './clipboardKeys'
+import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY as CLIP_KEY, SECTION_CLIP_KEY } from './clipboardKeys'
 import { stageViewportSize } from './framePlacement'
 import { importSvgInBrowser, looksLikeSvg } from './svgImport'
 import { importPdf, isPdfFile } from './pdfImport'
@@ -45,6 +45,7 @@ export function copyFrames(frames: Frame[]): boolean {
   const clip = relativeFrames(frames)
   localStorage.setItem(CLIP_KEY, JSON.stringify(clip))
   localStorage.removeItem(ELEMENT_CLIP_KEY)
+  localStorage.removeItem(SECTION_CLIP_KEY)
   return true
 }
 

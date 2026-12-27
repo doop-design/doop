@@ -19,6 +19,9 @@ export const stage: Catalog['stage'] = {
   nestedSections: 'Вложенные секции',
   sectionFitConflict:
     'Изменится секция, которой принадлежит фрейм или поток. Попробуйте другой отступ или измените выделение.',
+  sectionExportEmpty: 'В выделенной области нет фреймов для экспорта.',
+  sectionCount: 'Секций: {count}',
+  sectionRemoveMany: 'Удалить секции и оставить фреймы',
   sectionSelect: 'Выбрать фреймы',
   sectionSaveFailed: 'Не удалось сохранить секцию. Попробуйте ещё раз.',
   sectionConflict: 'Секция или её фреймы изменились. Попробуйте ещё раз.',
@@ -89,6 +92,7 @@ export const stage: Catalog['stage'] = {
   copyHtml: 'Копировать HTML',
   copySelector: 'Копировать селектор',
   copyLink: 'Копировать ссылку',
+  copyLinkToSection: 'Копировать ссылку на секцию',
   copyLinkToElement: 'Копировать ссылку на элемент',
   linkCopied: 'Ссылка скопирована',
   copyPasteAs: 'Копировать или вставить как',

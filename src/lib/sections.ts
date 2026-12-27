@@ -1,5 +1,12 @@
 import { nanoid } from 'nanoid'
-import { fitSectionContents, insertSection, paddedBounds, sectionContents } from '../../shared/sectionGeometry'
+import {
+  fitSectionContents,
+  frameSection,
+  insertSection,
+  paddedBounds,
+  sectionContents,
+  sectionHierarchy,
+} from '../../shared/sectionGeometry'
 import type { CanvasSection, Frame } from '../../shared/types'
 import { MAX_SECTIONS, sameSection } from '../../shared/sectionWrites'
 import { canEditOpenCanvas, useStore } from './store'
@@ -7,6 +14,7 @@ import { pageFrames } from '../../shared/pages'
 import { editSections, pageSections } from './sectionEdits'
 import type { WorldBox } from './viewFit'
 import { t } from './i18n'
+import { activePageFrames } from './pages'
 
 export function contentsOf(
   section: CanvasSection,
@@ -15,6 +23,35 @@ export function contentsOf(
 ) {
   const frames = canvas && activePageId ? pageFrames(canvas, activePageId) : []
   return sectionContents(section, canvas?.pages?.find((page) => page.id === activePageId)?.sections ?? [], frames)
+}
+
+export function selectedSections(state = useStore.getState()) {
+  return (pageSections(state) ?? []).filter((section) => state.selectedSectionIds.includes(section.id))
+}
+
+export function removeSelectedSections() {
+  editSections(selectedSections().map((before) => ({ before, after: null })))
+}
+
+export function selectedBranch(state = useStore.getState()) {
+  const page = pageSections(state) ?? []
+  const ids = new Set(state.selectedSectionIds)
+  const { childrenById } = sectionHierarchy(page)
+  for (const id of ids) {
+    for (const child of childrenById.get(id) ?? []) ids.add(child.id)
+  }
+  const sections = page.filter((section) => ids.has(section.id))
+  const frames = activePageFrames(state).filter((frame) => {
+    const owner = frameSection(frame, page)
+    return owner && ids.has(owner.id)
+  })
+  return { sections, frames }
+}
+
+/** An empty section must never fall back to the whole page during export. */
+export function sectionExportFrames() {
+  if (!useStore.getState().selectedSectionId) return null
+  return selectedBranch().frames
 }
 
 export function focusSection(pageId: string, sectionId: string) {
@@ -79,6 +116,6 @@ export function fitSection(section: CanvasSection) {
   if (move) commitSectionMove(move)
 }
 
-export function selectableFrameIds({ frames }: ReturnType<typeof contentsOf>) {
+export function selectableFrameIds({ frames }: { frames: Frame[] }) {
   return frames.filter((f) => !f.hidden && !f.locked).map((f) => f.id)
 }

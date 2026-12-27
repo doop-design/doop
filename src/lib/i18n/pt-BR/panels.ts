@@ -242,6 +242,8 @@ export const panels: Catalog['panels'] = {
   shareAnyoneCan: 'Qualquer pessoa com o link pode…',
   shareLinkAria: 'O que qualquer pessoa com o link pode fazer',
   shareLinkTitle: 'Sem acesso = só você, pessoas convidadas e membros do workspace podem abrir este canvas',
+  shareSection: 'Abrir link em {name}',
+  shareSectionAccess: 'As permissões de compartilhamento se aplicam ao canvas inteiro.',
   shareCopyLink: 'Copiar link',
   shareUpgradeReason: 'Mover um canvas para um workspace exige um plano Pro.',
   shareGalleryTitle:

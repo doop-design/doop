@@ -12,7 +12,15 @@ export function SectionMarker({ section }: { section: CanvasSection }) {
   return <SectionIcon size="rail" className="flex-none text-ink-faint" style={{ color }} />
 }
 
-export function SectionName({ section, done }: { section: CanvasSection; done?: () => void }) {
+export function SectionName({
+  section,
+  done,
+  sidebar,
+}: {
+  section: CanvasSection
+  done?: () => void
+  sidebar?: boolean
+}) {
   const t = useT()
   const [draft, setDraft] = useState<{ original: string; value: string } | null>(null)
   return (
@@ -22,9 +30,11 @@ export function SectionName({ section, done }: { section: CanvasSection; done?: 
       variant="bare"
       inputSize="auto"
       className={
-        done
-          ? 'mx-2 h-7 w-44 text-inherit'
-          : 'h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body phone:min-h-10'
+        sidebar
+          ? 'h-6 min-w-0 flex-1 rounded-row bg-surface px-1 text-label shadow-elevation-1-focus desktop:text-label'
+          : done
+            ? 'mx-2 h-7 w-44 text-inherit'
+            : 'h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body phone:min-h-10'
       }
       autoFocus={!!done}
       maxLength={100}

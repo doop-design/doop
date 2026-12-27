@@ -3,9 +3,10 @@ import { beginMutation, settleSaves, trackSave } from './editorMutation'
 import { editorSession } from './editorSession'
 import { stackOf, type StackWrite } from '../../shared/frameStack'
 import { samePages } from '../../shared/pages'
+import { sectionHierarchy } from '../../shared/sectionGeometry'
 import { relinkHistory } from './history/frameCommands'
 import type { CanvasGuide, CanvasPageInfo, Frame, WireFrame } from '../../shared/types'
-import type { Entry, Patch, Recreation, Snapshot, Direction } from './history/entries'
+import type { Command, Entry, Patch, Recreation, Snapshot, Direction } from './history/entries'
 import { apply, PrerequisiteFailed, recreateFailed, recreates } from './history/replay'
 import { t } from './i18n'
 import { api } from './api'
@@ -350,6 +351,23 @@ export function recordPageCopy(
   })
 }
 
+/** Undo removes the section first so a peer's rename stops us before deleting any screens.
+ * Redo reuses the linked-frame batch so every internal prototype target follows the new ids. */
+export function recordSectionCopy(section: Command<'sections'>, frames: Frame[]): Entry {
+  const entry: Entry = {
+    type: 'transfer',
+    canvasId: section.canvasId,
+    guarded: true,
+    replacement: { cleanup: [] },
+    entries: [
+      ...frames.map((f): Entry => ({ type: 'create', frameId: f.id, snapshot: snapshot(f), version: f.updatedAt })),
+      section,
+    ],
+  }
+  push(entry)
+  return entry
+}
+
 /** Several frames created together (a multi-frame paste): one undo step. */
 export function recordCreates(frames: Frame[], retryHtml?: ReadonlyMap<string, string>) {
   if (!frames.length) return
@@ -531,8 +549,15 @@ async function step(direction: Direction) {
     if (applied && !session.disposed) {
       const to = direction === 'undo' ? history.redo : history.undo
       to.push(applied)
-      const ids = selectionIds(applied, direction)
-      if (ids.length) useStore.getState().selectMany(ids)
+      const branch = applied.type === 'transfer' && applied.entries.find((child) => child.type === 'sections')
+      if (direction === 'redo' && branch) {
+        const sections = branch.changes.flatMap(({ after }) => (after ? [after] : []))
+        useStore.getState().setActivePage(branch.pageId)
+        useStore.getState().selectSections(sectionHierarchy(sections).roots.map((s) => s.id))
+      } else {
+        const ids = selectionIds(applied, direction)
+        if (ids.length) useStore.getState().selectMany(ids)
+      }
       posthog.capture(direction === 'undo' ? 'canvas_undo' : 'canvas_redo')
     }
   } catch (err) {

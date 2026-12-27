@@ -17,13 +17,14 @@ import { savePages, duplicatePage, moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { copyPageLink } from '../lib/pageUrl'
 import { focusSection } from '../lib/sections'
+import { copySectionLink } from '../lib/sectionLink'
 import { actionById } from '../lib/actions/registry'
 import { chordHint, firstChord } from '../lib/actions/chords'
 import { ApiError } from '../lib/api'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
-import { SectionMarker } from './SectionName'
+import { SectionMarker, SectionName } from './SectionName'
 import { PageIcon, PlusIcon, SearchIcon } from './ui/icons'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 import { Tooltip } from './ui/tooltip'
@@ -37,7 +38,14 @@ import {
   pagesPxAfterKey,
   usePagesPct,
 } from '../lib/pagesSplit'
-import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './ui/context-menu'
+import {
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuArea,
+  useContextMenu,
+} from './ui/context-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useT } from '@/lib/i18n'
 
@@ -408,7 +416,9 @@ export function PagesPanel({
           {!readOnly && addPage}
         </span>
       </div>
-      <div className={cn('min-h-0 overflow-y-auto px-2 pb-1', pagesPct === null && 'max-h-[30vh]')}>{list}</div>
+      <ContextMenuArea>
+        <div className={cn('min-h-0 overflow-y-auto px-2 pb-1', pagesPct === null && 'max-h-[30vh]')}>{list}</div>
+      </ContextMenuArea>
       {showMovePicker && (
         /* the canvas shortcuts listen on window: ⌫ would delete the frames
            being moved and typed letters would switch tools, so the picker's
@@ -450,23 +460,23 @@ function PageRow({
   const [open, setOpen] = useState<boolean>()
   const [folded, setFolded] = useState(() => new Set<string>())
   const [lastPath, setLastPath] = useState<string[]>([])
-  const selected = useStore((s) => (s.activePageId === page.id ? s.selectedSectionId : null))
+  const selected = useStore((s) => (s.activePageId === page.id ? s.selectedSectionIds : null))
   const expanded = open ?? active
-  const sections = expanded || selected ? page.sections : undefined
+  const sections = expanded || selected?.length ? page.sections : undefined
   const { roots, parentById, childrenById } = useMemo(() => sectionHierarchy(sections ?? []), [sections])
 
-  const path: string[] = []
-  for (let id = selected; id; id = parentById.get(id)?.id ?? null) path.push(id)
+  const parents = new Set<string>()
+  for (const id of selected ?? []) {
+    for (let parent = parentById.get(id); parent && !parents.has(parent.id); parent = parentById.get(parent.id)) {
+      parents.add(parent.id)
+    }
+  }
+  const path = [...(selected ?? []), ...parents]
   if (!shallow(lastPath, path)) {
     setLastPath(path)
-    if (selected) {
-      if (open === false) setOpen(undefined)
-      const parents = path.slice(1)
-      if (parents.some((id) => folded.has(id))) {
-        const next = new Set(folded)
-        for (const id of parents) next.delete(id)
-        setFolded(next)
-      }
+    if (selected?.length && open === false) setOpen(undefined)
+    if ([...parents].some((id) => folded.has(id))) {
+      setFolded(new Set([...folded].filter((id) => !parents.has(id))))
     }
   }
 
@@ -479,7 +489,8 @@ function PageRow({
         key={section.id}
         pageId={page.id}
         section={section}
-        selected={selected === section.id}
+        selected={!!selected?.includes(section.id)}
+        current={selected?.at(-1) === section.id}
         depth={depth}
         count={nested?.length ?? 0}
         onSectionFocus={onSectionFocus}
@@ -520,6 +531,7 @@ const SectionLink = memo(function SectionLink({
   pageId,
   section,
   selected,
+  current,
   depth,
   count,
   onSectionFocus,
@@ -527,15 +539,55 @@ const SectionLink = memo(function SectionLink({
   pageId: string
   section: CanvasSection
   selected: boolean
+  current: boolean
   depth: number
   count: number
   onSectionFocus?: () => void
 }) {
   const t = useT()
   const ref = useRef<HTMLButtonElement>(null)
+  const editable = useStore(canEditOpenCanvas)
+  const [renaming, setRenaming] = useState(false)
+  const pendingRename = useRef(false)
+  const zoom = useRef(0)
+  useEffect(() => () => clearTimeout(zoom.current), [])
   useEffect(() => {
-    if (selected) ref.current?.scrollIntoView({ block: 'nearest' })
-  }, [selected])
+    if (current) ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [current])
+  if (renaming && (!selected || !editable)) setRenaming(false)
+
+  function rename() {
+    clearTimeout(zoom.current)
+    if (!editable) return
+    const state = useStore.getState()
+    state.setActivePage(pageId)
+    state.selectSection(section.id)
+    setRenaming(true)
+  }
+
+  const menu = useContextMenu(() => (
+    <ContextMenuContent
+      onCloseAutoFocus={(e) => {
+        if (!pendingRename.current) return
+        pendingRename.current = false
+        e.preventDefault()
+        rename()
+      }}
+    >
+      {editable && (
+        <ContextMenuItem
+          onSelect={() => {
+            pendingRename.current = true
+          }}
+        >
+          {t('stage.sectionRename')}
+        </ContextMenuItem>
+      )}
+      <ContextMenuItem onSelect={() => void copySectionLink(section.id, pageId)}>
+        {t('stage.copyLinkToSection')}
+      </ContextMenuItem>
+    </ContextMenuContent>
+  ))
   return (
     <div
       className={cn(
@@ -550,20 +602,57 @@ const SectionLink = memo(function SectionLink({
           className="size-5 flex-none cursor-pointer justify-center rounded-tag text-ink-faint hover:bg-ink/10 hover:text-ink"
         />
       )}
-      <Pressable
-        ref={ref}
-        data-section-link={section.id}
-        aria-current={selected ? 'location' : undefined}
-        title={section.name}
-        className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-row', !count && 'pl-5')}
-        onClick={() => {
-          focusSection(pageId, section.id)
-          onSectionFocus?.()
-        }}
-      >
-        <SectionMarker section={section} />
-        <span className="truncate">{section.name}</span>
-      </Pressable>
+      {renaming ? (
+        <div className={cn('flex min-w-0 flex-1 items-center gap-1.5', !count && 'pl-5')}>
+          <SectionMarker section={section} />
+          <SectionName section={section} sidebar done={() => setRenaming(false)} />
+        </div>
+      ) : (
+        <Pressable
+          ref={ref}
+          data-section-link={section.id}
+          aria-current={current ? 'location' : undefined}
+          aria-pressed={selected}
+          title={section.name}
+          className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-row', !count && 'pl-5')}
+          onBlur={() => clearTimeout(zoom.current)}
+          onContextMenu={menu}
+          onKeyDown={(e) => {
+            if (e.key === 'F2' && editable) {
+              e.preventDefault()
+              rename()
+            }
+          }}
+          onDoubleClick={(e) => {
+            if (!e.shiftKey) rename()
+          }}
+          onClick={(e) => {
+            clearTimeout(zoom.current)
+            const state = useStore.getState()
+            if (e.shiftKey) {
+              state.setActivePage(pageId)
+              state.toggleSection(section.id)
+              return
+            }
+            if (!editable || !e.detail || onSectionFocus) {
+              focusSection(pageId, section.id)
+              onSectionFocus?.()
+              return
+            }
+            // Select immediately, but let a double-click rename without moving the camera.
+            state.setActivePage(pageId)
+            state.selectSection(section.id)
+            zoom.current = window.setTimeout(() => {
+              const s = useStore.getState()
+              if (s.activePageId === pageId && s.selectedSectionId === section.id && s.selectedSectionIds.length === 1)
+                focusSection(pageId, section.id)
+            }, 250)
+          }}
+        >
+          <SectionMarker section={section} />
+          <span className="truncate">{section.name}</span>
+        </Pressable>
+      )}
     </div>
   )
 })

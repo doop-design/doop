@@ -7,7 +7,8 @@ import { roundGuidePosition } from '../../shared/guides'
 import type { CanvasGuide } from '../../shared/types'
 import { currentPageCanvas } from '../lib/pages'
 import { canvasSnapTargets } from '../lib/canvasSnap'
-import { selectedSection, useSectionDraft } from '../lib/sectionEdits'
+import { pageSections, useSectionDraft } from '../lib/sectionEdits'
+import { selectedSections } from '../lib/sections'
 import { commitGuide, newGuide, visibleGuides } from '../lib/guides'
 import { isTypingTarget } from '../lib/keys'
 import { formatRulerValue, rulerTicks } from '../lib/rulers'
@@ -47,8 +48,10 @@ interface Box {
 /** Count from the selection's top-left, or the world origin when nothing is selected. */
 function rulerSelection(): Box | null {
   const state = useStore.getState()
-  const section = selectedSection(state)
-  if (section) return useSectionDraft.getState()?.sections.get(section.id) ?? section
+  if (state.selectedSectionId) {
+    const draft = useSectionDraft.getState()
+    return boundsOf(selectedSections(state).map((section) => draft?.sections.get(section.id) ?? section))
+  }
   const { selectedIds } = state
   if (!selectedIds.length) return null
   return boundsOf(currentPageCanvas()?.frames.filter((f) => selectedIds.includes(f.id)) ?? [])
@@ -94,8 +97,8 @@ function trackGuide(
     const vp = useCamera.getState().viewport
     const world = { x: (ev.clientX - box.left - vp.x) / vp.zoom, y: (ev.clientY - box.top - vp.y) / vp.zoom }
     let at = Math.round(axis === 'v' ? world.x : world.y)
-    if (!ev.altKey) {
-      const snapped = snapFrame('move', { ...world, width: 0, height: 0 }, canvasSnapTargets(), vp.zoom)
+    if (useStore.getState().viewOptions.canvasSnapping && !ev.altKey) {
+      const snapped = snapFrame('move', { ...world, width: 0, height: 0 }, canvasSnapTargets().all, vp.zoom)
       const target = snapped.guides.find((g) => g.axis === axis)
       if (target) at = roundGuidePosition(target.at)
     }
@@ -337,7 +340,8 @@ export function Rulers({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
     const unsub = useStore.subscribe((s, prev) => {
       if (
         s.selectedIds !== prev.selectedIds ||
-        selectedSection(s) !== selectedSection(prev) ||
+        s.selectedSectionIds !== prev.selectedSectionIds ||
+        pageSections(s) !== pageSections(prev) ||
         s.canvas?.frames !== prev.canvas?.frames ||
         s.activePageId !== prev.activePageId
       )

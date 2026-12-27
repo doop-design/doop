@@ -111,7 +111,15 @@ export function beginSectionPreview(pageId: string, cancel: () => void) {
   const original = useStore.getState().canvas
   const draft = { pageId, frames: [] as SectionFrameMove[], cancel }
   session.sectionPreview = draft
+  function reset() {
+    if (session.sectionPreview !== draft) return
+    const frames = draft.frames
+    draft.frames = []
+    useSectionDraft.setState(null, true)
+    if (useStore.getState().canvas?.id === original?.id) positionFrames(frames, pageId, { reverse: true })
+  }
   return {
+    reset,
     move({ frames, changes, guides }: PreviewStep) {
       if (session.sectionPreview !== draft) return false
       const step = frames.map((move, i) => ({ ...move, before: draft.frames[i]?.after ?? move.before }))
@@ -125,9 +133,8 @@ export function beginSectionPreview(pageId: string, cancel: () => void) {
     },
     clear() {
       if (session.sectionPreview !== draft) return
+      reset()
       session.sectionPreview = undefined
-      useSectionDraft.setState(null, true)
-      if (useStore.getState().canvas?.id === original?.id) positionFrames(draft.frames, pageId, { reverse: true })
     },
   }
 }

@@ -46,6 +46,7 @@ export const actions: Catalog['actions'] = {
   selectInverse: 'Обратить выделение',
   selectMatching: 'Выделить похожие слои',
   rulers: 'Линейки',
+  canvasSnapping: 'Привязка на холсте',
   pixelGrid: 'Пиксельная сетка',
   comments: 'Комментарии',
   outlines: 'Контуры',

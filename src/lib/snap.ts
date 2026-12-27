@@ -1,4 +1,5 @@
 import type { CanvasGuide } from '../../shared/types'
+import { equalSpacing } from './equalSpacing'
 import type { ResizeHandle } from './elementResize'
 import { MIN_FRAME_SIZE, movingEdges } from './frameResize'
 
@@ -8,6 +9,7 @@ const SNAP_PX = 8
 export interface SnapGuide {
   /** 'v': vertical line at x=`at` spanning `from`..`to` in y; 'h': the converse */
   axis: 'v' | 'h'
+  spacing?: boolean
   at: number
   from: number
   to: number
@@ -78,7 +80,7 @@ export function snapFrame(
   zoom: number,
   guides: readonly CanvasGuide[] = [],
   handle: ResizeHandle = 'se',
-  moveAxis?: 'x' | 'y',
+  { moveAxis, peers }: { moveAxis?: 'x' | 'y'; peers?: readonly Rect[] } = {},
 ): Rect & { guides: SnapGuide[] } {
   const tol = SNAP_PX / zoom
   let { x, y, width, height } = rect
@@ -87,9 +89,22 @@ export function snapFrame(
   const edges = movingEdges(handle)
   let gx = closest(mode === 'move' ? lines(0, width) : edgeOffset(edges.x, width), x, xTargets, tol)
   let gy = closest(mode === 'move' ? lines(0, height) : edgeOffset(edges.y, height), y, yTargets, tol)
+  const shown: SnapGuide[] = []
   if (mode === 'move') {
-    if (gx) x += gx.delta
-    if (gy) y += gy.delta
+    function offset(key: 'x' | 'y', edge: ReturnType<typeof closest>) {
+      if (!peers || (moveAxis && moveAxis !== key)) return edge?.delta ?? 0
+      const gap = equalSpacing(rect, peers, key, tol)
+      if (!gap || (edge && gap.delta !== edge.delta && Math.abs(edge.delta) <= Math.abs(gap.delta)))
+        return edge?.delta ?? 0
+      shown.push(...gap.guides)
+      return gap.delta
+    }
+    const dx = offset('x', gx)
+    const dy = offset('y', gy)
+    if (gx?.delta !== dx) gx = null
+    if (gy?.delta !== dy) gy = null
+    x += dx
+    y += dy
   } else {
     /* a snap that would shrink past the minimum loses to the clamp; a
        start edge that snaps carries the position with it */
@@ -104,7 +119,6 @@ export function snapFrame(
       height = h
     } else gy = null
   }
-  const shown: SnapGuide[] = []
   if (gx) shown.push(alignmentGuide('v', gx.target, y, height))
   if (gy) shown.push(alignmentGuide('h', gy.target, x, width))
   return { x, y, width, height, guides: shown }
