@@ -18,6 +18,8 @@ vi.mock('../server/db/persist.ts', () => ({
   frameWritePending: () => false,
   componentWritePending: () => false,
   readComponentRevisions: async () => new Map(),
+}))
+vi.mock('../server/db/frameHtmlRows.ts', () => ({
   loadFrameHtml: async (ids: readonly string[]) =>
     new Map(ids.flatMap((id) => (rows.frames.has(id) ? [[id, rows.frames.get(id)!] as const] : []))),
 }))
@@ -28,6 +30,10 @@ import { createComponentFromHtml } from '../server/componentActions.ts'
 import { store } from '../server/store.ts'
 import type { Actor } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
+
+/* the canvases stay in memory, as with someone in their room (their rows are not in this stand-in
+   database): only their pages leave when idle */
+store.setRoomOpen(() => true)
 
 /*
  * Instances a propagation never reached (the queue lives in memory, so a restart

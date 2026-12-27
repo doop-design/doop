@@ -1,30 +1,34 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../store.ts'
-import { composedHtml } from '../../frameCompose.ts'
+import { inspectFrameInstances, readFrame } from '../../frameRead.ts'
+import { inspectInstances } from '../../instanceInspection.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { runCanvasWrite } from '../../canvasWrites.ts'
-import { FIT_NEEDS_HTML, fitWrittenFrame } from '../../frameFit.ts'
+import { FIT_NEEDS_HTML, updateFrameMetaWithFit } from '../../frameFit.ts'
 import { imagesForFrames } from '../../assets.ts'
 import { COMPOSE_CHECK } from '../../guide.ts'
-import { compactFrameHtml, instancesIn } from '../../componentActions.ts'
+import { frameEditProblem, unbalancedProblem } from '../../componentActions.ts'
 import { frameSummary } from '../../canvasOverview.ts'
+import { createDocument, saveDocument } from '../../agentDocuments.ts'
+import { streamChunkNotes } from '../../frameReview.ts'
+import { loadedHtmlLength } from '../../frameHtml.ts'
 import { componentSystemPlan } from '../../reuseNotes.ts'
-import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
-import { type ToolContext, agentName } from '../context.ts'
 import {
-  err,
-  withFitNote,
-  withComponentNotes,
-  withEscapeNote,
+  text,
   textWithNudge,
   REVIEW_NUDGE,
-  text,
+  withEscapeNote,
+  withComponentNotes,
+  withFitNote,
+  withNotesFirst,
+  err,
   withGuidelinesNudge,
 } from '../responses.ts'
-export function registerFramesTools(
-  server: McpServer,
-  {
+import { agentName, type ToolContext } from '../context.ts'
+
+export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
+  const {
     actorFrom,
     canvasFor,
     frameFor,
@@ -36,8 +40,8 @@ export function registerFramesTools(
     arrive,
     previewMeta,
     withPreview,
-  }: ToolContext,
-) {
+  } = ctx
+
   server.registerTool(
     'create_frame',
     {
@@ -59,29 +63,27 @@ export function registerFramesTools(
     async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, agent_name }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       if (fit_to_content && !html.trim()) return err(FIT_NEEDS_HTML)
-      const created = await runCanvasWrite(canvas_id, {
-        type: 'create-frame',
-        input: { name, pageId, html, x, y, width, height },
+      const created = await createDocument(canvas_id, {
+        input: { name, pageId, x, y, width, height },
+        html,
         actor: actorFrom(agent_name),
-        inline: 'mcp',
+        surface: 'mcp',
+        fit: fit_to_content,
       })
-      if (created && 'inline' in created) return err(created.inline)
-      if (!created) return noCanvas(canvas_id)
-      const fit = fit_to_content ? await fitWrittenFrame(created, fit_to_content, actorFrom(agent_name)) : undefined
-      const frame = fit?.frame ?? created
+      if (!created.ok) return 'inline' in created ? err(created.inline) : noCanvas(canvas_id)
+      const { frame, fit, review } = created
       const canvas = store.getCanvas(canvas_id)
       const result = withFitNote(
-        withComponentNotes(
+        withNotesFirst(
           withEscapeNote(
-            frame.html.length > 0
+            loadedHtmlLength(frame) > 0
               ? textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE)
               : canvas
                 ? textWithNudge({ ok: true, frame: frameSummary(frame) }, componentSystemPlan(canvas))
                 : text({ ok: true, frame: frameSummary(frame) }),
             html,
           ),
-          frame,
-          { review: frame.html.length > 0 },
+          (await review).notes,
         ),
         fit,
       )
@@ -106,6 +108,7 @@ export function registerFramesTools(
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
+        inspect_instances: inspectInstances.optional(),
         expand_components: z
           .boolean()
           .optional()
@@ -113,19 +116,25 @@ export function registerFramesTools(
         agent_name: agentName.optional(),
       },
     },
-    async ({ frame_id, expand_components, agent_name }) => {
+    async ({ frame_id, expand_components, agent_name, inspect_instances }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       arrive(f.canvasId, agent_name)
+      if (inspect_instances) {
+        const read = await inspectFrameInstances(f, inspect_instances)
+        if (read.error) return err(read.error)
+        return withFeedbackNotice(text(read), f.canvasId, agent_name ? actorFrom(agent_name) : undefined)
+      }
       const images = (await imagesForFrames([f.id])).get(f.id)
-      const instances = f.html.includes(DOOP_ATTR.instance) ? instancesIn(f) : []
+      const summary = frameSummary(f, images)
+      /* the full form is the document as rendered: the canvas's component stylesheets
+         and token values composed in (server/frameCompose.ts) */
+      const { html, instances } = await readFrame(f, { rendered: expand_components, instances: true })
       return await withFeedbackNotice(
         text({
-          ...frameSummary(f, images),
-          /* the full form is the document as rendered: the canvas's component stylesheets
-             and token values composed in (server/frameCompose.ts) */
-          html: expand_components ? composedHtml(f.canvasId, f.html) : compactFrameHtml(f),
-          ...(instances.length ? { instances } : {}),
+          ...summary,
+          html,
+          ...(instances?.length ? { instances } : {}),
         }),
         f.canvasId,
         agent_name ? actorFrom(agent_name) : undefined,
@@ -153,27 +162,22 @@ export function registerFramesTools(
       /* refused there if it adds inline data: every form the agent may have read the frame in
          counts as what it already held, so a rewrite of the full form carries over what the
          canvas supplies to it (server/canvasWrites.ts) */
-      const written = await runCanvasWrite(current.canvasId, {
-        type: 'write-frame',
-        frameId: frame_id,
-        patch: { html },
+      const saved = await saveDocument(current, {
+        html,
         actor: actorFrom(agent_name),
-        replace: true,
-        inline: 'mcp',
+        surface: 'mcp',
+        fit: fit_to_content,
       })
-      if (written && 'inline' in written) return err(written.inline)
-      if (!written) return noFrame(frame_id)
-      const fit = fit_to_content ? await fitWrittenFrame(written, fit_to_content, actorFrom(agent_name)) : undefined
-      const frame = fit?.frame ?? written
+      if (!saved.ok) return 'inline' in saved ? err(saved.inline) : noFrame(frame_id)
+      const { frame, fit, review } = saved
       return withPreview(
         withGuidelinesNudge(
           await withStatusNudge(
             await withFeedback(
               withFitNote(
-                withComponentNotes(
+                withNotesFirst(
                   withEscapeNote(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), html),
-                  frame,
-                  { review: true },
+                  (await review).notes,
                 ),
                 fit,
               ),
@@ -189,6 +193,138 @@ export function registerFramesTools(
         frame.canvasId,
         [frame],
       )
+    },
+  )
+}
+
+export function registerFrameEditTools(server: McpServer, ctx: ToolContext): void {
+  const { actorFrom, frameFor, noFrame, withFeedback, withStatusNudge, previewMeta, withPreview } = ctx
+
+  server.registerTool(
+    'append_frame_html',
+    {
+      title: 'Stream HTML into a frame',
+      description:
+        'Stream a design into a frame section by section — every chunk renders for viewers the moment it arrives, so they watch the design build up live. Prefer this over set_frame_html when creating or reworking a whole design. Send the HTML in document order, ONE complete section per call (head+styles first, then the hero, then each following section), roughly 1–4 KB per chunk. Set start=true on the FIRST chunk (replaces any existing content and shows a live "designing…" badge) and done=true on the LAST chunk. End chunks at element boundaries — partial HTML is healed, but a complete section paints cleanly. When reworking, keep data-doop-* attributes on elements you carry over (comments and links point at data-doop-id). ' +
+        COMPOSE_CHECK,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      inputSchema: {
+        frame_id: z.string(),
+        html_chunk: z
+          .string()
+          .describe('The next piece of HTML, appended to what has been sent so far. Raw markup — never escaped.'),
+        start: z.boolean().optional().describe('true on the first chunk — clears the frame and starts the live stream'),
+        done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
+        agent_name: agentName,
+      },
+    },
+    async ({ frame_id, html_chunk, start, done, agent_name }) => {
+      const current = await frameFor(frame_id, 'edit')
+      if (!current) return noFrame(frame_id)
+      /* refused there if the chunk adds inline data, read joined to the end of the stream so
+         far, with the wording for a chunk that only completes a block (server/canvasWrites.ts) */
+      const appended = await runCanvasWrite(current.canvasId, {
+        type: 'append-frame-html',
+        frameId: frame_id,
+        chunk: html_chunk,
+        actor: actorFrom(agent_name),
+        ...(start !== undefined ? { start } : {}),
+        ...(done !== undefined ? { done } : {}),
+        inline: 'mcp',
+      })
+      if (!appended.ok && 'inline' in appended) return err(appended.inline)
+      if (!appended.ok) return noFrame(frame_id)
+      const frame = appended.frame
+      const htmlBytes = loadedHtmlLength(frame)
+      const result = withNotesFirst(
+        done
+          ? textWithNudge({ ok: true, streaming: false, htmlBytes }, `Stream complete. ${REVIEW_NUDGE}`)
+          : text({ ok: true, streaming: true, htmlBytes }),
+        await streamChunkNotes(frame, { start, done }),
+      )
+      /* nudge only on the first chunk — mid-stream results should stay lean.
+         The escape check rides along: the opening chunk decides the stream. */
+      const nudged = start
+        ? withGuidelinesNudge(withEscapeNote(result, html_chunk), frame.canvasId, actorFrom(agent_name))
+        : result
+      return await withStatusNudge(
+        await withFeedback(nudged, frame.canvasId, actorFrom(agent_name)),
+        frame.canvasId,
+        actorFrom(agent_name),
+      )
+    },
+  )
+
+  server.registerTool(
+    'edit_frame_html',
+    {
+      title: 'Edit a frame’s HTML in place',
+      _meta: previewMeta('Editing the frame…', 'Frame edited'),
+      description:
+        'Make a targeted edit to a frame: exact find-and-replace in its HTML, as get_frame returned it (a <doop-use> can be edited like any tag). Use this for small tweaks (copy, a color, spacing, one element) instead of resending the whole document — the change morphs into the rendered frame in place. old_str must appear EXACTLY ONCE in the current HTML (call get_frame first if unsure); include enough surrounding context to make it unique. Keep data-doop-* attributes on the element you edit: comments and links point at its data-doop-id. new_str must open and close as many <doop-use> and <template> tags as old_str does: an edit that leaves one unclosed is refused, so include the closing tags in the same edit or replace the whole instance in one call.',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      inputSchema: {
+        ...TOOL_SHAPES.edit_frame_html,
+        agent_name: agentName,
+      },
+    },
+    async ({ frame_id, old_str, new_str, agent_name }) => {
+      const f = await frameFor(frame_id, 'edit')
+      if (!f) return noFrame(frame_id)
+      /* matched in whichever form the text was copied from, and checked for inline data the
+         frame did not hold, where the frame's writes are run (server/canvasWrites.ts) */
+      const edited = await runCanvasWrite(f.canvasId, {
+        type: 'edit-frame-html',
+        frameId: frame_id,
+        find: old_str,
+        replace: new_str,
+        actor: actorFrom(agent_name),
+        inline: 'mcp',
+      })
+      if (!edited.ok) {
+        if ('missing' in edited) return noFrame(frame_id)
+        if ('unbalanced' in edited) return err(unbalancedProblem(edited.unbalanced, 'old_str', 'new_str'))
+        return err('inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame'))
+      }
+      const frame = edited.frame
+      return withPreview(
+        await withStatusNudge(
+          await withFeedback(
+            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame),
+            frame.canvasId,
+            actorFrom(agent_name),
+          ),
+          frame.canvasId,
+          actorFrom(agent_name),
+        ),
+        frame.canvasId,
+        [frame],
+      )
+    },
+  )
+
+  server.registerTool(
+    'update_frame',
+    {
+      title: 'Rename, move or resize a frame',
+      _meta: previewMeta('Updating the frame…', 'Frame updated'),
+      description:
+        "Update frame metadata in one call: rename it (name), move it on its page (x, y), resize it (width, height, or fit_to_content to size it to its content), turn it (rotation: degrees clockwise about its centre; 0 straightens it), or move it to another page (pageId from get_canvas; it keeps its x/y unless you pass new ones and lands in front of that page's frames). Set locked to true to lock the frame on the canvas (humans cannot select, move, resize or delete it from the stage until it is unlocked) or false to unlock it.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        ...TOOL_SHAPES.update_frame,
+        agent_name: agentName,
+      },
+    },
+    async ({ frame_id, agent_name, fit_to_content, ...patch }) => {
+      const found = await frameFor(frame_id, 'edit')
+      const canvas = found && store.getCanvas(found.canvasId)
+      if (!canvas) return noFrame(frame_id)
+      const updated = await updateFrameMetaWithFit(canvas, frame_id, patch, fit_to_content, actorFrom(agent_name))
+      if (!updated.ok) return err(updated.error)
+      const { frame } = updated.value
+      const result = withFitNote(text({ ok: true, frame: frameSummary(frame) }), updated.value)
+      return withPreview(await withFeedback(result, frame.canvasId, actorFrom(agent_name)), frame.canvasId, [frame])
     },
   )
 }

@@ -23,7 +23,8 @@ through tools, and read them back in a short form.
 
 ## Model
 
-Instances are **materialized in memory and on the wire**: the frame's HTML holds the full markup. Everything
+Instances are **materialized for whoever reads a frame**: its HTML holds the full markup, written out when it is
+read where the server holds a large frame as its references (`server/frameMaps.ts`). Everything
 that reads frame markup (comments, Layers, the engine, the room, every client) works unchanged, and a
 deleted component loses nothing visually: deleting changes no frame's markup (see Deleting and restoring).
 
@@ -31,9 +32,10 @@ deleted component loses nothing visually: deleting changes no frame's markup (se
 and `frame_versions.html` columns hold each outermost instance as
 `<doop-use component="<id>" id="<element id>" â€¦>` with its props, part overrides and slot content, the
 form agents read, named by id so a rename cannot break it; an instance inside a main keeps its part key
-too. The rest of the document is stored byte for byte.
+too, and slot content the part key of its slot beside the slot's name. The rest of the document is stored byte
+for byte.
 
-- **Storing** (`restingHtml`, called by `server/db/persist.ts` where a frame row or a version is
+- **Storing** (`restingHtml`, or for a large frame the same answer from what changed, `shared/frameMap.ts`; called by `server/db/persist.ts` where a frame row or a version is
   written; the debounced row write reads the frame as it stands then, and a write that changed no HTML
   reuses the last result. A canvas copy and a page copy are stored written out, each frame going compact
   on its own first write, so no copy compacts a whole canvas in one turn). An instance is
@@ -68,10 +70,8 @@ too. The rest of the document is stored byte for byte.
   `asset_refs` brought up to date (`persist.refreshAssetRefs`); a frame out of memory keeps the ones of
   its last write until it is written again.
 - **Both forms are read, always.** Existing frames are stored written out and go compact on their next
-  write; there is no backfill. `DOOP_COMPACT_FRAME_STORAGE=false` is the temporary switch back to storing
-  instances written out; reading is the same under either setting.
-- **Rolling the code back** past this needs the compact rows written out first (switch the setting off and
-  write each frame once): older code shows a `<doop-use>` it finds in a row as nothing until that frame's
+  write; there is no backfill.
+- **Rolling the code back** past this needs the compact rows written out first: older code shows a `<doop-use>` it finds in a row as nothing until that frame's
   next write expands it.
 
 A component's **stylesheet and head tags are not stored in the frames using it** (lean frame storage,
@@ -79,7 +79,7 @@ A component's **stylesheet and head tags are not stored in the frames using it**
 component's `<style data-doop-component-css>` and marked head tags at the end of the head (and the token
 block first) wherever a document is rendered or handed on as self-contained: the browser before it posts a
 frame into its iframe, the server's renderer for every image and export, `get_frame` with
-`expand_components`, the version preview, a pinned reference, and everything sent to a client that does
+`expand_components`, the version preview and everything sent to a client that does
 not compose (the native apps, older bundles). A frame stored before this still carries its blocks; they are
 replaced on compose and dropped on its next write. `DOOP_LEAN_FRAME_STORAGE=false` is the temporary switch
 back to storing them.
@@ -260,8 +260,8 @@ Tests: `componentSoftDelete.test.ts`, `componentSoftDeleteRoutes.server.test.ts`
 Compact storage tests: `frameRest.test.ts` (the round trip and its idempotence, overrides of every kind,
 element ids, a main's nested instances, a property-style run over frames made at random through the real
 write paths, the damaged-definition cases, cost, a changed main with pages in and out of memory),
-`compactFrames.server.test.ts` (the real server and database under both settings: restarts, an inline edit
-kept as an override, versions, copies, a missing definition, a database holding both forms),
+`compactFrames.server.test.ts` (the real server and database: restarts, an inline edit
+kept as an override, versions, copies, a missing definition, rows stored written out),
 `frameRerenderStore.test.ts` (the browser's side of a re-render), `componentsBehind.test.ts` and
 `componentsCatchUp.test.ts` (instances stored behind are current when read), `workBudgetCommit.test.ts`
 (its modelled database holds frames at rest).
@@ -299,13 +299,22 @@ Tests: `workBudget.test.ts`, `workBudget.server.test.ts`.
 
 ## Usage counts
 
-`server/componentUsage.ts` answers "where is each component used" for a whole canvas from one pass over
-its frames: a string scan for instance markers, never a parse, kept per frame until that frame is written
-(its `updatedAt` moves) or rendered again (its `rendered` moves). `catalog(canvas)` (the list in `get_canvas`, `list_components` and the
-resident prompt) takes every component's count from that one pass instead of splitting every frame once per
-component. `update_component`'s impact (instances, frames, approvals affected) reads the same index and
-parses no frame; there is no dry run and no orphaned-override report, since an update is undone with
-`restore_component_version`. Tests: `componentUsage.test.ts`.
+Two questions, two answers.
+
+Where is each component used, for the lists people and agents read: `server/componentPlacements.ts`, from what each
+frame places ([`component_refs`](../reference/frame-storage.md)) and what each component is built from (its definition).
+`instances` counts the ones placed, swapped ones and ones in a slot included; `inside` names the components that have it
+in their template; `usage_by_frame` lists the frames placing it. A frame that has it only through another component is
+not listed: an instance may hide, swap or fill in what its template holds, which only rendering tells. A deleted
+component is in use while it, or a component built from it, is placed. No frame is rendered, and none out of memory is read. `catalog(canvas)` (the list in `get_canvas`,
+`list_components` and the resident prompt) takes every component's answer from one pass.
+
+What does a change to one component reach: `server/componentUsage.ts`, from the frames as they render, nested copies
+counted one by one. One pass over the canvas's frames: a string scan for instance markers, never a parse, kept per frame
+until that frame is written (its `updatedAt` moves) or rendered again (its `rendered` moves). `update_component`'s impact
+(instances, frames, approvals affected) and a deletion's count read this and parse no frame; there is no dry run and no
+orphaned-override report, since an update is undone with `restore_component_version`. Tests: `componentUsage.test.ts`,
+`componentRefs.test.ts`.
 
 ## Agent surface
 
@@ -332,7 +341,6 @@ instance; description and make-a-prop / make-a-slot on a main. Right-click and â
   `insert_instance`.
 - A component cannot pass its props on to a component nested in it. The nested one takes fixed
   values, or the spot is a slot each instance fills.
-- Figma import does not map Figma components to these.
 - A restored revision older than the 20 kept cannot be used for merging: its instance keeps its marker
   state and upgrades.
 - `@scope` is not used, so a host frame's own rules for the same class still apply to an instance.

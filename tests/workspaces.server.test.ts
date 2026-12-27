@@ -6,7 +6,7 @@ import { Client, startServer, type Server } from './harness.ts'
  * Shared workspaces on a self-hosted instance (no Stripe): every workspace
  * is active, membership grants access to every canvas on its top level, and
  * the per-canvas rules keep working around it. Real server, real database.
- * Folders and groups: folders.test.ts.
+ * Folders and groups: folders.server.test.ts.
  */
 
 let server: Server
@@ -215,9 +215,15 @@ describe('workspaces (self-hosted, billing off)', () => {
   })
 
   it('survives a restart', async () => {
+    const billing = { status: 'active', plan: 'team', interval: 'year', seats: 5, seatsBought: 4 }
+    await server.sql(
+      `update workspaces set status = 'active', plan = 'team', interval = 'year', seats = 5, seats_bought = 4
+       where id = '${workspaceId}'`,
+    )
     await server.stop({ keepData: true })
     server = await startServer({}, server.dataDir)
     const detail = await (await owner.get(`/api/workspaces/${workspaceId}`)).json()
+    expect(detail).toMatchObject(billing)
     expect(detail.name).toBe('Acme Design')
     expect(detail.memberCount).toBe(2)
     expect(detail.canvasCount).toBe(2)

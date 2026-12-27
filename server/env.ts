@@ -1,3 +1,5 @@
+import { optionalEnv } from './optionalEnv.ts'
+import { origin } from './envOrigin.ts'
 import { bool, cleanEnv, EnvMissingError, makeExactValidator, port, str } from 'envalid'
 import type { ReporterOptions } from 'envalid'
 import { createHash } from 'node:crypto'
@@ -33,21 +35,6 @@ import { FALLBACK_LOCALE, LOCALES } from '../shared/locales.ts'
 /* ------------------------------------------------------------------ */
 /* custom validators                                                   */
 /* ------------------------------------------------------------------ */
-
-/** An absolute http(s) URL with any trailing slash removed, so call sites
- *  can append paths without producing `//`. */
-const origin = makeExactValidator<string>((input) => {
-  let parsed: URL
-  try {
-    parsed = new URL(input)
-  } catch {
-    throw new TypeError(`Invalid URL: "${input}"`)
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new TypeError(`Invalid URL (expected http or https): "${input}"`)
-  }
-  return input.replace(/\/+$/, '')
-})
 
 /** Comma-separated values, trimmed, empties dropped. */
 const list = makeExactValidator<string[]>((input) =>
@@ -110,7 +97,25 @@ const schema = {
   HOST: str({ default: undefined }),
   /* the interface language for anyone who has not picked one in Settings */
   DEFAULT_LOCALE: str({ choices: LOCALES, default: FALLBACK_LOCALE }),
-  /* unset = embedded Postgres (PGlite) under ./data/pg */
+  /* Optional canvas actors. With no control plane, canvases stay in Postgres. */
+  DURABLE_ACTORS_CONTROL_PLANE_URL: str({ default: undefined }),
+  DURABLE_ACTORS_PROJECT_ID: str({ default: undefined }),
+  DURABLE_ACTORS_API_KEY: str({ default: undefined }),
+  CANVAS_ACTORS_SIGNUP_CAP: nonNegativeInt({ default: 0 }),
+  DATABASE_POOL_MAX: positiveInt({ default: 30 }),
+  DOOP_TEST_COMPONENT_CUTOVER: bool({ default: false }),
+  DOOP_WORK_BUDGET_RESTYLE_MS: nonNegativeInt({ default: 20_000 }),
+  STALL_STACK: bool({ default: true }),
+  GC_PAUSE_LOG_MS: nonNegativeInt({ default: 1000 }),
+  HEAP_JUMP_LOG_MB: nonNegativeInt({ default: 1024, devDefault: 0 }),
+  ASSET_REDIRECTS: bool({ default: false }),
+  GHOSTSCRIPT_PATH: str({ default: 'gs' }),
+  PRINT_CMYK_PROFILE: str({ default: undefined }),
+  PRINT_CMYK_PROFILE_NAME: str({ default: undefined }),
+  PRINT_PROFILES_DIR: str({ default: undefined }),
+  RENDER_MAX_BROWSERS: nonNegativeInt({ default: 0 }),
+  RENDER_PAGES_PER_BROWSER: nonNegativeInt({ default: 0 }),
+  RENDER_QUICK_SCREENSHOTS: bool({ default: false }),
   DATABASE_URL: str({ default: undefined }),
 
   /* ---------------------------------------------------------- auth */
@@ -159,6 +164,7 @@ const schema = {
 
   /* ------------------------------------------------------ webhooks */
   WEBHOOK_ALLOW_PRIVATE_URLS: bool({ default: false }),
+  POSTHOG_ALLOW_PRIVATE_HOSTS: bool({ default: false }),
 
   /* ------------------------------------------------ resident agents */
   DOOP_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure', 'mistral'], default: 'anthropic' }),
@@ -179,12 +185,6 @@ const schema = {
      Reads compose either way (server/frameCompose.ts). To be removed once lean storage
      has run in production */
   DOOP_LEAN_FRAME_STORAGE: bool({ default: true }),
-  /* temporary kill switch: false stores every frame with its component instances written
-     out in full again, as before compact storage, so a change to a component's markup
-     rewrites the loaded frames using it. Reads expand either way, whatever mix of the two
-     forms the database holds (server/frameRest.ts). To be removed once compact storage
-     has run in production */
-  DOOP_COMPACT_FRAME_STORAGE: bool({ default: true }),
   /* for tests: serve POST /test/settle-writes, so a test awaits the database writes the
      server has waiting instead of sleeping past their debounce, shut down on a `shutdown`
      message over an IPC channel the way SIGTERM shuts it down, and, outside production,
@@ -199,6 +199,9 @@ const schema = {
      logged line per kind of write, or a thrown error. Unset: 'warn' in development, 'off'
      in production and under test (the integration harness sets 'throw'). */
   DOOP_WRITE_BOUNDARY: str({ choices: ['', 'off', 'warn', 'throw'], default: '' }),
+  /* what a pass that writes out many frames in one turn of the event loop does
+     (server/writeOutGuard.ts): a logged line per place, or a thrown error (the integration harness) */
+  DOOP_WRITE_OUT_GUARD: str({ choices: ['warn', 'throw'], default: 'warn' }),
   /* the stall watchdog (server/stallWatchdog.ts): a watcher thread logs the operations in
      flight once the event loop has not answered for STALL_LOG_MS, and ends the process
      (for the supervisor to restart it) after STALL_EXIT_MS; an operation that took
@@ -323,6 +326,7 @@ const schema = {
   STRIPE_WEBHOOK_SECRET: str({ default: undefined }),
   STRIPE_PRICE_TEAM_MONTHLY: str({ default: undefined }),
   STRIPE_PRICE_TEAM_YEARLY: str({ default: undefined }),
+  STRIPE_API_URL: origin({ default: 'https://api.stripe.com' }),
 
   /* ---------------------------------------------------- screenshots */
   CHROME_PATH: str({ default: undefined }),
@@ -346,6 +350,10 @@ const schema = {
   VITE_POSTHOG_KEY: str({ default: undefined }),
   POSTHOG_INGEST_HOST: origin({ default: 'https://us.i.posthog.com' }),
   POSTHOG_ASSETS_HOST: origin({ default: 'https://us-assets.i.posthog.com' }),
+
+  /* Optional agent feedback and tool signals. */
+  GLASSRAY_API_KEY: str({ default: undefined }),
+  GLASSRAY_ENDPOINT: str({ default: undefined }),
 
   /* ---------------------------------------------------- backgrounds */
   BACKGROUNDS_ORIGIN: origin({ default: undefined }),
@@ -375,6 +383,8 @@ const schema = {
   DOOP_APNS_KEY_ID: str({ default: undefined }),
   DOOP_APNS_PRIVATE_KEY: str({ default: undefined }),
   DOOP_APNS_BUNDLE_ID: str({ default: 'design.doop.ios' }),
+
+  ...optionalEnv,
 }
 
 /** Every declared variable name, for the .env.example coverage test. */

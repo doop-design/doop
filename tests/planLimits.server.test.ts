@@ -1,34 +1,33 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import Stripe from 'stripe'
 import { Client, startServer, type Server } from './harness.ts'
 import { ttf } from './fontFiles.ts'
+import { changeSubscription, startStripe, type StripeStandIn } from './stripeStandIn.ts'
 import { FREE_FONT_FAMILIES, FREE_UPLOAD_BYTES } from '../shared/billing.ts'
 
 /**
  * What Pro lifts, against a server that sells plans: Free uploads stop at
- * 5 MB and a Free font library at two families, each refusal naming Pro;
+ * 25 MB and a Free font library at two families, each refusal naming Pro;
  * a member of a paid workspace gets the bigger limits on their personal
  * canvases too. (Without billing nothing is limited: the font and asset
  * suites run on such a server.)
  */
 
-const WEBHOOK_SECRET = 'whsec_test_plan_limits'
-
 let server: Server
+let stripe: StripeStandIn
 let owner: Client
 let canvasId: string
 
 beforeAll(async () => {
-  server = await startServer({
-    STRIPE_SECRET_KEY: 'sk_test_doop_fake',
-    STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
-    STRIPE_PRICE_TEAM_MONTHLY: 'price_month',
-  })
+  stripe = await startStripe()
+  server = await startServer(stripe.env)
   owner = await new Client(server).signUp('limits-owner@test.dev', 'Owner')
   canvasId = (await (await owner.post('/api/canvases', { name: 'Mine' })).json()).id
 }, 70_000)
 
-afterAll(() => server?.stop())
+afterAll(async () => {
+  await server?.stop()
+  stripe?.stop()
+})
 
 function uploadFont(bytes: Buffer, fileName: string) {
   return owner.req('/api/fonts', {
@@ -49,45 +48,6 @@ function png(bytes: number) {
   })
 }
 
-function activate(workspaceId: string) {
-  const payload = JSON.stringify({
-    id: 'evt_limits_1',
-    object: 'event',
-    type: 'customer.subscription.updated',
-    created: Math.floor(Date.now() / 1000),
-    data: {
-      object: {
-        id: 'sub_limits_1',
-        object: 'subscription',
-        status: 'active',
-        customer: 'cus_limits_1',
-        cancel_at_period_end: false,
-        metadata: { workspaceId },
-        items: {
-          object: 'list',
-          data: [
-            {
-              id: 'si_limits_1',
-              object: 'subscription_item',
-              quantity: 1,
-              price: { id: 'price_month', object: 'price', recurring: { interval: 'month' } },
-            },
-          ],
-        },
-      },
-    },
-  })
-  const signature = new Stripe('sk_test_doop_fake').webhooks.generateTestHeaderString({
-    payload,
-    secret: WEBHOOK_SECRET,
-  })
-  return fetch(`${server.base}/stripe/webhook`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'stripe-signature': signature },
-    body: payload,
-  })
-}
-
 describe('the Free plan', () => {
   it('tells the app plans are on sale and the account is on Free', async () => {
     const me = await (await owner.get('/api/me')).json()
@@ -98,7 +58,16 @@ describe('the Free plan', () => {
 
   it('holds two font families, and more faces of either', async () => {
     expect(FREE_FONT_FAMILIES).toBe(2)
-    expect((await uploadFont(ttf({ family: 'Alpha' }), 'Alpha.ttf')).status).toBe(200)
+    const alpha = await uploadFont(ttf({ family: 'Alpha', typographic: 'false' }), 'Alpha.ttf')
+    expect(alpha.status).toBe(200)
+    const face = await alpha.json()
+    expect(face.family).toBe('Alpha')
+
+    const broken = await uploadFont(ttf({ family: 'false' }), 'Alpha.ttf')
+    expect(broken.status).toBe(400)
+    expect((await broken.json()).error).toMatch(/family name/)
+    expect(await (await owner.get('/api/fonts')).json()).toEqual([face])
+
     expect((await uploadFont(ttf({ family: 'Beta' }), 'Beta.ttf')).status).toBe(200)
     expect((await uploadFont(ttf({ family: 'Alpha', weight: 700 }), 'Alpha-Bold.ttf')).status).toBe(200)
 
@@ -109,18 +78,21 @@ describe('the Free plan', () => {
     expect(body.error).toMatch(/Pro/)
   })
 
-  it('takes images up to 5 MB and says what Pro allows past that', async () => {
-    expect((await png(1024)).status).toBe(200)
-    const big = await png(FREE_UPLOAD_BYTES + 1024)
+  it('takes images up to 25 MB and says what Pro allows past that', async () => {
+    expect(FREE_UPLOAD_BYTES).toBe(25 * 1024 * 1024)
+    expect((await png(FREE_UPLOAD_BYTES)).status).toBe(200)
+    const big = await png(FREE_UPLOAD_BYTES + 1)
     expect(big.status).toBe(400)
-    expect((await big.json()).error).toMatch(/Free plan; Pro uploads up to 100 MB/)
+    expect((await big.json()).error).toContain('the limit is 25 MB on the Free plan; Pro uploads up to 100 MB')
   })
 })
 
 describe('on Pro', () => {
   beforeAll(async () => {
     const ws = await (await owner.post('/api/workspaces', { name: 'Pro Co' })).json()
-    const res = await activate(ws.id)
+    const paid = { workspaceId: ws.id, status: 'active', seats: 1 }
+    const now = Math.floor(Date.now() / 1000)
+    const res = await changeSubscription(stripe, server, 'evt_1', 'customer.subscription.created', now, paid)
     expect(res.status, await res.clone().text()).toBe(200)
     expect((await (await owner.get('/api/me')).json()).plan).toBe('team')
   })

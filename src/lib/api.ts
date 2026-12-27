@@ -1,10 +1,18 @@
+import { nanoid } from 'nanoid'
+import type { PropertyCommand, ReferenceChange } from '../../shared/componentPropertyCommand'
+import type { InstanceChange as InstanceChangeInput } from '../../shared/componentCommands'
+import { SEND_WHOLE, compactSave, editedHtml, type HtmlEdit } from '../../shared/compactSave'
+export type { InstanceChangeInput }
 import { useStore } from './store'
 import { frameHtmlReady } from './pages'
+import { noteOwnEdit } from './actorReads'
 import { reportFailedResponse, reportNetworkFailure } from './apiFailures'
+import { beginLocalEdit } from './localEdits'
 import type { InstanceSettings, InstanceSettingsPatch } from '../../shared/instanceSettings'
 import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
 import { frameSource } from './frameCompose'
+import { EditConflict, actorTakes, editOnActor } from './actorFrames'
 import type { StackWrite } from '../../shared/frameStack'
 import type { FrameStatus } from '../../shared/frameStatuses'
 import type {
@@ -22,6 +30,7 @@ import type { CustomProviderConfig, CustomProviderKind } from '../../shared/cust
 import type { NotificationPrefs, NotificationSettings } from '../../shared/notifications'
 import type { WebhookDeliveryResult, WebhookEventType, WebhookInfo } from '../../shared/webhooks'
 import type { AgentFeedbackKind, AgentFeedbackReport } from '../../shared/agentFeedback'
+import type { OnboardingAnswers, OnboardingProfile } from '../../shared/onboarding'
 import type { ProductFeedbackInput } from '../../shared/productFeedback'
 import type {
   ApprovalPolicy,
@@ -35,6 +44,7 @@ import type {
 } from '../../shared/folders'
 import type {
   ActivityItem,
+  AgentTask,
   ClientCanvas,
   CanvasMeta,
   CardScope,
@@ -57,13 +67,9 @@ import type { Automation, AutomationRun, AutomationTrigger, Schedule, Step } fro
 import type { BillingInterval, Plan } from '../../shared/billing'
 import type { CanvasRole, LinkAccess } from '../../shared/canvasRole'
 import type { CommentAnchorInput } from '../../shared/comments'
-import type {
-  ComponentCode,
-  ComponentProp,
-  ComponentSnapshot,
-  PartOverride,
-  WireComponentDef,
-} from '../../shared/components'
+import type { ComponentCode, ComponentProp, ComponentSnapshot, WireComponentDef } from '../../shared/components'
+
+export type ComponentPreview = { html: string; width: number; height: number; variants: number } | { image: string }
 
 /** What the server says about a component beyond the definition itself. */
 export interface ComponentInfo {
@@ -78,6 +84,16 @@ export interface ComponentInfo {
   library_update_available?: { from_rev: number; to_rev: number; canvas_id: string }
   rev: number
   usage_by_frame: { id: string; name: string; instances: number; approved: boolean }[]
+}
+
+export interface CommunityComponent {
+  id: string
+  name: string
+  signature: string
+  description: string
+  dependencies: string[] | null
+  localName?: string
+  conflict?: string
 }
 
 export interface ComponentLibrary {
@@ -121,7 +137,8 @@ export interface CanvasLibrary {
   changes: LibraryChangeEntry[]
   published_at?: number
   published_by?: string
-  updates: { id: string; name: string; instances: number }[]
+  /** The notification summary omits instance counts. */
+  updates: { id: string; name: string; instances?: number }[]
   /** as a library: the canvases using it that are on an older publication */
   behind?: { id: string; name: string; components: string[] }[]
 }
@@ -154,13 +171,6 @@ export interface ComponentImpact {
   }
 }
 
-export interface InstanceChangeInput {
-  instanceId: string
-  props?: Record<string, string>
-  overrides?: Record<string, PartOverride>
-  reset?: boolean | string[]
-  detach?: boolean
-}
 import type { CustomFont } from '../../shared/fonts'
 import type {
   BuiltInAgent,
@@ -442,7 +452,6 @@ export interface AutomationInput {
 /** The Integrations page: per-provider connection state. A provider the
  *  server has no app credentials for reports `enabled: false`. */
 export interface IntegrationsStatus {
-  [integration: string]: unknown
   meta: {
     enabled: boolean
     connected: boolean
@@ -451,8 +460,14 @@ export interface IntegrationsStatus {
     connectedAt?: number
     expiresAt?: number | null
   }
+  /** one key per extension (see src/integrations) — each integration's
+   *  client module knows its own shape */
+  [integration: string]: unknown
 }
 import { getIdentity } from './identity'
+import { editorSession } from './editorSession'
+import { saveInOrder } from './saveOrder'
+import { watchTheirSaves } from './theirSaves'
 
 function agentScope(workspaceId: string | undefined): string {
   return workspaceId ? `?workspace=${encodeURIComponent(workspaceId)}` : ''
@@ -482,9 +497,12 @@ function actor() {
 export class ApiError extends Error {
   status: number
   body: Record<string, unknown>
-  constructor(status: number, text: string) {
+  /** seconds the server asked to wait before trying again (`Retry-After`), when it said */
+  retryAfterS?: number
+  constructor(status: number, text: string, retryAfterS?: number) {
     super(`${status} ${text}`)
     this.status = status
+    if (retryAfterS !== undefined) this.retryAfterS = retryAfterS
     try {
       this.body = JSON.parse(text)
     } catch {
@@ -519,6 +537,8 @@ export function errorMessage(err: unknown, fallback: string): string {
   return fallback
 }
 
+/** A `.catch` for a canvas action whose success shows itself (a broadcast, the list it changes):
+ *  its failure says why in the canvas's toast instead of only in the console. */
 export function noticeFailure(fallback: string): (err: unknown) => void {
   return (err) => useStore.getState().pushNotice(errorMessage(err, fallback))
 }
@@ -529,14 +549,37 @@ export async function req<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', [COMPOSES_HEADER]: '1' },
     ...init,
   })
-  if (!res.ok) throw new ApiError(res.status, await res.text())
+  if (!res.ok) throw new ApiError(res.status, await res.text(), retryAfterOf(res))
   return res.json()
+}
+
+/** Save a frame. A large one the server sent as its source goes back without the instances the
+ *  edit left alone (shared/compactSave.ts), unless the server asks for all of it. */
+async function patchFrame(
+  frameId: string,
+  body: Partial<Frame> & { expectedUpdatedAt?: number; actor: object; requestId?: string },
+): Promise<Frame> {
+  const send = <T>(sent: object) =>
+    req<T>('/api/frames/' + frameId, { method: 'PATCH', body: JSON.stringify({ ...body, ...sent }) })
+  const { html, requestId } = body
+  const { references } = editorSession()
+  const held = html === undefined || requestId ? undefined : references.get(frameId)
+  const compact = held && compactSave(held, html!)
+  if (!compact) return send<Frame>({})
+  try {
+    const { htmlEdit, ...saved } = await send<Frame & { htmlEdit?: HtmlEdit }>(compact)
+    return htmlEdit ? { ...saved, html: editedHtml(html!, htmlEdit) } : saved
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.body.error !== SEND_WHOLE) throw error
+    if (references.get(frameId) === held) references.delete(frameId)
+    return send<Frame>({})
+  }
 }
 
 /** `fetch` for the app's own API: a call the server failed (5xx) or that got no answer is
  *  reported to analytics (src/lib/apiFailures.ts) on its way to the caller, who sees the
  *  response or the rejection exactly as `fetch` gave it. */
-async function reportedFetch(url: string, init: RequestInit): Promise<Response> {
+export async function reportedFetch(url: string, init: RequestInit): Promise<Response> {
   let res: Response
   try {
     res = await fetch(url, init)
@@ -547,6 +590,45 @@ async function reportedFetch(url: string, init: RequestInit): Promise<Response> 
   if (!res.ok) reportFailedResponse(init.method, url, res)
   return res
 }
+
+function retryAfterOf(res: Response): number | undefined {
+  const header = res.headers.get('Retry-After')
+  const seconds = header === null || header.trim() === '' ? NaN : Number(header)
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
+}
+
+/** How often a write the server answers 503 to is sent in all, and the longest wait between two tries. An edit sent
+ *  under its request id has its canvas's actor to wait for; any other, a canvas that keeps changing. */
+const RETRY = { underRequestId: 3, whileBusy: 5, maxWaitS: 10 }
+
+/** Send a write again, after `Retry-After`, while the server answers it with a 503 it may be sent again after, and
+ *  nothing newer has taken its place (`stands`). */
+async function sendAgain<T>(
+  send: () => Promise<T>,
+  tries: number,
+  may: (busy: ApiError) => boolean,
+  stands = () => true,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await send()
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 503 && may(error)) || attempt >= tries) throw error
+      const waitS = Math.min(RETRY.maxWaitS, error.retryAfterS ?? 1)
+      await new Promise((resolve) => setTimeout(resolve, waitS * 1000))
+      if (!stands()) throw error
+    }
+  }
+}
+
+/** An edit sent through the app API under the request id it was sent to the actor with: an edit the actor committed
+ *  meanwhile is answered as committed, never written twice, so a caller hears no failure for an edit that landed. */
+const sendUnderRequestId = <T>(send: () => Promise<T>) => sendAgain(send, RETRY.underRequestId, () => true)
+
+/** A write the server had no time for (`RetryLaterError`, server/retryLater.ts). The `Retry-After` is what says that
+ *  nothing was written: a 503 without one may come from a proxy, after the write landed. */
+const sendWhileBusy = <T>(send: () => Promise<T>, stands?: () => boolean) =>
+  sendAgain(send, RETRY.whileBusy, ({ retryAfterS }) => retryAfterS !== undefined, stands)
 
 export const api = {
   listWebhooks: () => req<WebhookInfo[]>('/api/webhooks'),
@@ -618,6 +700,9 @@ export const api = {
     req<NotificationSettings>('/api/notifications', { method: 'PUT', body: JSON.stringify(prefs) }),
   sendProductFeedback: (feedback: ProductFeedbackInput) =>
     req<{ ok: true }>('/api/product-feedback', { method: 'POST', body: JSON.stringify(feedback) }),
+  onboarding: () => req<{ profile: OnboardingProfile | null }>('/api/me/onboarding'),
+  saveOnboarding: (answers: OnboardingAnswers) =>
+    req<{ profile: OnboardingProfile }>('/api/me/onboarding', { method: 'PUT', body: JSON.stringify(answers) }),
   imageDescriptions: () => req<ImageDescriptionPreference>('/api/image-descriptions'),
   setImageDescriptions: (mode: ImageDescriptionMode) =>
     req<ImageDescriptionPreference>('/api/image-descriptions', { method: 'PUT', body: JSON.stringify({ mode }) }),
@@ -665,8 +750,10 @@ export const api = {
   /* file a workspace canvas in one of its folders, or on its top level (null) */
   moveCanvasToFolder: (id: string, folderId: string | null) =>
     req(`/api/canvases/${id}/folder`, { method: 'PUT', body: JSON.stringify({ folderId }) }),
-  duplicateCanvas: (id: string) => req<ClientCanvas>(`/api/canvases/${id}/duplicate`, { method: 'POST' }),
+  duplicateCanvas: (id: string) =>
+    req<Pick<ClientCanvas, 'id' | 'name'>>(`/api/canvases/${id}/duplicate`, { method: 'POST' }),
   claimCanvas: (id: string) => req(`/api/canvases/${id}/claim`, { method: 'POST' }),
+  /* "Set as thumbnail": the frame dashboards preview the canvas by; null resets it */
   setCanvasThumbnail: (id: string, frameId: string | null) =>
     req<{ thumbnailFrameId: string | null }>(`/api/canvases/${id}/thumbnail`, {
       method: 'PUT',
@@ -685,7 +772,19 @@ export const api = {
     }),
   unpublishCanvas: (id: string) => req(`/api/canvases/${id}/publish`, { method: 'DELETE' }),
   listCommunity: () => req<CommunityItem[]>('/api/community'),
-  copyCommunityCanvas: (id: string) => req<ClientCanvas>(`/api/community/${id}/copy`, { method: 'POST' }),
+  communityComponents: (canvasId: string, listing: string) =>
+    req<{ components: CommunityComponent[]; version: string }>(
+      `/api/canvases/${canvasId}/community-components/${listing}`,
+    ),
+  communityPreview: (listing: string, id: string) =>
+    req<ComponentPreview>(`/api/community/${listing}/components/${id}/preview`),
+  copyCommunityComponents: (canvasId: string, listing: string, selected: string[], version: string) =>
+    req<{ count: number }>(`/api/canvases/${canvasId}/community-components/${listing}`, {
+      method: 'POST',
+      body: JSON.stringify({ selected, version }),
+    }),
+  copyCommunityCanvas: (id: string) =>
+    req<Pick<ClientCanvas, 'id' | 'name'>>(`/api/community/${id}/copy`, { method: 'POST' }),
   /* collaborators: the owner plus invited members */
   listMembers: (canvasId: string) => req<CanvasMember[]>(`/api/canvases/${canvasId}/members`),
   inviteMember: (canvasId: string, email: string, role: CanvasRole = 'edit') =>
@@ -739,35 +838,43 @@ export const api = {
     }),
   /* design tokens */
   createTokens: (canvasId: string, tokens: DesignTokenInput[]) =>
-    req<{ results: TokenResult[]; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/tokens`, {
-      method: 'POST',
-      body: JSON.stringify({ tokens }),
-    }),
+    sendWhileBusy(() =>
+      req<{ results: TokenResult[]; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/tokens`, {
+        method: 'POST',
+        body: JSON.stringify({ tokens }),
+      }),
+    ),
   setToken: (canvasId: string, name: string, edit: Omit<TokenEdit, 'name'>) =>
-    req<{ result: TokenResult; tokens: DesignToken[] }>(
-      `/api/canvases/${canvasId}/tokens/${encodeURIComponent(name)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(edit),
-      },
+    sendWhileBusy(() =>
+      req<{ result: TokenResult; tokens: DesignToken[] }>(
+        `/api/canvases/${canvasId}/tokens/${encodeURIComponent(name)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(edit),
+        },
+      ),
     ),
   setTokenThemes: (canvasId: string, themes: string[], renames: ThemeRename[] = []) =>
-    req<{ themes: string[]; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/token-themes`, {
-      method: 'PUT',
-      body: JSON.stringify({ themes, ...(renames.length ? { renames } : {}) }),
-    }),
+    sendWhileBusy(() =>
+      req<{ themes: string[]; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/token-themes`, {
+        method: 'PUT',
+        body: JSON.stringify({ themes, ...(renames.length ? { renames } : {}) }),
+      }),
+    ),
   deleteToken: (canvasId: string, name: string) =>
-    req<{ ok: boolean; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/tokens/${encodeURIComponent(name)}`, {
-      method: 'DELETE',
-    }),
+    sendWhileBusy(() =>
+      req<{ ok: boolean; tokens: DesignToken[] }>(`/api/canvases/${canvasId}/tokens/${encodeURIComponent(name)}`, {
+        method: 'DELETE',
+      }),
+    ),
   /* design memory */
-  pinReference: (canvasId: string, frameId: string) =>
-    req(`/api/canvases/${canvasId}/references`, { method: 'POST', body: JSON.stringify({ frameId }) }),
-  unpinReference: (canvasId: string, refId: string) =>
-    req(`/api/canvases/${canvasId}/references/${refId}`, { method: 'DELETE' }),
+  setDecisionCapture: (canvasId: string, enabled: boolean) =>
+    req(`/api/canvases/${canvasId}/decision-capture`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  deleteDecision: (canvasId: string, id: string) =>
+    req(`/api/canvases/${canvasId}/decisions/${id}`, { method: 'DELETE' }),
   resolveProposal: (canvasId: string, proposalId: string, accept: boolean) =>
     req(`/api/canvases/${canvasId}/proposals/${proposalId}`, { method: 'POST', body: JSON.stringify({ accept }) }),
-  /* raw image bytes -> permanent /a/ URL (5 MB on Free, 100 MB on Pro; type sniffed server-side) */
+  /* raw image bytes -> permanent /a/ URL (plan limit and type checked server-side) */
   uploadAsset: async (canvasId: string, blob: Blob) => {
     const res = await reportedFetch(`/api/canvases/${canvasId}/assets`, {
       method: 'POST',
@@ -811,51 +918,114 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ pageId: guide.pageId, axis: guide.axis, at: guide.at }),
     }),
+  /* print: the canvas's color map, the colors frames use, the CMYK profiles */
+  printColors: (canvasId: string, frameIds: readonly string[]) =>
+    req<{
+      colors: { hex: string; uses: number }[]
+      printColors: import('../../shared/printColors').PrintColor[]
+    }>(`/api/canvases/${canvasId}/print-colors?frames=${frameIds.map(encodeURIComponent).join(',')}`),
+  setPrintColors: (canvasId: string, colors: import('../../shared/printColors').PrintColor[], signal: AbortSignal) =>
+    req<{ printColors: import('../../shared/printColors').PrintColor[] }>(`/api/canvases/${canvasId}/print-colors`, {
+      method: 'PUT',
+      signal,
+      body: JSON.stringify({ colors }),
+    }),
+  printProfiles: () => req<{ profiles: { id: string; name: string; condition: string }[] }>('/api/print/profiles'),
   deleteGuide: (canvasId: string, guideId: string) =>
     req<{ ok: true }>(`/api/canvases/${canvasId}/guides/${guideId}`, { method: 'DELETE' }),
+  /** The frames of a large page come without their HTML: it is read when the page is shown. */
   duplicatePage: (canvasId: string, pageId: string) =>
     req<{
       page: import('../../shared/types').CanvasPageInfo
       pages: import('../../shared/types').CanvasPageInfo[]
-      frames: Frame[]
-    }>(`/api/canvases/${canvasId}/pages/${pageId}/duplicate`, { method: 'POST' }),
-  createFrame: (canvasId: string, input: Partial<Frame> & { name: string }) =>
-    req<Frame>(`/api/canvases/${canvasId}/frames`, {
+      frames: import('../../shared/types').WireFrame[]
+    }>(`/api/canvases/${canvasId}/pages/${pageId}/duplicate`, {
       method: 'POST',
-      body: JSON.stringify({
-        pageId:
-          useStore.getState().canvas?.id === canvasId ? (useStore.getState().activePageId ?? undefined) : undefined,
-        ...input,
-        ...(typeof input.html === 'string' ? { html: frameSource(input.html) } : {}),
-        actor: actor(),
-      }),
+      body: JSON.stringify({ pagesOnDemand: true }),
     }),
+  createFrame: (canvasId: string, input: Partial<Frame> & { name: string }) => {
+    const body = JSON.stringify({
+      pageId: useStore.getState().canvas?.id === canvasId ? (useStore.getState().activePageId ?? undefined) : undefined,
+      ...input,
+      ...(typeof input.html === 'string' ? { html: frameSource(input.html) } : {}),
+      actor: actor(),
+    })
+    return sendWhileBusy(() => req<Frame>(`/api/canvases/${canvasId}/frames`, { method: 'POST', body }))
+  },
   updateFrame: async (frameId: string, patch: Partial<Frame>, expectedUpdatedAt?: number, after?: Promise<void>) => {
     /* HTML made from a frame whose page this browser has not read (or holds
        stale) would save a blank or old design over the real one */
     if (patch.html !== undefined && !frameHtmlReady(useStore.getState(), frameId))
       throw new Error('This page is still loading; try again in a moment.')
     const finish = ['html', 'width', 'height'].some((key) => key in patch) ? beginFrameSave(frameId) : () => {}
+    /* no read from the canvas's actor is laid over this frame until the edit's answer is in */
+    const settled = beginLocalEdit(frameId)
     /* only ever a frame's source leaves this browser: on a canvas on an actor the edit
        is stored as sent, with no server pass to take composed blocks out again */
     const sent = patch.html === undefined ? patch : { ...patch, html: frameSource(patch.html) }
     try {
+      /* canvas-actors: on a canvas on an actor the edit goes straight there;
+         if that fails, the app API below saves it the usual way */
+      /* `requestId`: an edit sent to the actor whose answer was lost; on a canvas the actor
+         writes, the server hands it to the actor under that id, which answers one it already
+         committed as committed rather than writing it twice */
+      const save = (fields: Partial<Frame>, against = expectedUpdatedAt, requestId?: string) =>
+        patchFrame(frameId, {
+          ...fields,
+          expectedUpdatedAt: against,
+          actor: actor(),
+          ...(requestId ? { requestId } : {}),
+        })
+      /* A queued Inspector edit belongs to the canvas where it was typed.
+         Capture its source and destination before waiting for the prior write. */
+      const canvas = useStore.getState().canvas
       if (after) await after
-      return await req<Frame>('/api/frames/' + frameId, {
-        method: 'PATCH',
-        body: JSON.stringify({ ...sent, expectedUpdatedAt, actor: actor() }),
-      })
+      if (canvas?.frameStore === 'actor' && actorTakes(sent)) {
+        const edited = await editOnActor(
+          canvas.id,
+          frameId,
+          sent,
+          (error, requestId) => {
+            console.warn('[canvas actors] direct edit failed; saving through the app', error)
+            return sendUnderRequestId(() => save(sent, expectedUpdatedAt, requestId))
+          },
+          expectedUpdatedAt,
+        ).catch((error: unknown) => {
+          /* refused as the app API refuses a save the frame moved past: the same 409, with
+             the frame as it stands (left out when the actor could not read it whole), so every
+             caller handles it as it does that one */
+          if (error instanceof EditConflict) {
+            const frame = error.frame?.html === undefined ? undefined : error.frame
+            throw new ApiError(409, JSON.stringify({ error: error.message, ...(frame ? { frame } : {}) }))
+          }
+          throw error
+        })
+        /* on a canvas whose frames this browser reads from the actor, the HTML it holds is this */
+        noteOwnEdit(edited)
+        if (edited.html !== undefined) return edited as Frame
+        /* the actor could not read the frame back: the HTML this browser sent, else the copy
+           it holds, else none (the frame stays unloaded); never an empty document. The room
+           brings the frame as stored */
+        const html = sent.html ?? useStore.getState().canvas?.frames.find((frame) => frame.id === frameId)?.html
+        return (html === undefined ? edited : { ...edited, html }) as Frame
+      }
+      const madeOn = useStore.getState().canvas?.frames.find((frame) => frame.id === frameId)?.updatedAt
+      const overtaken = watchTheirSaves(frameId, madeOn)
+      return await saveInOrder<Partial<Frame>, Frame>(frameId, sent, expectedUpdatedAt, sendWhileBusy, (fields) =>
+        save(fields, expectedUpdatedAt ?? overtaken()),
+      )
     } finally {
       finish()
+      settled()
     }
   },
   components: (canvasId: string) => req<ComponentInfo[]>(`/api/canvases/${canvasId}/components`),
   componentPreview: (canvasId: string, componentId: string) =>
-    req<{ html: string; width: number; height: number; variants: number }>(
-      `/api/canvases/${canvasId}/components/${componentId}/preview`,
-    ),
-  componentLibraries: (canvasId: string) => req<ComponentLibrary[]>(`/api/canvases/${canvasId}/component-libraries`),
-  canvasLibrary: (canvasId: string) => req<CanvasLibrary>(`/api/canvases/${canvasId}/library`),
+    req<ComponentPreview>(`/api/canvases/${canvasId}/components/${componentId}/preview?thumbnail=1`),
+  componentLibraries: (canvasId: string, publishedOnly = false) =>
+    req<ComponentLibrary[]>(`/api/canvases/${canvasId}/component-libraries${publishedOnly ? '?published=1' : ''}`),
+  canvasLibrary: (canvasId: string, summary = false) =>
+    req<CanvasLibrary>(`/api/canvases/${canvasId}/library${summary ? '?summary=1' : ''}`),
   publishLibrary: (canvasId: string, components?: string[]) =>
     req<{ published: LibraryChangeEntry[]; removed: LibraryChangeEntry[] }>(
       `/api/canvases/${canvasId}/library/publish`,
@@ -868,8 +1038,8 @@ export const api = {
     }),
   /** a published component as its library last published it, before this canvas uses it */
   libraryPreview: (canvasId: string, libraryCanvasId: string, componentId: string) =>
-    req<{ html: string; width: number; height: number; variants: number }>(
-      `/api/canvases/${canvasId}/components/${componentId}/preview?library=${encodeURIComponent(libraryCanvasId)}`,
+    req<ComponentPreview>(
+      `/api/canvases/${canvasId}/components/${componentId}/preview?thumbnail=1&library=${encodeURIComponent(libraryCanvasId)}`,
     ),
   /** pull the library's latest publication into every canvas of the workspace using it */
   updateLibraryEverywhere: (canvasId: string) =>
@@ -878,11 +1048,20 @@ export const api = {
     req<{ id: string; name: string; components: number; publishedAt: number; usedBy: number; behind?: number }[]>(
       `/api/workspaces/${workspaceId}/libraries`,
     ),
-  createComponent: (canvasId: string, body: { name: string; frameId: string; element: string; description?: string }) =>
-    req<{ component: WireComponentDef; frames: Frame[] }>(`/api/canvases/${canvasId}/components`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+  /** `stands`: is the element still where `element` says? */
+  createComponent: (
+    canvasId: string,
+    body: { name: string; frameId: string; element: string; description?: string },
+    stands: () => boolean,
+  ) =>
+    sendWhileBusy(
+      () =>
+        req<{ component: WireComponentDef; frames: Frame[] }>(`/api/canvases/${canvasId}/components`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }),
+      stands,
+    ),
   updateComponent: (
     canvasId: string,
     componentId: string,
@@ -905,9 +1084,11 @@ export const api = {
     ),
   /** bring a deleted component back (`restoreComponent` below puts one back to an earlier revision) */
   undeleteComponent: (canvasId: string, componentId: string) =>
-    req<{ component: WireComponentDef; main: 'kept' | 'written' | 'none' }>(
-      `/api/canvases/${canvasId}/components/${componentId}/undelete`,
-      { method: 'POST' },
+    sendWhileBusy(() =>
+      req<{ component: WireComponentDef; main: 'kept' | 'written' | 'none' }>(
+        `/api/canvases/${canvasId}/components/${componentId}/undelete`,
+        { method: 'POST' },
+      ),
     ),
   restoreComponent: (canvasId: string, componentId: string, rev: number) =>
     req<ComponentImpact>(`/api/canvases/${canvasId}/components/${componentId}/restore`, {
@@ -931,16 +1112,43 @@ export const api = {
   insertInstance: (
     frameId: string,
     body: { component: string; props?: Record<string, string>; target?: string; position?: string },
+    /** is the target still where `target` says? */
+    stands?: () => boolean,
   ) =>
-    req<{ frame: Frame; instanceId: string }>(`/api/frames/${frameId}/instances`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  changeInstances: (frameId: string, changes: InstanceChangeInput[]) =>
-    req<{ frame: Frame; missing: string[] }>(`/api/frames/${frameId}/instances`, {
+    sendWhileBusy(
+      () =>
+        req<{ frame: Frame; instanceId: string }>(`/api/frames/${frameId}/instances`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }),
+      stands,
+    ),
+  editProperty: (command: PropertyCommand, fullFrame = false) =>
+    req<{
+      kind: 'committed' | 'repeated'
+      changed: boolean
+      version: number
+      frame?: Frame
+      patch?: { frame: Omit<Frame, 'html'>; reference: ReferenceChange; digest: string }
+    }>(`/api/frames/${command.frameId}/component-property`, {
       method: 'PATCH',
-      body: JSON.stringify({ changes }),
+      body: JSON.stringify({
+        command,
+        includeFrame: true,
+        framePatch: fullFrame ? undefined : 1,
+        actor: { clientId: editorSession().instanceEditClientId },
+      }),
     }),
+  /* the edits of a visit wait for each other (src/lib/instanceEdits.ts), and one sent again after it could undo an edit
+     of the next */
+  changeInstances: (frameId: string, changes: InstanceChangeInput[]) => {
+    const visit = editorSession()
+    const body = JSON.stringify({ changes, actor: { clientId: visit.instanceEditClientId } })
+    return sendWhileBusy(
+      () => req<{ frame: Frame; missing: string[] }>(`/api/frames/${frameId}/instances`, { method: 'PATCH', body }),
+      () => !visit.disposed,
+    )
+  },
   /* several frames' stacking order at once, all or nothing */
   restackFrames: (canvasId: string, frames: StackWrite[]) =>
     req<Frame[]>(`/api/canvases/${canvasId}/stack`, { method: 'PUT', body: JSON.stringify({ frames }) }),
@@ -960,12 +1168,14 @@ export const api = {
     req<FrameVersion>(`/api/frames/${frameId}/versions/${versionId}`),
   /* `replaced` is the complete state the server swapped out — the undo copy */
   restoreFrameVersion: (frameId: string, versionId: string) =>
-    req<{ frame: Frame; replaced: Pick<Frame, 'html' | 'width' | 'height'> }>(
-      `/api/frames/${frameId}/versions/${versionId}/restore`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ actor: actor() }),
-      },
+    sendWhileBusy(() =>
+      req<{ frame: Frame; replaced: Pick<Frame, 'html' | 'width' | 'height'> }>(
+        `/api/frames/${frameId}/versions/${versionId}/restore`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ actor: actor() }),
+        },
+      ),
     ),
   sendTaskFeedback: (taskId: string, text: string) =>
     req(`/api/tasks/${taskId}/feedback`, { method: 'POST', body: JSON.stringify({ text, from: getIdentity().name }) }),
@@ -1065,14 +1275,17 @@ export const api = {
     scope?: CardScope,
     runner?: RunnerPick,
   ) =>
-    req(`/api/canvases/${canvasId}/cards`, {
+    req<AgentTask & { submission?: 'queue' | 'retry' | 'existing' }>(`/api/canvases/${canvasId}/cards`, {
       method: 'POST',
-      body: JSON.stringify({ title, agents, attachments, scope, runner }),
+      body: JSON.stringify({ title, agents, attachments, scope, runner, requestId: nanoid() }),
     }),
   completeCard: (canvasId: string, cardId: string) =>
     req(`/api/canvases/${canvasId}/cards/${cardId}/done`, { method: 'POST' }),
   retryCard: (canvasId: string, cardId: string) =>
-    req(`/api/canvases/${canvasId}/cards/${cardId}/retry`, { method: 'POST' }),
+    req(`/api/canvases/${canvasId}/cards/${cardId}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ requestId: nanoid() }),
+    }),
   stopCard: (canvasId: string, cardId: string) =>
     req(`/api/canvases/${canvasId}/cards/${cardId}/stop`, { method: 'POST' }),
   /** x/y: where the comment was left, in frame design px */
@@ -1091,13 +1304,18 @@ export const api = {
       y: number
       elementOrigin?: { x: number; y: number }
     },
-  ) => req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
+  ) =>
+    sendWhileBusy(() =>
+      req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
+    ),
   /** the stable id of the element a positional selector names, stamped into the frame if needed */
   ensureElementId: (frameId: string, selector: string, snippet?: string) =>
-    req<{ elementId: string }>(`/api/frames/${frameId}/element-id`, {
-      method: 'POST',
-      body: JSON.stringify({ selector, ...(snippet ? { snippet } : {}) }),
-    }),
+    sendWhileBusy(() =>
+      req<{ elementId: string }>(`/api/frames/${frameId}/element-id`, {
+        method: 'POST',
+        body: JSON.stringify({ selector, ...(snippet ? { snippet } : {}) }),
+      }),
+    ),
   /** a comment pinned to a point on the canvas (world coordinates on a page) rather than to an element */
   addCanvasComment: (
     canvasId: string,
@@ -1106,12 +1324,21 @@ export const api = {
   /** `mentions`: the people picked from the @ list, for names several share */
   replyComment: (commentId: string, text: string, mentions: string[] = []) =>
     req(`/api/comments/${commentId}/replies`, { method: 'POST', body: JSON.stringify({ text, mentions }) }),
+  editComment: (comment: ElementComment, text: string) =>
+    req<ElementComment>(`/api/comments/${comment.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ text, editedAt: comment.editedAt }),
+    }),
   resolveComment: (commentId: string) => req(`/api/comments/${commentId}/resolve`, { method: 'POST' }),
   /** who a comment on this canvas may @mention: owner, members, workspace members */
   canvasPeople: (canvasId: string) => req<CanvasPerson[]>(`/api/canvases/${canvasId}/people`),
-  /** re-pin a thread (its root or any reply names it) where its pin was dropped */
-  moveComment: (commentId: string, anchor: CommentAnchorInput) =>
-    req<ElementComment>(`/api/comments/${commentId}/anchor`, { method: 'PATCH', body: JSON.stringify(anchor) }),
+  /** re-pin a thread (its root or any reply names it) where its pin was dropped, unless it has moved on (`stands`)
+   *  by the time the server can take it */
+  moveComment: (commentId: string, anchor: CommentAnchorInput, stands: () => boolean) =>
+    sendWhileBusy(
+      () => req<ElementComment>(`/api/comments/${commentId}/anchor`, { method: 'PATCH', body: JSON.stringify(anchor) }),
+      stands,
+    ),
   retryComment: (commentId: string) => req(`/api/comments/${commentId}/retry`, { method: 'POST' }),
   retryTaskFeedback: (feedbackId: string) => req(`/api/feedback/${feedbackId}/retry`, { method: 'POST' }),
   /* automations: scheduled pulls and agent tasks */
