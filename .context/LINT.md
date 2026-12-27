@@ -28,6 +28,11 @@ or a lint test. The rules code has to follow are in [CODESTYLE.md](CODESTYLE.md#
     nothing else is).
   - `doop/isolated-functions` on `server/`, `shared/` and `cli/`
     ([CODESTYLE.md](CODESTYLE.md#isolated-functions)).
+- `eslint-js/no-restricted-syntax` also keeps server code from asking which kind of canvas it has: it reports
+  `isActorCanvas` and a test of `frameStore` outside `server/actor*.ts`, `canvasBackend.ts` and `postgresBackend.ts`
+  ([reference/canvas-actors.md](reference/canvas-actors.md), Backends). Those files have an override of their own that
+  repeats the `process.env` selector, since the last override to set a rule replaces its options. A line that has to
+  ask carries a disable comment with its reason.
 - `public/**/*.js` (the embeddable snippet) is treated as plain, unbundled, ES5-flavoured browser
   JS on purpose - it ships as-is to run wherever the host page runs. It gets a relaxed rule set
   (no-unused-expressions off, unused-vars allows caught errors) rather than the TS-project rules.
@@ -51,6 +56,7 @@ or a lint test. The rules code has to follow are in [CODESTYLE.md](CODESTYLE.md#
   or calling a rule, and lint would pass in silence. So each is tested through oxlint itself, with this repo's
   config, over probe files laid out like the repo (`tests/lintHarness.ts`): `tests/portedLintRules.fast.test.ts`
   (`no-undef`, `process.env`, isolated functions), `tests/componentLayerLint.fast.test.ts`,
-  `tests/importBoundariesLint.fast.test.ts` and `tests/fastTestsLint.fast.test.ts`. The probes of the rules that came from ESLint (`tests/lintProbes.ts`) are
+  `tests/importBoundariesLint.fast.test.ts`, `tests/canvasKindLint.fast.test.ts` and
+  `tests/fastTestsLint.fast.test.ts`. The probes of the rules that came from ESLint (`tests/lintProbes.ts`) are
   the ones ESLint was run on before it was removed, with what it reported, file by file and line by line. An oxlint
   upgrade that turns one of these tests red has changed what lint covers; fix the rule, not the probe.

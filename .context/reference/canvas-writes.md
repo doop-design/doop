@@ -6,6 +6,8 @@ page: [INDEX.md](INDEX.md).
 
 ## Canvas writes
 
+- `runCanvasWrite(canvasId, command)` is the same call for a canvas kept in Postgres and one kept in an actor: the
+  caller does not ask which it has, and lint reports one that does ([canvas-actors.md](canvas-actors.md), Backends).
 - `server/actions.ts` is the public entry point. It lists the exports by module. Within `server/actions/`,
   import helpers directly from the module that owns them to avoid a cycle through the entry point.
   `effects.ts` handles commit and rollback for the action modules. For a frame edit, start in `frames.ts`.

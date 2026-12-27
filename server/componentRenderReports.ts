@@ -27,6 +27,7 @@ export function reportRender(
   frameId: string,
   reason: Reason,
   componentId?: string,
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- a label in the report
   actor = isActorCanvas(canvasId),
 ) {
   try {
@@ -53,6 +54,7 @@ export function reportRender(
   }
 }
 
+// oxlint-disable-next-line eslint-js/no-restricted-syntax -- a label in the report
 export function renderNotices(canvasId: string, frameId: string, actor = isActorCanvas(canvasId)): WakeNotify {
   return (_, notice) => {
     // "placeheld" accompanies "failed". Report the underlying failure once.

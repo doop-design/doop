@@ -328,6 +328,7 @@ export async function deleteCanvasRowOnlyFor(
     if (!row) return undefined
     await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
     await backendNamed(row.frameStore).noteDeletion(tx, canvasId)
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax -- tells the caller an actor is left to delete
     return { onActor: row.frameStore === 'actor' }
   })
 }
@@ -1583,6 +1584,7 @@ export async function readCanvas(canvasId: string): Promise<Canvas | undefined> 
     ...(c.copyCount ? { copyCount: c.copyCount } : {}),
     ...(c.workspaceId ? { workspaceId: c.workspaceId } : {}),
     ...(c.workspaceId && c.folderId ? { folderId: c.folderId } : {}),
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax -- reads the column into the canvas
     ...(c.frameStore === 'actor' ? { frameStore: 'actor' as const } : {}),
     ...(c.thumbnailFrameId ? { thumbnailFrameId: c.thumbnailFrameId } : {}),
     ...(c.previewFrameId != null ? { previewFrameId: c.previewFrameId } : {}),

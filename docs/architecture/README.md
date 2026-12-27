@@ -85,6 +85,10 @@ flowchart TB
   Registration order matters. Webhooks that need raw bytes run before the JSON parser. Signed-in API routes
   follow the [session check](../../server/middleware/session.ts). Canvas routes also use
   [loading](../../server/middleware/canvasLoading.ts) and [role checks](../../server/middleware/canvasAccess.ts).
+- Code that works on a canvas does not ask where it is kept. Writes go through
+  [canvasWrites.ts](../../server/canvasWrites.ts); loading, saving and deleting go through the canvas's
+  [backend](../../server/canvasBackend.ts), which is [Postgres](../../server/postgresBackend.ts) or
+  [its actor](../../server/actorBackend.ts). A lint rule reports code that asks.
 - For WebSocket changes, start with [message handling](../../server/realtime/server.ts),
   [joining a room](../../server/realtime/join.ts) or [broadcasts](../../server/realtime/broadcast.ts).
   [Access checks](../../server/realtime/access.ts) pause delivery while a member’s permissions are being checked.
@@ -141,7 +145,9 @@ write instead and the server applies each commit to memory and the room the same
   mostly the same tools. Both write through the same path and show up in presence and the activity feed.
 - **Canvas actors hold storage and writes, per canvas.** An opted-in canvas keeps its frames, components and tokens
   in its own actor, which commits every write to it from the canvas's birth. Every other canvas uses the Postgres
-  path. The server still keeps a copy of an actor canvas's open pages for agents and renders.
+  path, which is what self-hosting runs on. Loading and saving sit behind one interface and writing behind one
+  call, so nearly all of the server works the same for both. The server still keeps a copy of an actor canvas's
+  open pages for agents and renders.
 
 ## The repo
 

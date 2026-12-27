@@ -50,6 +50,7 @@ async function commit<T>(
   { canvasId, frameId, baseVersion, baseSource, required, isCurrent, beforeCommit }: Dependencies,
   write: (tx: Transaction) => Promise<T>,
 ): Promise<Result<T>> {
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- below the store, checked again after a wait
   const current = () => !isActorCanvas(canvasId) && isCurrent()
   if (!current() || !required.length || required.some((def) => isDeleted(def) || isHollow(def)))
     return { kind: 'conflict' }
@@ -155,6 +156,7 @@ export async function commitServerPropertyEdit(
   const { canvasId, frameId, principal, source, isCurrent } = host
   const request = propertyRequest('server', canvasId, principal, input)
   if (request.kind !== 'request') return request
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- below the store, checked again after a wait
   if (request.frameId !== frameId || isActorCanvas(canvasId)) return { kind: 'conflict' } as const
   const lookup = async (requestId: string) => {
     const [row] = await db

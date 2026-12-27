@@ -15,7 +15,8 @@
   together and tested (the JS plugins, the rules ported from ESLint, the probe tests): [LINT.md](LINT.md).
 - Rules scoped to part of the repo: `no-undef` on plain `.js` / `.mjs` / `.cjs` (a folder's globals are listed in
   its override; a `/* global X */` comment declares nothing), no `process.env` in `server/` outside
-  `server/env.ts`, the component layer on `src/pages/**`, `src/components/**` and `src/integrations/**`
+  `server/env.ts`, no `isActorCanvas` or test of `frameStore` there outside the canvas backends, the component layer
+  on `src/pages/**`, `src/components/**` and `src/integrations/**`
   ([DESIGN.md](DESIGN.md#components)), isolated functions ([below](#isolated-functions)), and on a `*.fast.test.ts`
   file, which runs without isolation, no `vi.mock`, `vi.stub*`, fake timers or `@vitest-environment` (drop `.fast`
   from the name to use them).

@@ -258,6 +258,7 @@ export async function joinRoom(
       msg.actorReads === true &&
       onDemand &&
       composes &&
+      // oxlint-disable-next-line eslint-js/no-restricted-syntax -- this browser reads from the actor itself
       isActorCanvas(canvas.id) &&
       !pendingSeed(canvas.id)
     const opens = frameViews || actorReads ? 'none' : onDemand ? pageId : 'all'

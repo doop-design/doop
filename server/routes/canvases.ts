@@ -276,6 +276,7 @@ export function mountCanvasRoutes(app: express.Express): void {
   app.get('/api/canvases/:id/actor', loadActorTicket, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax -- a ticket for the actor's own socket
     if (!isActorCanvas(canvas.id)) return res.status(404).json({ error: 'this canvas has no actor' })
     /* a browser writes to the actor once a new canvas's seed is in, and its edit settings were sent */
     try {

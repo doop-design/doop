@@ -169,6 +169,7 @@ export function finishStream(frameId: string, logDone: boolean, { closed = false
   afterCommit(() => propagation.resumeFrame(frameId))
   const current = store.getFrame(frameId)
   if (!current) return memoryStreams.dropStream(frameId)
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- an actor closes its own streams
   if (closed || isActorCanvas(current.canvasId)) {
     memoryStreams.dropStream(frameId)
     broadcast(current.canvasId, { type: 'frame:streaming', frameId, active: false, actor: s.actor })

@@ -1029,6 +1029,7 @@ class Store {
     }
     for (const canvas of this.canvases.values()) {
       byStore[canvas.frameStore ?? 'postgres'].canvases++
+      // oxlint-disable-next-line eslint-js/no-restricted-syntax -- a count for /healthz/store
       if (canvas.frameStore === 'actor' && backendFor(canvas).isOpen(canvas.id)) byStore.actor.open++
     }
     for (const [canvasId, pageCount] of this.lifecycle.pageCounts()) {

@@ -141,7 +141,8 @@ A canvas actor is a small SQLite database per canvas, hosted on Durable Actors. 
 canvas-actors feature flag are actor canvases. The actor holds that canvas's frames, its open agent streams, its
 components and tokens, and from the canvas's birth it commits every write to them itself. Browsers edit and read frames on it
 directly. Postgres keeps everything else: the canvas row, a frame row per frame with its metadata, versions,
-comments, tasks and the rest.
+comments, tasks and the rest. The server loads, copies and deletes both kinds of canvas through
+one interface, [`CanvasBackend`](../../server/canvasBackend.ts).
 
 ## Files, browser and mobile
 

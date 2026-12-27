@@ -791,7 +791,9 @@ export type CanvasWriteResult<C extends CanvasWrite> =
  *  operation still running: its actor is followed and seeded once that commits, and writes it from
  *  then on, this server never. */
 function writerOf(canvasId: string): 'actor' | 'server' | undefined {
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the one place that says who writes a canvas
   if (isActorCanvas(canvasId)) return 'actor'
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- as above
   return store.getCanvas(canvasId)?.frameStore === 'actor' ? undefined : 'server'
 }
 
@@ -1357,6 +1359,7 @@ export function wireCanvasWrites() {
       const canvas = store.canvasIfLoaded(canvasId)
       return canvas ? browserEditSettingsFor(canvas) : undefined
     },
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax -- edit settings are sent to actors only
     onActor: isActorCanvas,
     library: (canvasId) => {
       const canvas = store.canvasIfLoaded(canvasId)

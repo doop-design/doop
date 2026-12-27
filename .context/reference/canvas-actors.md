@@ -47,6 +47,11 @@ page: [INDEX.md](INDEX.md).
 - Write commands do not go through the backend: `writerOf` in `server/canvasWrites.ts` says who runs one, this server
   or the canvas's actor. A command is implemented once for each, and `tests/actorHost.test.ts` runs every command on
   both kinds of canvas and compares what they leave. Its last test fails for a new command it does not run yet.
+- Lint keeps it so: outside the two backends and `server/actor*.ts`, server code that calls `isActorCanvas` or tests
+  `frameStore` is reported ([LINT.md](../LINT.md#the-rule-set)). When something new differs between the two, give
+  `CanvasBackend` a method. The few lines that do ask say why in their disable comment: who runs a write command, a
+  browser that talks to the actor itself, a check below the store, a label or a count. SQL may filter on
+  `frame_store`.
 
 ## Rendered frames
 
