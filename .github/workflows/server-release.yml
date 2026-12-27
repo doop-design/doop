@@ -1,8 +1,8 @@
 # Prebuilt server tarballs for installs without Docker (an LXC, a VM, bare metal).
 #
 # Builds the same tree the Dockerfile's runtime stage copies (dist/, server/,
-# shared/, package.json and production node_modules), once per CPU architecture,
-# since sharp ships a native binary per platform. Each tarball runs with
+# shared/, generated/, package.json and production node_modules), once per CPU
+# architecture, since sharp ships a native binary per platform. Each tarball runs with
 # `node server/index.ts` on the Node in .node-version, with no Bun and no build
 # step on the target. Chromium for screenshots and exports comes from the
 # target's package manager (CHROME_PATH), as the Dockerfile installs it.
@@ -72,6 +72,8 @@ jobs:
         run: |
           mkdir -p "out/$NAME"
           cp -R dist server shared node_modules package.json .node-version LICENSE "out/$NAME/"
+          # the actor client the server imports; tags before it existed have no such folder
+          if [ -d generated ]; then cp -R generated "out/$NAME/"; fi
           tar -C out -czf "$NAME.tar.gz" "$NAME"
           sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
       - name: Start the unpacked tarball
