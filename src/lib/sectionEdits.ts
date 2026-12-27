@@ -10,6 +10,7 @@ import type { Command } from './history/entries'
 import { push } from './history/push'
 import { t } from './i18n'
 import { reservePlacement } from './saveOrder'
+import type { SnapGuide } from './snap'
 import { canEditOpenCanvas, useStore, type State } from './store'
 
 export function pageSections(s: State, pageId = s.activePageId) {
@@ -30,9 +31,16 @@ function inverse(edit: Edit): Edit {
   }
 }
 
-function positionFrames(moves: SectionFrameMove[], pageId: string, reverse = false) {
-  if (!moves.length) return true
+function positionFrames(
+  moves: SectionFrameMove[],
+  pageId: string,
+  { reverse, guides }: { reverse?: boolean; guides?: SnapGuide[] } = {},
+) {
   const s = useStore.getState()
+  if (!moves.length) {
+    if (guides) s.setSnapGuides(guides)
+    return true
+  }
   const canvas = s.canvas
   if (!canvas) return false
   const byId = new Map(canvas.frames.map((f) => [f.id, f]))
@@ -53,7 +61,7 @@ function positionFrames(moves: SectionFrameMove[], pageId: string, reverse = fal
     }
     patches[move.id] = reverse ? move.before : move.after
   }
-  if (complete || reverse) s.patchFramesLocal(patches)
+  if (complete || reverse) s.patchFramesLocal(patches, guides)
   return complete
 }
 
@@ -84,6 +92,12 @@ export function beginFrameSectionDrag(frames: readonly Frame[]) {
   }
 }
 
+type PreviewStep = {
+  frames: SectionFrameMove[]
+  changes: { after: CanvasSection }[]
+  guides?: SnapGuide[]
+}
+
 export type SectionDraft = {
   original: State['canvas']
   sections: ReadonlyMap<string, CanvasSection>
@@ -98,10 +112,10 @@ export function beginSectionPreview(pageId: string, cancel: () => void) {
   const draft = { pageId, frames: [] as SectionFrameMove[], cancel }
   session.sectionPreview = draft
   return {
-    move({ frames, changes }: { frames: SectionFrameMove[]; changes: { after: CanvasSection }[] }) {
+    move({ frames, changes, guides }: PreviewStep) {
       if (session.sectionPreview !== draft) return false
       const step = frames.map((move, i) => ({ ...move, before: draft.frames[i]?.after ?? move.before }))
-      if (!positionFrames(step, pageId)) return false
+      if (!positionFrames(step, pageId, { guides })) return false
       draft.frames = frames
       useSectionDraft.setState(
         { original, frames, sections: new Map(changes.map(({ after }) => [after.id, after])) },
@@ -113,7 +127,7 @@ export function beginSectionPreview(pageId: string, cancel: () => void) {
       if (session.sectionPreview !== draft) return
       session.sectionPreview = undefined
       useSectionDraft.setState(null, true)
-      if (useStore.getState().canvas?.id === original?.id) positionFrames(draft.frames, pageId, true)
+      if (useStore.getState().canvas?.id === original?.id) positionFrames(draft.frames, pageId, { reverse: true })
     },
   }
 }
@@ -185,7 +199,7 @@ function rollback(edit: Edit, error: unknown) {
     const s = useStore.getState()
     const restored = applySectionChanges(pageSections(s, item.pageId) ?? [], inverse(item).changes)
     if (restored) s.setSectionsLocal(item.pageId, restored)
-    positionFrames(item.frames, item.pageId, true)
+    positionFrames(item.frames, item.pageId, { reverse: true })
   }
   refreshConflict(edit, error)
   for (const item of queued) {

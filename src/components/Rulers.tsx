@@ -3,8 +3,11 @@ import { create } from 'zustand'
 import { shallow } from 'zustand/shallow'
 import { useStoreWithEqualityFn } from 'zustand/traditional'
 import { boundsOf } from '../../shared/bounds'
+import { roundGuidePosition } from '../../shared/guides'
 import type { CanvasGuide } from '../../shared/types'
 import { currentPageCanvas } from '../lib/pages'
+import { canvasSnapTargets } from '../lib/canvasSnap'
+import { selectedSection, useSectionDraft } from '../lib/sectionEdits'
 import { commitGuide, newGuide, visibleGuides } from '../lib/guides'
 import { isTypingTarget } from '../lib/keys'
 import { formatRulerValue, rulerTicks } from '../lib/rulers'
@@ -41,10 +44,12 @@ interface Box {
   height: number
 }
 
-/** Where the rulers count from: the selected frames' top-left, as in Figma,
- *  else the world origin. Their extent is highlighted on both rulers. */
+/** Count from the selection's top-left, or the world origin when nothing is selected. */
 function rulerSelection(): Box | null {
-  const { selectedIds } = useStore.getState()
+  const state = useStore.getState()
+  const section = selectedSection(state)
+  if (section) return useSectionDraft.getState()?.sections.get(section.id) ?? section
+  const { selectedIds } = state
   if (!selectedIds.length) return null
   return boundsOf(currentPageCanvas()?.frames.filter((f) => selectedIds.includes(f.id)) ?? [])
 }
@@ -60,7 +65,7 @@ function overRuler(axis: Axis, clientX: number, clientY: number): boolean {
 
 /** Drag a guide: a new one out of a ruler (`before` null), or an existing
  *  one across the canvas. It lands as one undo step; dropped on its ruler it
- *  is gone. Alt places it freely, otherwise it snaps to frame edges. */
+ *  is gone. Alt places it freely, otherwise it snaps to frames and sections. */
 function dragGuide(e: ReactPointerEvent<HTMLElement>, stage: HTMLElement, axis: Axis, before: CanvasGuide | null) {
   const { canvas, activePageId } = useStore.getState()
   if (canvas && activePageId && e.button === 0) trackGuide(e, stage, axis, before, canvas.id, activePageId)
@@ -88,13 +93,13 @@ function trackGuide(
     const box = stage.getBoundingClientRect()
     const vp = useCamera.getState().viewport
     const world = { x: (ev.clientX - box.left - vp.x) / vp.zoom, y: (ev.clientY - box.top - vp.y) / vp.zoom }
-    let at = axis === 'v' ? world.x : world.y
+    let at = Math.round(axis === 'v' ? world.x : world.y)
     if (!ev.altKey) {
-      const frames = currentPageCanvas()?.frames.filter((f) => !f.hidden) ?? []
-      const snapped = snapFrame('move', { x: world.x, y: world.y, width: 0, height: 0 }, frames, vp.zoom)
-      at = axis === 'v' ? snapped.x : snapped.y
+      const snapped = snapFrame('move', { ...world, width: 0, height: 0 }, canvasSnapTargets(), vp.zoom)
+      const target = snapped.guides.find((g) => g.axis === axis)
+      if (target) at = roundGuidePosition(target.at)
     }
-    current = { id, pageId, axis, at: Math.round(at) }
+    current = { id, pageId, axis, at }
     useStore.getState().setGuideLocal(id, current)
     const origin = rulerSelection()
     useGuideDrag.setState({
@@ -332,11 +337,13 @@ export function Rulers({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
     const unsub = useStore.subscribe((s, prev) => {
       if (
         s.selectedIds !== prev.selectedIds ||
+        selectedSection(s) !== selectedSection(prev) ||
         s.canvas?.frames !== prev.canvas?.frames ||
         s.activePageId !== prev.activePageId
       )
         schedule()
     })
+    const unsubDraft = useSectionDraft.subscribe(schedule)
     const unsubCamera = useCamera.subscribe(schedule)
     const resize = new ResizeObserver(schedule)
     if (stage.current) resize.observe(stage.current)
@@ -347,6 +354,7 @@ export function Rulers({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
     void document.fonts?.ready.then(repaint)
     return () => {
       unsub()
+      unsubDraft()
       unsubCamera()
       resize.disconnect()
       theme.disconnect()

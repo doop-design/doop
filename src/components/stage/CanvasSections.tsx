@@ -19,7 +19,7 @@ import {
 } from '../../lib/sections'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
-import type { StageInsets, WorldBox } from '../../lib/viewFit'
+import type { WorldBox } from '../../lib/viewFit'
 import { FrameLabelLayer } from '../FrameLabelLayer'
 import { FrameResizeHandles } from '../FrameResizeHandles'
 import { ContextMenuContent, ContextMenuItem, useContextMenu } from '../ui/context-menu'
@@ -240,16 +240,10 @@ function SectionTitle({
   )
 }
 
-export const CanvasSections = memo(function CanvasSections({
-  stage,
-  insets,
-}: {
-  stage: RefObject<HTMLDivElement | null>
-  insets: StageInsets
-}) {
+export const CanvasSections = memo(function CanvasSections({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
   const labels = useContext(FrameLabelLayer)
   const sections = useStore(pageSections) ?? EMPTY_SECTIONS
-  const titleLayer = useSectionTitles(sections, insets, labels)
+  const titleLayer = useSectionTitles(sections, labels)
   const backgrounds = useMemo(() => [...sections].sort((a, b) => b.width * b.height - a.width * a.height), [sections])
   const selectedId = useStore((s) => s.selectedSectionId)
   const tool = useStore((s) => s.tool)
@@ -269,6 +263,7 @@ export const CanvasSections = memo(function CanvasSections({
       {backgrounds.map((stored) => {
         const section = draft?.sections.get(stored.id) ?? stored
         const selected = section.id === selectedId
+        const radius = section.borderRadius ?? DEFAULT_SECTION_RADIUS
         const tint = section.color ?? 'var(--ink)'
         const stroke = section.stroke ?? `color-mix(in srgb, ${tint} 18%, transparent)`
         return (
@@ -279,7 +274,7 @@ export const CanvasSections = memo(function CanvasSections({
             className="pointer-events-none absolute"
             style={{
               ...boxStyle(section),
-              borderRadius: section.borderRadius ?? DEFAULT_SECTION_RADIUS,
+              borderRadius: radius,
               backgroundColor: `color-mix(in srgb, ${tint} ${sectionOpacity(section)}%, transparent)`,
               boxShadow: `inset 0 0 0 ${screenPx(section.strokeWidth ?? 1)} ${stroke}`,
               outline: selected
@@ -289,6 +284,21 @@ export const CanvasSections = memo(function CanvasSections({
                   : undefined,
             }}
           >
+            {interactive && (
+              <svg aria-hidden className="absolute inset-0 size-full overflow-visible">
+                <rect
+                  width="100%"
+                  height="100%"
+                  rx={Math.min(radius, section.width / 2, section.height / 2)}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={screenPx(8)}
+                  pointerEvents="stroke"
+                  className={cn('touch-none', editable && 'cursor-grab active:cursor-grabbing')}
+                  onPointerDown={(e) => start(e, section)}
+                />
+              </svg>
+            )}
             {selected && editable && interactive && (
               <FrameResizeHandles
                 onDoubleClick={() => fitSection(section)}
@@ -312,7 +322,11 @@ export const CanvasSections = memo(function CanvasSections({
       {labels &&
         sections.length > 0 &&
         createPortal(
-          <div ref={titleLayer} className="pointer-events-none absolute inset-0">
+          <div
+            ref={titleLayer}
+            className="pointer-events-none absolute inset-0"
+            style={{ translate: 'var(--vx, 0px) var(--vy, 0px)' }}
+          >
             {sections.map((stored) => (
               <SectionTitle
                 key={stored.id}

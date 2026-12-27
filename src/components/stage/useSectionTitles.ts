@@ -1,114 +1,67 @@
 import { useLayoutEffect, useRef } from 'react'
 import { DEFAULT_SECTION_PADDING } from '../../../shared/sectionGeometry'
 import type { CanvasSection } from '../../../shared/types'
-import { useCamera, type Viewport } from '../../lib/camera'
-import { FIT_PAD, type StageInsets } from '../../lib/viewFit'
+import { useCamera } from '../../lib/camera'
 
 type Title = { node: HTMLElement; section: CanvasSection; width: number }
 const GAP = 8
 const ROW = 28 + GAP
 
-function overlap(a: { x: number; width: number }, b: { x: number; width: number }) {
-  return a.x < b.x + b.width + GAP && a.x + a.width + GAP > b.x
-}
-
-function positionTitles(
-  titles: Iterable<Title>,
-  viewport: Viewport,
-  insets: Pick<StageInsets, 'left' | 'right' | 'top'>,
-  width: number,
-  height: number,
-) {
-  const { zoom } = viewport
-  const hasRoom = width - insets.left - insets.right > FIT_PAD * 2
-  const left = hasRoom ? insets.left + GAP : GAP
-  const right = width - (hasRoom ? insets.right : 0) - GAP
-  const top = insets.top + GAP
-  const visible = []
-  for (const title of titles) {
-    const { section, node } = title
-    const x = viewport.x + section.x * zoom
-    const y = viewport.y + section.y * zoom
-    const bottom = y + section.height * zoom
-    const gap = Math.max(ROW, 60 - (section.padding ?? DEFAULT_SECTION_PADDING) * zoom)
-    const hidden = x + section.width * zoom < left || bottom < top || x > right || y - gap > height
-    node.style.visibility = hidden ? 'hidden' : ''
-    if (hidden) continue
-    visible.push({
-      ...title,
-      x: Math.max(left, Math.min(x, right - title.width)),
-      y: Math.max(y - gap, top),
-    })
-  }
-
-  visible.sort(
-    (a, b) =>
-      b.section.y - a.section.y ||
-      b.section.x - a.section.x ||
-      a.section.width * a.section.height - b.section.width * b.section.height,
-  )
-  for (let i = 0; i < visible.length; i++) {
-    const title = visible[i]!
-    for (let j = 0; j < i; j++) {
-      const other = visible[j]!
-      if (title.y <= other.y - ROW || !overlap(title, other)) continue
-      const shifted = other.x - title.width - GAP
-      if (title.section.x + title.section.width <= other.section.x && shifted >= left) {
-        title.x = shifted
-      } else title.y = other.y - ROW
+function positionTitles(titles: Title[], zoom: number) {
+  const placed = []
+  for (const { node, section, width } of titles) {
+    const anchor = section.x * zoom
+    let x = anchor
+    let y = section.y * zoom - Math.max(ROW, 60 - (section.padding ?? DEFAULT_SECTION_PADDING) * zoom)
+    // Slide beside a neighbour only while the label still covers its own corner.
+    for (const other of placed) {
+      if (Math.abs(y - other.y) >= ROW || section.x + section.width > other.section.x) continue
+      if (other.x - GAP >= anchor) x = Math.min(x, other.x - GAP - width)
     }
-  }
-
-  let nextX = left
-  for (let i = visible.length - 1; i >= 0; i--) {
-    const title = visible[i]!
-    if (title.y <= top && nextX + title.width <= right) {
-      title.x = Math.max(title.x, nextX)
-      nextX = title.x + title.width + GAP
+    for (const other of placed) {
+      if (x < other.x + other.width + GAP && x + width + GAP > other.x) y = Math.min(y, other.y - ROW)
     }
-    title.y = Math.max(title.y, top)
-    for (let j = i + 1; j < visible.length; j++) {
-      const other = visible[j]!
-      if (overlap(title, other)) title.y = Math.max(title.y, other.y + ROW)
-    }
-    title.node.style.transform = `translate(${Math.round(title.x)}px,${Math.round(title.y)}px)`
+    placed.push({ x, y, width, section })
+    node.style.transform = `translate(${x}px,${y}px)`
   }
 }
 
-export function useSectionTitles(sections: readonly CanvasSection[], insets: StageInsets, layer: HTMLElement | null) {
+export function useSectionTitles(sections: readonly CanvasSection[], layer: HTMLElement | null) {
   const container = useRef<HTMLDivElement>(null)
-  const { left, right, top } = insets
   useLayoutEffect(() => {
     const root = container.current
     if (!root || !sections.length) return
-    const titles = new Map<Element, Title>()
-    let width = root.clientWidth
-    let height = root.clientHeight
-    const update = () =>
-      positionTitles(titles.values(), useCamera.getState().viewport, { left, right, top }, width, height)
+    const byNode = new Map<Element, Title>()
+    const titles = sections.map((section, index) => {
+      const node = root.children[index] as HTMLElement
+      const title = { node, section, width: node.offsetWidth }
+      byNode.set(node, title)
+      return title
+    })
+    // Place inner titles first so a crowded stack pushes its parents up.
+    titles.sort(({ section: a }, { section: b }) => b.y - a.y || b.x - a.x || a.width * a.height - b.width * b.height)
+    const update = () => positionTitles(titles, useCamera.getState().viewport.zoom)
     const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const title = titles.get(entry.target)
-        if (title) title.width = entry.contentRect.width
-        else {
-          width = entry.contentRect.width
-          height = entry.contentRect.height
-        }
-      }
+      for (const entry of entries) byNode.get(entry.target)!.width = entry.contentRect.width
       update()
     })
-    observer.observe(root)
-    for (const [index, section] of sections.entries()) {
-      const node = root.children[index] as HTMLElement
-      titles.set(node, { node, section, width: node.offsetWidth })
+    // Offscreen controls should not take keyboard focus when tabbing through the canvas.
+    const visibility = new IntersectionObserver((entries) => {
+      for (const entry of entries) (entry.target as HTMLElement).inert = !entry.isIntersecting
+    })
+    for (const { node } of titles) {
       observer.observe(node)
+      visibility.observe(node)
     }
     update()
-    const unsubscribe = useCamera.subscribe(update)
+    const unsubscribe = useCamera.subscribe(({ viewport }, previous) => {
+      if (viewport.zoom !== previous.viewport.zoom) positionTitles(titles, viewport.zoom)
+    })
     return () => {
       unsubscribe()
       observer.disconnect()
+      visibility.disconnect()
     }
-  }, [sections, layer, left, right, top])
+  }, [sections, layer])
   return container
 }

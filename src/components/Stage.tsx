@@ -1108,7 +1108,7 @@ export function Stage({
             <CommentThreadLayer.Provider value={threadLayer}>
               <FrameLabelLayer.Provider value={labelLayer}>
                 <FramePopoverLayer.Provider value={popoverLayer}>
-                  <CanvasSections key={activePageId} stage={ref} insets={insets} />
+                  <CanvasSections key={activePageId} stage={ref} />
                   <FrameStack layoutZoom={layoutZoom} onFollowLink={followFrameLink} onDrawn={framesDrawn} />
                 </FramePopoverLayer.Provider>
               </FrameLabelLayer.Provider>

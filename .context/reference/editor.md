@@ -236,16 +236,20 @@ page: [INDEX.md](INDEX.md).
 - Rulers and guides (`src/components/Rulers.tsx`, math in `src/lib/rulers.ts`): ⇧R or the zoom menu
   toggles `<canvas>` rulers docked on the stage's top and left edges (the top bar and the floating
   chrome step in by `RULER_PX`) (remembered under
-  `doop:rulers`, hidden on phones and under ⌘.). Ticks step 1/2/5×10ⁿ by zoom; labels count from the
-  selected frames' top-left, whose extent is highlighted. Dragging out of a ruler adds a guide;
-  guides drag, drop back on their ruler or Delete to remove, and undo/redo (`history.ts` `guide`
-  entries). Guides live in `canvases.guides` (jsonb, per page, client-generated ids), written one
+  `doop:rulers`, hidden on phones and under ⌘.). Ticks step 1/2/5×10ⁿ by zoom. The rulers highlight
+  the selected section or frames and count from the selection's top left. Drag out a guide to snap
+  it to a frame or section edge or center. Alt places it freely. Drop it back on its ruler or
+  press Delete to remove it. Guide edits support undo and redo (`history.ts` `guide` entries).
+  Guides live in `canvases.guides` (jsonb, per page, client-generated ids), written one
   at a time through `PUT`/`DELETE /api/canvases/:id/guides/:guideId` behind `requireCanvas` and
   broadcast as `guide` room messages; page copies and canvas copies take them along (within
   `MAX_GUIDES`), a deleted page drops its guides and page undo/redo puts them back. Writes to
   one guide run in order, and a failed one rolls back only when no newer edit follows. Visible
-  guides join `snapFrame` (frame move/resize, element moves), element resize and drawing points
-  at the same 8-screen-px tolerance; Ctrl (⌃ on a Mac too) bypasses it on a move, and pressed or let go mid-drag drops or restores the snap and its guide at once; Alt bypasses it on a resize or a drawing point (a frame resize takes either). A print frame's trim and safe lines join them for
+  guides join `snapFrame` (frame and section moves and resizes, element moves), element resize
+  and drawing points at the same 8-screen-px tolerance. Hold Ctrl (⌃ on a Mac too) to move freely.
+  Pressing or releasing Ctrl mid-drag drops or restores the snap and its guide immediately. Alt
+  bypasses snapping on a resize or drawing point. Frame and section resizes take either key.
+  A print frame's trim and safe lines join them for
   what is moved, resized or drawn inside it, rulers on or off (`printSnapGuides`, Print PDF export). Tests: `rulers.fast.test.ts`, `snapGuides.fast.test.ts`,
   `guides.server.test.ts`, `guideEdits.test.ts`, `rulers.browser.test.ts`.
 - Distances (`src/lib/measure.ts`, `src/lib/measureKey.ts`, `src/components/MeasureOverlay.tsx`): holding ⌥
@@ -267,8 +271,14 @@ page: [INDEX.md](INDEX.md).
 - Sections live on one page. Draw one with Shift+S or use **Wrap in new section** on selected
   frames. In `src/components/stage/CanvasSections.tsx` the backdrop is in world coordinates and
   the title is in the screen-space label layer. Parents paint behind children regardless of creation
-  order. `useSectionTitles.ts` stacks crowded titles at a constant screen size as the camera moves.
-  Drag a title to move the whole branch. A dashed outline previews the receiving parent.
+  order. `useSectionTitles.ts` stacks crowded titles at a constant screen size. Each title pans
+  offscreen with its section's top left. Drag a title or an unselected border to move the whole
+  branch. A dashed outline previews the receiving parent.
+  Draw, move or resize a section to snap it to ruler guides and to the edges and centers of
+  other sections and visible frames. Frames also snap to sections. `canvasSnapTargets` excludes
+  moving descendants during a drag. Resizing leaves the contents in place and available for
+  alignment. Hold Shift to move along one axis or preserve proportions during a resize.
+  Hold Ctrl to draw, move or resize freely.
   During a frame drag the receiving section lights up. Moving, drawing or resizing a section
   also previews changes on the affected frames. A plus marks entry, a minus marks exit and
   an arrow points from the previous section to the next. A nested section that changes parents

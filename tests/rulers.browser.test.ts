@@ -210,6 +210,40 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
     expect((await state()).guides).toEqual([{ id: expect.any(String), pageId: 'first', axis: 'v', at: 300 }])
   })
 
+  it('snaps a ruler guide to a section center, then its left edge to the guide until Escape', async () => {
+    await page.evaluate((frame) => {
+      const section = { id: 'flow', name: 'Flow', x: 400, y: 300, width: 121, height: 160 }
+      window.rulersHarness.seed({
+        id: 'c',
+        name: 'Rulers',
+        frames: [frame],
+        pages: [{ id: 'first', name: 'Main', sections: [section] }],
+        createdAt: 0,
+        updatedAt: 0,
+      })
+    }, FRAME)
+    await showRulers()
+    const at = screen(456, 360)
+    await drag([10, at[1]], at)
+    await expect.poll(lastGuideRequest).toMatchObject({ method: 'PUT', body: { axis: 'v', at: 460.5 } })
+
+    const left = () => page.$eval('[data-section="flow"]', (el) => el.getBoundingClientRect().left)
+    const { x, y } = await page.$eval('[data-section-title="flow"]', (el) => {
+      const rect = el.getBoundingClientRect()
+      return { x: rect.left + 12, y: rect.top + 12 }
+    })
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 56, y, { steps: 6 })
+    await expect.poll(left).toBe(screen(460.5, 0)[0])
+    expect((await state()).snapGuides).toMatchObject([{ axis: 'v', at: 460.5 }])
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect.poll(left).toBe(screen(400, 0)[0])
+    expect((await state()).snapGuides).toEqual([])
+    expect((await state()).guides).toMatchObject([{ axis: 'v', at: 460.5 }])
+  })
+
   it('snaps a moved frame onto the guide, and Ctrl moves it freely', async () => {
     await addGuide()
     /* the title sits just above the frame; 46px right puts the right edge at

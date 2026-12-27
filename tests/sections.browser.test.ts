@@ -274,6 +274,123 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await expect.poll(selected).toEqual([])
   })
 
+  it('pans a title offscreen with its corner while the bottom of the section is still visible', async () => {
+    await setSections([entry])
+    const before = await rect(box)
+    await page.mouse.move(750, 720)
+    await page.mouse.wheel({ deltaX: before.left - 500, deltaY: before.bottom - 120 })
+    await expect.poll(async () => (await rect(box)).bottom).toBeCloseTo(120, 0)
+    const label = await rect(title)
+    expect(label.left).toBeCloseTo(500, 0)
+    expect(label.bottom).toBeLessThan(0)
+    await page.mouse.click(550, 120)
+    await page.waitForSelector('[data-section-title][aria-pressed="true"]')
+    expect((await rect(box)).bottom).toBeCloseTo(120, 0)
+    await page.mouse.wheel({ deltaX: 520, deltaY: 0 })
+    await expect.poll(async () => (await rect(box)).left).toBeCloseTo(-20, 0)
+    expect((await rect(title)).left).toBeCloseTo(-20, 0)
+  })
+
+  it('snaps a nested branch to a sibling without snapping to its own moving contents', async () => {
+    const outer = { id: 'outer', name: 'Flow', x: -110, y: -140, width: 850, height: 540 }
+    const inner = { id: 'inner', name: 'Email', x: -14, y: -54, width: 186, height: 312 }
+    const sibling = { id: 'next', name: 'Done', x: 335, y: -43, width: 276, height: 390 }
+    await setSections([outer, entry, inner, sibling])
+    await zoomTo(100, entry)
+    const title = await rect('[data-section-title="entry"]')
+    const start = await rect('[data-section="entry"]')
+    const before = await positions()
+    const x = title.left + 20
+    const y = title.top + 12
+    const offset = async () => {
+      const r = await rect('[data-section="entry"]')
+      return [r.left - start.left, r.top - start.top]
+    }
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 5, y)
+    await expect.poll(offset).toEqual([5, 0])
+    expect(await page.$('[data-snap-guide]')).toBeNull()
+
+    await page.mouse.move(x + 151, y + 14, { steps: 4 })
+    await expect.poll(offset).toEqual([155, 17])
+    expect(await page.$$('[data-snap-guide]')).toHaveLength(2)
+    await page.keyboard.down('Shift')
+    await expect.poll(offset).toEqual([155, 0])
+    expect(await page.$$('[data-snap-guide]')).toHaveLength(1)
+    await page.keyboard.up('Shift')
+    await page.keyboard.down('Control')
+    await expect.poll(offset).toEqual([151, 14])
+    expect(await page.$('[data-snap-guide]')).toBeNull()
+    await page.keyboard.up('Control')
+    await expect.poll(offset).toEqual([155, 17])
+    await page.mouse.up()
+    await page.waitForSelector('[data-snap-guide]', { hidden: true })
+    expect((await rect('[data-section="inner"]')).left - start.left).toBe(161)
+    expect(await positions()).toEqual([before[0]! + 155, before[1], before[2]])
+    await shortcut('z', 'Meta')
+    await expect.poll(positions).toEqual(before)
+    expect(await offset()).toEqual([0, 0])
+  })
+
+  it('aligns a frame to a section, then resizes the section to the next frame at half zoom', async () => {
+    await setSections([entry])
+    await zoomTo(50, entry)
+    const label = await rect('[data-frame-title]')
+    const section = await rect(box)
+    await drag(label.left + 8, label.top + 8, -16, 0)
+    await expect.poll(async () => (await rect(screens)).left).toBeCloseTo(section.left, 0)
+    await page.click(title)
+    const edge = await rect('[data-section] [data-frame-resize-handle="e"]')
+    const x = edge.left + edge.width / 2
+    const y = edge.top + edge.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 84, y, { steps: 4 })
+    await page.waitForSelector('[data-snap-guide]')
+    const right = async () => (await rect(box)).right
+    await expect.poll(right).toBeCloseTo(section.right + 90, 0)
+    await page.keyboard.down('Control')
+    await expect.poll(right).toBeCloseTo(section.right + 84, 0)
+    await page.keyboard.up('Control')
+    await page.mouse.up()
+    await page.waitForSelector('[data-snap-guide]', { hidden: true })
+    expect(await right()).toBeCloseTo(section.right + 90, 0)
+  })
+
+  it('draws a section in reverse with both corners snapped to frame edges', async () => {
+    const first = await rect(screens)
+    const lefts = await positions()
+    const right = lefts[1]! + first.width
+    await shortcut('s')
+    await page.waitForSelector('[data-drawing-hint]')
+    await page.mouse.move(right + 4, first.bottom + 3)
+    await page.mouse.down()
+    await page.mouse.move(first.left - 6, first.top - 5, { steps: 4 })
+    await page.waitForSelector('[data-snap-guide]')
+    await page.mouse.up()
+    await page.waitForSelector(box)
+    await page.waitForSelector('[data-snap-guide]', { hidden: true })
+    const section = await rect(box)
+    expect([section.left, section.top, section.right, section.bottom]).toEqual([
+      first.left,
+      first.top,
+      right,
+      first.bottom,
+    ])
+  })
+
+  it('keeps a narrow section open across a snap line', async () => {
+    const first = await rect(screens)
+    await shortcut('s')
+    await page.waitForSelector('[data-drawing-hint]')
+    await drag(first.left - 6, first.top + 30, 12, 70)
+    await page.waitForSelector(box)
+    const section = await rect(box)
+    expect(section.left).toBeLessThan(first.left - 4)
+    expect(section.right).toBeGreaterThan(first.left + 4)
+  })
+
   it('keeps section names, controls and inline edits legible as the fill changes', async () => {
     const colors = () =>
       page.$eval('[data-section-controls]', (el) => ({

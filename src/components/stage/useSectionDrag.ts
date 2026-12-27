@@ -4,8 +4,11 @@ import { translateSection } from '../../../shared/sectionGeometry'
 import { sameSection } from '../../../shared/sectionWrites'
 import { useCamera } from '../../lib/camera'
 import type { ResizeHandle } from '../../lib/elementResize'
-import { resizeFrameRect } from '../../lib/frameResize'
-import { ARROW_NUDGE } from '../../lib/keys'
+import { canvasSnapTargets } from '../../lib/canvasSnap'
+import { keepRatioAfterSnap, resizeFrameRect } from '../../lib/frameResize'
+import { visibleGuides } from '../../lib/guides'
+import { ARROW_NUDGE, replayWithKeys, snapBypassHeld } from '../../lib/keys'
+import { snapDrawing, snapFrame } from '../../lib/snap'
 import { gesture } from '../../lib/gesture'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { contentsOf, createSection } from '../../lib/sections'
@@ -35,7 +38,12 @@ export function useSectionDrag(stage: RefObject<HTMLDivElement | null>) {
     e.currentTarget.setPointerCapture(e.pointerId)
     const origin = point(el, e)
     const contents = section && !handle ? contentsOf(section) : null
-    let moved = false
+    // A resize leaves the children in place, so its edges can snap to them.
+    const moving = {
+      sections: new Set(contents?.sections.map((s) => s.id) ?? (section ? [section.id] : [])),
+      frames: new Set(contents?.frames.filter((f) => !f.locked).map((f) => f.id)),
+    }
+    let last: PointerEvent | undefined
     const session = beginSectionPreview(pageId, () => cancel())
 
     function valid() {
@@ -51,49 +59,74 @@ export function useSectionDrag(stage: RefObject<HTMLDivElement | null>) {
 
     function geometry(ev: PointerEvent) {
       const p = point(el!, ev)
-      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) >= 3) moved = true
+      const zoom = useCamera.getState().viewport.zoom
+      const free = snapBypassHeld(ev) || (ev.altKey && (!section || !!handle))
+      const targets = free ? [] : canvasSnapTargets(moving)
+      const rulers = free ? [] : visibleGuides()
+      if (!section) return snapDrawing(origin, p, targets, zoom, rulers)
+
       const dx = p.x - origin.x
       const dy = p.y - origin.y
-      if (!section) {
-        const drawing = moved
-          ? {
-              x: Math.min(origin.x, p.x),
-              y: Math.min(origin.y, p.y),
-              width: Math.max(1, Math.abs(dx)),
-              height: Math.max(1, Math.abs(dy)),
-            }
-          : { ...origin, width: 800, height: 600 }
-        return { drawing }
-      }
       if (handle) {
-        const rect = resizeFrameRect(handle, section, { dx, dy }, { keepRatio: ev.shiftKey, fromCenter: ev.altKey })
-        return { changes: [{ before: section, after: { ...section, ...rect } }], frames: [] }
+        const raw = resizeFrameRect(handle, section, { dx, dy }, { keepRatio: ev.shiftKey, fromCenter: ev.altKey })
+        const snapped = snapFrame('resize', raw, targets, zoom, rulers, handle)
+        const { guides, ...rect } = ev.shiftKey ? keepRatioAfterSnap(handle, section, raw, snapped) : snapped
+        return { changes: [{ before: section, after: { ...section, ...rect } }], frames: [], guides }
       }
-      const horizontal = Math.abs(dx) >= Math.abs(dy)
-      return translateSection(contents!, ev.shiftKey && !horizontal ? 0 : dx, ev.shiftKey && horizontal ? 0 : dy)
+
+      const axis = ev.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : undefined
+      const raw = { ...section, x: section.x + (axis === 'y' ? 0 : dx), y: section.y + (axis === 'x' ? 0 : dy) }
+      const { x, y, guides } = snapFrame('move', raw, targets, zoom, rulers, undefined, axis)
+      return { ...translateSection(contents!, x - section.x, y - section.y), guides }
+    }
+
+    const isClick = (ev: PointerEvent) => !last && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 3
+
+    function move(ev: PointerEvent) {
+      if (!valid()) return cancel()
+      if (isClick(ev)) return
+      last = ev
+      const draft = geometry(ev)
+      if ('drawing' in draft) {
+        useStore.getState().setSnapGuides(draft.guides)
+        setDrawing(draft.drawing)
+      } else if (!session.move(draft)) cancel()
+    }
+
+    function onKey(ev: KeyboardEvent) {
+      if (!last || ev.repeat || !['Control', 'Shift', 'Alt'].includes(ev.key)) return
+      if (ev.key === 'Alt') ev.preventDefault()
+      move(replayWithKeys(last, ev))
     }
 
     const cancel = watch(e.pointerId, {
       escape: true,
-      move(ev) {
-        if (!valid()) return cancel()
-        const draft = geometry(ev)
-        if (!moved) return
-        if ('drawing' in draft) return setDrawing(draft.drawing)
-        if (!session.move(draft)) return cancel()
-      },
+      move,
       cleanup() {
+        unsubscribe()
+        window.removeEventListener('keydown', onKey, true)
+        window.removeEventListener('keyup', onKey, true)
         session.clear()
+        useStore.getState().setSnapGuides([])
         setDrawing(null)
       },
       release(ev) {
         if (!valid()) return
+        if (isClick(ev)) {
+          if (!section) createSection({ ...origin, width: 800, height: 600 })
+          return
+        }
         const draft = geometry(ev)
         if ('drawing' in draft) return createSection(draft.drawing)
-        if (moved && draft.changes.some(({ before, after }) => !sameSection(before, after)))
+        if (draft.changes.some(({ before, after }) => !sameSection(before, after)))
           editSections(draft.changes, draft.frames)
       },
     })
+    const unsubscribe = useStore.subscribe(() => {
+      if (!valid()) cancel()
+    })
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('keyup', onKey, true)
   }
   const stopNudge = useRef<(() => void) | null>(null)
   useEffect(() => () => stopNudge.current?.(), [])
