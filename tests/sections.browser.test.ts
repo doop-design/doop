@@ -48,6 +48,7 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await page.keyboard.press('Enter')
     const width = async () => (await rect(`[data-section="${section.id}"]`)).width
     await expect.poll(width).toBeCloseTo((section.width * percent) / 100, 0)
+    await waitForFrameZoom(page, 3)
   }
   async function drag(x: number, y: number, dx: number, dy: number, cancel = false) {
     const before = cancel ? await positions() : null
