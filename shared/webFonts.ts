@@ -7,11 +7,13 @@
  * metrics. `withWebFontLinks` adds that link; the browser runs it on its saves,
  * the server on every frame write, next to `withFontFaces`.
  *
- * Only roster families are ever linked: a frame that names some other family
+ * Only roster families are ever linked, and only where the design asks to
+ * render them: a frame that names some other family, or names an OS-font
+ * roster family (such as Roboto) only as a fallback after a system family,
  * gains no network dependency it did not ask for.
  */
 
-import { decodeQuotes, usesFamily, type CustomFont } from './fonts.ts'
+import { decodeQuotes, familyPattern, usesFamily, type CustomFont } from './fonts.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { placeInHead } from './htmlSlots.ts'
 
@@ -87,20 +89,60 @@ export function webFontsUrl(fonts: readonly WebFont[]): string {
 
 const LINK_RE = new RegExp(`<link\\b[^>]*\\b${DOOP_ATTR.webfonts}\\b[^>]*>`, 'i')
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** The families that mean "whatever UI font this machine has". A system font
+ *  stack names them first and then spells the same intent out per platform
+ *  (`-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`). */
+const SYSTEM_FAMILIES = [
+  'system-ui',
+  'ui-sans-serif',
+  'ui-serif',
+  'ui-monospace',
+  'ui-rounded',
+  '-apple-system',
+  'BlinkMacSystemFont',
+  'Segoe UI',
+]
+
+/** Roster families that are also an OS UI font (Android / ChromeOS), so a
+ *  system font stack names them as a per-platform fallback rather than asking
+ *  for the hosted webfont. Non-OS roster families after a system family
+ *  (such as `ui-monospace, "JetBrains Mono", monospace`) are still loaded. */
+const OS_ROSTER_FAMILIES = ['Roboto']
+
+/** Regex source for a family as a stack writes it: quoted, or bare as a whole item. */
+function stackItemPattern(family: string): string {
+  const name = familyPattern(family)
+  return `(?:"\\s*${name}\\s*"|'\\s*${name}\\s*'|(?<![\\w-])${name}(?![\\w-])(?=\\s*(?:[,;{}()<>"'!]|$)))`
+}
+
+/* a system family, then every item after it up to the end of its stack */
+const SYSTEM_STACK_TAIL = new RegExp(
+  `(${SYSTEM_FAMILIES.map(stackItemPattern).join('|')})((?:\\s*,\\s*(?:"[^"]*"|'[^']*'|[^,;{}()<>"']+))+)`,
+  'gi',
+)
+
+const OS_FALLBACK_ITEM = new RegExp(`\\s*,\\s*(?:${OS_ROSTER_FAMILIES.map(stackItemPattern).join('|')})`, 'gi')
+
+/** The decoded HTML with OS-font roster families (such as Roboto) dropped where
+ *  they appear as fallbacks after a system family. Roboto after `-apple-system`
+ *  is how that stack says "the OS font" on Android, not a face the design asks
+ *  to render, while non-OS roster families in the same stack stay intact. */
+function withoutSystemOsFallbacks(html: string): string {
+  return html.replace(
+    SYSTEM_STACK_TAIL,
+    (_match, head: string, tail: string) => head + tail.replace(OS_FALLBACK_ITEM, ''),
+  )
 }
 
 /** Whether the document already loads the family itself: a Google Fonts URL
  *  naming it, or an @font-face declaring it. */
 function loadsFamily(html: string, family: string): boolean {
-  const name = family.trim().split(/\s+/).map(escapeRegExp)
   const inUrl = new RegExp(
-    `fonts\\.googleapis\\.com/[^"'\\s)]*family=${name.join('(?:\\+|%20| )')}(?=[:&"'\\s)]|$)`,
+    `fonts\\.googleapis\\.com/[^"'\\s)]*family=${familyPattern(family, '(?:\\+|%20| )')}(?=[:&"'\\s)]|$)`,
     'i',
   )
   const inFace = new RegExp(
-    `@font-face\\s*\\{[^}]*font-family\\s*:\\s*["']?\\s*${name.join('\\s+')}\\s*["']?\\s*[;}]`,
+    `@font-face\\s*\\{[^}]*font-family\\s*:\\s*["']?\\s*${familyPattern(family)}\\s*["']?\\s*[;}]`,
     'i',
   )
   return inUrl.test(html) || inFace.test(html)
@@ -139,12 +181,13 @@ export function withWebFontLinks(
   const existing = LINK_RE.exec(html)
   /* a style attribute carries a quoted family as &quot;…&quot; */
   const design = decodeQuotes(existing ? html.replace(LINK_RE, '') : html)
+  const rendered = withoutSystemOsFallbacks(design)
   const uploaded = new Set(library.map((font) => font.family.toLowerCase()))
   const { fonts: linked, damaged } = existing ? linkedFamilies(existing[0]) : { fonts: [], damaged: false }
   const wanted = roster.filter(
     (font) =>
       !uploaded.has(font.family.toLowerCase()) &&
-      (linked.includes(font) || (usesFamily(design, font.family) && !loadsFamily(design, font.family))),
+      (linked.includes(font) || (usesFamily(rendered, font.family) && !loadsFamily(design, font.family))),
   )
   if (!wanted.length) return existing ? html.replace(LINK_RE, '') : html
   if (!damaged && wanted.length === linked.length && wanted.every((font) => linked.includes(font))) return html

@@ -39,7 +39,12 @@ page: [INDEX.md](INDEX.md).
   the server's renderer has none of them and exports disagreed with the editor. Naming a roster
   family in CSS is all it takes: `withWebFontLinks` adds one `<link rel="stylesheet"
   data-doop-webfonts>` for the roster families the frame names and does not load itself (a
-  library family of the same name wins, and leaves the link when uploaded later), run wherever
+  library family of the same name wins, and leaves the link when uploaded later). An OS-font roster
+  family (today `Roboto`) listed after a system family (`system-ui`, `-apple-system`,
+  `BlinkMacSystemFont`, `Segoe UI`, `ui-*`) is that stack's name for the OS font on another
+  platform, not a face to load, so `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+  sans-serif` adds no link, while non-OS roster families after a system family (such as
+  `ui-monospace, "JetBrains Mono", monospace`) still link. Run wherever
   `withFontFaces` runs (`actions` on every write, `useFrameDocument` on save). The screenshot and
   PDF renderers already admit the two Google Fonts origins. Agents get the roster as `webFonts`
   plus a note in `get_canvas` and in the resident agent's `# Fonts` block (`webFontsBrief`).
