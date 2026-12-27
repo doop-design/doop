@@ -14,7 +14,7 @@ const appearance = {
   strokeWidth: strokeWidth.nullish().describe('Stroke width in pixels, 0 to hide'),
   borderRadius: borderRadius
     .nullish()
-    .describe(`Corner radius in screen pixels, default ${DEFAULT_SECTION_RADIUS}. Use 0 for square corners.`),
+    .describe(`Corner radius in canvas pixels, default ${DEFAULT_SECTION_RADIUS}. Use 0 for square corners.`),
   padding: padding.nullish().describe(`Space around contents when wrapping, default ${DEFAULT_SECTION_PADDING} px`),
 }
 

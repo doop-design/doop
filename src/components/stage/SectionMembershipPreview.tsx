@@ -11,6 +11,10 @@ import type { WorldBox } from '../../lib/viewFit'
 import { Badge } from '../ui/badge'
 import { ArrowRightIcon, MinusIcon, PlusIcon } from '../ui/icons'
 
+function screenRadius(section: CanvasSection) {
+  return `calc(${section.borderRadius ?? DEFAULT_SECTION_RADIUS}px * var(--zoom, 1))`
+}
+
 function screenBox(box: WorldBox) {
   return {
     left: `calc(var(--vx, 0px) + ${box.x}px * var(--zoom, 1))`,
@@ -46,7 +50,7 @@ const ChangeMarker = memo(function ChangeMarker({ item, from, to, compact }: Cha
         className="absolute inset-0 outline-2 -outline-offset-2"
         style={{
           rotate: `${rotation ?? 0}deg`,
-          borderRadius: isFrame ? undefined : (item.borderRadius ?? DEFAULT_SECTION_RADIUS),
+          borderRadius: isFrame ? undefined : screenRadius(item),
           outlineStyle: to ? 'solid' : 'dashed',
           outlineColor: to ? 'var(--brand)' : 'var(--ink)',
         }}
@@ -126,7 +130,7 @@ export function SectionMembershipPreview({
           key={target.id}
           data-section-drop-target={target.id}
           className="absolute outline-2 outline-brand"
-          style={{ ...screenBox(target), borderRadius: target.borderRadius ?? DEFAULT_SECTION_RADIUS }}
+          style={{ ...screenBox(target), borderRadius: screenRadius(target) }}
         />
       ))}
       {changes.map((change) => (

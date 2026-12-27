@@ -129,9 +129,10 @@ page: [INDEX.md](INDEX.md).
   grips, cursors and guides stay above it. Tests: `pixelGrid.browser.test.ts`. Other people's
   cursors and name tags keep their screen size throughout a zoom. `Cursors.tsx` smooths only
   their movement (`translate`) and applies the inverse scale immediately. Frame
-  names sit inside their frame, counter-scaled by `--zoom`, so they keep size and gap at every
-  zoom and stack with their own frame (a later frame covers an earlier frame's name, never the
-  reverse). The selected frame's size badge lives in a screen-space layer (`FrameLabelLayer`),
+  names hide below 25% zoom. Section titles, activity indicators and status badges stay visible.
+  At 25% and above, frame names keep their screen size and gap via `--zoom` and stack with their
+  own frame (a later frame covers an earlier frame's name). The selected frame's size badge lives
+  in a screen-space layer (`FrameLabelLayer`),
   placed from `--vx`/`--vy`/`--zoom`. The camera's offset (`--vx`/`--vy`) is written on that layer alone and
   `--zoom` on the stage only when the zoom changes: a custom property inherits into every frame's chrome, so a
   pan writes none over the frames (`frameSizeBadge.browser.test.ts`). ⇧1 / ⇧2 (fit all / fit selection), frame deep links and
@@ -277,8 +278,10 @@ page: [INDEX.md](INDEX.md).
   the section. Pages shows a collapsible tree. Click an entry there or a parent or child link
   in the inspector to zoom to that section.
   The section inspector edits position, size, background, opacity, stroke, corner radius and padding.
-  A single radius applies to all four corners and stays constant on screen at every zoom. It defaults
-  to 8 px. Set it to 0 for square corners. Open the inspector from the section menu on a phone.
+  Titles use the section's fill color at full opacity with black or white text for contrast.
+  Sections without a custom fill use the theme surface. The corner radius scales with the section
+  and defaults to 8 canvas pixels. Set it to 0 for square corners. Open the inspector from the
+  section menu on a phone.
   **Wrap to contents** or a double-click on a handle fits the
   bounds to enclosed frames and nested sections with the saved padding (80 px by default).
   Changing padding refits the section. When fitting a nested section or wrapping frames that

@@ -1,5 +1,6 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import { backgroundTone } from '../../../shared/pageBackground'
 import { DEFAULT_SECTION_RADIUS, sectionParent } from '../../../shared/sectionGeometry'
 import type { CanvasSection } from '../../../shared/types'
 import { SectionName } from '../SectionName'
@@ -160,6 +161,7 @@ function SectionTitle({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [section, selected, interactive, editable, editing, nudge])
 
+  const tone = section.color && backgroundTone(section.color)
   return (
     <div
       ref={controls}
@@ -169,18 +171,22 @@ function SectionTitle({
       data-section-controls
       className={cn(
         'absolute top-0 left-0 flex h-7 w-max items-center gap-1 rounded-control bg-surface text-ink shadow-ring outline-none',
+        tone === 'light' && 'text-black',
+        tone === 'dark' && 'text-white',
+        !tone && (selected || receiving) && 'text-brand',
         interactive && 'pointer-events-auto',
         selected && 'z-10 ring-2 ring-brand',
-        receiving && 'ring-1 ring-brand text-brand',
+        receiving && 'ring-1 ring-brand',
+        section.color && (selected || receiving) && 'ring-offset-1 ring-offset-surface',
         'hover:z-20 focus-within:z-20',
       )}
-      style={
-        section !== stored
-          ? {
-              translate: `calc(${section.x - stored.x}px * var(--zoom, 1)) calc(${section.y - stored.y}px * var(--zoom, 1))`,
-            }
-          : undefined
-      }
+      style={{
+        backgroundColor: section.color,
+        translate:
+          section !== stored
+            ? `calc(${section.x - stored.x}px * var(--zoom, 1)) calc(${section.y - stored.y}px * var(--zoom, 1))`
+            : undefined,
+      }}
       onContextMenu={(e) => {
         if (!interactive || editing) return
         useStore.getState().selectSection(section.id)
@@ -198,7 +204,6 @@ function SectionTitle({
           className={cn(
             'h-full max-w-72 touch-none gap-1.5 rounded-control px-2.5 text-copy font-medium select-none',
             editable && 'cursor-grab active:cursor-grabbing',
-            selected && 'text-brand',
           )}
           onPointerDown={(e) => {
             start(e, section)
@@ -218,7 +223,11 @@ function SectionTitle({
       {selected && !editing && interactive && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton size="sm" className="mr-0.5" aria-label={t('stage.sectionOptions')}>
+            <IconButton
+              size="sm"
+              className="mr-0.5 text-inherit hover:bg-current/10 hover:text-inherit focus-visible:ring-current"
+              aria-label={t('stage.sectionOptions')}
+            >
               <MoreHorizontalIcon size="rail" />
             </IconButton>
           </DropdownMenuTrigger>
@@ -270,7 +279,7 @@ export const CanvasSections = memo(function CanvasSections({
             className="pointer-events-none absolute"
             style={{
               ...boxStyle(section),
-              borderRadius: screenPx(section.borderRadius ?? DEFAULT_SECTION_RADIUS),
+              borderRadius: section.borderRadius ?? DEFAULT_SECTION_RADIUS,
               backgroundColor: `color-mix(in srgb, ${tint} ${sectionOpacity(section)}%, transparent)`,
               boxShadow: `inset 0 0 0 ${screenPx(section.strokeWidth ?? 1)} ${stroke}`,
               outline: selected
@@ -325,6 +334,7 @@ export const CanvasSections = memo(function CanvasSections({
           className="pointer-events-none absolute z-[3] bg-brand/10"
           style={{
             ...boxStyle(drawing),
+            borderRadius: DEFAULT_SECTION_RADIUS,
             outline: `${screenPx(2)} solid var(--brand)`,
           }}
         />

@@ -42,6 +42,13 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await page.evaluate((sections) => window.canvasPageHarness.setPages([{ id: 'p', name: 'App', sections }]), sections)
     await page.waitForSelector(title)
   }
+  async function zoomTo(percent: number, section: CanvasSection) {
+    await page.click('button[aria-label="Zoom level"]')
+    await page.locator('input[aria-label="Zoom level"]').fill(String(percent))
+    await page.keyboard.press('Enter')
+    const width = async () => (await rect(`[data-section="${section.id}"]`)).width
+    await expect.poll(width).toBeCloseTo((section.width * percent) / 100, 0)
+  }
   async function drag(x: number, y: number, dx: number, dy: number, cancel = false) {
     const before = cancel ? await positions() : null
     await page.mouse.move(x, y)
@@ -122,7 +129,9 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
   })
 
   it('previews a nested frame moving or copying into its parent, leaving and returning before Escape', async () => {
-    await setSections([entry, { id: 'flow', name: 'Onboarding', x: -40, y: -100, width: 420, height: 400 }])
+    const flow = { id: 'flow', name: 'Onboarding', x: -40, y: -100, width: 420, height: 400, borderRadius: 32 }
+    await setSections([entry, flow])
+    await zoomTo(75, flow)
     const before = await positions()
     const label = await rect('[data-frame-title]')
     const width = (await rect(screens)).width
@@ -133,7 +142,9 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await page.mouse.down()
     await move(width / 2)
     await expect.poll(changes).toEqual([['Email', 'entry', 'flow']])
-    await page.waitForSelector('[data-section-drop-target="flow"]')
+    const target = '[data-section-drop-target="flow"]'
+    await page.waitForSelector(target)
+    expect(await page.$eval(target, (el) => getComputedStyle(el).borderTopLeftRadius)).toBe('24px')
     await page.keyboard.down('Alt')
     await expect.poll(changes).toEqual([['Email', null, 'flow']])
     expect(await page.$eval('[data-section-change] [data-slot=badge]', (el) => el.textContent)).toContain('Onboarding')
@@ -261,6 +272,38 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await expect.poll(selected).toEqual(['Sign up'])
     await page.keyboard.press('Escape')
     await expect.poll(selected).toEqual([])
+  })
+
+  it('keeps section names, controls and inline edits legible as the fill changes', async () => {
+    const colors = () =>
+      page.$eval('[data-section-controls]', (el) => ({
+        fill: getComputedStyle(el).backgroundColor,
+        ink: [...el.querySelectorAll('button, input')].map((node) => getComputedStyle(node).color),
+      }))
+    const white = 'rgb(255, 255, 255)'
+    const black = 'rgb(0, 0, 0)'
+    await setSections([{ ...entry, color: '#172f2e', fillOpacity: 16 }])
+    expect(await colors()).toEqual({ fill: 'rgb(23, 47, 46)', ink: [white] })
+    await page.click(title)
+    await expect.poll(colors).toEqual({ fill: 'rgb(23, 47, 46)', ink: [white, white] })
+    await page.keyboard.press('F2')
+    await page.waitForSelector('[data-section-name]')
+    expect((await colors()).ink).toEqual([white])
+    await page.keyboard.press('Escape')
+    await setSections([{ ...entry, color: '#ffcb9a' }])
+    await expect.poll(colors).toEqual({ fill: 'rgb(255, 203, 154)', ink: [black, black] })
+  })
+
+  it('scales corners with the section and hides only frame names below quarter scale', async () => {
+    await setSections([{ ...entry, x: 180, borderRadius: 32 }])
+    const height = (await rect(title)).height
+    for (const percent of [24, 25, 200]) {
+      await zoomTo(percent, entry)
+      const radius = await page.$eval('[data-section]', (el) => getComputedStyle(el).borderTopLeftRadius)
+      expect(radius).toBe('32px')
+      expect((await rect(title)).height).toBe(height)
+      expect((await rect('[data-frame-title]')).height > 0).toBe(percent >= 25)
+    }
   })
 
   it('keeps neighbouring flow names legible and separate when zoomed out', async () => {

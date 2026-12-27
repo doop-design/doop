@@ -82,6 +82,8 @@ import { pageSections, selectedSection } from '../lib/sectionEdits'
 import { CanvasSections } from './stage/CanvasSections'
 import { useStageGestures } from './stage/useStageGestures'
 
+const MIN_FRAME_NAME_ZOOM = 0.25
+
 /* The Comment tool's cursor wins over everything under the stage — frames
    included, like the Hand tool's grab — except inside the comment UI itself
    (pins, composer, threads: `data-comment-ui`), which keeps its own cursors. */
@@ -374,6 +376,7 @@ export function Stage({
          on the stage restyles all of it: --zoom only when a zoom changed it */
       if (vp.zoom !== appliedZoom) {
         stage.style.setProperty('--zoom', String(vp.zoom))
+        stage.toggleAttribute('data-hide-frame-names', vp.zoom < MIN_FRAME_NAME_ZOOM)
         appliedZoom = vp.zoom
       }
       /* the camera's offset changes on every pan step, so it goes on the one

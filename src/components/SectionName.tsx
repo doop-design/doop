@@ -23,7 +23,7 @@ export function SectionName({ section, done }: { section: CanvasSection; done?: 
       inputSize="auto"
       className={
         done
-          ? 'mx-2 h-7 w-44'
+          ? 'mx-2 h-7 w-44 text-inherit'
           : 'h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body phone:min-h-10'
       }
       autoFocus={!!done}
