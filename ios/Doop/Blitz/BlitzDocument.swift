@@ -19,6 +19,16 @@ final class BlitzDocument: @unchecked Sendable {
         var text: String
         var parent: UInt64
         var rect: [Double]?
+        var protoOn: String?
+        var protoAction: String?
+        var protoTransition: String?
+        var protoDuration: String?
+        var protoOverlayPosition: String?
+        var protoOverlayOffset: String?
+        var protoOverlayCloseOutside: String?
+        var protoOverlayBackdrop: String?
+        var protoInteractions: String?
+        var visible: Bool?
 
         var frameRect: CGRect? {
             guard let rect, rect.count == 4 else { return nil }
@@ -126,6 +136,20 @@ final class BlitzDocument: @unchecked Sendable {
     func element(matching selector: String) -> UInt64? {
         let node = doopblitz_doc_query_selector(handle, selector)
         return node == 0 ? nil : node
+    }
+
+    func elements(matching selector: String) -> [UInt64] {
+        guard let raw = doopblitz_doc_query_selector_all(handle, selector) else { return [] }
+        defer { doopblitz_string_free(raw) }
+        return (try? JSONDecoder().decode([UInt64].self, from: Data(String(cString: raw).utf8))) ?? []
+    }
+
+    /// Scrollable content bounds in the document's CSS pixels. Unlike the
+    /// viewport passed to the engine, this includes content overflowing it.
+    func contentSize(time: Double = 0) -> CGSize? {
+        var values: [Float] = [0, 0]
+        guard values.withUnsafeMutableBufferPointer({ doopblitz_doc_content_size_at(handle, time, $0.baseAddress) }) else { return nil }
+        return CGSize(width: CGFloat(values[0]), height: CGFloat(values[1]))
     }
 
     func parent(of node: UInt64) -> UInt64? {

@@ -574,3 +574,115 @@ fn pick_selects_the_text_layer_not_its_inline_runs() {
         doopblitz_doc_free(doc);
     }
 }
+
+#[test]
+fn node_info_exposes_prototype_attributes() {
+    let base = CString::new("https://doop.design/").unwrap();
+    let html = CString::new(r#"<!doctype html><html><body><button id="next" data-doop-on="click" data-doop-action="navigate:screen2" data-doop-transition="dissolve" data-doop-duration="250" data-doop-overlay-position="anchor" data-doop-overlay-offset="8,12" data-doop-overlay-close-outside="false" data-doop-overlay-backdrop="true"><span>Next</span></button><div data-doop-interactions='[{"on":"key:Escape","action":"back"}]'></div></body></html>"#).unwrap();
+    unsafe {
+        let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
+        assert!(!doc.is_null());
+        let button = doopblitz_doc_query_selector(doc, CString::new("#next").unwrap().as_ptr());
+        assert_ne!(button, 0);
+        let info = doopblitz_node_info(doc, button);
+        let json = CStr::from_ptr(info).to_str().unwrap().to_string();
+        doopblitz_string_free(info);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["protoOn"], "click");
+        assert_eq!(value["protoAction"], "navigate:screen2");
+        assert_eq!(value["protoTransition"], "dissolve");
+        assert_eq!(value["protoDuration"], "250");
+        assert_eq!(value["protoOverlayPosition"], "anchor");
+        assert_eq!(value["protoOverlayOffset"], "8,12");
+        assert_eq!(value["protoOverlayCloseOutside"], "false");
+        assert_eq!(value["protoOverlayBackdrop"], "true");
+
+        let all = doopblitz_doc_query_selector_all(doc, CString::new("[data-doop-on],[data-doop-interactions]").unwrap().as_ptr());
+        let json = CStr::from_ptr(all).to_str().unwrap().to_string();
+        doopblitz_string_free(all);
+        let ids: Vec<u64> = serde_json::from_str(&json).unwrap();
+        assert_eq!(ids.len(), 2, "{json}");
+        assert!(ids.contains(&button), "{json}");
+
+        let list = doopblitz_doc_query_selector(doc, CString::new("[data-doop-interactions]").unwrap().as_ptr());
+        assert_ne!(list, 0);
+        let info = doopblitz_node_info(doc, list);
+        let json = CStr::from_ptr(info).to_str().unwrap().to_string();
+        doopblitz_string_free(info);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(value["protoInteractions"].as_str().unwrap().contains("key:Escape"), "{json}");
+        doopblitz_doc_free(doc);
+    }
+}
+
+#[test]
+fn content_size_includes_viewport_overflow_and_visibility_is_exposed() {
+    let base = CString::new("https://doop.design/").unwrap();
+    let html = CString::new(r#"<!doctype html><html><body><div id="tall" style="height:900px"></div><div id="hidden" data-doop-on="click" data-doop-action="back" style="display:none"></div><div id="dim" data-doop-on="click" data-doop-action="back" style="opacity:0"></div><div id="vparent" style="visibility:hidden"><div id="vchild" data-doop-on="click" data-doop-action="back" style="visibility:visible"></div><div id="vinherit" data-doop-on="click" data-doop-action="back"></div></div><div id="carrier" data-doop-on="click" data-doop-action="back"></div></body></html>"#).unwrap();
+    unsafe {
+        let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
+        assert!(!doc.is_null());
+        let mut size = [0.0f32; 2];
+        assert!(doopblitz_doc_content_size_at(doc, 0.0, size.as_mut_ptr()));
+        assert!(size[1] >= 900.0, "{size:?}");
+
+        for (selector, expected) in [("#hidden", false), ("#dim", false), ("#vchild", true), ("#vinherit", false), ("#carrier", true)] {
+            let node = doopblitz_doc_query_selector(doc, CString::new(selector).unwrap().as_ptr());
+            assert_ne!(node, 0, "{selector}");
+            let raw = doopblitz_node_info(doc, node);
+            assert!(!raw.is_null(), "{selector}");
+            let json = CStr::from_ptr(raw).to_str().unwrap().to_string();
+            doopblitz_string_free(raw);
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(value["visible"], expected, "{selector}: {json}");
+        }
+        doopblitz_doc_free(doc);
+    }
+}
+
+#[test]
+fn region_render_can_paint_document_overflow_outside_the_viewport() {
+    let base = CString::new("https://doop.design/").unwrap();
+    let html = CString::new("<!doctype html><html><body style='margin:0;background:#fff'><div style='position:absolute;left:0;top:850px;width:100px;height:50px;background:#e52d27'></div><div style='height:900px'></div></body></html>").unwrap();
+    unsafe {
+        let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 100, 240, 1.0);
+        assert!(!doc.is_null());
+        let (mut w, mut h, mut len) = (0u32, 0u32, 0usize);
+        let buf = doopblitz_doc_render_region(doc, 1.0, 0.0, 0.0, 100.0, 900.0, &mut w, &mut h, &mut len);
+        assert_eq!((w, h), (100, 900));
+        let pixels = std::slice::from_raw_parts(buf, len);
+        let at = |x: usize, y: usize| pixels[(y * w as usize + x) * 4..][..3].to_vec();
+        assert_eq!(at(50, 875), vec![0xe5, 0x2d, 0x27]);
+        doopblitz_buffer_free(buf, len);
+        doopblitz_doc_free(doc);
+    }
+}
+
+#[test]
+fn hit_test_walks_to_a_prototype_trigger_ancestor() {
+    let base = CString::new("https://doop.design/").unwrap();
+    let html = CString::new(r#"<!doctype html><html><body style="margin:0"><button id="next" style="position:absolute;left:10px;top:10px;width:120px;height:40px" data-doop-on="click" data-doop-action="navigate:screen2"><span>Next</span></button></body></html>"#).unwrap();
+    unsafe {
+        let doc = doopblitz_doc_new(html.as_ptr(), base.as_ptr(), 320, 240, 1.0);
+        assert!(!doc.is_null());
+        let hit = doopblitz_doc_element_from_point(doc, 20.0, 20.0);
+        assert_ne!(hit, 0);
+        let mut current = hit;
+        let mut found = false;
+        for _ in 0..8 {
+            let info = doopblitz_node_info(doc, current);
+            assert!(!info.is_null());
+            let json = CStr::from_ptr(info).to_str().unwrap().to_string();
+            doopblitz_string_free(info);
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            if value["protoOn"] == "click" && value["protoAction"] == "navigate:screen2" {
+                found = true;
+                break;
+            }
+            current = value["parent"].as_u64().unwrap_or(0);
+            if current == 0 { break; }
+        }
+        assert!(found, "no prototype trigger above hit {hit}");
+        doopblitz_doc_free(doc);
+    }
+}

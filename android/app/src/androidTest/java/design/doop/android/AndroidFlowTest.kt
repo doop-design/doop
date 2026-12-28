@@ -164,6 +164,49 @@ class AndroidFlowTest {
         compose.waitUntil(20000) {compose.onAllNodesWithText("Live · 1 present").fetchSemanticsNodes().isNotEmpty()}
     }
 
+    @Test fun prototypeClickNavigatesAndPlayerBackReturns() {
+        fun protoFrame(id:String,x:Int,color:String,target:String?) {
+            val action=target?.let {" data-doop-on=\"click\" data-doop-action=\"navigate:$it\""} ?: ""
+            frames.add(obj("id" to id,"canvasId" to "board","updatedAt" to ++version,
+                "name" to id,"x" to x,"y" to 0,"width" to 200,"height" to 200,
+                "html" to "<body style='margin:0;width:200px;height:200px'><div$action style='width:200px;height:200px;background:$color'></div></body>"))
+        }
+        paged=true
+        protoFrame("one",0,"#ff0000","two")
+        protoFrame("two",300,"#00ff00",null)
+        openCanvas()
+        compose.onNodeWithContentDescription("Canvas menu").performClick()
+        compose.onNodeWithText("Play prototype").performClick()
+        compose.waitUntil(10000) {compose.onAllNodesWithContentDescription("Prototype screen").fetchSemanticsNodes().isNotEmpty()}
+        awaitText("1 / 2")
+        Thread.sleep(1200)
+        compose.onAllNodesWithContentDescription("Prototype screen")[0].performTouchInput { click(center) }
+        awaitText("2 / 2")
+        compose.waitUntil(10000) {reads.any {"two" in it}}
+        compose.onNodeWithContentDescription("Prototype back").performClick()
+        awaitText("1 / 2")
+    }
+
+    @Test fun prototypeOverlayCoversTheBaseAndBackClosesIt() {
+        frames.add(obj("id" to "base","canvasId" to "board","updatedAt" to ++version,
+            "name" to "Base","x" to 0,"y" to 0,"width" to 200,"height" to 200,
+            "html" to "<body style='margin:0;width:200px;height:200px'><div data-doop-on='click' data-doop-action='overlay:menu' data-doop-overlay-position='center' style='width:200px;height:200px;background:#ff0000'></div></body>"))
+        frames.add(obj("id" to "menu","canvasId" to "board","updatedAt" to ++version,
+            "name" to "Menu","x" to 300,"y" to 0,"width" to 100,"height" to 100,
+            "html" to "<body style='margin:0;width:100px;height:100px;background:#00ff00'></body>"))
+        openCanvas()
+        compose.onNodeWithContentDescription("Canvas menu").performClick()
+        compose.onNodeWithText("Play prototype").performClick()
+        compose.waitUntil(10000) {compose.onAllNodesWithContentDescription("Prototype screen").fetchSemanticsNodes().isNotEmpty()}
+        Thread.sleep(1200)
+        compose.onAllNodesWithContentDescription("Prototype screen")[0].performTouchInput { click(center) }
+        compose.waitUntil(10000) {compose.onAllNodesWithContentDescription("Prototype screen").fetchSemanticsNodes().size>=2}
+        awaitText("1 / 2")
+        compose.onNodeWithContentDescription("Prototype back").performClick()
+        compose.waitUntil(10000) {compose.onAllNodesWithContentDescription("Prototype screen").fetchSemanticsNodes().size==1}
+        awaitText("1 / 2")
+    }
+
     @Test fun frameListWaitsForEditableHTML() {
         paged=true
         frames.add(obj("id" to "hidden","canvasId" to "board","updatedAt" to ++version,

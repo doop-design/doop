@@ -33,6 +33,8 @@ struct NativeCanvasView: View {
     @State private var actionBusy = false
     @State private var clipboardAvailable = CanvasClipboard.isAvailable
     @State private var copiedSelection = false
+    @State private var prototypeOpen = false
+    @State private var prototypeStartID: String?
     private let initialName: String
     private let currentUser: DoopUser?
     private enum Panel: Identifiable {
@@ -268,6 +270,12 @@ struct NativeCanvasView: View {
         // With a side rail, panels open beside the canvas instead of as sheets.
         .sheet(item: Binding(get: { sideRailWidth > 0 ? nil : sheet }, set: { sheet = $0 })) { panel in
             panelContent(panel)
+        }
+        .fullScreenCover(isPresented: $prototypeOpen) {
+            if let prototypeStartID {
+                PrototypePlayerView(model: model, startFrameID: prototypeStartID)
+                    .analyticsScreen("Prototype", properties: ["canvas_id": model.id])
+            }
         }
         .task { await loadModels() }
         .onAppear {
@@ -741,6 +749,23 @@ struct NativeCanvasView: View {
         "\(model.presences.count) \(model.presences.count == 1 ? "person" : "people") on this canvas"
     }
 
+    /// The frame a native prototype starts on: the current selection when there
+    /// is one, matching the web's Present affordance, otherwise the page's flow
+    /// start or its first visible frame in top-left reading order.
+    private func prototypeStartFrame() -> DesignFrame? {
+        guard model.canvas != nil else { return nil }
+        if let selected = model.selected { return selected }
+        let frames = model.pageFrames.filter { $0.hidden != true }
+        if let startID = model.activePage.startFrameId,
+           let start = frames.first(where: { $0.id == startID }) {
+            return start
+        }
+        return frames.sorted { lhs, rhs in
+            if lhs.y != rhs.y { return lhs.y < rhs.y }
+            return lhs.x < rhs.x
+        }.first
+    }
+
     /// The canvas menu, in the bar or in `railActions`.
     @ViewBuilder private var canvasActions: some View {
         Section {
@@ -748,6 +773,14 @@ struct NativeCanvasView: View {
                 .disabled(model.canvas == nil)
                 .accessibilityIdentifier("canvas.pagePicker")
         }
+        Button {
+            if let start = prototypeStartFrame() {
+                prototypeStartID = start.id
+                prototypeOpen = true
+            }
+        } label: { Label("Play prototype", systemImage: "play.fill") }
+            .disabled(prototypeStartFrame() == nil)
+            .accessibilityIdentifier("canvas.playPrototype")
         Button { sheet = .tasks } label: { Label("Agent tasks", systemImage: "sparkles") }
         Button { sheet = .comments } label: { Label("Comments", systemImage: "bubble.left.and.bubble.right") }
         ShareLink(item: model.client.server.origin.appendingPathComponent("c/\(model.id)")) { Label("Share canvas link", systemImage: "square.and.arrow.up") }

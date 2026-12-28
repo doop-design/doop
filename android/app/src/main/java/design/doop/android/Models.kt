@@ -55,14 +55,14 @@ data class Frame(val id: String, val canvasId: String, val name: String, val x: 
         }
     }
 }
-data class Page(val id: String, val name: String)
+data class Page(val id: String, val name: String, val startFrameId: String? = null)
 data class Board(val id: String, val name: String, val frames: List<Frame>, val pages: List<Page>) {
     fun pageOf(frame: Frame) = frame.pageId ?: pages.first().id
     companion object {
         fun parse(o: JSONObject): Board {
             val id = o.getString("id")
             return Board(id, o.optString("name", "Untitled canvas"), o.objects("frames").map(Frame::parse),
-                o.objects("pages").map { Page(it.getString("id"), it.optString("name", "Page")) }
+                o.objects("pages").map { Page(it.getString("id"), it.optString("name", "Page"), it.string("startFrameId")) }
                     .ifEmpty { listOf(Page("$id:page1", "Page 1")) })
         }
     }

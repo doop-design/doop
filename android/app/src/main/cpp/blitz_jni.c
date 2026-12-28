@@ -17,6 +17,15 @@ static char *utf8(JNIEnv *env, jbyteArray bytes) {
 static DoopBlitzDoc *doc(jlong ptr) { return (DoopBlitzDoc *)(uintptr_t)ptr; }
 #define JNI_METHOD(name) Java_design_doop_android_BlitzNative_##name
 
+static jbyteArray java_bytes(JNIEnv *env, char *owned) {
+    if (!owned) return NULL;
+    jsize size = (jsize)strlen(owned);
+    jbyteArray bytes = (*env)->NewByteArray(env, size);
+    if (bytes) (*env)->SetByteArrayRegion(env, bytes, 0, size, (jbyte *)owned);
+    doopblitz_string_free(owned);
+    return bytes;
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     // The shared Rust HTTP client uses OpenSSL. Android's trust store is not in
     // OpenSSL's desktop default location; use the OS-managed CA directory.
@@ -55,6 +64,29 @@ JNIEXPORT jbyteArray JNICALL JNI_METHOD(pick)(JNIEnv *env, jobject self, jlong p
     if (bytes) (*env)->SetByteArrayRegion(env, bytes, 0, size, (jbyte *)info);
     doopblitz_string_free(info);
     return bytes;
+}
+JNIEXPORT jbyteArray JNICALL JNI_METHOD(hit)(JNIEnv *env, jobject self, jlong ptr, jfloat x, jfloat y) {
+    if (!ptr) return NULL;
+    uint64_t node = doopblitz_doc_element_from_point(doc(ptr), x, y);
+    return node ? java_bytes(env, doopblitz_node_info(doc(ptr), node)) : NULL;
+}
+JNIEXPORT jbyteArray JNICALL JNI_METHOD(info)(JNIEnv *env, jobject self, jlong ptr, jlong node) {
+    return ptr && node ? java_bytes(env, doopblitz_node_info(doc(ptr), (uint64_t)node)) : NULL;
+}
+JNIEXPORT jbyteArray JNICALL JNI_METHOD(queryAll)(JNIEnv *env, jobject self, jlong ptr, jbyteArray selector) {
+    if (!ptr || !selector) return NULL;
+    char *query = utf8(env, selector);
+    char *ids = query ? doopblitz_doc_query_selector_all(doc(ptr), query) : NULL;
+    free(query);
+    return java_bytes(env, ids);
+}
+JNIEXPORT jfloatArray JNICALL JNI_METHOD(contentSize)(JNIEnv *env, jobject self, jlong ptr, jdouble time) {
+    if (!ptr) return NULL;
+    float size[2] = {0, 0};
+    if (!doopblitz_doc_content_size_at(doc(ptr), time, size)) return NULL;
+    jfloatArray out = (*env)->NewFloatArray(env, 2);
+    if (out) (*env)->SetFloatArrayRegion(env, out, 0, 2, size);
+    return out;
 }
 JNIEXPORT jboolean JNICALL JNI_METHOD(render)(JNIEnv *env, jobject self, jlong ptr, jobject bitmap,
     jfloat scale, jfloat x, jfloat y, jfloat w, jfloat h, jdouble time) {

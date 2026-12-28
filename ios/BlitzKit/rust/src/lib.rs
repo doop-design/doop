@@ -21,6 +21,7 @@ use blitz_paint::paint_scene_region;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, NetWaker, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use peniko::Fill;
+use style::computed_values::visibility::T as CssVisibility;
 use peniko::kurbo::{Affine, Rect};
 
 type WakeCallback = extern "C" fn(doc_id: usize);
@@ -650,6 +651,49 @@ pub extern "C" fn doopblitz_doc_query_selector(doc: *const Doc, selector: *const
     raw(doc.base().query_selector(selector).ok().flatten())
 }
 
+/// Every element matching `selector`, as a JSON array of node ids. Free with
+/// `doopblitz_string_free`. An invalid selector yields an empty array.
+#[unsafe(no_mangle)]
+pub extern "C" fn doopblitz_doc_query_selector_all(doc: *const Doc, selector: *const c_char) -> *mut c_char {
+    let doc = unsafe { &*doc };
+    let selector = unsafe { cstr(selector) };
+    let ids: Vec<u64> = doc
+        .base()
+        .query_selector_all(selector)
+        .map(|nodes| nodes.iter().map(|id| id.as_u64()).collect())
+        .unwrap_or_default();
+    into_c_string(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()))
+}
+
+/// The document's scrollable content bounds in CSS pixels, as `scrollWidth` and
+/// `scrollHeight` on the web: at least the viewport, extended by the bottom and
+/// right of every element. `out` receives width then height.
+#[unsafe(no_mangle)]
+pub extern "C" fn doopblitz_doc_content_size_at(doc: *mut Doc, time: f64, out: *mut f32) -> bool {
+    let doc = unsafe { &mut *doc };
+    let _guard = runtime().enter();
+    doc.base_mut().resolve(time);
+    let mut width = doc.width as f32;
+    let mut height = doc.height as f32;
+    content_bounds(doc.base(), doc.base().root_node().id, &mut width, &mut height);
+    unsafe {
+        *out = width;
+        *out.add(1) = height;
+    }
+    true
+}
+
+fn content_bounds(base: &BaseDocument, id: NodeId, width: &mut f32, height: &mut f32) {
+    let Some(node) = base.get_node(id) else { return };
+    if is_real_element(base, id) && let Some(rect) = node_rect(base, id) {
+        *width = width.max(rect[0] + rect[2]);
+        *height = height.max(rect[1] + rect[3]);
+    }
+    for child in &node.children {
+        content_bounds(base, *child, width, height);
+    }
+}
+
 /// Parent element of a node, or 0 at the root.
 #[unsafe(no_mangle)]
 pub extern "C" fn doopblitz_node_parent(doc: *const Doc, node: u64) -> u64 {
@@ -686,6 +730,16 @@ pub extern "C" fn doopblitz_node_info(doc: *const Doc, node: u64) -> *mut c_char
     let classes: Vec<&str> = element.attr(local_name!("class")).map(|c| c.split_whitespace().collect()).unwrap_or_default();
     let text: String = base.get_node(id).map(|n| n.text_content()).unwrap_or_default();
     let snippet: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    // Prototype interactions live as data attributes on the triggering element.
+    // Expose them with the hit-tested node so the native player can apply the
+    // same parser model as the web without executing frame JavaScript.
+    let attr = |name: &str| {
+        element
+            .attrs()
+            .iter()
+            .find(|a| &*a.name.local == name)
+            .map(|a| a.value.to_string())
+    };
     let info = serde_json::json!({
         "id": node,
         "tag": element.name.local.to_string(),
@@ -695,6 +749,16 @@ pub extern "C" fn doopblitz_node_info(doc: *const Doc, node: u64) -> *mut c_char
         "text": snippet,
         "parent": raw(element_parent(base, id)),
         "rect": node_rect(base, id),
+        "visible": element_visible(base, id),
+        "protoOn": attr("data-doop-on"),
+        "protoAction": attr("data-doop-action"),
+        "protoTransition": attr("data-doop-transition"),
+        "protoDuration": attr("data-doop-duration"),
+        "protoOverlayPosition": attr("data-doop-overlay-position"),
+        "protoOverlayOffset": attr("data-doop-overlay-offset"),
+        "protoOverlayCloseOutside": attr("data-doop-overlay-close-outside"),
+        "protoOverlayBackdrop": attr("data-doop-overlay-backdrop"),
+        "protoInteractions": attr("data-doop-interactions"),
     });
     into_c_string(info.to_string())
 }
@@ -708,6 +772,37 @@ pub extern "C" fn doopblitz_string_free(ptr: *mut c_char) {
 
 fn is_real_element(base: &BaseDocument, id: NodeId) -> bool {
     matches!(base.get_node(id).map(|n| &n.data), Some(NodeData::Element(_)))
+}
+
+/// The web runtime's `checkVisibility` for passive prototype triggers: CSS
+/// display, visibility or opacity hides the element on itself or an ancestor.
+/// Size is deliberately not considered; an empty div is a valid delay/key
+/// carrier.
+fn element_visible(base: &BaseDocument, id: NodeId) -> bool {
+    let mut current = Some(id);
+    let mut own = true;
+    while let Some(node_id) = current {
+        let Some(node) = base.get_node(node_id) else { return false };
+        if is_real_element(base, node_id) {
+            if node.taffy_display() == taffy::Display::None {
+                return false;
+            }
+            if let Some(style) = node.primary_styles() {
+                // `visibility` is inherited but a descendant may explicitly
+                // restore `visible`; its computed value on the element itself
+                // already accounts for that. Display and opacity hide the whole
+                // subtree regardless of what a descendant sets.
+                if style.clone_opacity() <= 0.0
+                    || (own && matches!(style.clone_visibility(), CssVisibility::Hidden | CssVisibility::Collapse))
+                {
+                    return false;
+                }
+            }
+        }
+        own = false;
+        current = element_parent(base, node_id);
+    }
+    true
 }
 
 fn element_parent(base: &BaseDocument, id: NodeId) -> Option<NodeId> {

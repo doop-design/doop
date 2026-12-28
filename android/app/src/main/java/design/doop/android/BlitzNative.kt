@@ -15,6 +15,10 @@ object BlitzNative {
     external fun loading(pointer:Long):Boolean
     external fun animating(pointer:Long):Boolean
     external fun pick(pointer:Long,x:Float,y:Float,selector:ByteArray?):ByteArray?
+    external fun hit(pointer:Long,x:Float,y:Float):ByteArray?
+    external fun info(pointer:Long,node:Long):ByteArray?
+    external fun queryAll(pointer:Long,selector:ByteArray):ByteArray?
+    external fun contentSize(pointer:Long,time:Double):FloatArray?
     external fun render(pointer:Long,bitmap:Bitmap,scale:Float,x:Float,y:Float,w:Float,h:Float,time:Double):Boolean
     fun paint(pointer:Long,region:RectF,density:Float,time:Double=0.0,pixelBudget:Float=2_000_000f):Bitmap {
         require(region.width()>0 && region.height()>0 && region.width().isFinite() && region.height().isFinite())
