@@ -102,7 +102,6 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
     var assignment by model::assignment
     var references by model::references
     val sending = model.sendingPrompt
-    var actionBusy by model::selectionBusy
     var deleting by remember(readOnly) { mutableStateOf<Pair<Frame, ElementSelection?>?>(null) }
     var inspector by model::inspector
     val scoped = model.promptUsesSelection
@@ -117,32 +116,6 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
         else {
             app.closeBoard()
             app.action { app.reload() }
-        }
-    }
-    fun runEdit(block: suspend () -> Unit) {
-        if (actionBusy) return
-        actionBusy = true
-        model.action {
-            try {
-                block()
-            } finally {
-                actionBusy = false
-            }
-        }
-    }
-    fun runAction(block: suspend () -> Unit) {
-        if (actionBusy) return
-        actionBusy = true
-        scope.launch {
-            try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                model.error = e.message
-            } finally {
-                actionBusy = false
-            }
         }
     }
     val selection = model.selected
@@ -374,7 +347,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                             ),
                     modifier = if (showTools) Modifier else Modifier.clearAndSetSemantics {},
                 ) {
-                    val ready = showTools && !actionBusy && selection.editableDocument
+                    val ready = showTools && !model.selectionBusy && selection.editableDocument
                     val editable = ready && model.canEdit && !selection.locked
                     CanvasSurface(backdrop, Modifier.padding(bottom = 8.dp), capsule = true) {
                         Row(
@@ -390,19 +363,19 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                             ) {
                                 val f = selection ?: return@Tool
                                 val e = model.element
-                                runAction {
+                                model.runSelectionAction(scope) {
                                     SelectionActions.copy(context, f, e)
                                     copied = true
                                 }
                             }
                             if (model.hasEditAccess) {
                                 Tool("Paste", DoopIcons.ContentPaste, model.canEdit && ready) {
-                                    runEdit { SelectionActions.paste(context, model) }
+                                    model.runSelectionAction { SelectionActions.paste(context, model) }
                                 }
                                 Tool("Duplicate selection", DoopIcons.CopyAll, editable) {
                                     val f = selection ?: return@Tool
                                     val e = model.element
-                                    runEdit {
+                                    model.runSelectionAction {
                                         if (e == null) model.addFrame(f)
                                         else
                                             model.patchFrame(
@@ -760,7 +733,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                     if (model.canEdit)
                         ActionRow("Paste", DoopIcons.ContentPaste) {
                             menu = false
-                            runEdit { SelectionActions.paste(context, model) }
+                            model.runSelectionAction { SelectionActions.paste(context, model) }
                         }
                     ActionRow("Share canvas link", DoopIcons.Link) {
                         menu = false
@@ -782,7 +755,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
             { assignment = it },
             { ref -> references = (references + ref).distinct() },
             { inspector = InspectorTarget(it) },
-            ::runAction,
+            { model.runSelectionAction(scope, it) },
             { panel = null },
         )
     }

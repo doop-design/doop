@@ -637,6 +637,24 @@ class AndroidFlowTest {
         }} finally {withContext(Dispatchers.Main) {model.dispose()};scope.cancel();client.close()}
     }
 
+    @Test fun cancelledSelectionActionReleasesToolsAndIgnoresDoubleTaps() = runBlocking {
+        val client = DoopClient(context, ServerAddress.parse(server.url("/").toString(), true))
+        val model = CanvasModel("c", client, "Designer", this)
+        val screen = Job()
+        val actions = CoroutineScope(coroutineContext + screen)
+        try {
+            var starts = 0
+            repeat(2) { model.runSelectionAction(actions) { starts++; awaitCancellation() } }
+            screen.cancelAndJoin()
+            assertFalse(model.selectionBusy)
+            assertEquals(1, starts)
+        } finally {
+            screen.cancel()
+            model.dispose()
+            client.close()
+        }
+    }
+
     @Test fun isolatedElementEditorKeepsScriptsInertAndRemapsDuplicateIds()=runBlocking {
         val f=Frame("f","c","Frame",0f,0f,200f,200f,"<html><body><script>document.body.innerHTML='EXECUTED'</script><div id='card'><label for='input'>Name</label><input id='input'></div></body></html>")
         val e=ElementSelection(f.id,f.html,"#card","div#card","",0f,0f,100f,100f)

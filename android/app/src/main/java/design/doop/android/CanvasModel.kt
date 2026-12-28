@@ -35,6 +35,7 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
         private set
     var busy by mutableStateOf(false);private set
     internal var selectionBusy by mutableStateOf(false)
+        private set
     internal val checkingElement get() = element != null && selected?.content == FrameContent.Pending
     var viewportCommand by mutableIntStateOf(0)
     var modelAccount by mutableStateOf(JSONObject());private set
@@ -172,6 +173,23 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
         val roots=comments.filter { it.string("parentId")==null && (it.string("frameId")?.let(ids::contains) ?: (it.string("pageId")==activePage)) }.map { it.getString("id") }.toSet()
         return comments.filter { (it.string("parentId") ?: it.getString("id")) in roots }
     }
+    internal fun runSelectionAction(actionScope: CoroutineScope = scope, block: suspend () -> Unit) {
+        if (selectionBusy) return
+        selectionBusy = true
+        // Enter try before a rotation can cancel a queued copy or export.
+        actionScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message
+            } finally {
+                selectionBusy = false
+            }
+        }
+    }
+
     fun action(block:suspend ()->Unit) { scope.launch { try { block() } catch(e:CancellationException) { throw e } catch(e:Exception) { error=e.message } } }
     fun start() {
         if(active || waitingForRetry || !scope.isActive) return
