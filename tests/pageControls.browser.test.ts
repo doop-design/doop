@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import type { Canvas } from '../shared/types'
+import { scanInteractions } from '../shared/prototype'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer, screenshotPath, waitForFrameZoom } from './browser'
 import { freePort, startServer, type Server } from './harness'
@@ -462,6 +464,53 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     await expect.poll(counts).toEqual([1, 2])
     await page.reload()
     await expect.poll(counts).toEqual([1, 2])
+  }, 20_000)
+
+  it('keeps a component’s prototype link inside the duplicated section', async () => {
+    const { pageId, sourceId } = await page.evaluate(async () => {
+      const base = '/api/canvases/' + location.pathname.split('/')[2]
+      const pageId = document.querySelector<HTMLElement>('[data-page-id]')!.dataset.pageId!
+      async function write(path: string, body: unknown, method = 'POST') {
+        const response = await fetch(base + path, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        if (!response.ok) throw new Error(await response.text())
+        return response.json()
+      }
+      const html = `<button data-doop-id="jumpgo" data-doop-on="click" data-doop-action="section:${pageId}/cart">Go</button>`
+      const start = await write('/frames', { name: 'Start', x: 100, y: 200, width: 180, height: 240, html })
+      await write('/components', { name: 'Continue', frameId: start.id, element: 'jumpgo' })
+      await write('/frames', { name: 'Cart', x: 400, y: 200, width: 180, height: 240 })
+      const sections = [
+        { id: 'shop', name: 'Shop', x: 50, y: 100, width: 600, height: 400 },
+        { id: 'cart', name: 'Cart', x: 360, y: 160, width: 260, height: 310 },
+      ]
+      await write(
+        '/pages/' + pageId + '/sections',
+        { changes: sections.map((after) => ({ before: null, after })) },
+        'PUT',
+      )
+      return { pageId, sourceId: start.id as string }
+    })
+    await page.reload()
+    await page.locator('[data-section-title=shop]').click()
+    await page.keyboard.down('Meta')
+    await page.keyboard.press('d')
+    await page.keyboard.up('Meta')
+    await page.waitForSelector('[data-section-title][aria-pressed=true]::-p-text(Shop copy)')
+    const { frames, pages } = await page.evaluate(async () => {
+      const data = await fetch('/api/canvases/' + location.pathname.split('/')[2])
+      return (await data.json()) as Canvas
+    })
+    const cart = pages![0]!.sections!.find((s) => s.name === 'Cart' && s.id !== 'cart')!
+    const source = frames.find((f) => f.id === sourceId)!
+    const copy = frames.find((f) => f.name === 'Start' && f.id !== sourceId)!
+    expect(source.html).toContain('data-doop-component')
+    expect(copy.html).toContain('data-doop-instance')
+    expect(scanInteractions(source.html)[0]!.interactions[0]!.section).toEqual({ pageId, sectionId: 'cart' })
+    expect(scanInteractions(copy.html)[0]!.interactions[0]!.section).toEqual({ pageId, sectionId: cart.id })
   }, 20_000)
 
   it('lands an Alt-dragged section and its screens together without moving the original', async () => {

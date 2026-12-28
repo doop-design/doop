@@ -412,11 +412,13 @@ const TARGET_ATTRS = new RegExp(
   'gi',
 )
 
-export function remapFrameTargets(
-  html: string,
-  ids: ReadonlyMap<string, string>,
-  sections?: { fromPageId: string; toPageId: string; ids?: ReadonlyMap<string, string> },
-): string {
+export interface SectionRemap {
+  fromPageId: string
+  toPageId: string
+  ids?: ReadonlyMap<string, string>
+}
+
+export function remapFrameTargets(html: string, ids: ReadonlyMap<string, string>, sections?: SectionRemap): string {
   return html.replace(
     TARGET_ATTRS,
     (_whole, name: string, value: string) =>

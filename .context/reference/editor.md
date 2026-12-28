@@ -460,7 +460,10 @@ page: [INDEX.md](INDEX.md).
   undo step, a single `transfer` (`replaceFramesTracked`), so undo never removes a replacement
   before its original is back; tests in `replaceFrames.test.ts`). Frame clips keep source IDs.
   Paste, duplicate and ⌥-drag use `copiedFrames.ts` to point prototype links within each copied
-  group at the new frames before recording history. Undo and redo relink recreated groups too.
+  group at the new frames before recording history. A copied component main becomes an instance
+  of the original template. Section copies check the returned HTML for inherited links and redirect
+  internal destinations on the instance, leaving the shared template alone. Undo and redo relink
+  recreated groups too.
   ⇧⌘U links (`setElementLink`: an
   image or SVG is wrapped in the link, other layers' content is); ⌃C is the EyeDropper. ⌘F / ⌥⌘F open
   Find in the Layers tab (above, under the canvas's links).

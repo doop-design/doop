@@ -162,7 +162,7 @@ function createCopy(clip: Clip, at: Point | { inside: string }, explicitDrag = f
       }
       return copy
     })
-    const targets = clip.pageId && { fromPageId: clip.pageId, toPageId: pageId, ids }
+    const targets = clip.pageId ? { fromPageId: clip.pageId, toPageId: pageId, ids } : undefined
     const z = frontOf(frames) ?? 0
     const { results, linkFailed } = await createFrameCopies(
       clip.frames.map(({ id, ...frame }, i) => ({
@@ -176,6 +176,7 @@ function createCopy(clip: Clip, at: Point | { inside: string }, explicitDrag = f
           html: targets ? remapFrameTargets(frame.html, new Map(), targets) : frame.html,
         },
       })),
+      targets,
     )
     const created = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
     const edit: Command<'sections'> = {

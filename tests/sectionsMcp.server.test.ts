@@ -174,7 +174,7 @@ it('keeps copied sections isolated by page and enforces view-only access', async
   await expect(call('delete_section', { section_id: section.id, pageId }, reader)).rejects.toThrow('can only view')
 })
 
-it('wires a nested section from the agent report and follows its page copy after a cold read', async () => {
+it('keeps direct and inherited section links on their own page after a cold read and a template edit', async () => {
   const { id, base, pageId, call, frame } = await setup()
   const screen = await frame(100)
   const { section: outer } = await call('create_section', { name: 'Access', frame_ids: [screen.id] })
@@ -187,30 +187,52 @@ it('wires a nested section from the agent report and follows its page copy after
     startFrameId: screen.id,
     prototype_url: pages[0].prototype_url + '&section=' + child.id,
   })
+  const jump = (action: string) => `<button data-doop-on="key:Enter" data-doop-action="${action}">Sign in</button>`
+  await call('create_component', { name: 'Jump', html: jump(target.action) })
+  await call('create_component', { name: 'Nav', html: '<nav><doop-use component="Jump"></doop-use></nav>' })
   const { frame: home } = await call('create_frame', {
     name: 'Home',
     x: 600,
     y: 160,
-    html: '<button>Return</button>',
+    html: '<button>Return</button><doop-use component="Nav"></doop-use>',
   })
   await call('edit_frame_html', {
     frame_id: home.id,
     old_str: '<button>',
     new_str: '<button data-doop-on="click" data-doop-action="' + target.action + '">',
   })
-  const { page } = await (await owner.post(base + '/pages/' + pageId + '/duplicate')).json()
+  const { page, frames } = await (await owner.post(base + '/pages/' + pageId + '/duplicate')).json()
+  const copied = frames.find((f: { name: string }) => f.name === 'Home')
   await call('update_section', { pageId: page.id, section_id: child.id, name: 'Sign in again' })
   await server.settleWrites()
   await until(() => server.dropIdle(id))
   const copy = await call('get_prototype')
   expect(copy.pages[1].sections[1].startFrameId).not.toBe(screen.id)
-  expect(copy.interactions).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ action: target.action, targetName: 'Sign in' }),
-      expect.objectContaining({ action: 'section:' + page.id + '/' + child.id, targetName: 'Sign in again' }),
-    ]),
-  )
+  const copiedTarget = {
+    frameId: copied.id,
+    action: 'section:' + page.id + '/' + child.id,
+    targetName: 'Sign in again',
+  }
+  for (const on of ['click', 'key:Enter']) {
+    expect(copy.interactions).toContainEqual(
+      expect.objectContaining({ frameId: home.id, on, action: target.action, targetName: 'Sign in' }),
+    )
+    expect(copy.interactions).toContainEqual(expect.objectContaining({ ...copiedTarget, on }))
+  }
   for (const link of copy.interactions) expect(link).not.toHaveProperty('problem')
+
+  const parent = pages[0].sections[0]
+  await call('update_component', { component: 'Jump', html: jump(parent.action) })
+  await call('delete_section', { pageId, section_id: child.id })
+  await expect
+    .poll(async () => (await call('get_prototype')).interactions, { timeout: 10_000 })
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ frameId: home.id, on: 'click', problem: expect.stringContaining('does not exist') }),
+        expect.objectContaining({ frameId: home.id, on: 'key:Enter', action: parent.action, targetName: 'Access' }),
+        expect.objectContaining({ ...copiedTarget, on: 'key:Enter' }),
+      ]),
+    )
 })
 
 it('reviews the current nested flow across agent and HTTP handoff, reloads and copies', async () => {
