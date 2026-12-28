@@ -16,9 +16,14 @@ export function PrototypePage({ canvasId, guest = false }: { canvasId: string; g
   /* read once: later navigations rewrite ?frame= as the flow moves on */
   const [query] = useState(() => new URLSearchParams(location.search))
   const [opening, setOpening] = useState<{ frameId: string; section?: SectionDestination } | null>(null)
-  const ready = useStore(
-    (s) => !query.has('section') || !s.canvas || pageHtmlReady(s, query.get('page') ?? canvasPages(s.canvas)[0]!.id),
-  )
+  const requestedPage = query.get('page')
+  const sectionId = query.get('section')
+  const ready = useStore((s) => {
+    if (sectionId === null || !s.canvas) return true
+    const pages = canvasPages(s.canvas)
+    const page = requestedPage === null ? pages[0] : pages.find((p) => p.id === requestedPage)
+    return !page?.sections?.some((section) => section.id === sectionId) || pageHtmlReady(s, page.id)
+  })
   const t = useT()
 
   useEffect(() => {
@@ -46,8 +51,7 @@ export function PrototypePage({ canvasId, guest = false }: { canvasId: string; g
   if (opening) return <PrototypePlayer startFrameId={opening.frameId} startSection={opening.section} syncUrl />
   if (!ready) return <div className="fixed inset-0 bg-code" aria-busy />
   const requested = query.get('frame')
-  const pageId = query.get('page') ?? canvasPages(canvas)[0]!.id
-  const sectionId = query.get('section')
+  const pageId = requestedPage ?? canvasPages(canvas)[0]!.id
   const section = sectionId === null ? undefined : { pageId, sectionId }
   const start = section
     ? sectionStartFrame(canvas, section)

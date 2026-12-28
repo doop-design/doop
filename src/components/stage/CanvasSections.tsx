@@ -62,7 +62,7 @@ const CopyFrame = memo(function CopyFrame({ frame }: { frame: Frame }) {
   )
 })
 
-function SectionTitle({
+const SectionTitle = memo(function SectionTitle({
   section,
   selected,
   editable,
@@ -230,7 +230,7 @@ function SectionTitle({
       )}
     </div>
   )
-}
+})
 
 export const CanvasSections = memo(function CanvasSections({
   stage,

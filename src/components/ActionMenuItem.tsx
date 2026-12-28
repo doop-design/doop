@@ -79,19 +79,18 @@ export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
   )
 }
 
-async function setThumbnail(frame: Frame, picked: boolean) {
+function setThumbnail(frame: Frame, picked: boolean) {
   const s = useStore.getState()
   const before = s.canvas?.thumbnailFrameId ?? null
   const next = picked ? frame.id : null
   s.setThumbnailLocal(next)
-  try {
-    await api.setCanvasThumbnail(frame.canvasId, next)
-  } catch (err) {
-    const current = useStore.getState()
-    if (current.canvas?.id === frame.canvasId && (current.canvas.thumbnailFrameId ?? null) === next)
-      current.setThumbnailLocal(before)
-    s.pushNotice(errorMessage(err, translate('stage.thumbnailFailed')))
-  }
+  beginMutation(frame.canvasId).submit(api.setCanvasThumbnail(frame.canvasId, next), {
+    rollback() {
+      const current = useStore.getState()
+      if ((current.canvas?.thumbnailFrameId ?? null) === next) current.setThumbnailLocal(before)
+    },
+    failure: (err) => errorMessage(err, translate('stage.thumbnailFailed')),
+  })
 }
 
 export function FrameThumbnailItem({
@@ -108,7 +107,7 @@ export function FrameThumbnailItem({
   const Item = dropdown ? DropdownMenuItem : ContextMenuItem
   const label = active ? t('stage.removeThumbnail') : t(sectionStart ? 'stage.startThumbnail' : 'stage.setAsThumbnail')
   return (
-    <Item onSelect={() => void setThumbnail(frame, !active)}>
+    <Item onSelect={() => setThumbnail(frame, !active)}>
       {sectionStart ? (
         <span className="min-w-0">
           {label}

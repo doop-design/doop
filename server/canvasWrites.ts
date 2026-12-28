@@ -13,7 +13,7 @@ import * as actions from './actions.ts'
 import type { PreparedEdit } from './actions/frames.ts'
 import { isActorCanvas, onCommittedWrites, whenBehind } from './actorFrames.ts'
 import { noteActorCanvasOpened, pendingSeed, seedNewActorCanvas } from './actorCanvases.ts'
-import { actorFeeding, applyCommittedWrite, catchUpTo, runOnActor } from './actorHost.ts'
+import { actorFeeding, applyCommittedWrite, catchUpTo, recover, runOnActor } from './actorHost.ts'
 import { onActorMade, onActorOpened } from './actorLoad.ts'
 import { wireEditSettings } from './actorEditSettings.ts'
 import { requireFeeder } from './actorWriters.ts'
@@ -805,6 +805,10 @@ export type CanvasWriteResult<C extends CanvasWrite> =
 function writerOf(canvasId: string): 'actor' | 'server' | undefined {
   if (isActorCanvas(canvasId)) return 'actor'
   return store.getCanvas(canvasId)?.frameStore === 'actor' ? undefined : 'server'
+}
+
+export async function settleSectionMove(canvasId: string) {
+  if (writerOf(canvasId) === 'actor') await recover(canvasId)
 }
 
 /** A browser's edit sent to its canvas's actor whose answer was lost, sent again through the app API

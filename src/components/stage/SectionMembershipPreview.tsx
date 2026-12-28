@@ -104,9 +104,9 @@ export function SectionMembershipPreview({
   const changes: Change[] = []
   const targets = new Set<CanvasSection>()
   if (proposed !== sections) {
-    for (const item of sections) {
-      if (draft?.sections.has(item.id)) continue
-      const from = sectionParent(item, sections)
+    for (const original of sections) {
+      const item = draft?.sections.get(original.id) ?? original
+      const from = sectionParent(original, sections)
       const to = sectionParent(item, proposed)
       if (from?.id !== to?.id) changes.push({ item, from, to })
     }

@@ -3,8 +3,7 @@ import { canvasPages } from '../shared/pages.ts'
 import { applySectionChanges, MAX_SECTIONS } from '../shared/sectionWrites.ts'
 import type { Actor, Canvas, CanvasSection } from '../shared/types.ts'
 import * as actions from './actions.ts'
-import { recover } from './actorHost.ts'
-import { runCanvasWrite } from './canvasWrites.ts'
+import { runCanvasWrite, settleSectionMove } from './canvasWrites.ts'
 import type { sectionEdit } from './sectionSchemas.ts'
 
 type Result =
@@ -20,7 +19,7 @@ export async function writeSections(
   actor: Actor,
 ): Promise<Result> {
   if (uncertain.has(canvas)) {
-    await recover(canvas.id)
+    await settleSectionMove(canvas.id)
     uncertain.delete(canvas)
   }
   const page = canvasPages(canvas).find((p) => p.id === pageId)
@@ -33,7 +32,7 @@ export async function writeSections(
   if (sections.length > MAX_SECTIONS)
     return { ok: false, status: 400, error: `A page holds at most ${MAX_SECTIONS} sections.` }
   if (edit.frames.length) {
-    if (canvas.frameStore === 'actor') uncertain.add(canvas)
+    uncertain.add(canvas)
     const moved = await runCanvasWrite(canvas.id, { type: 'move-frames', pageId, frames: edit.frames, sections, actor })
     uncertain.delete(canvas)
     if (!moved) return { ok: false, status: 409, error: 'Frames changed. Please try again.', sections: current }

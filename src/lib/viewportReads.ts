@@ -98,6 +98,9 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
       const order = viewportOrder(waiting, useCamera.getState().viewport, window.innerWidth, window.innerHeight)
       for (const id of order) keep.add(id)
     }
+    if (waiting.length && canvas.pages?.find((p) => p.id === state.activePageId)?.sections?.length) {
+      for (const f of waiting) if (f.hidden) keep.add(f.id)
+    }
     const drop = canvas.frames.filter((f) => !keep.has(f.id) && (!state.pendingFrames[f.id] || f.html !== ''))
     if (drop.length) {
       const pendingFrames = { ...state.pendingFrames }
@@ -178,6 +181,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     useStore.subscribe((s, prev) => {
       if (
         s.activePageId !== prev.activePageId ||
+        s.canvas?.pages !== prev.canvas?.pages ||
         s.canvas?.frames !== prev.canvas?.frames ||
         s.selectedIds !== prev.selectedIds ||
         s.pendingFrames !== prev.pendingFrames

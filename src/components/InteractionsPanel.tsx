@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import type { Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
 import {
@@ -186,17 +186,17 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
   )
 }
 
-function SectionHint({ section }: { section: SectionDestination }) {
+const SectionHint = memo(function SectionHint({ section }: { section: SectionDestination }) {
   const t = useT()
-  const canvas = useStore((s) => s.canvas)
-  const ready = useStore((s) => pageHtmlReady(s, section.pageId))
-  const missing = canvas && ready && !sectionStartFrame(canvas, section)
+  const missing = useStore(
+    (s) => !!s.canvas && pageHtmlReady(s, section.pageId) && !sectionStartFrame(s.canvas, section),
+  )
   return (
     <p className={missing ? 'text-caption text-accent-ink' : 'text-caption text-ink-soft'}>
       {t(missing ? 'panels.protoSectionUnavailable' : 'inspector.sectionResume')}
     </p>
   )
-}
+})
 
 function InteractionRow({
   index,

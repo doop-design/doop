@@ -196,6 +196,16 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await page.keyboard.press('Escape')
     await page.mouse.up()
     await waitForPreviewToClear()
+
+    const title = await rect('[data-section-title="entry"]')
+    await page.mouse.move(title.x + 5, title.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(title.x - width / 2, title.y + 5, { steps: 4 })
+    await page.waitForSelector('[data-section-child-change="entry"][data-from-section="flow"]')
+    expect(await changes()).toEqual([])
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await waitForPreviewToClear()
   })
 
   it('previews an inspector drag with its frames and cancels or undoes the whole change', async () => {

@@ -8,7 +8,7 @@ import { useStore } from '../store'
 import { currentMe, offersUpgrade } from '../me'
 import { openUpgrade } from '../upgrade'
 import { offersFeedback, openFeedback } from '../feedback'
-import { sectionExportFrames, wrapInSection } from '../sections'
+import { removeSelectedSections, sectionExportFrames, wrapInSection } from '../sections'
 import { currentPageCanvas } from '../pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
@@ -407,8 +407,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     keys: [{ key: 'Backspace' }, { key: 'Delete' }],
     hintOnly: true,
     edit: true,
-    enabled: hasSelection,
-    run: () => deleteSelection(),
+    enabled: () => !!store().selectedSectionId || hasSelection(),
+    run: () => (store().selectedSectionId ? removeSelectedSections() : deleteSelection()),
   },
   { id: 'find', label: 'actions.find', menu: 'edit', section: 2, keys: [mod('f')], run: () => h()?.openFind('find') },
   { id: 'find-next', label: 'actions.findNext', menu: 'edit', section: 2, run: () => h()?.findStep(1) },

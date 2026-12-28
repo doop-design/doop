@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import type { CanvasSection } from '../../shared/types'
 import { useT } from '../lib/i18n'
 import { isComposingEnter } from '../lib/keys'
@@ -7,10 +7,10 @@ import { useStore } from '../lib/store'
 import { SectionIcon } from './ui/icons'
 import { Input } from './ui/input'
 
-export function SectionMarker({ section }: { section: CanvasSection }) {
+export const SectionMarker = memo(function SectionMarker({ section }: { section: CanvasSection }) {
   const color = section.color && `color-mix(in srgb, ${section.color} 60%, var(--ink))`
   return <SectionIcon size="rail" className="flex-none text-ink-faint" style={{ color }} />
-}
+})
 
 export function SectionName({
   section,
@@ -31,10 +31,10 @@ export function SectionName({
       inputSize="auto"
       className={
         sidebar
-          ? 'h-6 min-w-0 flex-1 rounded-row bg-surface px-1 text-label shadow-elevation-1-focus desktop:text-label'
+          ? 'h-6 min-w-0 flex-1 rounded-row bg-surface px-1 shadow-elevation-1-focus desktop:text-label'
           : done
             ? 'mx-2 h-7 w-44 text-inherit'
-            : 'h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body phone:min-h-10'
+            : 'h-7 min-w-0 flex-1 truncate rounded-row px-1 font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body phone:min-h-10'
       }
       autoFocus={!!done}
       maxLength={100}

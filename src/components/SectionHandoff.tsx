@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { readingOrder } from '../../shared/frameOrder'
 import { frameStatusOf, isReopened } from '../../shared/frameStatuses'
 import { pageFrames } from '../../shared/pages'
@@ -15,7 +15,7 @@ import { resourcesOf } from '../lib/frameCompose'
 import { useFrameSaves } from '../lib/frameSaves'
 import { getLocale, useT, type Translate } from '../lib/i18n'
 import { pageHtmlReady } from '../lib/pages'
-import { useSectionDraft } from '../lib/sectionEdits'
+import { useFrameSectionDrag, useSectionDraft } from '../lib/sectionEdits'
 import { saveSectionHandoff } from '../lib/sectionHandoff'
 import { focusSection } from '../lib/sections'
 import { canApproveOpenCanvas, useStore, type State } from '../lib/store'
@@ -67,12 +67,14 @@ function signedSections(canvas: ClientCanvas, page: CanvasPageInfo, { pendingFra
   }
   const cached = pages.get(page.id)
   if (cached && cached.pendingFrames === pendingFrames && cached.stalePages === stalePages) return cached.marks
+  const design = handoffDesigns(resourcesOf(canvas))
+  const dragging = useFrameSectionDrag.getState()
+  const originals = dragging && new Map(dragging.frames.map((frame) => [frame.id, frame]))
   const marks = pageHtmlReady({ canvas, pendingFrames, stalePages }, page.id)
-    ? pageSectionHandoffs(
-        page,
-        page.sectionHandoffs?.length ? pageFrames(canvas, page.id) : [],
-        handoffDesigns(resourcesOf(canvas)),
-      )
+    ? pageSectionHandoffs(page, page.sectionHandoffs?.length ? pageFrames(canvas, page.id) : [], (frame) => {
+        const original = originals?.get(frame.id)
+        return design(original?.html === frame.html ? original : frame)
+      })
     : undefined
   pages.set(page.id, { marks, pendingFrames, stalePages })
   return marks
@@ -80,7 +82,7 @@ function signedSections(canvas: ClientCanvas, page: CanvasPageInfo, { pendingFra
 
 type MarkProps = { sectionId: string; pageId?: string; label?: boolean; onCanvas?: boolean }
 
-export function SectionHandoffMark({ sectionId, pageId, label, onCanvas }: MarkProps) {
+export const SectionHandoffMark = memo(function SectionHandoffMark({ sectionId, pageId, label, onCanvas }: MarkProps) {
   const t = useT()
   const original = useSectionDraft((draft) => draft?.original)
   const mark = useStore((s): Mark | undefined => {
@@ -111,7 +113,7 @@ export function SectionHandoffMark({ sectionId, pageId, label, onCanvas }: MarkP
       {label && text}
     </span>
   )
-}
+})
 
 export function SectionHandoffMenu({ pages, onFocus }: { pages: CanvasPageInfo[]; onFocus?: () => void }) {
   const t = useT()

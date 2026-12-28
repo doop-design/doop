@@ -1,4 +1,5 @@
 import { sectionStartFrame } from '../../shared/prototype'
+import { beginMutation } from './editorMutation'
 import { t } from './i18n'
 import { pageHtmlReady } from './pages'
 import { pageLink } from './pageLink'
@@ -27,13 +28,14 @@ async function copyLink(sectionId: string, pageId: string | null, prototype: boo
     state.pushNotice(t('panels.protoSectionUnavailable'))
     return
   }
+  const { current } = beginMutation(state.canvas.id)
   try {
     const url = prototype
       ? new URL(prototypePath(state.canvas.id, { pageId, sectionId }), location.origin).href
       : sectionLink(state.canvas.id, pageId, sectionId)
     await navigator.clipboard.writeText(url)
-    state.pushNotice(t('stage.linkCopied'))
+    if (current()) state.pushNotice(t('stage.linkCopied'))
   } catch {
-    state.pushNotice(t('stage.copyClipboardFailed'))
+    if (current()) state.pushNotice(t('stage.copyClipboardFailed'))
   }
 }

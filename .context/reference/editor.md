@@ -345,7 +345,8 @@ page: [INDEX.md](INDEX.md).
   Changes to a screen, its shared styles, its enclosing section or the nested structure
   can mark the enclosing sections **Changed**. Moving the whole flow intact preserves
   approval. The server expands and compares designs in bounded worker batches. A stale draft
-  cannot overwrite a newer handoff. The server checks approval
+  cannot overwrite a newer handoff. Clearing a handoff restores the unsigned version for
+  the same design, so an open draft from that unsigned version is still valid. The server checks approval
   rights and refuses sign-off on an empty section or while a member is streaming.
   See `sectionHandoff.browser.test.ts` and `pageControls.browser.test.ts`.
 

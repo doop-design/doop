@@ -230,8 +230,8 @@ export function pasteSections(at?: Point) {
   const raw = localStorage.getItem(SECTION_CLIP_KEY)
   if (!raw) return
   try {
-    const clip: Clip = JSON.parse(raw)
-    if (!Array.isArray(clip.sections) || !clip.sections.length || !Array.isArray(clip.frames)) return
+    const clip: unknown = JSON.parse(raw)
+    if (!validLayout(clip, true)) return useStore.getState().pushNotice(t('stage.sectionSaveFailed'))
     const position = at
       ? clientToWorld(at.x, at.y)
       : frameCenterPosition(useCamera.getState().viewport, stageViewportSize(), boundsOf(clip.sections)!)
@@ -245,9 +245,11 @@ function validBox(box: Box) {
   return [box.x, box.y, box.width, box.height].every(Number.isFinite) && box.width > 0 && box.height > 0
 }
 
-function validLayout({ sections, frames, pageId }: Clip, branch: boolean) {
+function validLayout(value: unknown, branch: boolean): value is Clip {
+  if (!value || typeof value !== 'object' || !('sections' in value) || !('frames' in value)) return false
+  const { sections, frames } = value
   if (!Array.isArray(sections) || !Array.isArray(frames) || (branch ? !sections.length : !frames.length)) return false
-  if (pageId !== undefined && typeof pageId !== 'string') return false
+  if ('pageId' in value && typeof value.pageId !== 'string') return false
   if (sections.length > MAX_SECTIONS || new Set(sections.map((s) => s.id)).size !== sections.length) return false
   if (sections.some((s) => !validBox(s) || !s.id || typeof s.id !== 'string' || typeof s.name !== 'string'))
     return false
@@ -270,7 +272,7 @@ export function pasteIntoSection(section: CanvasSection) {
     return
   try {
     const raw = localStorage.getItem(SECTION_CLIP_KEY)
-    const clip: Clip = raw ? JSON.parse(raw) : { sections: [], frames: readFrameClip() }
+    const clip: unknown = raw ? JSON.parse(raw) : { sections: [], frames: readFrameClip() }
     if (!validLayout(clip, !!raw)) return state.pushNotice(t('stage.sectionSaveFailed'))
     createCopy(clip, { inside: section.id })
   } catch {

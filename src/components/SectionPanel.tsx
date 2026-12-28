@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties } from 'react'
+import { memo, useMemo, type CSSProperties } from 'react'
 import { DEFAULT_SECTION_PADDING, DEFAULT_SECTION_RADIUS, MAX_SECTION_RADIUS } from '../../shared/sectionGeometry'
 import type { CanvasSection } from '../../shared/types'
 import { useSectionFields } from '../hooks/use-section-fields'
@@ -59,6 +59,21 @@ function closeSectionPanel(surface: PanelSurface) {
   s.closeProperties()
 }
 
+const SectionRow = memo(function SectionRow({ section, pageId }: { section: CanvasSection; pageId?: string }) {
+  return (
+    <Pressable
+      title={section.name}
+      className="flex h-7 items-center gap-1.5 rounded-row px-1 text-label text-ink hover:bg-sub phone:h-10"
+      onClick={() => (pageId ? focusSection(pageId, section.id) : useStore.getState().selectSection(section.id))}
+    >
+      <SectionMarker section={section} />
+      <span className="min-w-0 flex-1 truncate">{section.name}</span>
+      <SectionHandoffMark sectionId={section.id} pageId={pageId} />
+      <ChevronRightIcon size="rail" className="shrink-0 text-ink-faint" />
+    </Pressable>
+  )
+})
+
 function SectionGroup({ surface, style, readOnly }: PanelProps) {
   const t = useT()
   const ids = useStore((s) => s.selectedSectionIds)
@@ -73,16 +88,7 @@ function SectionGroup({ surface, style, readOnly }: PanelProps) {
       <PanelBody>
         <div className="flex flex-col gap-1 px-3 py-2.5">
           {sections.map((section) => (
-            <Pressable
-              key={section.id}
-              className="flex h-7 items-center gap-1.5 rounded-row px-1 text-label hover:bg-sub phone:h-10"
-              onClick={() => useStore.getState().selectSection(section.id)}
-            >
-              <SectionMarker section={section} />
-              <span className="min-w-0 flex-1 truncate">{section.name}</span>
-              <SectionHandoffMark sectionId={section.id} />
-              <ChevronRightIcon size="rail" className="shrink-0 text-ink-faint" />
-            </Pressable>
+            <SectionRow key={section.id} section={section} />
           ))}
         </div>
         {!readOnly && (
@@ -262,17 +268,7 @@ function SectionProperties({
           <PropertySection title={t('stage.nestedSections')}>
             <div className="-mx-1 max-h-36 overflow-y-auto">
               {children.map((child) => (
-                <Pressable
-                  key={child.id}
-                  title={child.name}
-                  className="flex h-7 items-center gap-1.5 rounded-row px-1 text-label text-ink hover:bg-sub phone:h-10"
-                  onClick={() => focusSection(pageId, child.id)}
-                >
-                  <SectionMarker section={child} />
-                  <span className="min-w-0 flex-1 truncate">{child.name}</span>
-                  <SectionHandoffMark sectionId={child.id} />
-                  <ChevronRightIcon size="rail" className="shrink-0 text-ink-faint" />
-                </Pressable>
+                <SectionRow key={child.id} section={child} pageId={pageId} />
               ))}
             </div>
           </PropertySection>
