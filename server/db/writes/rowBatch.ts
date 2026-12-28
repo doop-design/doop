@@ -21,7 +21,7 @@ type Steps = (tx: Pick<Db, 'delete' | 'execute'>) => Promise<void>
 type Order = (write: () => Promise<void>) => Promise<void>
 
 /**
- * The rows an operation changed, as its commit stores them (server/journal.ts): in one statement, so
+ * The rows an operation changed, as its commit stores them (server/db/writes/journal.ts): in one statement, so
  * all of them land or none does, and no transaction is held open while other work runs (PGlite has
  * a single connection). A row changed twice is written once, as it was last. Every write here may be
  * made a second time (`store`).

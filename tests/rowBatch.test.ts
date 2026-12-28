@@ -15,7 +15,7 @@ vi.mock('../server/db/index.ts', async () => {
 
 const { RowBatch } = await import('../server/db/writes/rowBatch.ts')
 const { db } = await import('../server/db/index.ts')
-const { recordUndo, storeRow, transaction } = await import('../server/journal.ts')
+const { recordUndo, storeRow, transaction } = await import('../server/db/writes/journal.ts')
 const { listGuidelineVersions, saveGuidelineVersion, saveFrameNow, saveFramePositions } =
   await import('../server/db/persist.ts')
 const t = await import('../server/db/schema.ts')

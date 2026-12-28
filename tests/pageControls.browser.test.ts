@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import type { Canvas } from '../shared/types'
 import { scanInteractions } from '../shared/prototype'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer, screenshotPath, waitForFrameZoom } from './browser'
 import { freePort, startServer, type Server } from './harness'
 

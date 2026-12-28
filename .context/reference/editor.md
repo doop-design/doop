@@ -507,7 +507,7 @@ page: [INDEX.md](INDEX.md).
   page's start frame if inside, then to the first screen in reading order. Hidden frames and
   standalone canvas elements are skipped. A missing or empty destination shows a notice and
   leaves history untouched. Back and Forward use the actual frames visited.
-- MCP and the Doop Agent share the `get_prototype` reader (`server/prototypeIndex.ts`). Its
+- MCP and the Doop Agent share the `get_prototype` reader (`server/canvas/prototypeIndex.ts`). Its
   section entries include the parent, playable count, starting screen, action and prototype
   link. The reader flags missing or empty section destinations. It snapshots
   frame order, names, flow starts and documents in one turn. One worker expands compact instances
