@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Frame as PuppeteerFrame, Page } from 'puppeteer-core'
+import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, frameBarrier, nextFrames, pagePerTest } from './browser'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
@@ -22,8 +23,8 @@ type Fixture = {
   setViewport: (viewport: { x: number; y: number; zoom: number }) => void
 }
 
-const doc = (body: string) =>
-  `<!doctype html><html><head><style>*{margin:0}button{display:block;width:160px;height:60px}</style></head><body>${body}</body></html>`
+const doc = (body: string, head = '') =>
+  `<!doctype html><html><head><style>*{margin:0}button{display:block;width:160px;height:60px}</style>${head}</head><body>${body}</body></html>`
 
 const frame = (id: string, body: string, x = 0): Frame => ({
   id,
@@ -1052,6 +1053,127 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await page.waitForFunction(() => !document.querySelector('[data-proto-overlay]'))
       await sleep(300)
       expect(await overlays()).toEqual([])
+    })
+
+    const editMenu = (head: string) =>
+      page.evaluate(
+        (html) => (window as unknown as Fixture).editFrame('dropmenu', html),
+        doc('<button style="border-radius:24px;box-shadow:0 2px 4px #1234">Menu</button>', head),
+      )
+    const hasShadow = () =>
+      page.$eval('[data-proto-overlay]', (el) =>
+        [el, el.querySelector('iframe')!.parentElement!].some((box) => getComputedStyle(box).boxShadow !== 'none'),
+      )
+
+    it('shows the screen through a rounded overlay across light and dark color schemes', async () => {
+      await editMenu('<style>button:hover { background: rgb(0 0 0 / 50%) }</style>')
+      await page.evaluate(() => document.documentElement.classList.add('dark'))
+      const home = await screen('home')
+      const base = 'iframe[data-doop-proto-frame="home"]'
+      expect(await page.$eval(base, (el) => getComputedStyle(el).backgroundColor)).toBe('rgb(255, 255, 255)')
+      await home.evaluate(() => {
+        document.body.style.background = '#204060'
+      })
+      const selector = '[data-proto-overlay="dropmenu"]'
+      await clickUntil(home, '#sticky', async () => !!(await page.$(selector)))
+      const menu = await screen('dropmenu')
+      await page.waitForFunction(
+        () => getComputedStyle(document.querySelector('[data-proto-overlay]')!).opacity === '1',
+      )
+
+      const { left, top } = await box(selector)
+      const corner = async () => {
+        const png = await page.screenshot({ clip: { x: left + 1, y: top + 1, width: 1, height: 1 } })
+        return (await sharp(png).removeAlpha().raw().toBuffer()).toString('hex')
+      }
+      expect(await corner()).toBe('204060')
+      expect(await hasShadow()).toBe(false)
+      await page.mouse.move(left + 30, top + 30)
+      await menu.waitForSelector('button:hover')
+      await frameBarrier(page, '[data-proto-overlay] iframe')
+      expect(await corner()).toBe('204060')
+      expect(await hasShadow()).toBe(false)
+
+      /* A translucent hover tint blends with the screen underneath the menu. */
+      await editMenu('<style>body:hover { background: rgb(0 0 0 / 50%) }</style>')
+      await expect.poll(corner).toBe('102030')
+      expect(await hasShadow()).toBe(false)
+
+      /* A translucent gradient still blends with the screen. */
+      await editMenu('<style>body:hover { background: linear-gradient(#0008, #0008) }</style>')
+      await expect.poll(corner).toBe('0f1e2d')
+      expect(await hasShadow()).toBe(false)
+      await page.mouse.move(5, 5)
+      await expect.poll(corner).toBe('204060')
+
+      await page.evaluate(() => document.documentElement.classList.remove('dark'))
+      await editMenu('<meta name="color-scheme" content="dark">')
+      await menu.waitForSelector('meta[name="color-scheme"]')
+      await expect.poll(corner).toBe('204060')
+
+      /* Transparent pixels in a dark document must not pick up a dark canvas. */
+      await editMenu(`<style>
+        html { color-scheme: dark }
+        body:hover { background: linear-gradient(transparent, transparent) }
+      </style>`)
+      await page.mouse.move(left + 30, top + 30)
+      await menu.waitForFunction(() => getComputedStyle(document.body).backgroundImage !== 'none')
+      await frameBarrier(page, '[data-proto-overlay] iframe')
+      expect(await corner()).toBe('204060')
+      expect(await hasShadow()).toBe(false)
+
+      /* When html paints an image, an opaque body only fills its own rounded box. */
+      const image = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+      await editMenu(`<style>
+        html { color-scheme: dark; background: url("data:image/svg+xml,${image}") }
+        body { background: white; border-radius: 24px }
+      </style>`)
+      await menu.waitForFunction(() => getComputedStyle(document.documentElement).backgroundImage.startsWith('url('))
+      await frameBarrier(page, '[data-proto-overlay] iframe')
+      expect(await corner()).toBe('204060')
+      expect(await hasShadow()).toBe(false)
+    })
+
+    it('updates the overlay shadow when a root gains or loses a background', async () => {
+      await editMenu('<style>body { transition: background-color .2s } body:hover { background: white }</style>')
+      const home = await screen('home')
+      const selector = '[data-proto-overlay="dropmenu"]'
+      await clickUntil(home, '#sticky', async () => !!(await page.$(selector)))
+      const menu = await screen('dropmenu')
+      const { left, top } = await box(selector)
+      await expect.poll(hasShadow).toBe(false)
+      await page.mouse.move(left + 30, top + 30)
+      await expect.poll(hasShadow).toBe(true)
+      /* Hold the fade halfway so a shadow that only clears at the end fails the test. */
+      await menu.evaluate(() => {
+        document.body.addEventListener(
+          'transitionstart',
+          () => {
+            const fade = document.body.getAnimations()[0]!
+            fade.pause()
+            fade.currentTime = 100
+          },
+          { once: true },
+        )
+      })
+      await page.mouse.move(5, 5)
+      await menu.waitForFunction(() => document.body.getAnimations()[0]?.playState === 'paused')
+      await expect.poll(hasShadow).toBe(false)
+      await menu.evaluate(() => document.body.getAnimations()[0]!.finish())
+      await frameBarrier(page, '[data-proto-overlay] iframe')
+      await expect.poll(hasShadow).toBe(false)
+
+      await editMenu(`<style>
+        html { background: linear-gradient(red, blue) white }
+        html:focus-within { background: none }
+      </style>`)
+      await expect.poll(hasShadow).toBe(true)
+      await menu.focus('button')
+      await expect.poll(hasShadow).toBe(false)
+      await menu.$eval('button', (button) => button.blur())
+      await expect.poll(hasShadow).toBe(true)
+      await editMenu('<style>html { color-scheme: dark }</style>')
+      await expect.poll(hasShadow).toBe(false)
     })
 
     it('keeps an overlay that does not close outside open on an outside click', async () => {

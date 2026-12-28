@@ -219,6 +219,20 @@ function painted(el: Element): boolean {
   return colorAlphaOf(cs.backgroundColor) > 0 || cs.backgroundImage !== 'none'
 }
 
+/** A browser paints a solid canvas if the iframe and its document disagree on color-scheme.
+ *  Match the document's scheme so translucent fills blend with the screen underneath. */
+export function transparentOverlayScheme(): string | undefined {
+  const root = document.documentElement
+  /* The body supplies the canvas background only when html paints nothing.
+     Images and gradients can have holes. Only an opaque base color guarantees coverage. */
+  const canvas = document.body && !painted(root) ? document.body : root
+  if (colorAlphaOf(getComputedStyle(canvas).backgroundColor) === 1) return
+  const scheme = getComputedStyle(root).colorScheme
+  if (scheme && scheme !== 'normal') return scheme
+  /* A meta tag can select a dark canvas while the computed property still reads "normal". */
+  return document.querySelector<HTMLMetaElement>('meta[name="color-scheme" i]')?.content || 'normal'
+}
+
 function coversFrame(el: Element): boolean {
   const r = el.getBoundingClientRect()
   const w = document.documentElement.clientWidth
