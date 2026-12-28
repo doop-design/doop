@@ -347,8 +347,10 @@ page: [INDEX.md](INDEX.md).
   approval. The server expands and compares designs in bounded worker batches. A stale draft
   cannot overwrite a newer handoff. Clearing a handoff restores the unsigned version for
   the same design, so an open draft from that unsigned version is still valid. The server checks approval
-  rights and refuses sign-off on an empty section or while a member is streaming.
-  See `sectionHandoff.browser.test.ts` and `pageControls.browser.test.ts`.
+  rights and refuses sign-off on an empty section or while a member is streaming. For actor
+  canvases, it checks the stored streams even after a server restart. If the actor revision
+  changes during review, the approver must review the section again.
+  See `sectionHandoff.browser.test.ts`, `pageControls.browser.test.ts` and `sectionsMcp.server.test.ts`.
 
 - Picked elements: the store alone knows what is picked (`selectedElement`, `selectedElements`), whoever picked
   it: a click, a Layers row, a link, ⌘G, the caret of a text edit. `frame/useFrameSelection.ts` turns a click into a

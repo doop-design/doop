@@ -7,7 +7,9 @@ import { sectionHandoff, type SectionHandoff } from '../shared/sectionHandoff.ts
 import type { Actor, Canvas, CanvasPageInfo, CanvasSection, Frame } from '../shared/types.ts'
 import { canApproveCanvas } from './access.ts'
 import * as actions from './actions.ts'
-import { chunksBySize } from './chunks.ts'
+import { appliedRevision } from './actorWriters.ts'
+import { backendNamed } from './canvasBackend.ts'
+import { chunksBySize, chunksOf } from './chunks.ts'
 import { resourcesOf } from './frameCompose.ts'
 import { carriesHtml, htmlKey } from './frameHtml.ts'
 import { documentSize, frameSnapshots, readBatchChars } from './frameSnapshot.ts'
@@ -65,20 +67,35 @@ export async function withSectionReview<T>(
     const start = target(canvas, pageId, sectionId)
     if (!start) return work()
     const members = sectionContents(start.section, start.page.sections ?? [], start.frames).frames
+    const revision = appliedRevision(canvas.id)
     const { resources, designs } = await prepareDesigns(canvas, members)
+    const retry = () => new RetryLaterError('The section changed while loading. Review it again.')
+
+    // Streams can outlive this server. The actor accepts at most 1,000 frame IDs per read.
+    const durableStreams = new Set<string>()
+    const backend = backendNamed(canvas.frameStore)
+    for (const batch of chunksOf(members, 1000)) {
+      const read = backend.readStreams(
+        canvas.id,
+        batch.map((frame) => frame.id),
+      )
+      if (!read) break
+      const stored = await read
+      if (stored.revision !== revision || stored.revision !== appliedRevision(canvas.id)) throw retry()
+      for (const id of stored.streaming) durableStreams.add(id)
+    }
 
     const current = target(canvas, pageId, sectionId)
     if (!current) return work()
     const { page, section, frames } = current
     const live = resourcesOf(canvas)
-    const retry = () => new RetryLaterError('The section changed while loading. Review it again.')
     if (!isDeepStrictEqual(resources, { ...live, components: live.components.map(wireComponent) })) throw retry()
     const review = sectionHandoff(page, section, frames, (frame) => {
       const hash = carriesHtml(frame) && designs.get(htmlKey(frame))
       if (!hash) throw retry()
       return hash
     })
-    const streaming = review.frames.some((frame) => actions.isFrameStreaming(frame.id))
+    const streaming = review.frames.some((frame) => durableStreams.has(frame.id) || actions.isFrameStreaming(frame.id))
     return work({ page, section, review, streaming })
   } finally {
     release()

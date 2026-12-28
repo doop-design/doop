@@ -314,21 +314,29 @@ it('refuses signing an empty section or a nested frame in mid-stream', async () 
   const { section } = await call('create_section', { name: 'New', x: 0, y: 0, width: 500, height: 500 })
   const target = { section_id: section.id, pageId }
   const sign = async () => {
-    const { expectedVersion } = await call('get_section_handoff', target)
-    return owner.put(`${base}/pages/${pageId}/sections/${section.id}/handoff`, {
+    const { expectedVersion, streaming } = await call('get_section_handoff', target)
+    const response = await owner.put(`${base}/pages/${pageId}/sections/${section.id}/handoff`, {
       status: 'ready_for_dev',
       expectedVersion,
     })
+    return { streaming, status: response.status }
   }
   expect((await sign()).status).toBe(400)
   const screen = await frame(100)
+  await call('create_section', { name: 'Entry', frame_ids: [screen.id], padding: 12 })
   const append = `/api/frames/${screen.id}/append`
   await owner.post(append, { html_chunk: '<p>New', start: true })
   try {
-    expect((await sign()).status).toBe(409)
+    expect(await sign()).toEqual({ streaming: true, status: 409 })
+    if (actors) {
+      await server.stop({ keepData: true })
+      server = await startServer({ CANVAS_ACTORS_SIGNUP_CAP: '1' }, server.dataDir)
+      expect(await sign()).toEqual({ streaming: true, status: 409 })
+    }
   } finally {
     await owner.post(append, { html_chunk: ' design</p>', done: true })
   }
+  expect(await sign()).toEqual({ streaming: false, status: 200 })
 })
 
 it('requires another review when a shared color used by the signed design changes', async () => {
