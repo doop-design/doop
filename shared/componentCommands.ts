@@ -2,7 +2,7 @@ import { newInlineData } from './inlineData.ts'
 import { DependencyIndex } from './dependencyIndex.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { refuseUnclosedTemplate, refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
-import { sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
+import { carriedStyleEdits, sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
 import {
   alignParts,
   attrOf,
@@ -978,7 +978,11 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   store.saveComponent(meta)
 
   if (root) {
-    const write = () => writeMain(store, meta, root, input.css, input.head ? def.head : undefined)
+    const replaced = {
+      head: input.head ? def.head : undefined,
+      css: input.css === undefined ? undefined : def.rawCss,
+    }
+    const write = () => writeMain(store, meta, root, input.css, replaced)
     /* the props above opened a revision: the main's write is the rest of it, not another */
     if (propsChanged) withinRevision(store.canvasId, def.id, write)
     else write()
@@ -1053,15 +1057,14 @@ function writeMain(
   def: ComponentDef,
   root: Element,
   css: string | undefined,
-  replacedHead?: string[],
+  replaced: Pick<UpdateInput, 'css' | 'head'> = {},
 ) {
   const frameHtml = def.mainFrameId && store.frame(def.mainFrameId) ? store.readHtml(def.mainFrameId) : undefined
   const rendered = serializeOuter(root)
+  const doc = frameHtml === undefined ? undefined : parseHtml(frameHtml, { sourceCodeLocationInfo: true })
   const located =
-    frameHtml === undefined
-      ? undefined
-      : findMarked(frameHtml, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
-  if (frameHtml === undefined || !located || !def.mainFrameId) {
+    doc && findMarked(doc, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
+  if (frameHtml === undefined || !doc || !located || !def.mainFrameId) {
     writeNewMain(store, def, rendered, css ?? def.rawCss)
     return
   }
@@ -1077,9 +1080,12 @@ function writeMain(
         `the main of “${def.name}” sits inside a <${parent}>, which cannot hold a <${leadingTagOf(rendered)}>: keep a root a <${parent}> can hold (it is a <${located.el.tagName}> now), or move the main out of the table first`,
       )
   }
-  let html = splice(frameHtml, [{ start: located.start, end: located.end, text }])
+  const edits = [{ start: located.start, end: located.end, text }]
+  if (css !== undefined && frameHtml.includes(DOOP_ATTR.carried))
+    edits.push(...carriedStyleEdits(doc, located, replaced.css ?? '', css))
+  let html = splice(frameHtml, edits)
   if (css !== undefined) html = withSourceCss(html, def.id, css)
-  if (replacedHead) html = withHeadTags(html, replacedHead, def.head)
+  if (replaced.head) html = withHeadTags(html, replaced.head, def.head)
   store.writeFrame(def.mainFrameId, { html })
 }
 
