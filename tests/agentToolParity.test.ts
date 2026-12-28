@@ -90,6 +90,7 @@ const PARAM_DIFFERENCES: Record<string, { mcp?: string[]; resident?: string[] }>
      server/resident.ts); MCP names its canvas on every call */
   get_canvas: { resident: ['canvas_id'] },
   list_sections: { resident: ['canvas_id'] },
+  get_section_handoff: { resident: ['canvas_id'] },
   get_tokens: { resident: ['canvas_id'] },
 }
 

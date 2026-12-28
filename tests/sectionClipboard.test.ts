@@ -136,6 +136,10 @@ it('rolls back recreated screens if the section write fails on redo, then retrie
 })
 
 it('pastes a snapshot on another page and lets an ordinary copy replace the section clipboard', async () => {
+  state().patchFrameLocal(screen.id, {
+    html:
+      screen.html + '<a data-doop-action="section:p/cart">Cart</a><a data-doop-action="section:p/elsewhere">More</a>',
+  })
   const data = new DataTransfer()
   expect(copySections(data)).toBe(true)
   state().patchFrameLocal(screen.id, { html: 'Changed since' })
@@ -151,6 +155,12 @@ it('pastes a snapshot on another page and lets an ordinary copy replace the sect
     { pageId: 'q', x: 140, html: expect.stringContaining('navigate:new2') },
     { pageId: 'q', x: 370 },
   ])
+  const copied = () => contentsOf(sections[0]!).frames[0]!.html
+  expect(copied()).toContain(`section:q/${sections[1]!.id}`)
+  expect(copied()).toContain('section:p/elsewhere')
+  await undo()
+  await redo()
+  expect(copied()).toContain(`section:q/${sections[1]!.id}`)
   copyFrames([screen])
   expect(hasSectionClip()).toBe(false)
 })

@@ -2,8 +2,9 @@ import type { PrintColor } from '../../shared/printColors.ts'
 import { nanoid } from 'nanoid'
 import { atomic } from '../journal.ts'
 import { MAX_PAGES, PageLimitError, store, type PageCopy, type PageCopyPlan } from '../store.ts'
+import { replaceHandoff, type SectionHandoff } from '../../shared/sectionHandoff.ts'
 import { canvasPages } from '../../shared/pages.ts'
-import type { Actor, CanvasGuide, CanvasSection } from '../../shared/types.ts'
+import type { Actor, CanvasGuide, CanvasPageInfo, CanvasSection } from '../../shared/types.ts'
 import { broadcast, emitEvent, logActivity, touch } from './effects.ts'
 
 /* ------------------------------------------------------------------ */
@@ -44,6 +45,25 @@ export function setPageBackground(canvasId: string, pageId: string, background: 
   if (pages) broadcast(canvasId, { type: 'canvas:pages', pages, actor })
   return pages
 }
+
+export const saveSectionHandoff = atomic(function saveSectionHandoff(
+  canvasId: string,
+  page: CanvasPageInfo,
+  section: CanvasSection,
+  handoff: SectionHandoff | null,
+  actor: Actor,
+) {
+  const pages = store.setSectionHandoffs(canvasId, page.id, replaceHandoff(page, section.id, handoff))
+  if (!pages) return
+  broadcast(canvasId, { type: 'canvas:pages', pages, actor })
+  const state = handoff?.status === 'completed' ? 'completed' : 'ready for development'
+  logActivity(
+    canvasId,
+    actor,
+    handoff ? `marked section “${section.name}” ${state}` : `cleared handoff for section “${section.name}”`,
+  )
+  touch(canvasId, actor)
+})
 
 export function setSections(
   canvasId: string,

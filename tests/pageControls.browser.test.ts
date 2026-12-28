@@ -282,6 +282,39 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     await page.waitForSelector('[data-section-title][aria-pressed="true"]')
   }
 
+  it('publishes a handoff independently of the screens, reopens it from Pages and clears it', async () => {
+    const wrapped = page.waitForResponse((r) => r.url().endsWith('/sections') && r.ok())
+    await wrapCheckout()
+    await wrapped
+    const status = 'button[aria-label="Section handoff status"]'
+    const panel = '[aria-label="Section properties"]'
+    async function pick(label: string) {
+      await page.locator(status).click()
+      await page.locator(`[role="menuitem"]::-p-text(${label})`).click()
+    }
+    async function save(label: string) {
+      const saved = page.waitForResponse((r) => r.url().endsWith('/handoff'))
+      await page.locator(`${panel} button[data-slot=button]::-p-text(${label})`).click()
+      expect((await saved).ok()).toBe(true)
+    }
+    await pick('Ready for dev')
+    await page.type(`${panel} textarea`, 'Use the redlined spacing')
+    await save('Save')
+    await page.waitForSelector('[data-section-title] [data-section-handoff=ready_for_dev]')
+    await page.reload()
+    await page.locator('[aria-label="Section handoffs"]').click()
+    await page.locator('[role="menuitem"]::-p-text(Section 1)').click()
+    await page.waitForSelector(`${panel} p::-p-text(Use the redlined spacing)`)
+    await page.waitForSelector(`${panel} button::-p-text(Frames signed off · 0/2)`)
+    await pick('Completed')
+    await save('Save')
+    await page.waitForSelector('[data-section-link] [data-section-handoff=completed]')
+    await pick('Clear status')
+    await save('Clear')
+    await page.waitForSelector('[data-section-handoff]', { hidden: true })
+    expect(await page.$('[aria-label="Section handoffs"]')).toBeNull()
+  }, 20_000)
+
   it('edits the selected section, wraps its contents and preserves screen spacing through alignment and undo', async () => {
     await page.click('button[aria-label="Page settings"]')
     await page.waitForSelector('input[aria-label="Background"]')

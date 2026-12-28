@@ -13,6 +13,7 @@ import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
 import { frameSource } from './frameCompose'
 import { EditConflict, actorTakes, editOnActor } from './actorFrames'
+import type { SectionHandoff, SectionHandoffStatus } from '../../shared/sectionHandoff'
 import type { SectionFrameMove } from '../../shared/sectionMoves'
 import type { SectionChange } from '../../shared/sectionWrites'
 import type { StackWrite } from '../../shared/frameStack'
@@ -916,6 +917,21 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ frameId }),
     }),
+  setSectionHandoff: (
+    canvasId: string,
+    pageId: string,
+    sectionId: string,
+    status: SectionHandoffStatus | null,
+    expectedVersion: string,
+    note?: string,
+  ) =>
+    req<{ handoff: SectionHandoff | null }>(
+      `/api/canvases/${canvasId}/pages/${encodeURIComponent(pageId)}/sections/${encodeURIComponent(sectionId)}/handoff`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ status, expectedVersion, note }),
+      },
+    ),
   setSections: (
     canvasId: string,
     pageId: string,

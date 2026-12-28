@@ -324,6 +324,7 @@ export const panels: Catalog['panels'] = {
   importGithubBlurb: '从仓库的路由结构读取界面。',
 
   protoScreenGone: '该界面已不在画布上',
+  protoSectionUnavailable: '该分区不存在或没有可见的界面。',
   protoOverlayGone: '该浮层已不在画布上',
   protoAria: '原型：{name}',
   protoMissing: '缺失界面',
@@ -354,7 +355,7 @@ export const panels: Catalog['panels'] = {
   protoAnchorPreview: '“{name}”的打开位置：拖动即可调整',
   protoScriptElement: '此元素由脚本生成——请在 HTML 中绑定交互',
   protoLinked: '点击现在会跳转到“{name}”',
-  protoHandle: '拖到目标画框上以建立连接',
+  protoHandle: '拖到画框或分区上以建立连接',
   protoNotFound: '未找到原型',
   protoNotFoundText: '此画布不存在，或链接有误。',
   protoBackToCanvases: '返回你的画布列表',

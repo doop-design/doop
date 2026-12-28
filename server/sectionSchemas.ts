@@ -6,14 +6,15 @@ import { MAX_SECTIONS } from '../shared/sectionWrites.ts'
 
 const position = finite.min(-1_000_000).max(1_000_000)
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
+export const sectionDisplayName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine((s) => !s.includes('\u0000') && !/\p{Cs}/u.test(s), 'invalid display name')
 export const section = z.object({
   id: z.string().regex(/^[\w-]{1,40}$/),
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(100)
-    .refine((s) => !s.includes('\u0000') && !/\p{Cs}/u.test(s), 'invalid section name'),
+  name: sectionDisplayName,
   x: position,
   y: position,
   width: position.positive(),
@@ -24,6 +25,17 @@ export const section = z.object({
   strokeWidth: finite.min(0).max(20).optional(),
   borderRadius: finite.min(0).max(MAX_SECTION_RADIUS).optional(),
   padding: finite.min(0).max(10_000).optional(),
+})
+
+export const handoffEdit = z.object({
+  status: z.enum(['ready_for_dev', 'completed']).nullable(),
+  expectedVersion: z.string().regex(/^[a-f0-9]{64}$/),
+  note: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((s) => !s.includes('\u0000') && !/\p{Cs}/u.test(s), 'invalid note')
+    .optional(),
 })
 
 export const restoredSections = z

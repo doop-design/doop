@@ -4,6 +4,9 @@ import type { Frame } from '../../shared/types'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 import {
   defaultOverlay,
+  sectionAction,
+  sectionStartFrame,
+  type SectionDestination,
   opensOverlay,
   overlaySettings,
   type Interaction,
@@ -15,8 +18,9 @@ import { canCommentOpenCanvas, useStore } from '../lib/store'
 import { isDesktopShell } from '../lib/shell'
 import { takeSideButtons } from '../lib/sideButtons'
 import { pressedKey } from '../lib/keys'
-import { frameHtmlReady } from '../lib/pages'
-import { showFrames } from '../lib/ws'
+import { frameHtmlReady, pageHtmlReady } from '../lib/pages'
+import { loadPages, showFrames } from '../lib/ws'
+import { rememberSectionVisit, sectionChoices } from '../lib/prototypeSections'
 import { posthog } from '../lib/posthog'
 import { FRAME_BOOTSTRAP } from '../lib/frameRuntime'
 import { askFrameWindow, onFrameMessage, postToFrame } from '../lib/frameBridge'
@@ -60,12 +64,14 @@ import {
   HistoryIcon,
   HotspotIcon,
   ScalingIcon,
+  SectionIcon,
   XIcon,
 } from './ui/icons'
 import {
   DropdownMenu,
   DropdownMenuCaption,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -130,10 +136,12 @@ const OVERLAY_FIT = 0.94
  */
 export function PrototypePlayer({
   startFrameId,
+  startSection,
   onClose,
   syncUrl = false,
 }: {
   startFrameId: string
+  startSection?: SectionDestination
   onClose?: () => void
   syncUrl?: boolean
 }) {
@@ -162,10 +170,13 @@ export function PrototypePlayer({
   const [notice, setNotice] = useState<string | null>(null)
   /* the handlers below run from message listeners: they read the latest
      state through these refs, written together with the state */
+  const visits = useRef(new Map<string, string>())
+  const pendingSection = useRef<{ press: boolean } | null>(null)
   const stackRef = useRef(stack)
   const overlaysRef = useRef(overlays)
   const moveRef = useRef(move)
   const setStack = (next: Entry[]) => {
+    pendingSection.current = null
     stackRef.current = next
     setStackState(next)
   }
@@ -179,6 +190,7 @@ export function PrototypePlayer({
       anchorPoints.current.delete(entry.key)
       postToFrame(windows.current.get(entry.anchor.senderKey), { type: 'doop:proto-track-anchor', anchorId: null })
     }
+    pendingSection.current = null
     overlaysRef.current = next
     setOverlaysState(next)
   }
@@ -266,7 +278,8 @@ export function PrototypePlayer({
   }
 
   function navigate(frameId: string, transition: ProtoTransition, duration: number) {
-    if (!frameById(frameId)) return flash(translate('panels.protoScreenGone'))
+    if (!useStore.getState().canvas?.frames.some((f) => f.id === frameId))
+      return flash(translate('panels.protoScreenGone'))
     settle()
     const current = stackRef.current
     const from = withScroll(current.at(-1)!)
@@ -442,16 +455,61 @@ export function PrototypePlayer({
   /* the start again, in place of the current browser entry (at its depth, so
      the entries behind it still read as earlier screens) */
   function restart() {
+    if (startSection) return openSection(startSection, 'instant', 0, false, true)
+    resetTo(startFrameId)
+  }
+
+  function resetTo(frameId: string) {
     settle()
     const depth = syncUrl ? (stackRef.current.at(-1)?.depth ?? 0) : 0
+    visits.current.clear()
+    pressRevert.current = null
     setOverlays([])
-    setStack([entryFor(startFrameId, nextKey(), 'instant', 0, depth)])
-    if (syncUrl) history.replaceState(protoHistoryState(startFrameId, depth), '', prototypeUrl(startFrameId))
+    setStack([entryFor(frameId, nextKey(), 'instant', 0, depth)])
+    if (syncUrl && canvasId)
+      history.replaceState(protoHistoryState(frameId, depth), '', prototypePath(canvasId, startSection ?? frameId))
+  }
+
+  function openSection(
+    section: SectionDestination,
+    transition: ProtoTransition,
+    duration: number,
+    press = false,
+    restarting = false,
+  ) {
+    const pending = { press }
+    pendingSection.current = pending
+    function unavailable() {
+      if (pendingSection.current !== pending) return
+      pendingSection.current = null
+      flash(translate('panels.protoSectionUnavailable'))
+    }
+    function follow() {
+      if (pendingSection.current !== pending) return
+      const canvas = useStore.getState().canvas
+      const remembered = restarting ? undefined : visits.current.get(sectionAction(section))
+      const frame = canvas && canvas.id === canvasId ? sectionStartFrame(canvas, section, remembered) : null
+      if (!frame) return unavailable()
+      pendingSection.current = null
+      if (restarting) return resetTo(frame.id)
+      if (frame.id === stackRef.current.at(-1)?.frameId) {
+        if (overlaysRef.current.length) setOverlays([])
+        return
+      }
+      navigate(frame.id, transition, duration)
+      if (press) pressRevert.current = { action: 'navigate', key: stackRef.current.at(-1)!.key }
+    }
+
+    // Shape markers live in HTML. Wait for the page before deciding which screen comes first.
+    if (pageHtmlReady(useStore.getState(), section.pageId)) follow()
+    else void loadPages([section.pageId]).then(follow, unavailable)
   }
 
   function run(data: Extract<FrameMessage, { type: 'doop:proto-action' }>, senderKey: number) {
     const interaction = sanitizeInteraction(data.interaction)
     if (!interaction) return
+    if (interaction.section)
+      return openSection(interaction.section, interaction.transition, interaction.duration, data.press)
     /* any other interaction leaves a held press pending: release checks the
        entry it opened is still on top, so it cannot undo a different screen */
     perform(interaction, anchorFor(interaction, data.rect, senderKey, data.anchorId))
@@ -482,6 +540,7 @@ export function PrototypePlayer({
   }
 
   function release() {
+    if (pendingSection.current?.press) pendingSection.current = null
     const revert = pressRevert.current
     pressRevert.current = null
     if (revert?.action === 'overlay' && overlaysRef.current.at(-1)?.key === revert.key) closeOverlay()
@@ -521,6 +580,10 @@ export function PrototypePlayer({
   }
 
   function onScreenReady(key: number) {
+    const canvas = useStore.getState().canvas
+    const shown = stackRef.current.at(-1)
+    if (canvas && shown?.key === key && pressRevert.current?.key !== key)
+      rememberSectionVisit(visits.current, canvas, shown.frameId)
     const m = moveRef.current
     if (!m || m.to.key !== key) return
     if (m.transition === 'instant' || m.duration === 0) return setMove(null)
@@ -609,6 +672,7 @@ export function PrototypePlayer({
 
   useEffect(
     () => () => {
+      pendingSection.current = null
       if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
       if (anchorPlacementFrame.current !== null) cancelAnimationFrame(anchorPlacementFrame.current)
       anchorPlacementFrame.current = null
@@ -758,6 +822,7 @@ export function PrototypePlayer({
           <div className="flex min-w-0 items-center gap-1">
             <FrameMenu
               currentId={shownFrame?.id}
+              onSection={(section) => openSection(section, 'instant', 0)}
               label={shownFrame?.name ?? t('panels.protoMissing')}
               /* the screen already shown: picking it again only closes an overlay over it */
               onPick={(id) => {
@@ -1051,7 +1116,9 @@ function FrameMenu({
   currentId,
   label,
   onPick,
+  onSection,
 }: {
+  onSection: (section: SectionDestination) => void
   currentId: string | undefined
   label: string
   onPick: (frameId: string) => void
@@ -1095,6 +1162,12 @@ function FrameMenu({
             <Fragment key={page.id}>
               {index > 0 && <DropdownMenuSeparator />}
               {titled && <DropdownMenuCaption>{page.name}</DropdownMenuCaption>}
+              {sectionChoices(page).map(({ value, label, section }) => (
+                <DropdownMenuItem key={value} data-proto-section={value} onSelect={() => onSection(section)}>
+                  <SectionIcon size="rail" />
+                  <span className="truncate">{label}</span>
+                </DropdownMenuItem>
+              ))}
               {frames.map((frame) => (
                 <DropdownMenuRadioItem
                   key={frame.id}

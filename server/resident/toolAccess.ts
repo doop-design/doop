@@ -29,6 +29,7 @@ const READS_ELSEWHERE = new Set([
   'get_frame_images',
   'get_canvas',
   'list_sections',
+  'get_section_handoff',
   'get_tokens',
   'screenshot_frame',
   'inspect_frame',
@@ -67,7 +68,11 @@ export async function withCanvasHeld(
   if (!otherId) return run()
   try {
     if (tool === 'get_tokens' && typeof input.impact_of === 'string') await store.open(otherId)
-    else if (tool === 'list_sections' || (tool === 'get_canvas' && isCompactCanvasView(input.view)))
+    else if (
+      tool === 'list_sections' ||
+      tool === 'get_section_handoff' ||
+      (tool === 'get_canvas' && isCompactCanvasView(input.view))
+    )
       await store.loadPages(otherId, [])
     else if (tool === 'get_canvas') await loadOutlines(otherId)
     else await store.load(otherId)

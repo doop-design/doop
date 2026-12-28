@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { frameBarrier, nextFrames, pagePerTest } from './browser'
+import { frameBarrier, nextFrames, pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 import { countRenders, renderCount, resetRenderCounts } from './renderCounts'
 
@@ -256,6 +256,7 @@ describe.skipIf(!findBrowserPath())('render counts in the canvas editor', () => 
       await countRenders(page, { PromptBar: FIELD })
       await openCanvasPage(page, [HERO, OTHER])
       await page.waitForSelector(FIELD)
+      await waitForFrameZoom(page, 2)
     })
 
     /** the name the scope chip shows, beside its remove button */

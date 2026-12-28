@@ -331,6 +331,7 @@ export const panels: Catalog['panels'] = {
   importGithubBlurb: 'Telas lidas a partir das rotas do repositório.',
 
   protoScreenGone: 'Essa tela não está mais no canvas',
+  protoSectionUnavailable: 'A seção não existe ou não contém telas visíveis.',
   protoOverlayGone: 'Essa sobreposição não está mais no canvas',
   protoAria: 'Protótipo: {name}',
   protoMissing: 'Tela ausente',
@@ -367,7 +368,7 @@ export const panels: Catalog['panels'] = {
   protoAnchorPreview: 'Onde “{name}” abre: arraste para mover',
   protoScriptElement: 'Um script cria este elemento — conecte-o no HTML',
   protoLinked: 'O clique agora leva a “{name}”',
-  protoHandle: 'Arraste até um frame para vinculá-lo',
+  protoHandle: 'Arraste até um frame ou uma seção para criar um link',
   protoNotFound: 'Protótipo não encontrado',
   protoNotFoundText: 'Este canvas não existe ou o link está errado.',
   protoBackToCanvases: 'Voltar aos seus canvases',

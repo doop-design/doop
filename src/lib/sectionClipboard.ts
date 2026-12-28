@@ -3,6 +3,7 @@ import { boundsOf, type Box } from '../../shared/bounds'
 import { rotatedBounds } from '../../shared/frameRotation'
 import { frontOf, sortByStack } from '../../shared/frameStack'
 import { copyPageName, pageFrames } from '../../shared/pages'
+import { remapFrameTargets } from '../../shared/prototype'
 import { sectionHierarchy, sectionParent } from '../../shared/sectionGeometry'
 import { MAX_SECTIONS } from '../../shared/sectionWrites'
 import type { CanvasSection, Frame } from '../../shared/types'
@@ -23,7 +24,7 @@ import { selectedBranch } from './sections'
 import { canEditOpenCanvas, useStore } from './store'
 
 type Screen = Pick<Frame, 'id' | 'name' | 'html' | 'x' | 'y' | 'width' | 'height' | 'rotation' | 'hidden' | 'locked'>
-type Clip = { sections: CanvasSection[]; frames: Screen[] }
+type Clip = { pageId?: string; sections: CanvasSection[]; frames: Screen[] }
 const GAP = 40
 
 function snapshot(): Clip | undefined {
@@ -36,6 +37,7 @@ function snapshot(): Clip | undefined {
   const { sections, frames } = selectedBranch()
   if (!sections.length) return
   return {
+    pageId: state.activePageId,
     sections,
     frames: sortByStack(frames).map(({ id, name, html, x, y, width, height, rotation, hidden, locked }) => ({
       id,
@@ -109,8 +111,10 @@ function createCopy(clip: Clip, at: Point, explicitDrag = false) {
     const { parentById } = sectionHierarchy(clip.sections)
     const selected: string[] = []
     const names = existing.map((s) => s.name)
+    const ids = new Map<string, string>()
     const sections = clip.sections.map((source) => {
       const copy = { ...source, id: nanoid(10), ...offset(source) }
+      ids.set(source.id, copy.id)
       if (!parentById.has(source.id)) {
         selected.push(copy.id)
         if (names.includes(copy.name)) copy.name = copyPageName(copy.name, names)
@@ -118,12 +122,19 @@ function createCopy(clip: Clip, at: Point, explicitDrag = false) {
       }
       return copy
     })
+    const targets = clip.pageId && { fromPageId: clip.pageId, toPageId: pageId, ids }
     const z = frontOf(frames) ?? 0
     const { results, linkFailed } = await createFrameCopies(
       clip.frames.map(({ id, ...frame }, i) => ({
         canvasId,
         sourceId: id,
-        frame: { ...frame, ...offset(frame), pageId, z: z + i },
+        frame: {
+          ...frame,
+          ...offset(frame),
+          pageId,
+          z: z + i,
+          html: targets ? remapFrameTargets(frame.html, new Map(), targets) : frame.html,
+        },
       })),
     )
     const created = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))

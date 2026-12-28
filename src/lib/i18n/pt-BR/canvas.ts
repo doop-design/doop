@@ -35,6 +35,8 @@ export const canvas: Catalog['canvas'] = {
   export: 'Exportar',
   share: 'Compartilhar',
   presentFromFrame: 'Apresentar a partir deste frame',
+  presentFromSections: 'Apresentar seções selecionadas',
+  presentFromSection: 'Apresentar a partir desta seção',
   presentPrototype: 'Apresentar o protótipo',
   addFrameToPresent: 'Adicione um frame para apresentar',
   presentPrototypeLabel: 'Apresentar protótipo',

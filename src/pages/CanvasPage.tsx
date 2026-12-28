@@ -10,6 +10,8 @@ import { takeSideButtons } from '../lib/sideButtons'
 import { MOD_KEY } from '../lib/keys'
 import { setActionHost, type ActionHost } from '../lib/actions/registry'
 import { presentStartFrame } from '../lib/present'
+import type { SectionDestination } from '../../shared/prototype'
+import { pageHtmlReady } from '../lib/pages'
 import { canHideUi, hideUiHinted } from '../lib/hideUi'
 import { connect, disconnect, sendWs } from '../lib/ws'
 import { api, createCanvasBeside, errorMessage } from '../lib/api'
@@ -217,7 +219,7 @@ export function CanvasPage({
   const selectedId = useStore((s) => s.selectedId)
   const select = useStore((s) => s.select)
   /* a view or comment share link: the canvas opens read-only — no imports,
-     no property panels, no edit shortcuts. The server refuses those writes
+     no editing controls, no edit shortcuts. The server refuses those writes
      regardless; this keeps the UI from offering them. */
   const role = useStore(roleOf)
   /* a guest is read-only from the first paint; anyone else until their role
@@ -273,7 +275,7 @@ export function CanvasPage({
   }, [])
   const [showShare, setShowShare] = useState(false)
   /* the frame the player was launched on, while presenting */
-  const [presenting, setPresenting] = useState<string | null>(null)
+  const [presenting, setPresenting] = useState<{ frameId: string; startSection?: SectionDestination } | null>(null)
   /* ⌘. acts only over the canvas view, outside PresentMode */
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
   /* the tab's title needs the open canvas's id and name, and nothing else of it */
@@ -283,21 +285,31 @@ export function CanvasPage({
     openCanvasId !== undefined && openCanvasName !== undefined ? { id: openCanvasId, name: openCanvasName } : null,
     canvasId,
   )
-  /* Play starts on the selected frame, or on the page's flow start; the page
-     holds only whether there is one, and the press works out which */
-  const canPresent = useStore((s) => !!presentStartFrame(s.canvas, s.selectedId, s.activePageId))
-  const presentLabel = selectedId
-    ? t('canvas.presentFromFrame')
-    : canPresent
-      ? t('canvas.presentPrototype')
-      : t('canvas.addFrameToPresent')
+  const sectionCount = useStore((s) => s.selectedSectionIds.length)
+  const sectionSelected = sectionCount > 0
+  const canPresent = useStore(
+    (s) => !!s.selectedSectionId || !!presentStartFrame(s.canvas, s.selectedId, s.activePageId),
+  )
+  const presentLabel = sectionSelected
+    ? t(sectionCount > 1 ? 'canvas.presentFromSections' : 'canvas.presentFromSection')
+    : selectedId
+      ? t('canvas.presentFromFrame')
+      : canPresent
+        ? t('canvas.presentPrototype')
+        : t('canvas.addFrameToPresent')
   const present = () => {
     const state = useStore.getState()
-    const from = presentStartFrame(state.canvas, state.selectedId, state.activePageId)
-    if (from) {
-      if (state.selectedSectionId) state.selectSection(null)
-      setPresenting(from)
+    const { activePageId: pageId, selectedSectionId: sectionId } = state
+    const startSection =
+      sectionId && pageId && state.selectedSectionIds.length === 1 ? { sectionId, pageId } : undefined
+    if (pageId && sectionId && !pageHtmlReady(state, pageId)) return state.pushNotice(t('stage.pageLoading'))
+    const frameId = presentStartFrame(state.canvas, state.selectedId, pageId, state.selectedSectionIds)
+    if (!frameId) {
+      if (sectionId) state.pushNotice(t('panels.protoSectionUnavailable'))
+      return
     }
+    if (sectionId) state.selectSection(null)
+    setPresenting({ frameId, startSection })
   }
   /* what this person can do from the bar, for each layout to draw (CanvasActions) */
   const offered: (CanvasAction | false)[] = [
@@ -590,7 +602,6 @@ export function CanvasPage({
   )
 
   /* whether a frame is selected; the frame itself is read by the panel that shows it (SelectedFrame) */
-  const sectionSelected = useStore((s) => !!selectedSection(s))
   const frameSelected = useStore((s) => !!s.selectedId && !!s.canvas?.frames.some((f) => f.id === s.selectedId))
   /* the panel only shows when a frame-name click (or deep link) opened it —
      selecting a frame by clicking its surface must not slide it in */
@@ -618,7 +629,8 @@ export function CanvasPage({
   const frameToolActive = useStore((s) => s.tool === 'frame')
   const templatesShown = editorReady && frameToolActive && propertiesFit
   const canShowProperties = !templatesShown && !readOnly && !deferPanel
-  const inspectorShown = canShowProperties && (frameSelected || sectionSelected) && inspectorOpen
+  const inspectorShown =
+    inspectorOpen && !templatesShown && !deferPanel && (sectionSelected || (!readOnly && frameSelected))
   const pageShown = canShowProperties && !frameSelected && !sectionSelected && pagePanelOpen
   const propertiesShown = templatesShown || (canShowProperties && !!panelElement) || inspectorShown || pageShown
   /* ⇧R docks the rulers on the canvas's top and left edges; the bar and the
@@ -969,7 +981,7 @@ export function CanvasPage({
               </SelectedFrame>
             )}
             {!isPhone && inspectorShown && sectionSelected && (
-              <SectionPanel surface={panelSurface} style={{ right: chrome.properties }} />
+              <SectionPanel readOnly={readOnly} surface={panelSurface} style={{ right: chrome.properties }} />
             )}
             {!isPhone && inspectorShown && frameSelected && !panelElement && (
               <SelectedFrame>
@@ -1071,7 +1083,7 @@ export function CanvasPage({
                 {sectionSelected ? t('stage.sectionProperties') : t('canvas.frameInspector')}
               </SheetTitle>
               {sectionSelected ? (
-                <SectionPanel surface="inline" />
+                <SectionPanel readOnly={readOnly} surface="inline" />
               ) : (
                 <SelectedFrame>{(frame) => <Inspector frame={frame} surface="inline" />}</SelectedFrame>
               )}
@@ -1096,7 +1108,7 @@ export function CanvasPage({
       {renaming && <RenameSelfModal current={me.name} onClose={() => setRenaming(false)} />}
       {/* ?connect=1 and ?import=1 can ask for these on any link; only an editor gets them */}
       {showConnect && editorReady && <ConnectModal canvasId={canvasId} onClose={() => setShowConnect(false)} />}
-      {presenting && <PresentMode frameId={presenting} onClose={() => setPresenting(null)} />}
+      {presenting && <PresentMode {...presenting} onClose={() => setPresenting(null)} />}
       {paletteOpen && (
         <CommandPalette
           onClose={() => setPaletteOpen(false)}

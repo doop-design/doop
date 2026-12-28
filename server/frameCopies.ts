@@ -52,6 +52,7 @@ export function answeredCopies(frames: readonly Frame[]): readonly WireFrame[] {
 export interface CopySources {
   canvasId: string
   small: boolean
+  fromPageId?: string
   /** without their HTML */
   frames: readonly Frame[]
   /** of each frame, its HTML, or its references when they say all it shows (`map` is theirs) */
@@ -65,6 +66,7 @@ export async function copySources(
   select: () => readonly Frame[],
   isStored: (def: ComponentDef) => boolean,
   definitions: () => readonly ComponentDef[],
+  fromPageId?: string,
 ): Promise<CopySources> {
   /* asked again after every wait for the worker: looked through once for one set of frames */
   let copied = ''
@@ -79,7 +81,7 @@ export async function copySources(
       const map = standingMap(frame)
       if (!map || !rendersFrom(map, defs, { stored: isStored })) return undefined
       let linked = links.get(map)
-      if (linked === undefined) links.set(map, (linked = linksThroughInstances(map, ids)))
+      if (linked === undefined) links.set(map, (linked = linksThroughInstances(map, ids, fromPageId)))
       return linked ? undefined : map
     }
   }
@@ -96,17 +98,22 @@ export async function copySources(
     const map = references(frame)
     return { text: map ? map.source : written.whole(frame).html, map }
   })
-  return { canvasId, small, frames: frames.map((frame) => frameMeta(frame) as Frame), texts }
+  return { canvasId, small, fromPageId, frames: frames.map((frame) => frameMeta(frame) as Frame), texts }
 }
 
 /** Does an instance show a link to one of these frames that `remapFrameTargets` would not find in the
  *  references? Its component's markup has it, or a prop, an override or a slot of the reference does.
  *  Such a frame is copied written out (shared/frameMetaCommands.ts `copiedHtml`, the actor's copy). */
-function linksThroughInstances({ source, defs }: FrameMap, ids: ReadonlySet<string>): boolean {
-  if (defs.some((def) => opensFrame(def, ids))) return true
-  if (!namesFrame(source, ids)) return false
+function linksThroughInstances({ source, defs }: FrameMap, ids: ReadonlySet<string>, fromPageId?: string): boolean {
+  if (defs.some((def) => opensFrame(def, ids, fromPageId))) return true
+  if (!namesFrame(source, ids, fromPageId)) return false
   /* what is left once the links it can find point elsewhere */
-  return namesFrame(remapFrameTargets(source, new Map([...ids].map((id) => [id, '-']))), ids)
+  const remapped = remapFrameTargets(
+    source,
+    new Map([...ids].map((id) => [id, '-'])),
+    fromPageId ? { fromPageId, toPageId: '' } : undefined,
+  )
+  return namesFrame(remapped, ids, fromPageId)
 }
 
 export interface CopyOptions {
@@ -121,7 +128,7 @@ export interface CopyOptions {
 /** The copies, links between them following (`remapFrameTargets`), and what is stored of the ones that
  *  memory does not hold. The sources may change meanwhile. */
 export async function copyFrames(
-  { canvasId, small, frames: sources, texts }: CopySources,
+  { canvasId, small, fromPageId, frames: sources, texts }: CopySources,
   { ids, fields, withoutImports }: CopyOptions,
 ): Promise<{ frames: Frame[]; stored: StoredCopies }> {
   const frames: Frame[] = []
@@ -135,8 +142,12 @@ export async function copyFrames(
       chars = text.length
     }
     const shared = withoutImports ? await withoutImportsOf(canvasId, text) : text
-    const html = remapFrameTargets(shared, ids)
     const frame: Frame = { ...source, ...fields(source) }
+    const html = remapFrameTargets(
+      shared,
+      ids,
+      fromPageId && frame.pageId ? { fromPageId, toPageId: frame.pageId } : undefined,
+    )
     if (small) setHtml(frame, html)
     else {
       unloadHtml(frame)

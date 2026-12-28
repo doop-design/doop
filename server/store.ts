@@ -1231,7 +1231,7 @@ class Store {
       createdAt: now,
       updatedAt: now,
       frames: [],
-      pages: canvasPages(source).map(({ startFrameId, ...page }) => {
+      pages: canvasPages(source).map(({ startFrameId, sectionHandoffs: _handoffs, ...page }) => {
         if (options.community) delete page.figmaSource
         const start = startFrameId && frameIds.get(startFrameId)
         return start ? { ...page, startFrameId: start } : page
@@ -1342,7 +1342,7 @@ class Store {
   async copyPage(canvasId: string, pageId: string, by: string): Promise<PageCopy | undefined> {
     const canvas = await this.loadPages(canvasId, [pageId])
     if (!canvas) return undefined
-    const copying = await this.copySources(canvas, () => pageFrames(canvas, pageId))
+    const copying = await this.copySources(canvas, () => pageFrames(canvas, pageId), pageId)
     const plan = this.planPageCopy(canvasId, pageId, copying.frames)
     if (!plan) return undefined
     const { source, page, frameIds, guides } = plan
@@ -1392,9 +1392,9 @@ class Store {
   }
 
   /** The frames of a loaded canvas `select` names, ready to copy (server/frameCopies.ts). */
-  private copySources(canvas: Canvas, select: () => readonly Frame[]) {
+  private copySources(canvas: Canvas, select: () => readonly Frame[], fromPageId?: string) {
     const { isStored } = backendFor(canvas)
-    return copySources(canvas.id, select, isStored, () => this.getComponents(canvas.id))
+    return copySources(canvas.id, select, isStored, () => this.getComponents(canvas.id), fromPageId)
   }
 
   /** Put a copied page into the list as it is now: after its source wherever that is (or
@@ -1462,20 +1462,23 @@ class Store {
       }
     }
     const current = canvasPages(canvas)
-    const merged = pages.map(({ startFrameId: _start, background: _background, sections: restored, ...page }) => {
-      const kept = current.find((p) => p.id === page.id)
-      const sections = kept ? kept.sections : restored
-      return markSectionRevision(
-        {
-          ...page,
-          ...(kept?.figmaSource && !page.figmaSource ? { figmaSource: kept.figmaSource } : {}),
-          ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),
-          ...(kept?.background ? { background: kept.background } : {}),
-          ...(sections?.length ? { sections } : {}),
-        },
-        kept ? sectionRevision(kept) : appliedRevision(canvasId),
-      )
-    })
+    const merged = pages.map(
+      ({ startFrameId: _start, background: _background, sections: restored, sectionHandoffs: _handoffs, ...page }) => {
+        const kept = current.find((p) => p.id === page.id)
+        const sections = kept ? kept.sections : restored
+        return markSectionRevision(
+          {
+            ...page,
+            ...(kept?.figmaSource && !page.figmaSource ? { figmaSource: kept.figmaSource } : {}),
+            ...(kept?.startFrameId ? { startFrameId: kept.startFrameId } : {}),
+            ...(kept?.background ? { background: kept.background } : {}),
+            ...(sections?.length ? { sections } : {}),
+            ...(kept?.sectionHandoffs ? { sectionHandoffs: kept.sectionHandoffs } : {}),
+          },
+          kept ? sectionRevision(kept) : appliedRevision(canvasId),
+        )
+      },
+    )
     canvas.pages = merged
     /* a deleted page takes its guides with it */
     const kept = (guide: CanvasGuide) => merged.some((page) => page.id === guide.pageId)
@@ -1486,7 +1489,7 @@ class Store {
     return { pages: merged, dropped }
   }
 
-  private setPageField<K extends 'startFrameId' | 'background' | 'sections'>(
+  private setPageField<K extends 'startFrameId' | 'background' | 'sections' | 'sectionHandoffs'>(
     canvasId: string,
     pageId: string,
     key: K,
@@ -1505,6 +1508,10 @@ class Store {
       const next = { ...page }
       if (value) next[key] = value
       else delete next[key]
+      if (key === 'sections' && next.sectionHandoffs) {
+        next.sectionHandoffs = next.sectionHandoffs.filter((r) => next.sections?.some((s) => s.id === r.sectionId))
+        if (!next.sectionHandoffs.length) delete next.sectionHandoffs
+      }
       return markSectionRevision(next, revision ?? sectionRevision(page))
     })
     canvas.updatedAt = Date.now()
@@ -1538,6 +1545,10 @@ class Store {
       checked.map(({ frame }) => frame),
     )
     return checked.map(({ frame, patch }) => this.updateFrame(frame.id, patch, by)!)
+  }
+
+  setSectionHandoffs(canvasId: string, pageId: string, records: NonNullable<CanvasPageInfo['sectionHandoffs']>) {
+    return this.setPageField(canvasId, pageId, 'sectionHandoffs', records.length ? records : null)
   }
 
   setSections(canvasId: string, pageId: string, sections: CanvasSection[], revision?: number) {

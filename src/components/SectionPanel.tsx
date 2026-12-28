@@ -21,6 +21,7 @@ import {
 } from '../lib/sections'
 import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
+import { SectionHandoffMark, SectionHandoffPanel } from './SectionHandoff'
 import { SectionMarker, SectionName } from './SectionName'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
@@ -58,14 +59,16 @@ const BOX_FIELDS = [
   ['height', 'inspector.height', 'H'],
 ] as const
 
-type PanelProps = { surface: PanelSurface; style?: CSSProperties }
+type PanelProps = { surface: PanelSurface; style?: CSSProperties; readOnly: boolean }
 
 export function SectionPanel(props: PanelProps) {
   const section = useStore(selectedSection)
   const pageId = useStore((s) => s.activePageId)
   const ids = useStore((s) => s.selectedSectionIds)
   if (ids.length > 1) return <SectionGroup {...props} />
-  return section && pageId ? <SectionProperties key={section.id} {...props} section={section} pageId={pageId} /> : null
+  return section && pageId ? (
+    <SectionProperties key={JSON.stringify([pageId, section.id])} {...props} section={section} pageId={pageId} />
+  ) : null
 }
 
 function panelClass(surface: PanelSurface) {
@@ -82,7 +85,7 @@ function closeSectionPanel(surface: PanelSurface) {
   s.closeProperties()
 }
 
-function SectionGroup({ surface, style }: PanelProps) {
+function SectionGroup({ surface, style, readOnly }: PanelProps) {
   const t = useT()
   const ids = useStore((s) => s.selectedSectionIds)
   const page = useStore((s) => s.canvas?.pages?.find((p) => p.id === s.activePageId))
@@ -103,18 +106,21 @@ function SectionGroup({ surface, style }: PanelProps) {
             >
               <SectionMarker section={section} />
               <span className="min-w-0 flex-1 truncate">{section.name}</span>
+              <SectionHandoffMark sectionId={section.id} />
               <ChevronRightIcon size="rail" className="shrink-0 text-ink-faint" />
             </Pressable>
           ))}
         </div>
-        <div className="flex flex-col gap-2 border-t border-line-soft px-3 py-2.5">
-          <Button block size="sm" onClick={() => duplicateSections()}>
-            {t('actions.duplicate')}
-          </Button>
-          <Button block size="sm" onClick={removeSelectedSections}>
-            {t('stage.sectionRemoveMany')}
-          </Button>
-        </div>
+        {!readOnly && (
+          <div className="flex flex-col gap-2 border-t border-line-soft px-3 py-2.5">
+            <Button block size="sm" onClick={() => duplicateSections()}>
+              {t('actions.duplicate')}
+            </Button>
+            <Button block size="sm" onClick={removeSelectedSections}>
+              {t('stage.sectionRemoveMany')}
+            </Button>
+          </div>
+        )}
       </PanelBody>
     </Panel>
   )
@@ -125,6 +131,7 @@ function SectionProperties({
   pageId,
   surface,
   style,
+  readOnly,
 }: PanelProps & { section: CanvasSection; pageId: string }) {
   const t = useT()
   const draft = useSectionDraft()
@@ -145,7 +152,11 @@ function SectionProperties({
     <Panel aria-label={t('stage.sectionProperties')} surface={surface} style={style} className={panelClass(surface)}>
       <PanelHeader className="gap-1 pl-2.5">
         <SectionMarker section={shown} />
-        <SectionName section={section} />
+        {readOnly ? (
+          <span className="min-w-0 flex-1 truncate text-body font-medium">{section.name}</span>
+        ) : (
+          <SectionName section={section} />
+        )}
         <Tooltip label={t('stage.sectionZoom')}>
           <IconButton size="sm" aria-label={t('stage.sectionZoom')} onClick={() => focusSection(pageId, section.id)}>
             <ZoomInIcon size="rail" />
@@ -167,108 +178,118 @@ function SectionProperties({
             >
               <ChevronLeftIcon size="rail" className="shrink-0" />
               <span className="truncate">{t('stage.sectionInside', { name: parent.name })}</span>
+              <SectionHandoffMark sectionId={parent.id} />
             </Pressable>
           </div>
         )}
-        <PropertyScrubContext.Provider value={scrub}>
-          <PropertySection title={t('inspector.sectionPosition')}>
-            <div className="grid grid-cols-2 gap-1.5">
-              {BOX_FIELDS.map(([key, label, prefix]) => (
+        <SectionHandoffPanel pageId={pageId} section={section} canvas={canvas} readOnly={readOnly} />
+        {!readOnly && (
+          <PropertyScrubContext.Provider value={scrub}>
+            <PropertySection title={t('inspector.sectionPosition')}>
+              <div className="grid grid-cols-2 gap-1.5">
+                {BOX_FIELDS.map(([key, label, prefix]) => (
+                  <NumberField
+                    key={key}
+                    label={t(label)}
+                    prefix={prefix}
+                    unit="px"
+                    min={key === 'x' || key === 'y' ? -1_000_000 : 1}
+                    max={1_000_000}
+                    value={shown[key]}
+                    className="phone:h-10"
+                    onCommit={number(key)}
+                  />
+                ))}
+              </div>
+            </PropertySection>
+            <PropertySection title={t('stage.alignContents')}>
+              <div className="flex items-center justify-between">
+                {ALIGNMENTS.map(([direction, label, Icon]) => (
+                  <Tooltip key={direction} label={t(label)}>
+                    <IconButton
+                      aria-label={t(label)}
+                      className="phone:size-10"
+                      disabled={!canAlign}
+                      onClick={() => align(direction)}
+                    >
+                      <Icon />
+                    </IconButton>
+                  </Tooltip>
+                ))}
+              </div>
+              <PropertyRow label={t('inspector.padding')}>
                 <NumberField
-                  key={key}
-                  label={t(label)}
-                  prefix={prefix}
+                  key={paddingRevision}
+                  label={t('inspector.padding')}
                   unit="px"
-                  min={key === 'x' || key === 'y' ? -1_000_000 : 1}
-                  max={1_000_000}
-                  value={shown[key]}
                   className="phone:h-10"
-                  onCommit={number(key)}
+                  max={10_000}
+                  value={shown.padding ?? DEFAULT_SECTION_PADDING}
+                  onCommit={number('padding')}
                 />
-              ))}
-            </div>
-          </PropertySection>
-          <PropertySection title={t('stage.alignContents')}>
-            <div className="flex items-center justify-between">
-              {ALIGNMENTS.map(([direction, label, Icon]) => (
-                <Tooltip key={direction} label={t(label)}>
-                  <IconButton
-                    aria-label={t(label)}
-                    className="phone:size-10"
-                    disabled={!canAlign}
-                    onClick={() => align(direction)}
-                  >
-                    <Icon />
-                  </IconButton>
-                </Tooltip>
-              ))}
-            </div>
-            <PropertyRow label={t('inspector.padding')}>
+              </PropertyRow>
+              <Button
+                size="sm"
+                block
+                className="mt-2 phone:h-10"
+                disabled={!canWrap}
+                onClick={() => fitSection(section)}
+              >
+                <SquareDashedIcon size="rail" />
+                {t('stage.wrapContents')}
+              </Button>
+            </PropertySection>
+            <PropertySection title={t('inspector.pageBackground')}>
+              <div className="grid grid-cols-[1fr_68px] gap-1.5">
+                <ColorField
+                  label={t('inspector.fillColor')}
+                  placeholder={t('inspector.sizeAuto')}
+                  className="phone:h-10"
+                  {...color('color')}
+                />
+                <NumberField
+                  label={t('inspector.fillOpacity')}
+                  value={sectionOpacity(shown)}
+                  unit="%"
+                  max={100}
+                  slider={[0, 100]}
+                  className="phone:h-10"
+                  onCommit={number('fillOpacity')}
+                />
+              </div>
+            </PropertySection>
+            <PropertySection title={t('inspector.sectionStroke')}>
+              <div className="grid grid-cols-[1fr_68px] gap-1.5">
+                <ColorField
+                  label={t('inspector.borderColor')}
+                  placeholder={t('inspector.sizeAuto')}
+                  className="phone:h-10"
+                  {...color('stroke')}
+                />
+                <NumberField
+                  label={t('inspector.borderWidth')}
+                  value={shown.strokeWidth ?? 1}
+                  unit="px"
+                  max={20}
+                  className="phone:h-10"
+                  onCommit={number('strokeWidth')}
+                />
+              </div>
+            </PropertySection>
+            <PropertySection title={t('inspector.cornerRadius')}>
               <NumberField
-                key={paddingRevision}
-                label={t('inspector.padding')}
+                label={t('inspector.cornerRadius')}
+                prefix={<RadiusIcon size="rail" />}
+                value={shown.borderRadius ?? DEFAULT_SECTION_RADIUS}
                 unit="px"
-                className="phone:h-10"
-                max={10_000}
-                value={shown.padding ?? DEFAULT_SECTION_PADDING}
-                onCommit={number('padding')}
-              />
-            </PropertyRow>
-            <Button size="sm" block className="mt-2 phone:h-10" disabled={!canWrap} onClick={() => fitSection(section)}>
-              <SquareDashedIcon size="rail" />
-              {t('stage.wrapContents')}
-            </Button>
-          </PropertySection>
-          <PropertySection title={t('inspector.pageBackground')}>
-            <div className="grid grid-cols-[1fr_68px] gap-1.5">
-              <ColorField
-                label={t('inspector.fillColor')}
-                placeholder={t('inspector.sizeAuto')}
-                className="phone:h-10"
-                {...color('color')}
-              />
-              <NumberField
-                label={t('inspector.fillOpacity')}
-                value={sectionOpacity(shown)}
-                unit="%"
-                max={100}
                 slider={[0, 100]}
+                max={MAX_SECTION_RADIUS}
                 className="phone:h-10"
-                onCommit={number('fillOpacity')}
+                onCommit={number('borderRadius')}
               />
-            </div>
-          </PropertySection>
-          <PropertySection title={t('inspector.sectionStroke')}>
-            <div className="grid grid-cols-[1fr_68px] gap-1.5">
-              <ColorField
-                label={t('inspector.borderColor')}
-                placeholder={t('inspector.sizeAuto')}
-                className="phone:h-10"
-                {...color('stroke')}
-              />
-              <NumberField
-                label={t('inspector.borderWidth')}
-                value={shown.strokeWidth ?? 1}
-                unit="px"
-                max={20}
-                className="phone:h-10"
-                onCommit={number('strokeWidth')}
-              />
-            </div>
-          </PropertySection>
-          <PropertySection title={t('inspector.cornerRadius')}>
-            <NumberField
-              label={t('inspector.cornerRadius')}
-              prefix={<RadiusIcon size="rail" />}
-              value={shown.borderRadius ?? DEFAULT_SECTION_RADIUS}
-              unit="px"
-              slider={[0, 100]}
-              max={MAX_SECTION_RADIUS}
-              className="phone:h-10"
-              onCommit={number('borderRadius')}
-            />
-          </PropertySection>
-        </PropertyScrubContext.Provider>
+            </PropertySection>
+          </PropertyScrubContext.Provider>
+        )}
         {nested && (
           <PropertySection title={t('stage.nestedSections')}>
             <div className="-mx-1 max-h-36 overflow-y-auto">
@@ -281,6 +302,7 @@ function SectionProperties({
                 >
                   <SectionMarker section={child} />
                   <span className="min-w-0 flex-1 truncate">{child.name}</span>
+                  <SectionHandoffMark sectionId={child.id} />
                   <ChevronRightIcon size="rail" className="shrink-0 text-ink-faint" />
                 </Pressable>
               ))}

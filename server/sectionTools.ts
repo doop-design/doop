@@ -12,6 +12,10 @@ import {
 import type { SectionFrameMove } from '../shared/sectionMoves.ts'
 import { sameSection, type SectionChange } from '../shared/sectionWrites.ts'
 import type { Actor, Canvas, CanvasSection, Frame } from '../shared/types.ts'
+import { frameStatusOf, isReopened } from '../shared/frameStatuses.ts'
+import { frameStatusesFor } from './actions.ts'
+import { getUserName } from './auth.ts'
+import { setSectionHandoff, withSectionReview } from './sectionHandoff.ts'
 import { sectionEdit } from './sectionSchemas.ts'
 import type { sectionToolShapes } from './sectionToolShapes.ts'
 import { writeSections } from './sectionWrites.ts'
@@ -146,11 +150,74 @@ export const sectionToolHandlers = {
       if (!pages.length) return { ok: false, error: 'Page not found.' }
       const sections = pages.flatMap((page) => {
         if (!page.sections?.length) return []
-        return pageSectionContents(page.sections, pageFrames(canvas, page.id)).map((contents) =>
-          describeSection(page.id, contents),
-        )
+        return pageSectionContents(page.sections, pageFrames(canvas, page.id)).map((contents) => ({
+          ...describeSection(page.id, contents),
+          has_handoff: !!page.sectionHandoffs?.some((record) => record.sectionId === contents.sections[0]!.id),
+        }))
       })
       return { ok: true, data: { sections } }
+    },
+  },
+  get_section_handoff: {
+    access: 'view',
+    async run(input, { canvas }) {
+      const target = findSection(canvas, input)
+      if (typeof target === 'string') return { ok: false, error: target }
+      const { id: pageId } = target.page
+      return withSectionReview(canvas, pageId, input.section_id, (current) => {
+        if (!current) return { ok: false as const, error: 'Section not found.' }
+        const { review, section, streaming } = current
+        const { frames, record, changed, version, signedOff, done, reopened } = review
+        const statuses = frameStatusesFor(canvas.id)
+        const data = {
+          pageId,
+          section_id: section.id,
+          name: section.name,
+          status: changed ? 'changed' : (record?.status ?? null),
+          changed,
+          streaming,
+          lastHandoff: record
+            ? {
+                status: record.status,
+                approvedBy: record.approvedBy,
+                approvedAt: record.approvedAt,
+                approvedVia: record.approvedVia,
+                note: record.note,
+              }
+            : null,
+          expectedVersion: version,
+          signedOff,
+          done,
+          reopened,
+          frames: frames.map((frame) => {
+            const status = frameStatusOf(frame.approval, statuses)
+            return {
+              frame_id: frame.id,
+              name: frame.name,
+              hidden: !!frame.hidden,
+              locked: !!frame.locked,
+              status: status.name,
+              category: status.category,
+              reopened: isReopened(frame.approval),
+            }
+          }),
+        }
+        return { ok: true as const, data }
+      })
+    },
+  },
+  set_section_handoff: {
+    access: 'edit',
+    async run(input, { canvas, actor, userId }) {
+      if (!userId) return { ok: false, error: 'An approver must request this change.' }
+      const target = findSection(canvas, input)
+      if (typeof target === 'string') return { ok: false, error: target }
+      const name = await getUserName(userId)
+      if (!name) return { ok: false, error: 'The person who asked could not be found.' }
+      const pageId = target.page.id
+      const saved = await setSectionHandoff(canvas, pageId, input.section_id, input, { id: userId, name }, actor)
+      if (!saved.ok) return saved
+      return { ok: true, data: { pageId, section_id: input.section_id, handoff: saved.handoff }, arranged: true }
     },
   },
   create_section: {

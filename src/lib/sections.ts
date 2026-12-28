@@ -1,11 +1,10 @@
 import { nanoid } from 'nanoid'
 import {
   fitSectionContents,
-  frameSection,
+  sectionBranches,
   insertSection,
   paddedBounds,
   sectionContents,
-  sectionHierarchy,
 } from '../../shared/sectionGeometry'
 import type { CanvasSection, Frame } from '../../shared/types'
 import { MAX_SECTIONS, sameSection } from '../../shared/sectionWrites'
@@ -34,18 +33,7 @@ export function removeSelectedSections() {
 }
 
 export function selectedBranch(state = useStore.getState()) {
-  const page = pageSections(state) ?? []
-  const ids = new Set(state.selectedSectionIds)
-  const { childrenById } = sectionHierarchy(page)
-  for (const id of ids) {
-    for (const child of childrenById.get(id) ?? []) ids.add(child.id)
-  }
-  const sections = page.filter((section) => ids.has(section.id))
-  const frames = activePageFrames(state).filter((frame) => {
-    const owner = frameSection(frame, page)
-    return owner && ids.has(owner.id)
-  })
-  return { sections, frames }
+  return sectionBranches(pageSections(state) ?? [], activePageFrames(state), state.selectedSectionIds)
 }
 
 /** An empty section must never fall back to the whole page during export. */

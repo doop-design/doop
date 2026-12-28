@@ -36,6 +36,8 @@ export const canvas = {
   export: 'Export',
   share: 'Share',
   presentFromFrame: 'Present from this frame',
+  presentFromSections: 'Present selected sections',
+  presentFromSection: 'Present from this section',
   presentPrototype: 'Present the prototype',
   addFrameToPresent: 'Add a frame to present',
   presentPrototypeLabel: 'Present prototype',

@@ -173,3 +173,142 @@ it('keeps copied sections isolated by page and enforces view-only access', async
   await expect(call('update_section', { ...edit, pageId }, reader)).rejects.toThrow('can only view')
   await expect(call('delete_section', { section_id: section.id, pageId }, reader)).rejects.toThrow('can only view')
 })
+
+it('wires a nested section from the agent report and follows its page copy after a cold read', async () => {
+  const { id, base, pageId, call, frame } = await setup()
+  const screen = await frame(100)
+  const { section: outer } = await call('create_section', { name: 'Access', frame_ids: [screen.id] })
+  const { section: child } = await call('create_section', { name: 'Sign in', frame_ids: [screen.id], padding: 10 })
+  const { pages } = await call('get_prototype')
+  const target = pages[0].sections[1]
+  expect(target).toMatchObject({
+    parentSectionId: outer.id,
+    action: 'section:' + pageId + '/' + child.id,
+    startFrameId: screen.id,
+    prototype_url: pages[0].prototype_url + '&section=' + child.id,
+  })
+  const { frame: home } = await call('create_frame', {
+    name: 'Home',
+    x: 600,
+    y: 160,
+    html: '<button>Return</button>',
+  })
+  await call('edit_frame_html', {
+    frame_id: home.id,
+    old_str: '<button>',
+    new_str: '<button data-doop-on="click" data-doop-action="' + target.action + '">',
+  })
+  const { page } = await (await owner.post(base + '/pages/' + pageId + '/duplicate')).json()
+  await call('update_section', { pageId: page.id, section_id: child.id, name: 'Sign in again' })
+  await server.settleWrites()
+  await until(() => server.dropIdle(id))
+  const copy = await call('get_prototype')
+  expect(copy.pages[1].sections[1].startFrameId).not.toBe(screen.id)
+  expect(copy.interactions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ action: target.action, targetName: 'Sign in' }),
+      expect.objectContaining({ action: 'section:' + page.id + '/' + child.id, targetName: 'Sign in again' }),
+    ]),
+  )
+  for (const link of copy.interactions) expect(link).not.toHaveProperty('problem')
+})
+
+it('reviews the current nested flow across agent and HTTP handoff, reloads and copies', async () => {
+  const { base, call, frame, pageId, id } = await setup()
+  const screen = await frame(100)
+  const { section: outer } = await call('create_section', { name: 'Auth', frame_ids: [screen.id] })
+  const { section: inner } = await call('create_section', { name: 'Entry', frame_ids: [screen.id], padding: 12 })
+  const target = { pageId, section_id: outer.id }
+  const read = (section_id = outer.id) => call('get_section_handoff', { pageId, section_id })
+  const draft = await read()
+  expect(draft).toMatchObject({ status: null, signedOff: 0, frames: [{ frame_id: screen.id, category: 'draft' }] })
+  const ready = {
+    ...target,
+    status: 'ready_for_dev',
+    expectedVersion: draft.expectedVersion,
+    note: 'Check focus order',
+  }
+  await owner.patch(base, { linkAccess: 'view' })
+  await expect(call('set_section_handoff', ready, reader)).rejects.toThrow('can only view')
+  await expect(call('set_section_handoff', { ...ready, agent_name: 'Bad\u0000name' })).rejects.toThrow('display name')
+  const saved = await call('set_section_handoff', ready)
+  expect(saved.handoff).toMatchObject({ approvedBy: 'Owner', approvedVia: 'Designer', note: ready.note })
+  await expect(call('set_section_handoff', ready)).rejects.toThrow('changed')
+  expect((await read(inner.id)).status).toBeNull()
+  await call('update_section', { ...target, x: 200 })
+  await server.settleWrites()
+  await until(() => server.dropIdle(id))
+  const restored = await call('get_section_handoff', target, reader)
+  expect(restored).toMatchObject({
+    status: 'ready_for_dev',
+    changed: false,
+    signedOff: 0,
+    lastHandoff: { approvedVia: 'Designer' },
+  })
+  const url = `${base}/pages/${pageId}/sections/${outer.id}/handoff`
+  const complete = { status: 'completed', expectedVersion: restored.expectedVersion, approvedBy: 'Forged' }
+  expect((await owner.put(url, complete)).status).toBe(200)
+  const approved = await read()
+  expect(approved).toMatchObject({ status: 'completed', lastHandoff: { approvedBy: 'Owner' } })
+  expect(approved.lastHandoff.approvedVia).toBeUndefined()
+  expect((await owner.put(url, complete)).status).toBe(409)
+  const copy = await (await owner.post(`${base}/pages/${pageId}/duplicate`)).json()
+  expect((await call('get_section_handoff', { ...target, pageId: copy.page.id })).status).toBeNull()
+  const clone = await (await owner.post(base + '/duplicate', {})).json()
+  expect((await call('get_section_handoff', { ...target, canvas_id: clone.id })).status).toBeNull()
+  const child = await read(inner.id)
+  await call('set_section_handoff', { ...ready, section_id: inner.id, expectedVersion: child.expectedVersion })
+  expect((await owner.patch(`/api/frames/${screen.id}`, { html: '<p>New design</p>' })).ok).toBe(true)
+  expect(await read()).toMatchObject({ status: 'changed', lastHandoff: { status: 'completed' } })
+  expect((await read(inner.id)).status).toBe('changed')
+  await expect(call('set_section_handoff', { ...ready, expectedVersion: approved.expectedVersion })).rejects.toThrow(
+    'changed',
+  )
+  await call('set_section_handoff', { ...target, status: null, expectedVersion: (await read()).expectedVersion })
+  expect((await read()).status).toBeNull()
+  expect((await read(inner.id)).status).toBe('changed')
+  await call('delete_section', { ...target, section_id: inner.id })
+  const pages = (await (await owner.get(base)).json()).pages
+  expect(pages[0].sectionHandoffs).toBeUndefined()
+})
+
+it('refuses signing an empty section or a nested frame in mid-stream', async () => {
+  const { call, frame, base, pageId } = await setup()
+  const { section } = await call('create_section', { name: 'New', x: 0, y: 0, width: 500, height: 500 })
+  const target = { section_id: section.id, pageId }
+  const sign = async () => {
+    const { expectedVersion } = await call('get_section_handoff', target)
+    return owner.put(`${base}/pages/${pageId}/sections/${section.id}/handoff`, {
+      status: 'ready_for_dev',
+      expectedVersion,
+    })
+  }
+  expect((await sign()).status).toBe(400)
+  const screen = await frame(100)
+  const append = `/api/frames/${screen.id}/append`
+  await owner.post(append, { html_chunk: '<p>New', start: true })
+  try {
+    expect((await sign()).status).toBe(409)
+  } finally {
+    await owner.post(append, { html_chunk: ' design</p>', done: true })
+  }
+})
+
+it('requires another review when a shared color used by the signed design changes', async () => {
+  const { call, frame } = await setup()
+  const screen = await frame(100)
+  const html = '<p style="color:var(--brand)">Check contrast</p>'
+  expect((await owner.patch(`/api/frames/${screen.id}`, { html })).ok).toBe(true)
+  await call('create_tokens', {
+    tokens: ['--brand', '--other'].map((name) => ({ name, type: 'color', value: '#000000' })),
+  })
+  const { section } = await call('create_section', { name: 'Login', frame_ids: [screen.id] })
+  const target = { section_id: section.id }
+  const read = () => call('get_section_handoff', target)
+  await call('set_section_handoff', { ...target, expectedVersion: (await read()).expectedVersion, status: 'completed' })
+  const changeColor = (name: string) => call('set_tokens', { tokens: [{ name, value: '#ffffff' }] })
+  await changeColor('--other')
+  expect((await read()).status).toBe('completed')
+  await changeColor('--brand')
+  expect((await read()).status).toBe('changed')
+})

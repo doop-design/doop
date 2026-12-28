@@ -109,7 +109,7 @@ export type FrameMetaCommand =
   /** a page's frames copied onto `pageId`, a page the server adds to its list once this has
    *  landed (the page list is the server's): each `from` as it is stored, under the id `to`,
    *  which the server minted. At most `MAX_COPIED_FRAMES` */
-  | { type: 'copy-frames'; copies: FrameCopy[]; pageId: string; by: string }
+  | { type: 'copy-frames'; copies: FrameCopy[]; pageId: string; fromPageId?: string; by: string }
 
 /** One frame of a page copy: the frame copied, and the id its copy is made under. */
 type FrameCopy = { from: string; to: string }
@@ -459,9 +459,10 @@ function copyFrames(store: FrameMetaCommandStore, command: Of<'copy-frames'>, no
   const at = now()
   /* the components whose own markup opens a copied frame: an instance of one takes the link
      from its template, which its stored reference does not spell out */
+  const sections = command.fromPageId ? { fromPageId: command.fromPageId, toPageId: command.pageId } : undefined
   const linking = store
     .components()
-    .filter((def) => !isDeleted(def) && opensFrame(def, ids))
+    .filter((def) => !isDeleted(def) && opensFrame(def, ids, command.fromPageId))
     .map((def) => def.id)
   const frames = sources.map(({ fields, stored }) => {
     const { approval: _approval, ...kept } = fields
@@ -474,7 +475,7 @@ function copyFrames(store: FrameMetaCommandStore, command: Of<'copy-frames'>, no
       updatedAt: at,
       updatedBy: command.by,
     }
-    const html = copiedHtml(store, stored, ids, linking)
+    const html = copiedHtml(store, stored, ids, linking, sections)
     store.insertFrame(copy, { html, stored: html })
     return copy
   })
@@ -500,15 +501,16 @@ function copiedHtml(
   stored: string,
   ids: ReadonlyMap<string, string>,
   linking: readonly string[],
+  sections?: { fromPageId: string; toPageId: string },
 ): string {
-  const plain = remapFrameTargets(stored, ids)
+  const plain = remapFrameTargets(stored, ids, sections)
   if (!stored.includes('<doop-use')) return plain
   const viaInstance =
     (linking.length > 0 && store.components().some((def) => !isDeleted(def) && stored.includes(def.id))) ||
-    namesFrame(plain, ids)
+    namesFrame(plain, ids, sections?.fromPageId)
   if (!viaInstance) return plain
   const rendered = store.wakeHtml(stored)
-  const remapped = remapFrameTargets(rendered, ids)
+  const remapped = remapFrameTargets(rendered, ids, sections)
   /* nothing it shows opens a copied frame after all: it stays as stored */
   if (remapped === rendered) return plain
   return store.compactFrames ? atRest(remapped, store.components()) : remapped
@@ -619,6 +621,7 @@ export function checkFrameMetaCommand(command: unknown): asserts command is Fram
       return
     }
     case 'copy-frames':
+      if (command.fromPageId !== undefined) text(command.fromPageId, 'fromPageId')
       return text(command.pageId, 'pageId')
   }
 }

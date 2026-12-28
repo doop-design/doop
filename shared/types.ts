@@ -1,3 +1,4 @@
+import type { SectionHandoff } from './sectionHandoff.ts'
 import type { ViewMode, ViewRequest } from './frameViews.ts'
 import type { PrintColor } from './printColors.ts'
 import type { AgentBrand } from './agentBrand.ts'
@@ -171,6 +172,8 @@ export interface CanvasPageInfo {
   id: string
   name: string
   sections?: CanvasSection[]
+  /** Server-owned, independent of section geometry, copies and frame approvals. */
+  sectionHandoffs?: SectionHandoff[]
   /** The Figma page whose coordinates this page uses across import requests. */
   figmaSource?: { fileKey: string; pageId: string }
   /** the frame this page's prototype flow starts on (shared/prototype.ts).

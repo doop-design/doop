@@ -200,7 +200,7 @@ page: [INDEX.md](INDEX.md).
   adds up to 12,000 characters per call (100,000 total), and only `commit_frame_rewrite` replaces the live design.
   External MCP agents can stream with `append_frame_html`. Tests: `agentToolParity.test.ts`, `residentPageTools.chrome.test.ts`.
 - Other canvases (`server/resident/toolAccess.ts`, `READS_ELSEWHERE`): a Doop Agent run writes only to its own canvas, but
-  its reads can look at another one. `get_canvas`, `list_sections` and `get_tokens` take an optional `canvas_id`
+  its reads can look at another one. `get_canvas`, `list_sections`, `get_section_handoff` and `get_tokens` take an optional `canvas_id`
   (MCP names its canvas on every call; a run names one only to read elsewhere), and `screenshot_frame`,
   `inspect_frame` and `get_frame_html` take a frame on another canvas. The run reads with the access of the person
   who asked, else of the account it is billed to (an automation), like library reads: a canvas that account
@@ -214,6 +214,12 @@ page: [INDEX.md](INDEX.md).
   move, style, align or wrap contents (`update_section`) and remove a section without deleting its
   contents (`delete_section`). Use `pageId` with `section_id` to distinguish copies. These tools need
   the frame index and load only the frames they move. Remove sections before deleting a page with `set_canvas_pages`.
+- Developer handoff is a separate sign-off on a section. `list_sections` reports `has_handoff` without
+  reading frame content. `get_section_handoff` loads the selected page and reports the current status,
+  prior reviewer, note, frame statuses and `expectedVersion`. Use this version for `set_section_handoff`
+  with `ready_for_dev`, `completed` or null to clear. Only on a person's request, using that person's
+  approval access. The resident agent refuses automated requests. Both surfaces attribute the record
+  to the account and the agent. Frame approvals and their automations are independent.
 - Pages over MCP (`server/mcp/tools/`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`. On both agent surfaces, `query` filters
   frame names by case-insensitive substring. The default `full` view includes the design system. For large canvases,

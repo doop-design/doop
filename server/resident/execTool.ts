@@ -19,6 +19,7 @@ const BEFORE_ANSWER = new Set([
   'list_frames',
   'get_canvas',
   'list_sections',
+  'get_section_handoff',
   'get_frame_images',
   'inspect_frame',
   'get_frame_html',

@@ -2,6 +2,9 @@ import { useMemo } from 'react'
 import type { Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
 import {
+  actionString,
+  sectionStartFrame,
+  type SectionDestination,
   DEFAULT_PROTO_DURATION,
   defaultBackdrop,
   MAX_OVERLAY_OFFSET,
@@ -16,7 +19,9 @@ import {
   type ProtoTransition,
   type ProtoTrigger,
 } from '../../shared/prototype'
+import { sectionChoices } from '../lib/prototypeSections'
 import { useStore } from '../lib/store'
+import { pageHtmlReady } from '../lib/pages'
 import { isLayerLocked } from '../lib/layerEdits'
 import { elementInteractions, saveInteractions, setFlowStart } from '../lib/prototype'
 import { inspectElement } from '../lib/frameBridge'
@@ -92,16 +97,29 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
     if (!saveInteractions(live, selector, next)) useStore.getState().pushNotice(t('inspector.layerNotEditable'))
   }
 
+  const sectionPages = canvas?.pages
+  const sections = useMemo(
+    () =>
+      sectionPages?.flatMap((page) =>
+        sectionChoices(page).map((choice) => ({
+          ...choice,
+          label: t('inspector.sectionDestination', {
+            name: sectionPages.length > 1 ? choice.label + ' · ' + page.name : choice.label,
+          }),
+        })),
+      ) ?? [],
+    [sectionPages, t],
+  )
   const firstTarget = targets[0]?.value
   function add() {
     if (!list) return
-    const action: ProtoAction = firstTarget ? 'navigate' : 'back'
+    const action: ProtoAction = firstTarget || sections.length ? 'navigate' : 'back'
     save([
       ...list,
       {
         trigger: 'click',
         action,
-        ...(firstTarget ? { target: firstTarget } : {}),
+        ...(firstTarget ? { target: firstTarget } : { section: sections[0]?.section }),
         transition: 'instant',
         duration: DEFAULT_PROTO_DURATION,
       },
@@ -135,6 +153,7 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
                 index={index}
                 interaction={interaction}
                 targets={targets}
+                sections={sections}
                 disabled={locked}
                 triggerHeight={() =>
                   inspectElement(frame.id, selector)
@@ -167,10 +186,23 @@ export function InteractionsPanel({ frame, selector }: { frame: Frame; selector:
   )
 }
 
+function SectionHint({ section }: { section: SectionDestination }) {
+  const t = useT()
+  const canvas = useStore((s) => s.canvas)
+  const ready = useStore((s) => pageHtmlReady(s, section.pageId))
+  const missing = canvas && ready && !sectionStartFrame(canvas, section)
+  return (
+    <p className={missing ? 'text-caption text-accent-ink' : 'text-caption text-ink-soft'}>
+      {t(missing ? 'panels.protoSectionUnavailable' : 'inspector.sectionResume')}
+    </p>
+  )
+}
+
 function InteractionRow({
   index,
   interaction,
   targets,
+  sections,
   disabled,
   triggerHeight,
   onChange,
@@ -179,6 +211,7 @@ function InteractionRow({
   index: number
   interaction: Interaction
   targets: { value: string; label: string }[]
+  sections: ReturnType<typeof sectionChoices>
   disabled: boolean
   /** the element's height in design px (0 when unknown), to open an
    *  anchored overlay just below it */
@@ -205,10 +238,10 @@ function InteractionRow({
   }
 
   function setAction(action: ProtoAction) {
-    const { target: _target, overlay: _overlay, ...rest } = i
+    const { target: _target, section: _section, overlay: _overlay, ...rest } = i
     const leaves = (a: ProtoAction) => a === 'navigate' || opensOverlay(a)
     const target = leaves(action)
-      ? leaves(i.action)
+      ? leaves(i.action) && i.target
         ? i.target
         : firstTarget
       : action === 'scroll-to'
@@ -216,7 +249,10 @@ function InteractionRow({
         : action === 'url'
           ? 'https://example.com'
           : undefined
-    if (leaves(action) && !target) return
+    if (leaves(action) && !target) {
+      if (action === 'navigate' && sections[0]) onChange({ ...rest, action, section: sections[0].section })
+      return
+    }
     /* overlay and swap share their settings: a switch between them keeps them */
     const overlay = opensOverlay(action) ? overlaySettings(i) : undefined
     onChange({ ...rest, action, ...(target ? { target } : {}), ...(overlay ? { overlay } : {}) })
@@ -239,10 +275,17 @@ function InteractionRow({
 
   const leavesFrame = i.action === 'navigate' || opensOverlay(i.action)
   const positions = POSITIONS.map(({ value, label }) => ({ value, label: t(label) }))
-  const targetOptions =
-    leavesFrame && i.target && !targets.some((target) => target.value === i.target)
-      ? [{ value: i.target, label: t('inspector.missingFrame', { id: i.target }) }, ...targets]
-      : targets
+  const canLinkSection = i.action === 'navigate' && (!!i.section || sections.length > 0)
+  const targetOptions = canLinkSection ? [...targets, ...sections] : [...targets]
+  const destination = i.section ? actionString(i) : i.target
+  if (leavesFrame && destination && !targetOptions.some((option) => option.value === destination)) {
+    targetOptions.unshift({
+      value: destination,
+      label: i.section
+        ? t('inspector.missingSection', { id: i.section.sectionId })
+        : t('inspector.missingFrame', { id: destination }),
+    })
+  }
 
   return (
     <fieldset
@@ -287,19 +330,23 @@ function InteractionRow({
         <SelectField label={t('inspector.actionN', { n })} value={i.action} options={actions} onChange={setAction} />
       </PropertyRow>
       {leavesFrame && (
-        <PropertyRow label={t('inspector.rowFrame')}>
+        <PropertyRow label={t(canLinkSection ? 'inspector.rowDestination' : 'inspector.rowFrame')}>
           {targetOptions.length ? (
             <SelectField
-              label={t('inspector.targetFrameN', { n })}
-              value={i.target ?? ''}
+              label={t(canLinkSection ? 'inspector.destinationN' : 'inspector.targetFrameN', { n })}
+              value={destination ?? ''}
               options={targetOptions}
-              onChange={(target) => onChange({ ...i, target })}
+              onChange={(value) => {
+                const section = sections.find((option) => option.value === value)?.section
+                onChange({ ...i, section, target: section ? undefined : value })
+              }}
             />
           ) : (
             <span className="text-caption text-ink-faint">{t('inspector.addAnotherFrame')}</span>
           )}
         </PropertyRow>
       )}
+      {i.section && <SectionHint section={i.section} />}
       {i.action === 'scroll-to' && (
         <PropertyRow label={t('inspector.rowElement')}>
           <TextField

@@ -249,8 +249,23 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
   })
 
   it('get_prototype and set_prototype_start', async () => {
+    const created = await inRun('create_section', { name: 'Launch', frame_ids: [frameId] })
+    const { section } = created.body as { section: { id: string; pageId: string } }
     const read = await both('get_prototype', {})
     expect(read.run).toEqual(read.mcp)
+    expect(read.run.body).toMatchObject({
+      pages: [
+        {
+          sections: [
+            {
+              action: 'section:' + section.pageId + '/' + section.id,
+              startFrameId: frameId,
+              prototype_url: expect.stringContaining('&section=' + section.id),
+            },
+          ],
+        },
+      ],
+    })
     const set = await both('set_prototype_start', { frame_id: frameId })
     expect(set.mcp.body).toMatchObject({ ok: true, prototype_url: expect.stringContaining(`/c/${canvasId}/proto`) })
     expect(set.run).toEqual(set.mcp)
@@ -449,4 +464,32 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
     expect(refused.mcp.error).toBe(true)
     expect(refused.run).toEqual(refused.mcp)
   })
+})
+
+it('requires a person to request an agent handoff and never lets an automation sign off', async () => {
+  const { body: created } = await inRun('create_section', { name: 'Home', frame_ids: [frameId] })
+  const section_id = (created as { section: { id: string } }).section.id
+  const { finishReveal } = await import('../server/actions/playback.ts')
+  finishReveal(frameId)
+  const { mcp, run } = await both('get_section_handoff', { section_id })
+  expect(run).toEqual(mcp)
+  const { expectedVersion } = run.body as { expectedVersion: string }
+  const input = { section_id, status: 'ready_for_dev', expectedVersion }
+  const tool = { type: 'tool_use' as const, id: 'handoff', name: 'set_section_handoff', input }
+  const automated = await execTool(tool, canvasId, actor(), newRunState({ requesterId: OWNER, automated: true }))
+  expect(automated.is_error).toBe(true)
+  expect(automated.content).toContain('automation')
+  expect((await inRun('set_section_handoff', input)).error).toBe(true)
+  const auth = await import('../server/auth.ts')
+  const name = vi.spyOn(auth, 'getUserName').mockResolvedValue('Owner')
+  try {
+    const requested = await execTool(tool, canvasId, actor(), newRunState({ requesterId: OWNER }))
+    expect(requested.is_error, String(requested.content)).toBeFalsy()
+    expect((await overMcp('get_section_handoff', { section_id })).body).toMatchObject({
+      status: 'ready_for_dev',
+      lastHandoff: { approvedBy: 'Owner', approvedVia: actor().name },
+    })
+  } finally {
+    name.mockRestore()
+  }
 })

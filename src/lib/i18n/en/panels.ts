@@ -327,6 +327,7 @@ export const panels = {
   importGithubBlurb: 'Screens read from the repo’s routes.',
 
   protoScreenGone: 'That screen is no longer on the canvas',
+  protoSectionUnavailable: 'This section is missing or has no visible screens.',
   protoOverlayGone: 'That overlay is no longer on the canvas',
   protoAria: 'Prototype: {name}',
   protoMissing: 'Missing screen',
@@ -363,7 +364,7 @@ export const panels = {
   protoAnchorPreview: 'Where “{name}” opens: drag to move it',
   protoScriptElement: 'A script creates this element — wire it in the HTML',
   protoLinked: 'Click now goes to “{name}”',
-  protoHandle: 'Drag onto a frame to link it',
+  protoHandle: 'Drag onto a frame or section to link it',
   protoNotFound: 'Prototype not found',
   protoNotFoundText: 'This canvas doesn’t exist, or the link is wrong.',
   protoBackToCanvases: 'Back to your canvases',

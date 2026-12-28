@@ -6,7 +6,7 @@ import { FIT_ON } from '../frameFit.ts'
 import { CHUNK_HINT, DOCUMENT_HINT, LARGE_FRAME_HINT } from './frameHtml.ts'
 import * as imageGen from '../imageGen.ts'
 import { frameListParameters } from '../residentFrames.ts'
-import { COMPOSE_CHECK } from '../guide.ts'
+import { COMPOSE_CHECK, GET_PROTOTYPE_DESCRIPTION } from '../guide.ts'
 import { frameScreenshotParameters, TOOL_SHAPES, type SharedToolName, type ToolShape } from '../agentToolShapes.ts'
 import { sectionToolDescriptions } from '../sectionToolShapes.ts'
 import { z } from 'zod'
@@ -146,6 +146,8 @@ const SHARED_PARAMETERS = {
     describe: { expectedPages: 'The ordered pages as you last saw them' },
   }),
   list_sections: residentParameters(TOOL_SHAPES.list_sections, { extend: { canvas_id: OTHER_CANVAS } }),
+  get_section_handoff: residentParameters(TOOL_SHAPES.get_section_handoff, { extend: { canvas_id: OTHER_CANVAS } }),
+  set_section_handoff: residentParameters(TOOL_SHAPES.set_section_handoff),
   create_section: residentParameters(TOOL_SHAPES.create_section),
   update_section: residentParameters(TOOL_SHAPES.update_section),
   delete_section: residentParameters(TOOL_SHAPES.delete_section),
@@ -441,15 +443,23 @@ const TOOLS: Anthropic.Tool[] = [
       'Rename, reorder or delete pages by sending the complete ordered page list. expectedPages is the list as you last saw it (get_canvas or the last page tool result); if a collaborator changed it since, the call is refused with the current list. Before deleting a page, move its frames with update_frame and remove its sections with delete_section. To add a page, use create_canvas_page.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_canvas_pages),
   },
-  ...(['list_sections', 'create_section', 'update_section', 'delete_section'] as const).map((name) => ({
+  ...(
+    [
+      'list_sections',
+      'get_section_handoff',
+      'set_section_handoff',
+      'create_section',
+      'update_section',
+      'delete_section',
+    ] as const
+  ).map((name) => ({
     name,
     description: sectionToolDescriptions[name],
     input_schema: jsonSchemaOf(SHARED_PARAMETERS[name]),
   })),
   {
     name: 'get_prototype',
-    description:
-      'List the clickable-prototype wiring of this canvas: each page with its prototype_url and flow start frame, and every interaction (data-doop-on / data-doop-action attributes in frame HTML) with its trigger, action and target. Interactions whose target frame does not exist carry a problem; fix them with edit_frame_html. Call it after wiring a flow.',
+    description: GET_PROTOTYPE_DESCRIPTION,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_prototype),
   },
   {

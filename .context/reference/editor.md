@@ -324,6 +324,21 @@ page: [INDEX.md](INDEX.md).
   changes and the frame host checks all starting positions before moving any frame.
   See `sections.browser.test.ts`, `sectionEdits.test.ts` and `sections.server.test.ts`.
 
+- **Dev handoff** in Section properties is a separate sign-off for each section. An approver
+  can choose **Ready for dev**, **Completed** or **Clear status**, add an optional note and
+  confirm. This leaves the statuses of nested sections and individual frames untouched.
+  The frame count includes hidden and locked frames across the entire branch. Expand it
+  to see each frame's workspace status and jump to visible frames. Viewers can read the
+  status, author, timestamp and note. The **Section handoffs** menu in Pages opens a marked
+  section on any page. Its title and Pages row show a compact status icon.
+  `shared/sectionHandoff.ts` compares the saved snapshot with current designs and membership.
+  Changes to a screen, its shared styles, its enclosing section or the nested structure
+  can mark the enclosing sections **Changed**. Moving the whole flow intact preserves
+  approval. The server expands and compares designs in bounded worker batches. A stale draft
+  cannot overwrite a newer handoff. The server checks approval
+  rights and refuses sign-off on an empty section or while a member is streaming.
+  See `sectionHandoff.browser.test.ts` and `pageControls.browser.test.ts`.
+
 - Each canvas visit owns an editor session (`src/lib/editorSession.ts`). `CanvasPage` opens it
   before connecting and disposes it on exit, including when returning to the same canvas.
   Start an async command with `beginMutation` in `src/lib/editorMutation.ts`. Its `submit`
@@ -451,7 +466,22 @@ page: [INDEX.md](INDEX.md).
   selected; with one selected, or an element picked in it, only the links into and out of it, as
   Figma does); MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototype.browser.test.ts` drives the player in Chromium.
-- MCP and the Doop Agent share the `get_prototype` reader (`server/prototypeIndex.ts`). It snapshots
+- Navigate can target a section using `data-doop-action="section:<pageId>/<sectionId>"`.
+  The page ID is URI-escaped except for colons. Pick a destination in the Prototype tab or
+  drag the connector onto a section title or its background. A frame under the pointer
+  takes precedence over the background. An empty area uses the innermost section.
+  Selecting sections shows the connections into and out of their branches.
+- Play starts in the selected branches. **Copy prototype link** on a section opens
+  `/c/<id>/proto?page=<pageId>&section=<sectionId>` under the existing canvas permissions.
+  Each player remembers the last screen shown in a section and its ancestors. Overlays and
+  temporary press previews leave that memory alone. Restart and closing the player clear it.
+  A section link or a jump from the player's menu rechecks membership, falling back to the
+  page's start frame if inside, then to the first screen in reading order. Hidden frames and
+  standalone canvas elements are skipped. A missing or empty destination shows a notice and
+  leaves history untouched. Back and Forward use the actual frames visited.
+- MCP and the Doop Agent share the `get_prototype` reader (`server/prototypeIndex.ts`). Its
+  section entries include the parent, playable count, starting screen, action and prototype
+  link. The reader flags missing or empty section destinations. It snapshots
   frame order, names, flow starts and documents in one turn. One worker expands compact instances
   and scans changed documents in batches. A 16 MiB cache holds up to 8,192 encoded scan results
   keyed by the loaded document, including negative results. A rerender or reload gets a new key.

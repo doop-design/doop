@@ -34,6 +34,8 @@ export const canvas: Catalog['canvas'] = {
   export: 'Экспорт',
   share: 'Поделиться',
   presentFromFrame: 'Показать с этого фрейма',
+  presentFromSections: 'Начать показ с выбранных секций',
+  presentFromSection: 'Начать показ с этой секции',
   presentPrototype: 'Показать прототип',
   addFrameToPresent: 'Добавьте фрейм для показа',
   presentPrototypeLabel: 'Показ прототипа',

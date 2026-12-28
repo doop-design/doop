@@ -129,6 +129,7 @@ function preparePageCopy(canvasId: string, command: Extract<CanvasWrite, { type:
       type: 'copy-frames',
       copies: [...plan.frameIds].map(([from, to]) => ({ from, to })),
       pageId: plan.page.id,
+      fromPageId: plan.source.id,
       by: command.actor.name,
     },
     before: { pageCopy: plan },

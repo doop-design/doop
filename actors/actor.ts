@@ -1400,7 +1400,7 @@ export type DryRunFrameMetaCommand =
     } & DryRunLibraryFields)
   /** a page's frames copied onto `pageId`, a page the server adds to its own list once this has
    *  landed: each `from` as stored, under the id `to` the server minted */
-  | { type: 'copy-frames'; copies: DryRunFrameCopy[]; pageId: string; by: string }
+  | { type: 'copy-frames'; copies: DryRunFrameCopy[]; pageId: string; fromPageId?: string; by: string }
 
 /** One frame of a page copy (shared/frameMetaCommands.ts `FrameCopy`). */
 export type DryRunFrameCopy = { from: string; to: string }

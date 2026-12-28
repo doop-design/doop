@@ -60,6 +60,30 @@ export function sectionHierarchy(sections: readonly CanvasSection[]) {
   return { roots, parentById, childrenById }
 }
 
+function selectedIds(ids: readonly string[], childrenById: ReadonlyMap<string, CanvasSection[]>) {
+  const inside = new Set(ids)
+  for (const id of inside) {
+    for (const child of childrenById.get(id) ?? []) inside.add(child.id)
+  }
+  return inside
+}
+
+/** A frame belongs to the branch of its innermost owner, including when selected sections overlap. */
+export function sectionBranches<F extends SectionFrame>(
+  page: readonly CanvasSection[],
+  frames: readonly F[],
+  ids: readonly string[],
+) {
+  const inside = selectedIds(ids, sectionHierarchy(page).childrenById)
+  return {
+    sections: page.filter((section) => inside.has(section.id)),
+    frames: frames.filter((frame) => {
+      const owner = frameSection(frame, page)
+      return owner && inside.has(owner.id)
+    }),
+  }
+}
+
 function collectContents<F extends SectionFrame>(
   section: CanvasSection,
   sections: readonly CanvasSection[],
@@ -67,10 +91,7 @@ function collectContents<F extends SectionFrame>(
   tree: ReturnType<typeof sectionHierarchy>,
   locations?: readonly { box: Box; owner: CanvasSection | undefined }[],
 ) {
-  const inside = new Set([section.id])
-  for (const id of inside) {
-    for (const child of tree.childrenById.get(id) ?? []) inside.add(child.id)
-  }
+  const inside = selectedIds([section.id], tree.childrenById)
   const descendants = sections.filter((other) => other.id !== section.id && inside.has(other.id))
   const members = frames.filter((frame, i) => {
     const location = locations?.[i]

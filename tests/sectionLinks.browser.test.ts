@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { pagePerTest } from './browser'
+import { pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage, showCanvasPage } from './canvasPageFixture'
 
 const flow = { id: 'flow', name: 'Flow', x: 0, y: 0, width: 820, height: 520 }
@@ -47,6 +47,23 @@ describe.skipIf(!findBrowserPath())('section navigation', { timeout: 25_000 }, (
     await page.click('[data-page-id="main"] button:first-of-type')
     await expect.poll(() => page.evaluate(() => location.search)).toBe('')
     await expect.poll(active).toEqual([])
+  })
+
+  it('shares a nested prototype destination and plays that branch even when the page starts elsewhere', async () => {
+    const outside = { ...screen, id: 'outside', name: 'Outside', x: 510 }
+    await openCanvasPage(page, [screen, outside], '', { pages: [{ ...main, startFrameId: 'outside' }] })
+    await waitForFrameZoom(page, 2)
+    const title = '[data-section-title="checkout"]'
+    await page.click(title, { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Copy prototype link)').click()
+    await expect.poll(clipboard).toContain('/c/c/proto?page=main&section=checkout')
+    await page.waitForSelector('[role=menu]', { hidden: true })
+    await page.keyboard.down('Meta')
+    await page.keyboard.down('Alt')
+    await page.keyboard.press('Enter')
+    await page.keyboard.up('Alt')
+    await page.keyboard.up('Meta')
+    await page.waitForSelector('[data-proto-screen="screen"]')
   })
 
   it('renames in place and toggles multiple selected rows with Shift', async () => {

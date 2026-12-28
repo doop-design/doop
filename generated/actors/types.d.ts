@@ -790,6 +790,7 @@ type DryRunFrameMetaCommand =
           type: "copy-frames"
           copies: DryRunFrameCopy[]
           pageId: string
+          fromPageId?: string
           by: string
       }
 type DryRunFrameMetaPatch = Partial<

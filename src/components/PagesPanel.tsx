@@ -17,13 +17,14 @@ import { savePages, duplicatePage, moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { copyPageLink } from '../lib/pageUrl'
 import { focusSection } from '../lib/sections'
-import { copySectionLink } from '../lib/sectionLink'
+import { copySectionLink, copySectionPrototypeLink } from '../lib/sectionLink'
 import { actionById } from '../lib/actions/registry'
 import { chordHint, firstChord } from '../lib/actions/chords'
 import { ApiError } from '../lib/api'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
+import { SectionHandoffMark, SectionHandoffMenu } from './SectionHandoff'
 import { SectionMarker, SectionName } from './SectionName'
 import { PageIcon, PlusIcon, SearchIcon } from './ui/icons'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
@@ -399,6 +400,7 @@ export function PagesPanel({
           {t('panels.pagesTitle')}
         </span>
         <span className="flex gap-1">
+          <SectionHandoffMenu pages={pages} onFocus={onSectionFocus} />
           <Tooltip
             label={findHint ? `${t('actions.findLabel')} ${chordHint(findHint)}` : t('actions.findLabel')}
             side="bottom"
@@ -586,6 +588,9 @@ const SectionLink = memo(function SectionLink({
       <ContextMenuItem onSelect={() => void copySectionLink(section.id, pageId)}>
         {t('stage.copyLinkToSection')}
       </ContextMenuItem>
+      <ContextMenuItem onSelect={() => void copySectionPrototypeLink(section.id, pageId)}>
+        {t('stage.copySectionPrototypeLink')}
+      </ContextMenuItem>
     </ContextMenuContent>
   ))
   return (
@@ -651,6 +656,7 @@ const SectionLink = memo(function SectionLink({
         >
           <SectionMarker section={section} />
           <span className="truncate">{section.name}</span>
+          <SectionHandoffMark sectionId={section.id} pageId={pageId} />
         </Pressable>
       )}
     </div>

@@ -37,6 +37,8 @@ export const canvas: Catalog['canvas'] = {
   export: '导出',
   share: '分享',
   presentFromFrame: '从此画框开始演示',
+  presentFromSections: '演示选中的分区',
+  presentFromSection: '从此分区开始演示',
   presentPrototype: '演示原型',
   addFrameToPresent: '请先添加画框再演示',
   presentPrototypeLabel: '演示原型',

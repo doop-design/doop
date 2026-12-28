@@ -2,7 +2,8 @@ import { canvasPages, framePageId, samePages } from '../../shared/pages.ts'
 import { normalizePageBackground } from '../../shared/pageBackground.ts'
 import { sameSection } from '../../shared/sectionWrites.ts'
 import type { CanvasPageInfo } from '../../shared/types.ts'
-import { restoredSections, sectionEdit } from '../sectionSchemas.ts'
+import { setSectionHandoff } from '../sectionHandoff.ts'
+import { restoredSections, sectionEdit, handoffEdit } from '../sectionSchemas.ts'
 import { writeSections } from '../sectionWrites.ts'
 import { validated } from '../validated.ts'
 import type express from 'express'
@@ -68,6 +69,23 @@ export function mountPageRoutes(app: express.Express): void {
     }
     const actor = userActor(req)
     res.json(actions.setCanvasPages(canvas.id, clean, actor))
+  })
+
+  app.put('/api/canvases/:id/pages/:pageId/sections/:sectionId/handoff', loadCanvasContent, async (req, res) => {
+    const canvas = await requireCanvas(req, res, req.params.id, 'edit')
+    if (!canvas) return
+    const body = validated(res, handoffEdit, req.body)
+    if (!body) return
+    const result = await setSectionHandoff(
+      canvas,
+      req.params.pageId,
+      req.params.sectionId,
+      body,
+      req.user!,
+      userActor(req),
+    )
+    if (!result.ok) return res.status(result.status).json({ error: result.error })
+    res.json({ handoff: result.handoff })
   })
 
   app.put('/api/canvases/:id/pages/:pageId/sections', loadStackFrames, async (req, res) => {

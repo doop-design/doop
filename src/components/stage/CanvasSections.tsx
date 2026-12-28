@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom'
 import { backgroundTone } from '../../../shared/pageBackground'
 import { DEFAULT_SECTION_RADIUS, sectionParent } from '../../../shared/sectionGeometry'
 import type { CanvasSection, Frame } from '../../../shared/types'
+import { SectionHandoffMark } from '../SectionHandoff'
 import { SectionName } from '../SectionName'
 import { editorSession } from '../../lib/editorSession'
 import { useT } from '../../lib/i18n'
 import { isControlTarget } from '../../lib/keys'
 import { screenPx } from '../../lib/layoutZoom'
-import { copySectionLink } from '../../lib/sectionLink'
+import { copySectionLink, copySectionPrototypeLink } from '../../lib/sectionLink'
 import { copySections, duplicateSections } from '../../lib/sectionClipboard'
 import { pageSections, useSectionDraft } from '../../lib/sectionEdits'
 import {
@@ -76,12 +77,15 @@ function SectionActions({
   const Item = context ? ContextMenuItem : DropdownMenuItem
   return (
     <>
-      {editable && !inspectorOpen && (
+      {!inspectorOpen && (
         <Item onSelect={() => useStore.getState().openInspector()}>{t('stage.sectionProperties')}</Item>
       )}
       <Item onSelect={() => void copySections()}>{t('common.copy')}</Item>
       {editable && <Item onSelect={() => void duplicateSections()}>{t('actions.duplicate')}</Item>}
       <Item onSelect={() => void copySectionLink(section.id)}>{t('stage.copyLinkToSection')}</Item>
+      {!multiple && (
+        <Item onSelect={() => void copySectionPrototypeLink(section.id)}>{t('stage.copySectionPrototypeLink')}</Item>
+      )}
       {editable && !multiple && <Item onSelect={rename}>{t('stage.sectionRename')}</Item>}
       <Item onSelect={() => pageId && focusSection(pageId, section.id)}>{t('stage.sectionZoom')}</Item>
       {parent && (
@@ -249,6 +253,7 @@ function SectionTitle({
         >
           <SectionIcon size="rail" className="shrink-0" />
           <span className="truncate">{section.name}</span>
+          <SectionHandoffMark sectionId={section.id} onCanvas />
         </Pressable>
       )}
       {selected && !editing && interactive && (
