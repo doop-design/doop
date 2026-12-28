@@ -11,7 +11,7 @@ import type {
   nextWork,
   planRepoCards,
   restoreFrameVersion,
-} from '../server/actions.ts'
+} from '../server/canvas/actions.ts'
 import type { AgentTask } from '../shared/types.ts'
 import type { ResolvedMentions } from '../shared/personMentions.ts'
 
@@ -25,5 +25,5 @@ it('keeps the public action types aligned with the functions that use them', () 
   expectTypeOf<typeof addElementComment>()
     .parameter(1)
     .toEqualTypeOf<FrameAnchorInput & { text: string; mentions?: ResolvedMentions }>()
-  expectTypeOf<typeof restoreFrameVersion>().returns.resolves.toEqualTypeOf<RestoredFrame | null | undefined>()
+  expectTypeOf<typeof restoreFrameVersion>().returns.toEqualTypeOf<RestoredFrame | undefined>()
 })

@@ -6,7 +6,7 @@ page: [INDEX.md](INDEX.md).
 
 ## Integrations
 
-- PostHog integration (`server/posthog/`, `src/integrations/posthog/`, spec in
+- PostHog integration (`server/integrations/posthog/`, `src/integrations/posthog/`, spec in
   `.context/specs/posthog-integration.md`): a per-user personal API key (US/EU cloud or a public
   self-hosted address; `POSTHOG_ALLOW_PRIVATE_HOSTS` for private ones) reads HogQL with bound
   values. Agents get `get_page_insights` and `list_posthog_pages` (resident runs only when the
@@ -21,7 +21,7 @@ page: [INDEX.md](INDEX.md).
   strictly above the threshold and no run started during the selected window, including manual runs.
   Both put the reading into the brief of every later agent step. See
   [PostHog automations](../specs/posthog-integration.md#automations) for failures and manual runs.
-- Automations (`shared/automations.ts`, `server/automations.ts`) support schedules, PostHog watches
+- Automations (`shared/automations.ts`, `server/integrations/automations.ts`) support schedules, PostHog watches
   and approval triggers scoped to one canvas. The five-second worker groups up to ten signed-off
   frames per run. `automation_approvals` retains dispatch receipts independently of the
   pruned run log. Run state stores the approved source identities, frozen steps, current
@@ -38,7 +38,7 @@ page: [INDEX.md](INDEX.md).
 ## Analytics
 
 - Feature usage events: a feature an agent can reach reports from the server through
-  `captureFeature` (`server/featureEvents.ts`) at the REST route, MCP tool and resident tool, on the
+  `captureFeature` (`server/ops/featureEvents.ts`) at the REST route, MCP tool and resident tool, on the
   signed-in user, the agent's connecting user or the resident run's requester, with `via` (`ui`,
   `mcp`, `resident`, `automation`): `tokens_changed`, `token_themes_set`, `page_background_changed`,
   `prototype_start_set`, `frame_version_restored`. Browser events use posthog-js. Picking an
@@ -59,7 +59,7 @@ page: [INDEX.md](INDEX.md).
   quick clicks on a checklist row or a labelled switch also count as a rage click. The PostHog dashboard "Rage
   clicks" therefore counts only rage clicks backed by three or more distinct autocaptured clicks, per week and per
   control (aria-label, else text, else icon).
-- Error reports (`server/errorReports.ts`, `src/lib/apiFailures.ts`, `shared/routePattern.ts`): unexpected
+- Error reports (`server/ops/errorReports.ts`, `src/lib/apiFailures.ts`, `shared/routePattern.ts`): unexpected
   failures go to PostHog as well as to stdout. With no PostHog key both sides only log.
   - Server: `reportError(error, { where, req?, userId?, canvasId?, status?, handled? })` writes one log line
     (`[error] <where> <METHOD> <route> user=<id> canvas=<id>` and the error) and sends PostHog error tracking an
@@ -74,41 +74,42 @@ page: [INDEX.md](INDEX.md).
     (`doop-server`), `$exception_level` (`error`) and `$exception_list` (the error and up to three causes: `type`,
     `value` cut at 500 characters with a failed query's `params:` dropped, `mechanism`, and a `raw` stack of
     `node:javascript` frames). Nothing else of the request is sent: no body, header, cookie or frame HTML.
-  - A refusal is not reported (`isExpectedRefusal`): a status under 500, an error naming a 4xx itself, and
-    `WorkBudgetError`, `RendererBusyError`, `WriteRefusedError`, `FrameVersionConflict`, `CanvasMismatchError`,
-    `ClaimOutcomeUnknownError`, `AbortError`. One error (same `where`, name and message) is sent once per five
-    minutes, and at most 60 reports a minute leave the process; the log line is written every time.
-  - `where` values: `route.unhandled` (the last error handler, `routeErrorAnswer` in `server/http.ts`: every
-    route without a catch of its own), `process.unhandled_rejection`, `pages.duplicate`, `canvas.duplicate`,
-    `canvas.people`, `community.copy`, `render` (frame images, screenshots, PDF export),
-    `assets.read`, `backgrounds.read`, `avatar.upload`, `fonts.upload`, `fonts.delete`,
-    `folders.write`, `agents.create|update|delete`, `skills.create|update|delete`,
-    `workspaces.sharing_policy|delete|set_role|remove_member`, `billing.webhook`, `billing.webhook_crashed`,
-    `ingest`, `mcp.request`, `agent_allowance.read`, `agent_runners.list`, `agent_runners.set_default`,
-    `image_model.read`, `model_account.read`, `model_account.models`, and for rows that were not stored
-    `db.write`, `db.components.write_lost` and `db.<table>.write_lost`. A new route that answers 500 from its own
-    catch calls `reportError` there; other `console.error` lines (a retry that will run again, a read that
-    falls back, an agent run's failure, which the card and Glassray carry) stay logs.
+  - A refusal is not reported (`isExpectedRefusal`): a status under 500, and `WorkBudgetError`, `RendererBusyError`,
+    `WriteRefusedError`, `FrameInUseError`, `FrameVersionConflict`, `CanvasBusyError`, `CanvasMismatchError`,
+    `ClaimOutcomeUnknownError`, `AbortError`; `NotSaved` and `AccessNotSaved` neither, whose cause was reported where
+    the write failed. The `status` an SDK's error carries (Stripe's, a model provider's) does not make it one: only an
+    error of the HTTP layer itself (a body that cannot be read, a malformed `%` in a path) is answered with its own
+    4xx (`httpRefusal` in `server/http/http.ts`), any other as a 500. One error (same `where`, name and message) is sent
+    once per five minutes, and at most 60 reports a minute leave the process; the log line is written every time.
+  - `where` values: `route.unhandled` (the last error handler, `routeErrorAnswer` in `server/http/http.ts`: every
+    `/api` route defined in `shared/api`, told apart by `route`), `process.unhandled_rejection`, `render` (frame
+    images, screenshots, PDF export), `assets.read`, `backgrounds.read`, `billing.webhook`,
+    `billing.webhook_crashed`, `ingest`, `mcp.request`, `db.pool`, and for rows that were not stored
+    `db.commit` (an operation's), `db.write`, `db.components.write_lost`, `access.write`, `billing.write` and, for a
+    folder's or group's name, `folders.write` (`mustSave`), and `billing.seats_put_back`. An `/api` route with words
+    of its own for people when it fails has them in its definition (`failure`) and no catch; other `console.error`
+    lines (a retry that will run again, a read that falls back, an agent run's failure, which the card and Glassray
+    carry) stay logs.
   - Browser: the request helper (`reportedFetch` behind `req` in `src/lib/api.ts`) sends `api_request_failed`
-    with `method`, `route` (`routePattern`: every value as `:id`, so `/api/canvases/:id/pages/:id/duplicate` and
-    `/api/agents/:id`; no query),
+    with `method`, `route` (the route's path in its definition, every value as `:id`:
+    `/api/canvases/:id/pages/:id/duplicate`, `/api/agents/:id`; no query),
     `status` and `kind` (`http`, or `network` with `status` 0 when no answer came), on the person's session, so
     it links to the replay. Sent for a 5xx, not a 4xx, nor a 503 with `Retry-After` (busy, and the one answer
     the helper sends again itself), an aborted request or one made offline; the same method, route and status
     once a minute. The caller still gets the same `ApiError`. Render errors and uncaught errors are posthog-js's
     own `$exception` events (`captureCaughtError`, the exception autocapture).
-  - `routePattern` reads a path against the list of routes in `shared/routePattern.ts`, by position: a segment
-    the list has a fixed word for at that place is kept, any other is `:id`, whatever it looks like (an agent or
-    skill handle, a token or guideline name are ordinary words). Off the list it fails safe: only the list's own
-    words are kept, so an unlisted route reports its name as `:id`. A new API path or router mount goes in the
-    list; `routePattern.fast.test.ts` reads the `/api/…` literals out of `src/` (`tests/apiPaths.ts`) and the
-    `.use('/…')` mounts out of `server/` and fails for one that is missing.
+  - `routePattern` (`shared/routePattern.ts`) reads a path against the routes `shared/api` defines and the list of
+    the others in `shared/pathPattern.ts`, by position: a segment that is a fixed word at that place is kept,
+    any other is `:id`, whatever it looks like (an agent or skill handle, a token or guideline name are ordinary
+    words). A path that is on neither fails safe: only words the routes use are kept, so it reports its name as
+    `:id`. A path without a definition, and a router mount, go in the list; `routePattern.fast.test.ts` reads the
+    `/api/…` literals out of `src/` and the `.use('/…')` mounts out of `server/` and fails for one that is missing.
   - Tests: `errorReports.test.ts`, `routePattern.fast.test.ts`, `apiFailures.test.ts`, the log and route cases in
     `routeRejections.test.ts`.
 - Which client: web events carry posthog-js's `$os`; the desktop shell registers `desktop_app`,
   `desktop_app_platform` (`macos` / `windows` / `linux`) and `desktop_app_version` on every event
   (`src/lib/posthog.ts`); the iOS app sends its own through posthog-ios (`ios/Doop/Analytics.swift`,
   `$lib = posthog-ios`, `ios_app: true`, named `$screen`s), with the token from the public
-  `GET /api/analytics-config` (`analyticsConfig` in `server/analytics.ts`: `VITE_POSTHOG_KEY`, else
+  `GET /api/analytics-config` (`analyticsConfig` in `server/ops/analytics.ts`: `VITE_POSTHOG_KEY`, else
   `POSTHOG_KEY`, else null and the app sends nothing) and through that server's `/relay`.
   `$os = iOS` without `$lib = posthog-ios` is mobile Safari. Tests: `analyticsConfig.fast.test.ts`.

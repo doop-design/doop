@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { SAFETY_PAGE_SIZE, type ReportKind, type SafetyReport } from '../../shared/contentSafety'
-import { adminApi, type AdminCanvas, type AdminUser } from '../lib/api'
+import type { AdminCanvas, AdminUser } from '../../shared/api/admin'
+import { adminApi } from '../lib/api'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { timeAgo } from '../lib/time'
 import { ConfirmDialog } from './ui/alert-dialog'
@@ -142,6 +143,14 @@ export function SafetyReportQueue({ canvases, users, onViewAs, onBan }: Props) {
                   </dd>
                   <dt className="text-ink-faint">{t('admin.safetyTarget')}</dt>
                   <dd>{report.targetId ? <code>{report.targetId}</code> : t('admin.safetyDeletedAccount')}</dd>
+                  {report.subjectId && !subject && (
+                    <>
+                      <dt className="text-ink-faint">{t('admin.safetySubject')}</dt>
+                      <dd>
+                        <code>{report.subjectId}</code>
+                      </dd>
+                    </>
+                  )}
                   {subject && (
                     <>
                       <dt className="text-ink-faint">{t('admin.safetySubject')}</dt>

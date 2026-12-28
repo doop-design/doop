@@ -52,6 +52,7 @@ import {
   type PartOverride,
 } from './components.ts'
 import { withIdStream } from './elementId.ts'
+import { firstBlock } from './htmlBlocks.ts'
 import { bodySlots, placeInHead } from './htmlSlots.ts'
 import { resolveElement } from './elementIds.ts'
 import { InvalidCommandError, isRecord, type FrameFields, type NewFrameFields } from './frameCommands.ts'
@@ -59,17 +60,18 @@ import { blankComponent, bumpRevision, contextFor, withinRevision, type FrameWri
 import type { Frame } from './types.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { slotsAsEdited } from './slotKeys.ts'
+import { pushAll } from './pushAll.ts'
 
 /**
- * The component commands of the canvas write entry (server/canvasWrites.ts: `create-component`,
+ * The component commands of the canvas write entry (server/canvas/canvasWrites.ts: `create-component`,
  * `create-components`, `update-component`, `delete-component`, `restore-component`,
  * `restore-component-version`, `insert-instance`, `change-instances`), over a store any host that keeps a canvas implements: what each command
  * checks, in which order, which definitions it saves and which frames it writes. Every frame it
  * writes is an ordinary frame write of the host (`writeFrame`, `createFrame`), so the pipeline,
  * sign-off and history behave as for any other edit.
  *
- * The server's local host runs these (server/componentActions.ts, over
- * server/componentCommandStore.ts, which adds the room, activity, the propagation queue and the
+ * The server's local host runs these (server/canvas/components/componentActions.ts, over
+ * server/canvas/components/componentCommandStore.ts, which adds the room, activity, the propagation queue and the
  * journal around them), and so does a canvas actor's dry run (`CanvasActor.dryRun`, over
  * actors/actorComponentStore.ts). What only one host does is the store's: telling the room
  * (`broadcast`), the activity line (`log`), queueing the frames that follow a changed main
@@ -152,8 +154,9 @@ export interface ComponentCommandStore extends FrameWriteStore {
   storeAgain(frameIds: readonly string[]): void
   /** one unit: a throw out of `work` undoes everything it wrote, and goes on */
   unit<T>(work: () => T): T
-  /** keep what is done so far, whatever becomes of the rest (a sub-commit on the server) */
-  checkpoint(): void
+  /** keep what is done so far, whatever becomes of the rest (a sub-commit on the server, on its way
+   *  to Postgres while the promise is open) */
+  checkpoint(): Promise<void> | undefined
   /** work nothing depends on, run after what it is about has landed: undefined when it would
    *  take more than the parse budget has left, never a refusal of what is done */
   optional<T>(work: () => T): T | undefined
@@ -179,6 +182,11 @@ export interface ComponentCommandStore extends FrameWriteStore {
   /** create the library's tokens these linked components name and the canvas lacks */
   carryLibraryTokens(defs: readonly ComponentDef[]): void
 }
+
+/** What placing an instance in a frame and changing the ones in it take of the host: that frame alone, so a server
+ *  can run them on a copy of it (server/canvas/frames/frameChange/changeInstances.ts). */
+export type InstanceCommandStore = FrameWriteStore &
+  Pick<ComponentCommandStore, 'agent' | 'frame' | 'readHtml' | 'writeFrame' | 'optional'>
 
 /** The ids a command writes under, minted by whoever sent it: definitions and frames in the
  *  order the command makes them, a Components page if it makes one, and the seed of the stream
@@ -457,7 +465,7 @@ export function requireComponent(store: FrameWriteStore, ref: string): Component
 }
 
 /** A frame of this canvas with its HTML as memory holds it. */
-function requireFrame(store: ComponentCommandStore, frameId: string): Frame {
+function requireFrame(store: InstanceCommandStore, frameId: string): Frame {
   const fields = store.frame(frameId)
   const html = fields && store.readHtml(frameId)
   if (!fields || html === undefined) fail(`no frame ${frameId} on this canvas`)
@@ -576,7 +584,7 @@ function findElement(doc: Tree.Document, element: string): Element | undefined {
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isElement(node)) continue
     if (attrOf(node, DOOP_ATTR.id) === element) return node
-    stack.push(...node.childNodes)
+    pushAll(stack, node.childNodes)
   }
   return resolveElement(doc, element)
 }
@@ -727,14 +735,9 @@ function missingNested(store: ComponentCommandStore, def: ComponentDef): string[
  * rest go on, as create_components always made them. A <doop-use> naming nothing renders as
  * nothing: saved, the entry would lose that part for good, so it is refused (undone with its
  * unit) and can be sent again once that one exists. Anything but a `ComponentError` (the work
- * budget above all) rejects the whole command. `after` runs right after each entry is made,
- * before the next (what create_components read there).
+ * budget above all) rejects the whole command.
  */
-export function createComponentsIn<T extends CreatedEntry>(
-  store: ComponentCommandStore,
-  entries: readonly CreateFromHtml[],
-  after: (made: Extract<CreatedEntry, { ok: true }>, entry: CreateFromHtml) => T = (made) => made as T,
-): (T | Extract<CreatedEntry, { ok: false }>)[] {
+export function createComponentsIn(store: ComponentCommandStore, entries: readonly CreateFromHtml[]): CreatedEntry[] {
   /* A Community selection is one edit. A refused parent must not strand its children. */
   if (entries[0]?.community)
     return store.unit(() =>
@@ -754,7 +757,7 @@ export function createComponentsIn<T extends CreatedEntry>(
             ].includes(issue.code),
           )
         if (issue) fail(`Could not copy “${made.component.name}”. ${issue.message}`)
-        return after({ ok: true, ...made }, entry)
+        return { ok: true, ...made }
       }),
     )
   const refused: string[] = []
@@ -769,7 +772,7 @@ export function createComponentsIn<T extends CreatedEntry>(
           )
         return created
       })
-      return after({ ok: true, component: made.component, inferred: made.inferred }, entry)
+      return { ok: true, ...made }
     } catch (error) {
       if (!(error instanceof ComponentError || error instanceof WriteRefusedError)) throw error
       refused.push(entry.name)
@@ -884,7 +887,8 @@ export interface UpdateResult {
   propagation?: Propagation
 }
 
-function propagationOf(store: ComponentCommandStore, before: ComponentDef, impact: UpdateResult['impact']) {
+/** How an update reaches the instances, asked of the host it was written on; `before`: the definition until then. */
+export function propagationOf(store: ComponentCommandStore, before: ComponentDef, impact: UpdateResult['impact']) {
   const after = requireComponent(store, before.id)
   const frames = impact.frames.filter((frame) => frame.id !== after.mainFrameId).length
   if (store.propagationPending(before.id)) return { status: 'queued' as const, frames }
@@ -892,8 +896,7 @@ function propagationOf(store: ComponentCommandStore, before: ComponentDef, impac
   return moved ? { status: 'deferred' as const, frames } : { status: 'none' as const, frames: 0 }
 }
 
-/** A rewrite of the main: old element keys carried over wherever tag and place line up,
- *  bindings and all, so overrides on instances survive an agent resending the markup. */
+/** Carry over part keys so overrides on instances survive an agent resending the main. */
 function alignedRoot(html: string, def: ComponentDef): Element {
   const root = singleRoot(html)
   alignParts(root, parseTemplateRoot(def.template))
@@ -1087,8 +1090,8 @@ function withHeadTags(html: string, previous: string[], next: string[]): string 
 
 function withSourceCss(html: string, id: string, css: string): string {
   const block = `<style ${DOOP_ATTR.componentSource}="${id}">\n${css}\n</style>`
-  const existing = new RegExp(`<style[^>]*\\b${DOOP_ATTR.componentSource}="${id}"[^>]*>[\\s\\S]*?</style>`, 'i')
-  if (existing.test(html)) return html.replace(existing, () => block)
+  const existing = firstBlock(html, 'style', new RegExp(`\\b${DOOP_ATTR.componentSource}="${id}"`, 'i'))
+  if (existing) return html.slice(0, existing.start) + block + html.slice(existing.end)
   return placeInHead(html, `${block}\n`, 'end')
 }
 
@@ -1226,7 +1229,7 @@ function useFor(def: ComponentDef, props: Record<string, string> | undefined, in
 
 /** An instance of a component placed in a frame, and its id when that can be read back. */
 export function insertInstanceIn(
-  store: ComponentCommandStore,
+  store: InstanceCommandStore,
   input: InsertInput,
 ): { frame: Frame; instanceId: string } {
   const def = requireComponent(store, input.component)
@@ -1307,9 +1310,9 @@ function validateProps(def: ComponentDef, props: Record<string, string> | undefi
 }
 
 /** Every instance of one component in this markup cut loose with its look, nested ones and
- *  ones without an id included: the background queue's detach turn (server/componentActions.ts
+ *  ones without an id included: the background queue's detach turn (server/canvas/components/componentActions.ts
  *  `detachInFrame`), and `detachComponents` of `change-instances` on any host. */
-export function detachAllOf(html: string, def: ComponentDef): { html: string; count: number } {
+function detachAllOf(html: string, def: ComponentDef): { html: string; count: number } {
   let next = html
   let count = 0
   for (;;) {
@@ -1329,7 +1332,7 @@ export function detachAllOf(html: string, def: ComponentDef): { html: string; co
  *  components in the frame cut loose first, by component (a detach-all's turn), whether or not
  *  it carries an id; `detached` counts them. */
 export function changeInstancesIn(
-  store: ComponentCommandStore,
+  store: InstanceCommandStore,
   frameId: string,
   changes: readonly InstanceChange[],
   detachComponents: readonly string[] = [],
@@ -1353,7 +1356,7 @@ export function changeInstancesIn(
     detached += cut.count
   }
   /* innermost first, a pass at a time: a change inside an instance is read back by the one around it */
-  for (;;) {
+  while (pending.size) {
     const found = findAllMarked(html, DOOP_ATTR.instance).filter((el) => pending.has(attrOf(el.el, DOOP_ATTR.id) ?? ''))
     if (!found.length) break
     // A legacy row can contain two distinct instances with the same ID.

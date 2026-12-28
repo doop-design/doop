@@ -132,6 +132,8 @@ export const PREVIEW_MAX_HEIGHT = 1200
 
 export const COMMUNITY_CATEGORIES = ['website', 'app', 'dashboard', 'mobile', 'marketing', 'other'] as const
 export type CommunityCategory = (typeof COMMUNITY_CATEGORIES)[number]
+/** How long what is said of a listed canvas may be. */
+export const MAX_LISTING_DESCRIPTION = 280
 
 export function isCommunityCategory(value: unknown): value is CommunityCategory {
   return typeof value === 'string' && (COMMUNITY_CATEGORIES as readonly string[]).includes(value)
@@ -184,8 +186,8 @@ export interface Canvas {
   ownerId?: string
   /** 'actor': its frames, components, their revisions and its tokens live in its canvas
    *  actor and nowhere else (made by an owner with the canvas-actors flag,
-   *  server/actorFrames.ts); the server reads its content from there when the canvas is first
-   *  needed (server/canvasContent.ts). Unset: the database keeps them. */
+   *  server/canvas/actor/actorFrames.ts); the server reads its content from there when the canvas is first
+   *  needed (server/canvas/canvasContent.ts). Unset: the database keeps them. */
   frameStore?: 'actor'
   /** the frame someone picked as the canvas's thumbnail ("Set as thumbnail");
    *  unset = none picked, the default rule applies (shared/canvasPreview.ts) */
@@ -201,7 +203,7 @@ export interface Canvas {
   /** the caller's own role, set on the copy a canvas GET or a room `init`
    *  hands one person; never stored */
   role?: CanvasRole
-  /** may the caller mark this canvas's frames approved (server/access.ts
+  /** may the caller mark this canvas's frames approved (server/workspaces/access.ts
    *  `canApproveCanvas`); set beside `role`, never stored */
   approver?: boolean
   /** on a canvas that publishes a workspace library, the page its component
@@ -271,22 +273,14 @@ export function isWorkspaceRole(value: unknown): value is WorkspaceRole {
 
 /** Who may publish to a workspace's component library: everyone who can edit
  *  the library canvas, or the workspace's owner and admins only. */
-const LIBRARY_PUBLISH_POLICIES = ['everyone', 'admins'] as const
+export const LIBRARY_PUBLISH_POLICIES = ['everyone', 'admins'] as const
 export type LibraryPublishPolicy = (typeof LIBRARY_PUBLISH_POLICIES)[number]
-
-export function isLibraryPublishPolicy(value: unknown): value is LibraryPublishPolicy {
-  return LIBRARY_PUBLISH_POLICIES.includes(value as LibraryPublishPolicy)
-}
 
 /** Whether a workspace's canvases may be shared beyond the team: a share link
  *  for anyone ("Anyone with the link can…") and a Community gallery listing.
  *  'off' keeps every canvas in it to the owner, invited people and members. */
-const LINK_SHARING_POLICIES = ['allowed', 'off'] as const
+export const LINK_SHARING_POLICIES = ['allowed', 'off'] as const
 export type LinkSharingPolicy = (typeof LINK_SHARING_POLICIES)[number]
-
-export function isLinkSharingPolicy(value: unknown): value is LinkSharingPolicy {
-  return LINK_SHARING_POLICIES.includes(value as LinkSharingPolicy)
-}
 
 /** A workspace as the dashboard lists it — for one viewer, hence `role`. */
 export interface WorkspaceSummary {
@@ -426,6 +420,8 @@ export interface Actor {
   kind: ActorKind
   color: string
   clientId?: string
+  /** for people: the open page they write from. All pages of a browser share one `clientId`. */
+  tab?: string
   /** for agents: display name of the user whose OAuth token authorized it */
   owner?: string
   /** for agents: the product it reads as (shared/agentBrand.ts) */
@@ -520,7 +516,7 @@ export interface AgentTask {
 
 export interface CardTarget {
   frameId: string
-  /** element selector inside the frame (cssPath in src/frame-runtime/geometry.ts); absent = whole frame */
+  /** element selector inside the frame (shared/elementPath.ts); absent = whole frame */
   selector?: string
 }
 
@@ -717,7 +713,8 @@ export type ClientMessage =
       frameViews?: {
         mode: ViewRequest['mode']
         version: number
-        /** Keep the previous room protocol when the server stores expanded frames. */
+        /** For older servers that can store expanded frames: keep the previous room protocol
+         *  on one that does. This server does not read it. */
         ifEnabled?: boolean
       }
       pagesOnDemand?: boolean
@@ -747,6 +744,9 @@ export type ClientMessage =
   | { type: 'cursor'; x: number; y: number }
   | { type: 'viewport'; viewport: PeerViewport }
   | { type: 'editing'; frameId: string | null }
+  /** a text field is open in this frame (null: none any more); sent again as the person types, so
+   *  that no agent replaces the frame under them (server/canvas/frames/frameRewrite.ts) */
+  | { type: 'typing'; frameId: string | null }
   | { type: 'frame:drag'; frameId: string; x: number; y: number; width: number; height: number; rotation?: number }
 
 export type ServerMessage =

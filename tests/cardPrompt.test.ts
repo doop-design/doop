@@ -3,29 +3,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type express from 'express'
 
 const spend = vi.hoisted(() => vi.fn())
-vi.mock('../server/allowance.ts', () => ({ consumeResidentTask: spend }))
-vi.mock('../server/middleware/canvasAccess.ts', () => ({ requireCanvas: async () => true }))
+vi.mock('../server/workspaces/allowance.ts', () => ({ consumeResidentTask: spend }))
+vi.mock('../server/http/middleware/canvasAccess.ts', () => ({
+  requireCanvas: async (_req: unknown, _res: unknown, id: string) => ({ id }),
+  userActor: () => ({ name: 'Alex', kind: 'user' }),
+}))
 
 /* The queue mirrors into Postgres and broadcasts; this test only cares about
    the text a card carries. */
-vi.mock('../server/db/persist.ts', () => ({
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const { mountCardRoutes } = await import('../server/routes/cards.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { mountCardRoutes } = await import('../server/canvas/routes/cards.ts')
 
 /**
  * A card's text IS the prompt the resident agent runs on. It used to be cut
@@ -60,8 +50,13 @@ function sendThroughRoute() {
   const submit = post.mock.calls.find(([path]) => path === '/api/canvases/:id/cards')!.at(-1)
   return () =>
     submit(
-      { params: { id: canvasId }, user: { id: 'one', name: 'Alex' }, body: { title: 'Welcome', requestId: 'same' } },
-      { json: (body: { id: string }) => body },
+      {
+        url: `/api/canvases/${canvasId}/cards`,
+        params: { id: canvasId },
+        user: { id: 'one', name: 'Alex' },
+        body: { title: 'Welcome', requestId: 'same' },
+      },
+      { locals: {}, json: (body: { id: string }) => body },
     )
 }
 

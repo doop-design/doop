@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { pickedSelectors, useStore, type ComposerSend } from '../lib/store'
-import { api, type Allowance } from '../lib/api'
+import type { Allowance } from '../../shared/api/agentSettings'
+import { api } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { formatMegabytes } from '../lib/planFeatures'
 import { PRO_UPLOAD_BYTES } from '../../shared/billing'
@@ -24,6 +25,7 @@ import { LayerKindIcon } from './LayerKindIcon'
 import { findLayer, layerName, layerTreeOf } from '../lib/layers'
 import type { CardScope, CardTarget } from '../../shared/types'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS, scopeFromTargets } from '../../shared/cardScope'
+import { lastStep } from '../../shared/elementPath'
 import type { LayerKind } from '../lib/layers'
 import { t as translate, useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -264,7 +266,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
     const node = findLayer(layerTreeOf({ id: frameId, html: frameHtml ?? '' }), selectedElement.selector)
     return {
       scope,
-      label: node ? layerName(node) : (selectedElement.selector.split(' > ').at(-1) ?? ''),
+      label: node ? layerName(node) : lastStep(selectedElement.selector),
       kind: node?.kind ?? 'box',
     }
   }, [frameId, frameName, frameHtml, selectedIds, selectedElement, selectedElements, dismissed, t])
@@ -483,7 +485,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
           variant="bare"
           rows={1}
           aria-label={t('panels.promptAria')}
-          className="block overflow-y-auto px-0.5 text-body placeholder:text-ink-ghost md:text-body"
+          className="block overflow-y-auto px-0.5 text-body placeholder:text-ink-ghost desktop:text-body"
           value={text}
           disabled={busy}
           placeholder={

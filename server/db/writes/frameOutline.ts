@@ -1,5 +1,5 @@
 import { and, eq, isNotNull, sql, type SQLWrapper } from 'drizzle-orm'
-import type { FrameOutline } from '../../storedText.ts'
+import type { FrameOutline } from '../../canvas/frames/storedText.ts'
 import { db } from '../index.ts'
 import { componentRefs, frames } from '../schema.ts'
 
@@ -10,7 +10,7 @@ export function outlineColumns({ length, colors, fonts, syncMarker }: FrameOutli
     htmlLength: length,
     colors: [...colors],
     /* half a surrogate pair and a NUL: jsonb and text would refuse the whole row */
-    fonts: fonts.map((font) => font.replace(/\p{Surrogate}/gu, '')),
+    fonts: fonts.map((font) => font.replace(/\p{Surrogate}|\0/gu, '')),
     syncMarker: syncMarker?.includes('\0') ? null : (syncMarker ?? null),
   }
 }

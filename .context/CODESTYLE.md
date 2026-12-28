@@ -37,6 +37,15 @@
   Express request typing is extended in this repo).
 - Run `bun run lint` / `bun run lint:fix` (`lint:fix` lets oxlint autofix; review its edits).
 
+## File names
+
+`unicorn/filename-case` holds each folder to its style:
+
+- `someFile.ts` in `server/`, `shared/`, `actors/`, `cli/`, `tests/`, `vscode-extension/`, `src/lib/` and
+  `src/frame-runtime/`, and for hooks and helpers beside a component.
+- `SomeFile.tsx` for a component, page or context: the name it exports.
+- `some-file.ts` in `scripts/`, and in `src/components/ui/` and `src/hooks/`, as shadcn generates them.
+
 ## Dead code (knip)
 
 - `bun run knip` (CI's lint job) fails on a file nothing imports, an export nothing outside its own module uses,
@@ -64,13 +73,19 @@ When only a type is needed, use `import type`.
 `tests/importBoundariesLint.fast.test.ts`) resolves every import and keeps the layers apart:
 
 - `shared/` imports only `shared/` and packages: it runs in the browser, on the server and in the actor.
-- `src/` imports nothing from `server/` or `generated/`, and only `import type` from `actors/`.
+- `src/` imports nothing from `server/` or `generated/`, and only `import type` from `actors/` and `shared/api/`.
 - `actors/` (the canvas actor) imports only itself, `shared/`
   and packages.
 - For `shared/` and `actors/` that is an allow-list: any other relative or `@/` import into the repository is
   reported, a folder such as `tests/` or a root file such as `package.json` included.
 - `server/` imports nothing from `src/`, and only `import type` from `actors/`; it calls the actor through
   `generated/actors`.
+
+Inside `server/`, every file is in the folder of its area ([what each is for](../docs/architecture/README.md#where-to-change-the-server)),
+its HTTP routes in the area's `routes/`. `boundaries/server-areas` keeps `server/` itself to the files that start the
+server, and lets an area import only those before it in `scripts/lint-server-areas.mjs`; `import type` goes any way.
+When a lower area needs a higher one, pass the function in or connect the two in `server/wiring.ts`. `POINTING_UP`
+in that file lists the imports that were the wrong way round already: take entries out, never add one.
 
 The types of what goes to and from the actor stay in `actors/actor.ts`, beside the operations that take and answer
 them, because the runtime's client generator takes them from the actor's own file only.
@@ -97,7 +112,7 @@ whenever the value is new. The camera is kept out of it: `viewport` is in its ow
 5. A closed menu or popover reads the store only inside its open content (`ElementContextMenu`,
    `FrameContextMenu`).
 6. A module-level cache of frame HTML or parsed trees is bounded and drops what the canvas no longer shows
-   (`shownDocuments` in `src/lib/frameBridge.ts`).
+   (the layer trees in `src/lib/layers.ts`).
 
 A fix guards against coming back with a render-count test: `tests/renderCounts.ts` counts a component's renders
 during a gesture, and the test asserts it stays still.

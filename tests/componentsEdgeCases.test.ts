@@ -1,24 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../server/db/persist.ts', () => ({
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveActivity: () => {},
-  saveFrameVersion: () => {},
-  saveTask: () => {},
-  saveComponent: () => {},
-  deleteComponent: () => {},
-  saveToken: () => {},
-  deleteToken: () => {},
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-import { store } from '../server/store.ts'
-import * as actions from '../server/actions.ts'
-import { settleIdleStreams } from '../server/canvasWrites.ts'
-import * as propagation from '../server/propagation.ts'
-import { blankComponent, contextFor } from '../server/components.ts'
-import { compactDocument } from '../server/componentEngine.ts'
+import { store } from '../server/canvas/store.ts'
+import * as actions from '../server/canvas/actions.ts'
+import { settleIdleStreams } from '../server/canvas/canvasWrites.ts'
+import * as propagation from '../server/canvas/frames/propagation.ts'
+import { blankComponent, contextFor } from '../server/canvas/components/components.ts'
+import { compactDocument } from '../server/canvas/components/componentEngine.ts'
 import {
   changeInstances,
   compactFrameHtml,
@@ -32,7 +21,7 @@ import {
   updateComponent,
   validProps,
   withCarriedFaces,
-} from '../server/componentActions.ts'
+} from '../server/canvas/components/componentActions.ts'
 import { MAX_COMPONENT_NAME } from '../shared/components.ts'
 import type { CustomFont } from '../shared/fonts.ts'
 import { renderedHtml } from './rendered.ts'
@@ -249,6 +238,26 @@ describe('components edge cases', () => {
     const id = instanceIdOf(store.getFrame(page.id)!.html, def.id)
     changeInstances(canvasId, page.id, [{ instanceId: id, overrides: {} }], actor)
     expect(store.getFrame(page.id)!.html).toContain('<p>Custom</p>')
+  })
+
+  it('round-trips a slot hosted on an HTML template without changing the next instance', () => {
+    const { def } = makeComponent(
+      canvasId,
+      'Menu',
+      (id) =>
+        `<section data-doop-component="${id}"><template data-doop-slot="actions"><b>Save</b></template></section>`,
+    )
+    const use = (fill: string) => `<doop-use component="${def.id}">${fill}</doop-use>`
+    const custom = '<template slot="actions"><i>Open</i><template>More</template></template>'
+    const empty = '<template slot="actions"></template>'
+    const page = makeFrame(use(custom) + use(empty) + use(''))
+    const frame = store.getFrame(page)!
+    const compact = compactFrameHtml(frame)
+    const fills = [...compact.matchAll(/<doop-use\b[^>]*>(.*?)<\/doop-use>/gs)].map((match) => match[1])
+    expect(fills).toEqual([custom, empty, '<template slot="actions"><b>Save</b></template>'])
+    const before = frame.html
+    actions.updateFrame(page, { html: compact }, actor)
+    expect(store.getFrame(page)!.html).toBe(before)
   })
 
   const revOf = (id: string) => store.getComponents(canvasId).find((candidate) => candidate.id === id)!.rev

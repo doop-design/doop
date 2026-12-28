@@ -1,6 +1,6 @@
 # Workspaces and billing
 
-Status: shipped 2026-09-11. Code: `server/workspaces.ts`, `server/billing.ts`, `shared/billing.ts`,
+Status: shipped 2026-09-11. Code: `server/workspaces/workspaces.ts`, `server/workspaces/billing.ts`, `shared/billing.ts`,
 `src/pages/Workspace.tsx`, `src/components/WorkspaceModals.tsx`.
 
 ## Problem
@@ -15,7 +15,7 @@ canvases had to invite the same people to each one. There was also nothing to se
   the owner's personal space, which behaves exactly as before.
 - Access: `canAccessCanvas` gains one clause — workspace membership. `hasDurableCanvasAccess`
   likewise. `canManageCanvas` (delete, move out) = canvas owner or workspace owner/admin.
-- Membership lives in memory next to the store (`server/workspaces.ts`), hydrated at boot before
+- Membership lives in memory next to the store (`server/workspaces/workspaces.ts`), hydrated at boot before
   the first request, written through to `workspace_members`. The owner is a row too, so seats =
   row count.
 - Invites for emails without an account are rows in `workspace_invites`; they are accepted in the
@@ -31,7 +31,7 @@ self-serve. Display prices live in shared code; charged prices are Stripe price 
 
 ## Entitlement
 
-`isActive(ws)` = billing disabled OR status in {active, trialing, past_due}. Only three operations
+`workspaceActive(id)` = billing disabled OR status in {active, trialing, past_due}. Only three operations
 require an active workspace: create a canvas in it, invite/add a member, move a canvas in. Every
 one answers `402 {error:'workspace_plan_required', workspaceId}`, which every client surface
 turns into `UpgradeModal` for that workspace. Reads and edits of existing workspace canvases are

@@ -161,3 +161,12 @@ it('loads later reports without dropping the first page', async () => {
   expect(container.textContent).toContain('Later')
   expect(container.textContent).not.toContain('Load more reports')
 })
+
+it('keeps a newly reported account identifiable when it is missing from the loaded users', async () => {
+  await openQueue()
+  adminApi.safetyReports.mockResolvedValue([{ ...report, subjectId: 'new-account' }])
+  await click('Refresh')
+  const row = container.querySelector('li')!
+  expect(row.textContent).toContain('new-account')
+  expect(row.textContent).not.toContain('Ban')
+})

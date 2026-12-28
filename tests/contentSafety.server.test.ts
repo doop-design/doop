@@ -108,7 +108,10 @@ describe('Android collaboration safety', () => {
     expect((await (await owner.get('/api/safety')).json()).blockedUsers).toEqual([{ id: peerId, name: 'Member' }])
     expect((await comment(peer, '@Designer Hello')).status).toBe(403)
     expect((await peer.post(`/api/comments/${root.id}/replies`, { text: 'Hello' })).status).toBe(403)
-    expect((await comment(peer, 'Non-directed feedback')).ok).toBe(true)
+    const plain = await (await comment(peer, 'Non-directed feedback')).json()
+    const edited = await peer.patch(`/api/comments/${plain.id}`, { text: '@Designer Hello' })
+    expect(edited.status).toBe(409)
+    expect(await edited.json()).toMatchObject({ error: 'mentions_changed' })
     const invite = { email: 'designer@test.dev' }
     const board = await (await peer.post('/api/canvases', { name: 'Another board' })).json()
     const team = await (await peer.post('/api/workspaces', { name: 'Another team' })).json()

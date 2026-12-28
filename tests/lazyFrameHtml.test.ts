@@ -1,5 +1,5 @@
 import { Piscina } from 'piscina'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentDef } from '../shared/components.ts'
 
 /* A canvas read into memory keeps its frames but not frame HTML, which
@@ -13,8 +13,11 @@ vi.mock('../server/db/index.ts', async () => {
 })
 
 const persist = await import('../server/db/persist.ts')
-const { store } = await import('../server/store.ts')
-const { FrameHtmlNotLoadedError, htmlLoaded } = await import('../server/frameHtml.ts')
+const frameHtmlRows = await import('../server/db/frameHtmlRows.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { CanvasLoadConflict } = await import('../server/canvas/canvasLifecycle.ts')
+const { inCanvasOrder } = await import('../server/db/writes/commitQueue.ts')
+const { FrameHtmlNotLoadedError, htmlLoaded } = await import('../server/canvas/frames/frameHtml.ts')
 
 const HOUR = 60 * 60_000
 
@@ -22,7 +25,7 @@ beforeEach(() => store.setInUse(() => false))
 
 /** An agent signed in as the canvases' owner. */
 async function mcpClient() {
-  const { buildMcpServer } = await import('../server/mcp.ts')
+  const { buildMcpServer } = await import('../server/agents/mcp.ts')
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
   const client = new Client({ name: 'cold-test', version: '1' })
@@ -73,7 +76,7 @@ it('keeps html written while the load was in flight instead of the stored copy',
   expect(store.getFrame(secondId)!.html).toBe('<p>second</p>')
 })
 
-it('drops an idle canvas, but not one held, in use or waiting on a write', async () => {
+it('drops an idle canvas, but not one held, in use or waiting on a commit or a write', async () => {
   const { canvasId, firstId } = await bootedCanvas('Evict')
   await store.load(canvasId)
   const at = (hours: number) => Date.now() + hours * HOUR
@@ -91,6 +94,14 @@ it('drops an idle canvas, but not one held, in use or waiting on a write', async
   /* in use restarted the idle wait: the canvas is not idle yet */
   store.evictIdle(HOUR / 2, at(2.25))
   expect(store.isLoaded(canvasId)).toBe(true)
+
+  let stored = () => {}
+  const storing = inCanvasOrder([canvasId], () => new Promise<void>((resolve) => (stored = resolve)))
+  store.evictIdle(HOUR / 2, at(2.75))
+  expect(store.isLoaded(canvasId)).toBe(true)
+  await Promise.resolve()
+  stored()
+  await storing
 
   store.updateFrame(firstId, { x: 40 }, 'owner') // debounced write pending
   store.evictIdle(HOUR / 2, at(3))
@@ -139,7 +150,7 @@ it('keeps a canvas while a frame write is in flight, and drops it once the write
 })
 
 it('answers compact canvas reads without loading any frame HTML, even for preview clients', async () => {
-  const { buildMcpServer } = await import('../server/mcp.ts')
+  const { buildMcpServer } = await import('../server/agents/mcp.ts')
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
   const { canvasId, firstId, secondId } = await bootedCanvas('Layout')
@@ -177,8 +188,13 @@ it.each([
   const badge = blankComponent(() => 'cbadge0001', { name: 'Badge', by: 'owner', now: 1 })
   store.getCanvas(canvasId)!.components = [{ ...badge, template: '<b>New</b>' }]
   const agent = await mcpClient()
+  const replaces = name === 'set_frame_html' || name === 'append_frame_html'
+  const version = replaces ? { version: String(store.getFrame(firstId)!.updatedAt) } : {}
   try {
-    const result = await agent.callTool({ name, arguments: { frame_id: firstId, agent_name: 'Tester', ...args } })
+    const result = await agent.callTool({
+      name,
+      arguments: { frame_id: firstId, agent_name: 'Tester', ...args, ...version },
+    })
     expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
     /* what the write leaves for later has run too: a read of another frame would load its page */
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -225,7 +241,7 @@ it('answers get_canvas and the component lists again after a restart without rea
 })
 
 it('reads the component mains for a frame write, and the whole canvas to delete a frame', async () => {
-  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
   const { onHome, onSecond, main } = await bootedPages('Tool scopes')
   const loaded = () => [onHome, onSecond, main].map((frame) => htmlLoaded(store.getFrame(frame.id)!))
   await withArgsCanvases({ frame_id: onHome.id }, () => expect(loaded()).toEqual([true, false, false]), 'get_frame')
@@ -238,7 +254,7 @@ it('reads the component mains for a frame write, and the whole canvas to delete 
 })
 
 it('opens only metadata before a paged MCP token preview chooses its window', async () => {
-  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
   const { canvasId, firstId, secondId } = await bootedCanvas('Token previews')
   await withArgsCanvases(
     { canvas_id: canvasId, impact_of: '--ink' },
@@ -253,7 +269,7 @@ it('opens only metadata before a paged MCP token preview chooses its window', as
 })
 
 it('holds only the inspected or guarded MCP target, retaining broad loads for legacy changes', async () => {
-  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
   const { canvasId, firstId, secondId } = await bootedCanvas('Guarded MCP')
   const input = { canvas_id: canvasId, frame_id: firstId }
   const check = () => {
@@ -273,7 +289,7 @@ it('holds only the inspected or guarded MCP target, retaining broad loads for le
 })
 
 it('holds the canvases a tool call names until the tool returns', async () => {
-  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
   const { canvasId, firstId } = await bootedCanvas('Tool hold')
   const later = Date.now() + HOUR
   const html = await withArgsCanvases({ frame_id: firstId }, async () => {
@@ -286,7 +302,7 @@ it('holds the canvases a tool call names until the tool returns', async () => {
 })
 
 it('leaves a canvas unloaded when the resident agent is woken with no work on it', async () => {
-  const { onFeedback } = await import('../server/resident.ts')
+  const { onFeedback } = await import('../server/agents/resident.ts')
   const { canvasId } = await bootedCanvas('Nothing queued')
   onFeedback(canvasId)
   await new Promise((resolve) => setTimeout(resolve, 50))
@@ -304,7 +320,6 @@ async function bootedPages(name: string) {
   const onSecond = store.createFrame(canvas.id, { name: 'Second', pageId: second.id, html: '<p>2</p>' }, 'owner')!
   const main = store.createFrame(canvas.id, { name: 'Main', pageId: second.id, html: '<p>main</p>' }, 'owner')!
   for (const frame of [onHome, onSecond, main]) await persist.saveFrameNow(frame)
-  persist.saveCanvas(store.getCanvas(canvas.id)!)
   const stored = () => persist.readCanvas(canvas.id)
   await expect.poll(async () => (await stored())?.pages?.length).toBe(2)
   store.init([(await stored())!])
@@ -398,9 +413,26 @@ it('previews a canvas by a thumbnail picked on a page it has not read, and reads
   await expect.poll(() => store.getCanvas(canvasId)!.previewFrameId).toBe(onHome.id)
 })
 
+it('keeps html written while the row of its frame was being read', async () => {
+  const { canvasId, firstId, secondId } = await bootedCanvas('Write during the read')
+  const { loadFrameHtml } = frameHtmlRows
+  const read = vi.spyOn(frameHtmlRows, 'loadFrameHtml').mockImplementationOnce(async (ids) => {
+    const stored = await loadFrameHtml(ids)
+    store.getFrame(firstId)!.html = '<p>newer</p>'
+    return stored
+  })
+  try {
+    await store.load(canvasId)
+    expect(store.getFrame(firstId)!.html).toBe('<p>newer</p>')
+    expect(store.getFrame(secondId)!.html).toBe('<p>second</p>')
+  } finally {
+    read.mockRestore()
+  }
+})
+
 it('shares a failed page read and releases both load holds so the next read can retry', async () => {
   const { canvasId, firstId } = await bootedCanvas('Read retry')
-  const read = vi.spyOn(persist, 'loadFrameHtml').mockRejectedValueOnce(new Error('read interrupted'))
+  const read = vi.spyOn(frameHtmlRows, 'loadFrameHtml').mockRejectedValueOnce(new Error('read interrupted'))
   try {
     const results = await Promise.allSettled([store.load(canvasId), store.load(canvasId)])
     expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected'])
@@ -415,7 +447,7 @@ it('shares a failed page read and releases both load holds so the next read can 
 })
 
 it('restores page tracking when a canvas deletion rolls back', async () => {
-  const { transaction } = await import('../server/journal.ts')
+  const { transaction } = await import('../server/db/writes/journal.ts')
   const { canvasId } = await bootedCanvas('Rollback')
   await store.load(canvasId)
   expect(() =>
@@ -441,7 +473,7 @@ it('discards cold worker results after a component replacement or a direct frame
   const defs = [def]
   store.getCanvas(canvasId)!.components = defs
   const source = '<doop-use component="cbutton001" id="abc123"></doop-use>'
-  const load = vi.spyOn(persist, 'loadFrameHtml').mockResolvedValue(
+  const load = vi.spyOn(frameHtmlRows, 'loadFrameHtml').mockResolvedValue(
     new Map([
       [firstId, source],
       [secondId, source],
@@ -472,8 +504,8 @@ it('discards cold worker results after a component replacement or a direct frame
 it('keeps verified references resident across metadata, eviction, definition replacement and rollback', async () => {
   const { canvasId, firstId, secondId } = await bootedCanvas('Resident references')
   const { blankComponent } = await import('../shared/framePipeline.ts')
-  const { transaction } = await import('../server/journal.ts')
-  const { residentSource, carriesHtml, frameMeta } = await import('../server/frameHtml.ts')
+  const { transaction } = await import('../server/db/writes/journal.ts')
+  const { residentSource, carriesHtml, frameMeta } = await import('../server/canvas/frames/frameHtml.ts')
   const def = {
     ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
     rev: 4,
@@ -484,7 +516,7 @@ it('keeps verified references resident across metadata, eviction, definition rep
   store.getCanvas(canvasId)!.components = defs
   const source = '<p data-note="🦀">Before</p><doop-use component="cbutton001" id="abc123"></doop-use>'
   const legacy = source + '<div data-doop-component="cbutton001">Main</div>'
-  const load = vi.spyOn(persist, 'loadFrameHtml').mockResolvedValue(
+  const load = vi.spyOn(frameHtmlRows, 'loadFrameHtml').mockResolvedValue(
     new Map([
       [firstId, source],
       [secondId, legacy],
@@ -540,7 +572,7 @@ it('keeps verified references resident across metadata, eviction, definition rep
 
 it('counts verified document lengths without rendering resident views', async () => {
   const { canvasId, firstId } = await bootedCanvas('Memory counters')
-  const { setResidentSource } = await import('../server/frameHtml.ts')
+  const { setResidentSource } = await import('../server/canvas/frames/frameHtml.ts')
   const { restingHtml } = await import('../shared/frameRest.ts')
   await store.load(canvasId)
   const frame = store.getFrame(firstId)!
@@ -555,12 +587,12 @@ it('counts verified document lengths without rendering resident views', async ()
 
 it('reads a warm canvas overview and preview beyond the render cache without expanding frames', async () => {
   const { canvasId, firstId } = await bootedCanvas('Overview')
-  const { canvasOverview } = await import('../server/canvasOverview.ts')
-  const { previewOf } = await import('../server/chatgptApp.ts')
-  const { syncedFrameCount } = await import('../server/ingest.ts')
-  const { retainCompactRead } = await import('../server/compactResident.ts')
-  const { residentSource } = await import('../server/frameHtml.ts')
-  const { onOperation } = await import('../server/workBudget.ts')
+  const { canvasOverview } = await import('../server/agents/canvasOverview.ts')
+  const { previewOf } = await import('../server/agents/chatgptApp.ts')
+  const { syncedFrameCount } = await import('../server/imports/ingest.ts')
+  const { retainCompactRead } = await import('../server/canvas/frames/compactResident.ts')
+  const { residentSource } = await import('../server/canvas/frames/frameHtml.ts')
+  const { onOperation } = await import('../server/canvas/workBudget.ts')
   const { blankComponent } = await import('../shared/framePipeline.ts')
   const { wakingHtml } = await import('../shared/frameWake.ts')
   await store.load(canvasId)
@@ -609,4 +641,121 @@ it('reads a warm canvas overview and preview beyond the render cache without exp
   canvas.frames[0]!.html = '   '
   expect(syncedFrameCount(canvas, 'key')).toBe(0)
   expect((await read()).preview.frames[0]?.empty).toBe(true)
+})
+
+describe('component edits during a cold load', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const source = '<doop-use component="cbutton001" id="abc123"></doop-use>'
+
+  async function coldButton(stored = source) {
+    const { canvasId, firstId } = await bootedCanvas('Concurrent component edits')
+    const { blankComponent } = await import('../shared/framePipeline.ts')
+    const button = {
+      ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
+      rev: 1,
+      template: '<button data-doop-part="root">Save</button>',
+    }
+    const other = { ...button, id: 'cother0001', name: 'Cancel', template: button.template.replace('Save', 'Cancel') }
+    const defs = [button, other]
+    store.getCanvas(canvasId)!.components = defs
+    const load = vi.spyOn(frameHtmlRows, 'loadFrameHtml').mockResolvedValue(new Map([[firstId, stored]]))
+    return { button, other, defs, load, canvasId, firstId, read: () => store.loadPages(canvasId, [], [firstId]) }
+  }
+
+  // Dispatch to the real worker, then edit while it holds its own snapshot.
+  function duringRead(edit: (turn: number) => void) {
+    let turn = 0
+    const dispatch = Piscina.prototype.run
+    return vi.spyOn(Piscina.prototype, 'run').mockImplementation(function (this: Piscina, input, options) {
+      const result = dispatch.call(this, input, options)
+      edit(++turn)
+      return result
+    })
+  }
+
+  it('keeps a cold frame readable while an unrelated component changes on every turn', async () => {
+    const { defs, other, load, canvasId, firstId, read } = await coldButton()
+    const run = duringRead((turn) => {
+      defs[1] = { ...other, rev: turn + 1, template: other.template.replace('Cancel', 'Cancel ' + turn) }
+    })
+    const canvas = await read()
+    expect(canvas?.id).toBe(canvasId)
+    expect(store.getFrame(firstId)!.html).toContain('>Save</button>')
+    expect(run).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledOnce()
+  })
+
+  it('maps a large frame to the components it rendered when another is put before them meanwhile', async () => {
+    const { frameMapOf } = await import('../server/canvas/frames/frameMaps.ts')
+    const { WORKER_THRESHOLD } = await import('../server/canvas/frames/frameThread.ts')
+    const { button, other, defs, firstId, read } = await coldButton(source + `<p>${'x'.repeat(WORKER_THRESHOLD)}</p>`)
+    const run = duringRead(() => defs.unshift({ ...other, id: 'cfirst0001', name: 'First' }))
+    await read()
+    expect(run).toHaveBeenCalledOnce()
+    const frame = store.getFrame(firstId)!
+    expect(frame.html).toContain('>Save</button>')
+    expect(frameMapOf(frame)?.defs).toEqual([button])
+    expect(frameMapOf(frame)!.defs[0]).toBe(button)
+  })
+
+  it('rechecks a missing nested name and then its new winner on the last pass', async () => {
+    const { button, other, defs, firstId, read } = await coldButton()
+    defs[0] = {
+      ...button,
+      template: '<div data-doop-part="root"><doop-use component="Label" data-doop-part="label"></doop-use></div>',
+    }
+    const run = duringRead((turn) => {
+      if (turn === 1) defs.push({ ...other, id: 'clabel0001', name: 'Label' })
+      if (turn === 2) defs[1] = { ...other, name: 'label', template: button.template }
+    })
+    await read()
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(store.getFrame(firstId)!.html).toContain('>Save</button>')
+  })
+
+  it('notices when an already written-out instance now needs a kept revision', async () => {
+    const { wakingHtml } = await import('../shared/frameWake.ts')
+    const { bumpRevision } = await import('../server/canvas/components/components.ts')
+    const { button, other, defs, firstId, load, read } = await coldButton()
+    const written = wakingHtml(source.replace(button.id, other.id).replace('abc123', 'def456'), defs, firstId)
+    load.mockResolvedValue(new Map([[firstId, source + written]]))
+    const save = vi.spyOn(persist, 'saveFrame').mockImplementation(() => {})
+    const run = duringRead((turn) => {
+      if (turn === 1) defs[1] = { ...bumpRevision(other, 'Ada'), template: other.template.replace('Cancel', 'Back') }
+    })
+    await read()
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(store.getFrame(firstId)!.html).toContain('>Back</button>')
+    expect(save).toHaveBeenCalledOnce()
+  })
+
+  it('rejects shared loads after three stale reads and lets the next read retry', async () => {
+    const { button, defs, canvasId, firstId, read } = await coldButton()
+    const run = duringRead((turn) => {
+      defs[0] = { ...button, rev: turn + 1, template: button.template.replace('Save', 'Save ' + turn) }
+    })
+    await Promise.all([
+      expect(read()).rejects.toBeInstanceOf(CanvasLoadConflict),
+      expect(read()).rejects.toBeInstanceOf(CanvasLoadConflict),
+    ])
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(htmlLoaded(store.getFrame(firstId)!)).toBe(false)
+    expect(store.isBusy(canvasId)).toBe(false)
+    run.mockRestore()
+    await read()
+    expect(store.getFrame(firstId)!.html).toContain('>Save 3</button>')
+  })
+
+  it('falls back to the whole snapshot if a lookup exceeds the worker reply bound', async () => {
+    const name = 'Button'.repeat(30)
+    const { button, other, defs, firstId, read } = await coldButton(source.replace('cbutton001', name))
+    defs[0] = { ...button, name }
+    const run = duringRead((turn) => {
+      if (turn === 1) defs[1] = { ...other, rev: 2 }
+    })
+    await read()
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(store.getFrame(firstId)!.html).toContain('>Save</button>')
+  })
 })

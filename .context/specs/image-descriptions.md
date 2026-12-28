@@ -3,7 +3,7 @@
 An agent arriving on a canvas sees frame names, sizes and byte counts. A pasted screenshot
 needs a description so the agent knows what it shows and when to inspect the pixels.
 
-## Describing (`server/imageDescriptions.ts`)
+## Describing (`server/assets/imageDescriptions.ts`)
 
 - `storeAsset` emits `asset.stored` for PNG, JPEG, WebP and GIF assets with a canvas.
   Browser paste/drop, MCP uploads and generated images share this pipeline. SVG, fonts and
@@ -91,6 +91,5 @@ frame summaries, human-facing descriptions and re-describing crops/recolors are 
 
 ## Validation
 
-Routing and queue regressions are covered by `imageDescriptions.test.ts`; migration coverage in
-`imageDescriptionsMigration.test.ts` verifies that old assets cannot trigger billing while new
-uploads start eligible. MCP, settings and provider tests cover the model labels and agent context.
+Routing and queue regressions are covered by `imageDescriptions.test.ts`. MCP, settings and provider
+tests cover the model labels and agent context.

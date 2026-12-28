@@ -3,24 +3,10 @@ import type { Frame } from '../shared/types.ts'
 
 /* Replies are persisted and broadcast like any comment; the unit tests only
    care about how a thread is shaped, so both sides are stubbed. */
-vi.mock('../server/db/persist.ts', () => ({
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveFrameNow: async () => {},
-  saveCanvas: () => {},
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  readCommentCanvas: async () => undefined,
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 
 const AGENT = roleName(DEFAULT_ROLE_ID)
@@ -55,10 +41,9 @@ beforeEach(async () => {
   store.init([{ id: CANVAS, name: 'Canvas', createdAt: 0, updatedAt: 0, frames: [] }])
   vi.spyOn(store, 'getFrame').mockImplementation((id) => (id === FRAME.id ? FRAME : undefined))
   /* a comment stamps its element's id into the frame: apply it to the fixture */
-  vi.spyOn(store, 'updateFrame').mockImplementation((id, patch) => {
-    const f = store.getFrame(id)
-    return f ? Object.assign(f, patch) : undefined
-  })
+  vi.spyOn(store, 'keepFrame').mockImplementation((frame, fields, { html = frame.html } = {}) =>
+    Object.assign(frame, fields, { html }),
+  )
 })
 
 async function root() {
@@ -112,7 +97,7 @@ describe('replying to a comment', () => {
     const reply = (await actions.replyToComment(parent.id, `@${DEFAULT_ROLE_ID} make it 48px`, 'alice', 'alice'))!
     expect(reply.forAgent).toBe(true)
     expect(reply.targetAgent).toBe(AGENT)
-    expect(actions.takeAgentCommentsFor(CANVAS, AGENT, 'alice').map((c) => c.id)).toEqual([reply.id])
+    expect((await actions.takeAgentCommentsFor(CANVAS, AGENT, 'alice')).map((c) => c.id)).toEqual([reply.id])
   })
 
   it('reports whether a thread can take a reply before anything is metered', async () => {
@@ -137,7 +122,7 @@ describe('replying to a comment', () => {
     const reply = (await actions.replyToComment(parent.id, `@${DEFAULT_ROLE_ID} bigger`, 'alice', 'alice'))!
     await actions.resolveComment(parent.id, 'alice')
     expect((await actions.comment(reply.id))?.resolvedAt).toBeDefined()
-    expect(actions.takeAgentCommentsFor(CANVAS, AGENT, 'alice')).toEqual([])
+    expect(await actions.takeAgentCommentsFor(CANVAS, AGENT, 'alice')).toEqual([])
   })
 
   it('resolving a reply leaves the thread open', async () => {
