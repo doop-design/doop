@@ -2,7 +2,7 @@ import { elementIdSelector } from '../../../shared/elementId'
 import type { StackWrite } from '../../../shared/frameStack'
 import { canvasPages } from '../../../shared/pages'
 import type { Frame } from '../../../shared/types'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { remapFrameTargets } from '../../../shared/prototype'
 import { discardCopies, relinkCopies } from '../copiedFrames'
 import { t } from '../i18n'
@@ -112,12 +112,15 @@ export function relinkHistory(ids: ReadonlyMap<string, string>) {
   for (const entry of [...undo, ...redo]) visit(entry)
 }
 
-function createFromSnapshot(e: { snapshot: Snapshot }) {
+function createFromSnapshot(e: { snapshot: Snapshot }, requiredPage?: string) {
   const { canvasId, ...rest } = e.snapshot
   const canvas = useStore.getState().canvas
   if (!canvas || canvas.id !== canvasId) throw new Error('ClientCanvas changed')
   const pages = canvasPages(canvas)
-  if (!rest.pageId || !pages.some((p) => p.id === rest.pageId)) rest.pageId = pages[0]!.id
+  if (requiredPage) {
+    if (!pages.some((p) => p.id === requiredPage)) throw new ApiError(409, t('stage.sectionConflict'))
+    rest.pageId = requiredPage
+  } else if (!rest.pageId || !pages.some((p) => p.id === rest.pageId)) rest.pageId = pages[0]!.id
   return api.createFrame(canvasId, rest)
 }
 
@@ -133,20 +136,20 @@ function acceptFrame(e: Command<'create' | 'delete'>, f: Frame) {
 export async function recreateReplacements(
   entries: Command<'create' | 'delete'>[],
   replacement: Replacement,
-  beforeAccept?: () => Promise<void>,
+  beforeAccept?: (created: Frame[]) => Promise<void>,
 ) {
   const session = editorSession()
   const copies: { sourceId: string; frame: Frame; entry: Command<'create' | 'delete'> }[] = []
   try {
     for (const entry of entries) {
-      const frame = await createFromSnapshot(entry)
+      const frame = await createFromSnapshot(entry, replacement.paste?.pageId)
       copies.push({ entry, sourceId: entry.frameId, frame })
       if (session.disposed) throw new Error('ClientCanvas changed')
     }
     const { ids, saved, failed } = await relinkCopies(copies)
     for (const copy of copies) copy.frame = saved.get(copy.frame.id) ?? copy.frame
     if (failed || session.disposed) throw new Error(t('inspector.saveFailed'))
-    if (beforeAccept) await beforeAccept()
+    if (beforeAccept) await beforeAccept(copies.map((copy) => copy.frame))
     if (session.disposed) return
     for (const { entry, frame } of copies) {
       acceptFrame(entry, frame)

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { assert, expect, it } from 'vitest'
 import {
   alignSectionContents,
   fitSectionContents,
@@ -143,6 +143,7 @@ it('aligns contents together while leaving the parent and locked screens in plac
   ]
   const contents = sectionContents(FLOW, [FLOW, STEP], frames)
   const left = alignSectionContents(contents, 'left')
+  assert(left !== 'conflict')
   expect(left.changes).toEqual([
     { before: FLOW, after: FLOW },
     { before: STEP, after: { ...STEP, x: 140 } },
@@ -151,14 +152,25 @@ it('aligns contents together while leaving the parent and locked screens in plac
     { id: 'cart', before: { x: 0, y: 32 }, after: { x: -60, y: 32 } },
     { id: 'pay', before: { x: 210, y: 140 }, after: { x: 150, y: 140 } },
   ])
-  expect(alignSectionContents(contents, 'middle').frames.map((move) => move.after.y)).toEqual([56, 164])
+  expect(alignSectionContents(contents, 'middle')).toMatchObject({
+    frames: [{ after: { y: 56 } }, { after: { y: 164 } }],
+  })
 })
 
 it('keeps a rotated frame inside the section and skips a repeated alignment', () => {
   const frame = { ...ROTATED, rotation: 37 }
-  const { frames } = alignSectionContents(sectionContents(FLOW, [FLOW], [frame]), 'right')
-  const aligned = { ...frame, ...frames[0]!.after }
+  const move = alignSectionContents(sectionContents(FLOW, [FLOW], [frame]), 'right')
+  assert(move !== 'conflict')
+  const aligned = { ...frame, ...move.frames[0]!.after }
   const contents = sectionContents(FLOW, [FLOW], [aligned])
   expect(contents.frames).toEqual([aligned])
   expect(alignSectionContents(contents, 'right')).toEqual({ changes: [], frames: [] })
+})
+
+it('refuses alignment that would detach or adopt a locked screen in a nested section', () => {
+  for (const x of [210, -90]) {
+    const locked = { id: 'pinned', x, y: 140, width: 40, height: 60, locked: true }
+    const contents = sectionContents(FLOW, [FLOW, STEP], [locked])
+    expect(alignSectionContents(contents, 'left')).toBe('conflict')
+  }
 })

@@ -3,11 +3,13 @@ import type { Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { chordHint, firstChord } from '../lib/actions/chords'
 import { actionById, isEnabled, runAction } from '../lib/actions/registry'
-import { useT } from '../lib/i18n'
+import { useT, t as translate } from '../lib/i18n'
+import { api, errorMessage } from '../lib/api'
 import { moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from './ui/context-menu'
+import { DropdownMenuItem } from './ui/dropdown-menu'
 import { MenuHint } from './ui/menu'
 
 /** The chord a registry command is bound to, as a menu row's trailing hint. */
@@ -16,7 +18,7 @@ export function ActionHint({ id }: { id: string }) {
   return chord ? <MenuHint>{chordHint(chord)}</MenuHint> : null
 }
 
-/** A context-menu row that runs a registry command on the selection: its
+/** A menu row that runs a registry command on the selection: its
  *  name, chord and enabled state come from the registry, so the menu, the
  *  keyboard and the main menu cannot drift apart. The right-click picked the
  *  layer or frame first, so the selection is what was clicked. */
@@ -25,7 +27,9 @@ export function ActionMenuItem({
   label,
   disabled,
   tone,
+  dropdown,
 }: {
+  dropdown?: boolean
   id: string
   label?: ReactNode
   /** greyed for a reason the registry cannot see (a locked layer) */
@@ -34,11 +38,12 @@ export function ActionMenuItem({
 }) {
   const t = useT()
   const action = actionById(id)
+  const Item = dropdown ? DropdownMenuItem : ContextMenuItem
   return (
-    <ContextMenuItem tone={tone} disabled={disabled || !isEnabled(action)} onSelect={() => runAction(action)}>
+    <Item tone={tone} disabled={disabled || !isEnabled(action)} onSelect={() => runAction(action)}>
       {label ?? t(action.label)}
       <ActionHint id={id} />
-    </ContextMenuItem>
+    </Item>
   )
 }
 
@@ -75,5 +80,51 @@ export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
         ))}
       </ContextMenuSubContent>
     </ContextMenuSub>
+  )
+}
+
+/** "Set as thumbnail" (or back to the default): shown at once, put back if the save fails. */
+async function setThumbnail(frame: Frame, picked: boolean) {
+  const s = useStore.getState()
+  const before = s.canvas?.thumbnailFrameId ?? null
+  const next = picked ? frame.id : null
+  s.setThumbnailLocal(next)
+  try {
+    await api.setCanvasThumbnail(frame.canvasId, next)
+  } catch (err) {
+    /* only on the canvas it was changed on: another one opened meanwhile keeps its own */
+    const current = useStore.getState()
+    if (current.canvas?.id === frame.canvasId && (current.canvas.thumbnailFrameId ?? null) === next)
+      current.setThumbnailLocal(before)
+    s.pushNotice(errorMessage(err, translate('stage.thumbnailFailed')))
+  }
+}
+
+export function FrameThumbnailItem({
+  frame,
+  dropdown,
+  sectionStart,
+}: {
+  frame: Frame
+  dropdown?: boolean
+  sectionStart?: boolean
+}) {
+  const t = useT()
+  const active = useStore((s) => s.canvas?.thumbnailFrameId === frame.id)
+  const Item = dropdown ? DropdownMenuItem : ContextMenuItem
+  const label = active ? t('stage.removeThumbnail') : t(sectionStart ? 'stage.startThumbnail' : 'stage.setAsThumbnail')
+  return (
+    <Item onSelect={() => void setThumbnail(frame, !active)}>
+      {sectionStart ? (
+        <span className="min-w-0">
+          {label}
+          <span className="block max-w-48 truncate text-caption text-ink-faint" title={frame.name}>
+            {frame.name}
+          </span>
+        </span>
+      ) : (
+        label
+      )}
+    </Item>
   )
 }

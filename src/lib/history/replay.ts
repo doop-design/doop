@@ -1,3 +1,4 @@
+import { checkPaste, pasteTarget } from '../sectionPaste'
 import { saveSections } from '../sectionEdits'
 import { loadFramePages } from '../ws'
 import { reverseProperty } from '../propertyEdits'
@@ -133,7 +134,8 @@ async function applyTransfer(e: Command<'transfer'>, direction: Direction) {
     if (!entries.length) return null
     const creating = direction === 'redo' ? 'create' : 'delete'
     const batch = entries.filter((child): child is Command<'create' | 'delete'> => child.type === creating)
-    if (batch.length) {
+    const paste = direction === 'redo' ? e.replacement.paste : undefined
+    if (batch.length || paste) {
       // Keep the new screens provisional until their sections are saved too.
       const branch = entries.find((child) => child.type === 'sections')
       if (branch && !useStore.getState().canvas?.pages?.some((page) => page.id === branch.pageId)) {
@@ -141,10 +143,14 @@ async function applyTransfer(e: Command<'transfer'>, direction: Direction) {
         return null
       }
       try {
-        await recreateReplacements(batch, e.replacement, branch ? () => saveSections(branch) : undefined)
+        if (paste) pasteTarget(paste)
+        await recreateReplacements(batch, e.replacement, async (created) => {
+          const checked = checkPaste(branch, paste, created)
+          if (checked) await saveSections(checked)
+        })
       } catch (error) {
         const cleanup = e.replacement.cleanup.length ? { ...e, entries: [] } : null
-        if (branch && !cleanup && isConflict(error)) {
+        if ((branch || paste) && !cleanup && isConflict(error)) {
           useStore.getState().pushNotice(t('stage.sectionConflict'))
           return null
         }

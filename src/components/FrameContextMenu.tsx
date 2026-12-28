@@ -1,6 +1,6 @@
 import { useState, type MutableRefObject } from 'react'
 import type { Frame } from '../../shared/types'
-import { api, errorMessage } from '../lib/api'
+import { errorMessage } from '../lib/api'
 import { copyFrames, duplicateFrames, hasFrameClip } from '../lib/frameClipboard'
 import { pasteFrameClip } from '../lib/elementClipboard'
 import { writeCanvasClipboard } from '../lib/canvasClipboard'
@@ -27,7 +27,7 @@ import {
 } from './ui/context-menu'
 import { CheckIcon } from './ui/icons'
 import { MenuHint } from './ui/menu'
-import { ActionHint, MoveToPageMenu } from './ActionMenuItem'
+import { ActionHint, FrameThumbnailItem, MoveToPageMenu } from './ActionMenuItem'
 import { FrameExportModal } from './FrameExportModal'
 import { clientIntegrations } from '../integrations'
 import { FrameHistoryModal } from './FrameHistoryModal'
@@ -41,23 +41,6 @@ async function copyImageUrl(frame: Frame) {
     notify(translate('stage.imageUrlCopied'))
   } catch (err) {
     notify(errorMessage(err, translate('stage.copyImageUrlFailed')))
-  }
-}
-
-/** "Set as thumbnail" (or back to the default): shown at once, put back if the save fails. */
-async function setThumbnail(frame: Frame, picked: boolean) {
-  const s = useStore.getState()
-  const before = s.canvas?.thumbnailFrameId ?? null
-  const next = picked ? frame.id : null
-  s.setThumbnailLocal(next)
-  try {
-    await api.setCanvasThumbnail(frame.canvasId, next)
-  } catch (err) {
-    /* only on the canvas it was changed on: another one opened meanwhile keeps its own */
-    const current = useStore.getState()
-    if (current.canvas?.id === frame.canvasId && (current.canvas.thumbnailFrameId ?? null) === next)
-      current.setThumbnailLocal(before)
-    s.pushNotice(errorMessage(err, translate('stage.thumbnailFailed')))
   }
 }
 
@@ -134,7 +117,6 @@ function FrameMenuItems({
   /* a view or comment link keeps the items that only read the frame */
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   const approver = useStore(canApproveOpenCanvas)
-  const isThumbnail = useStore((s) => s.canvas?.thumbnailFrameId === frame.id)
   const groupIds = selectedIds.includes(frame.id) ? selectedIds : [frame.id]
   const groupSize = groupIds.length
   const pendingSave = useFrameSaves((s) => groupIds.some((id) => !!s.pending[id]))
@@ -243,11 +225,7 @@ function FrameMenuItems({
       <ContextMenuItem onSelect={() => onExport(groupFrames())}>{t('stage.exportEllipsis')}</ContextMenuItem>
       <ContextMenuItem onSelect={onHistory}>{t('stage.versionHistory')}</ContextMenuItem>
       {clientIntegrations.map(({ id, FrameMenuItem }) => FrameMenuItem && <FrameMenuItem key={id} frame={frame} />)}
-      {!readOnly && groupSize === 1 && (
-        <ContextMenuItem onSelect={() => void setThumbnail(frame, !isThumbnail)}>
-          {isThumbnail ? t('stage.removeThumbnail') : t('stage.setAsThumbnail')}
-        </ContextMenuItem>
-      )}
+      {!readOnly && groupSize === 1 && <FrameThumbnailItem frame={frame} />}
       {!readOnly && (
         <>
           <ContextMenuSeparator />

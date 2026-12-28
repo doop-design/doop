@@ -4,9 +4,16 @@ import type { Frame } from '../shared/types'
 import { api, ApiError } from '../src/lib/api'
 import { settleSaves } from '../src/lib/editorMutation'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
+import { FRAME_CLIP_KEY, SECTION_CLIP_KEY } from '../src/lib/clipboardKeys'
 import { copyFrames } from '../src/lib/frameClipboard'
 import { redo, undo } from '../src/lib/history'
-import { copySections, duplicateSections, hasSectionClip, pasteSections } from '../src/lib/sectionClipboard'
+import {
+  copySections,
+  duplicateSections,
+  hasSectionClip,
+  pasteIntoSection,
+  pasteSections,
+} from '../src/lib/sectionClipboard'
 import { pageSections } from '../src/lib/sectionEdits'
 import { contentsOf } from '../src/lib/sections'
 import { useStore } from '../src/lib/store'
@@ -185,4 +192,158 @@ it('cleans up after a section conflict and leaves only the copies that could not
   await undo()
   expect(api.deleteFrame).toHaveBeenLastCalledWith('new1')
   expect(editorSession().history.undo).toEqual([])
+})
+
+it('pastes a linked frame group into a nested destination using the rotated bounds and relinks on redo', async () => {
+  copyFrames([screen, { ...screen, id: second.id, x: 210, html: '', rotation: 90 }])
+  const target = { ...inner, width: 345, height: 210, padding: 10 }
+  state().setActivePage('q')
+  state().setSectionsLocal('q', [outer, target])
+  state().selectSection(target.id)
+  pasteIntoSection(target)
+  await settleSaves(editorSession())
+  const pasted = () => contentsOf(target).frames
+  expect(pasted()).toMatchObject([
+    { id: 'new1', pageId: 'q', x: 35, y: 50, html: expect.stringContaining('navigate:new2') },
+    { id: 'new2', pageId: 'q', x: 185, y: 50, rotation: 90 },
+  ])
+  expect(state().selectedIds).toEqual(['new1', 'new2'])
+  state().setSectionsLocal('q', [outer, { ...target, name: 'Still here' }])
+  expect(api.setSections).not.toHaveBeenCalled()
+  await undo()
+  expect(pasted()).toHaveLength(0)
+  await redo()
+  expect(pasted()).toMatchObject([{ html: expect.stringContaining('navigate:new4') }, { id: 'new4' }])
+})
+
+it('pastes a branch below occupied space, leaving a smaller overlapping owner and its screen untouched', async () => {
+  state().patchFrameLocal(screen.id, { html: '<button data-doop-action="section:p/cart">Cart</button>' })
+  copySections(new DataTransfer())
+  const target = { ...outer, id: 'target', width: 580, height: 800, padding: 40 }
+  const overlap = { ...inner, id: 'other-owner', x: -40, y: -40, width: 530, height: 300 }
+  state().setSectionsLocal('p', [target, overlap])
+  state().selectSection(target.id)
+  pasteIntoSection(target)
+  await settleSaves(editorSession())
+  const copy = contentsOf(target).children[0]!
+  expect(copy.x).toBe(40)
+  expect(copy.y).toBeGreaterThan(260)
+  const branch = contentsOf(copy)
+  expect(branch.parent?.id).toEqual(target.id)
+  expect(branch.frames).toHaveLength(2)
+  expect(branch.frames[0]!.html).toContain('section:p/' + branch.children[0]!.id)
+  expect(contentsOf(overlap).frames.map((f) => f.id)).toEqual([screen.id])
+  await undo()
+  expect(pageSections(state())).toEqual([target, overlap])
+})
+
+it('reserves vacant space for rapid pastes and refuses to overflow a full destination', async () => {
+  copyFrames([screen])
+  const target = { ...outer, width: 120, height: 340 }
+  state().setActivePage('q')
+  state().setSectionsLocal('q', [target])
+  state().selectSection(target.id)
+  const notice = vi.spyOn(state(), 'pushNotice')
+  pasteIntoSection(target)
+  pasteIntoSection(target)
+  pasteIntoSection(target)
+  await settleSaves(editorSession())
+  expect(contentsOf(target).frames.map((f) => f.y)).toEqual([0, 170])
+  expect(api.createFrame).toHaveBeenCalledTimes(2)
+  expect(notice).toHaveBeenCalledOnce()
+})
+
+it('removes a provisional paste if the destination disappears during the save', async () => {
+  state().selectSection(inner.id)
+  copySections(new DataTransfer())
+  state().setActivePage('q')
+  state().setSectionsLocal('q', [outer])
+  state().selectSection(outer.id)
+  vi.mocked(api.createFrame).mockImplementationOnce(async () => {
+    state().setSectionsLocal('q', [])
+    return { ...screen, id: 'pending' }
+  })
+  pasteIntoSection(outer)
+  await settleSaves(editorSession())
+  expect(api.deleteFrame).toHaveBeenCalledWith('pending', 1)
+  expect(api.setSections).not.toHaveBeenCalled()
+  expect(editorSession().history.undo).toHaveLength(0)
+})
+
+it('rejects malformed clipboard layouts before creating anything', async () => {
+  state().selectSection(outer.id)
+  localStorage.setItem(FRAME_CLIP_KEY, JSON.stringify({ frames: [{ ...screen, width: -20 }] }))
+  pasteIntoSection(outer)
+  localStorage.setItem(SECTION_CLIP_KEY, JSON.stringify({ sections: [inner], frames: [other] }))
+  pasteIntoSection(outer)
+  await settleSaves(editorSession())
+  expect(api.createFrame).not.toHaveBeenCalled()
+  expect(api.setSections).not.toHaveBeenCalled()
+})
+
+it.each(['occupied', 'moved', 'removed', 'page deleted'])(
+  'declines a frame paste redo if its target is %s',
+  async (change) => {
+    copyFrames([screen])
+    state().setActivePage('q')
+    state().setSectionsLocal('q', [outer])
+    state().selectSection(outer.id)
+    pasteIntoSection(outer)
+    await settleSaves(editorSession())
+    const copy = contentsOf(outer).frames[0]!
+    await undo()
+    expect(contentsOf(outer).frames).toHaveLength(0)
+    if (change === 'occupied') state().upsertFrame({ ...copy, id: 'peer' })
+    if (change === 'moved') state().setSectionsLocal('q', [{ ...outer, x: outer.x + 1000 }])
+    if (change === 'removed') state().setSectionsLocal('q', [])
+    if (change === 'page deleted')
+      state().setPages(
+        state().canvas!.pages!.filter((p) => p.id !== 'q'),
+        'c',
+      )
+    await redo()
+    expect(api.createFrame).toHaveBeenCalledOnce()
+    expect(editorSession().history.undo).toHaveLength(0)
+  },
+)
+
+it('cleans up an in-flight branch redo when a peer fills the destination', async () => {
+  state().selectSection(inner.id)
+  copySections(new DataTransfer())
+  state().setActivePage('q')
+  state().setSectionsLocal('q', [outer])
+  state().selectSection(outer.id)
+  pasteIntoSection(outer)
+  await settleSaves(editorSession())
+  await undo()
+  const peer = { ...inner, id: 'new-owner', x: 100, y: 100, width: 130, height: 140 }
+  vi.mocked(api.createFrame).mockImplementationOnce(async (canvasId, input) => {
+    state().setSectionsLocal('q', [outer, peer])
+    return { ...screen, ...input, canvasId, id: 'pending' }
+  })
+  await redo()
+  expect(api.deleteFrame).toHaveBeenCalledWith('pending', 1)
+  expect(api.setSections).toHaveBeenCalledTimes(2)
+  expect(pageSections(state())).toEqual([outer, peer])
+})
+
+it('never falls back to the first page if a peer removes the target page halfway through redo', async () => {
+  copyFrames([screen, second])
+  state().setActivePage('q')
+  state().setSectionsLocal('q', [outer])
+  state().selectSection(outer.id)
+  pasteIntoSection(outer)
+  await settleSaves(editorSession())
+  await undo()
+  vi.mocked(api.createFrame).mockImplementationOnce(async (canvasId, input) => {
+    state().setPages(
+      state().canvas!.pages!.filter((p) => p.id !== 'q'),
+      'c',
+    )
+    return { ...screen, ...input, canvasId, id: 'partial' }
+  })
+  await redo()
+  expect(api.createFrame).toHaveBeenCalledTimes(3)
+  expect(api.deleteFrame).toHaveBeenCalledWith('partial', 1)
+  expect(state().canvas?.frames.map((f) => f.id)).toEqual([screen.id, second.id, other.id])
 })

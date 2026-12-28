@@ -2,6 +2,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { translateSection } from '../shared/sectionGeometry'
 import type { CanvasSection, Frame } from '../shared/types'
+import { copyProperties } from '../src/lib/actions/edits'
+import { actionById, isEnabled, runAction, setActionHost, type ActionHost } from '../src/lib/actions/registry'
+import * as bridge from '../src/lib/frameBridge'
 import { api, ApiError } from '../src/lib/api'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
 import { settleSaves } from '../src/lib/editorMutation'
@@ -43,6 +46,8 @@ beforeEach(() => {
   load([SHOP])
 })
 afterEach(() => {
+  setActionHost(null)
+  localStorage.removeItem('doop:style-clip')
   vi.restoreAllMocks()
 })
 
@@ -152,4 +157,55 @@ it('cancels a second drag when its starting position is rejected and restores th
   await settleSaves(editorSession())
   expect(pageSections(live())).toEqual([peer])
   expect(live().canvas?.frames[0]?.x).toBe(SCREEN.x)
+})
+
+const copy = actionById('copy-properties')
+const paste = actionById('paste-properties')
+
+it('pastes the appearance of a read-only source onto selected sections as one undoable change', async () => {
+  const save = vi.spyOn(api, 'setSections').mockResolvedValue([])
+  setActionHost({ canvasId: 'c' } as ActionHost)
+  const style = { color: '#112233', fillOpacity: 0, borderRadius: 0 }
+  const source = { ...CART, ...style, id: 'source', x: 850, padding: 48 }
+  const outer = { ...SHOP, padding: 12, stroke: '#abcdef', strokeWidth: 4 }
+  const inner = { ...CART, color: '#999999', borderRadius: 18 }
+  load([source, outer, inner])
+  live().setRole('view', false)
+  live().selectSection(source.id)
+  runAction(copy)
+  live().selectSections([outer.id, inner.id])
+  expect(isEnabled(paste)).toBe(false)
+  live().setRole('edit', true)
+  expect(isEnabled(copy)).toBe(false)
+  runAction(paste)
+  runAction(paste)
+  await settleSaves(editorSession())
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(pageSections(live())).toEqual([source, { ...SHOP, padding: 12, ...style }, { ...CART, ...style }])
+  await undo()
+  expect(pageSections(live())).toEqual([source, outer, inner])
+  expect(live().canvas?.frames).toEqual([SCREEN])
+})
+
+it('keeps a late layer read from overwriting a section copy and rejects the wrong kind of properties', async () => {
+  setActionHost({ canvasId: 'c' } as ActionHost)
+  vi.spyOn(bridge, 'computedStyles').mockResolvedValue({ color: 'red' })
+  vi.spyOn(bridge, 'inspectElement').mockResolvedValue({ hasText: true } as bridge.ElementInfo)
+  const layer = { frameId: SCREEN.id, selector: 'p' }
+  live().select(SCREEN.id)
+  live().setSelectedElement(layer)
+  const pending = copyProperties()
+  live().selectSection(SHOP.id)
+  runAction(copy)
+  await pending
+  expect(isEnabled(paste)).toBe(true)
+  live().select(SCREEN.id)
+  live().setSelectedElement(layer)
+  expect(isEnabled(paste)).toBe(false)
+  await copyProperties()
+  expect(isEnabled(paste)).toBe(true)
+  live().selectSection(SHOP.id)
+  expect(isEnabled(paste)).toBe(false)
+  localStorage.setItem('doop:style-clip', JSON.stringify({ section: { width: 5, color: '#fff' } }))
+  expect(isEnabled(paste)).toBe(false)
 })

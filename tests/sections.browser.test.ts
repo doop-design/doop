@@ -275,6 +275,19 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await expect.poll(selected).toEqual([])
   })
 
+  it('applies a section frame action to direct and nested frames together, leaving adjacent screens alone', async () => {
+    const flow = { id: 'outer', name: 'Flow', x: -60, y: -125, width: 440, height: 450 }
+    await setSections([flow, entry])
+    await zoomTo(100, entry)
+    const locks = () => page.$$eval(screens, (els) => els.map((el) => el.hasAttribute('data-frame-locked')))
+    await page.click('[data-section-title="outer"]', { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Frame actions)').hover()
+    await page.locator('[role="menuitem"]::-p-text(Lock 2 frames)').click()
+    await expect.poll(locks).toEqual([true, true, false])
+    await shortcut('z', 'Meta')
+    await expect.poll(locks).toEqual([false, false, false])
+  })
+
   it('moves a selection once per branch and restores all originals when an Alt copy is cancelled', async () => {
     const outer = { id: 'outer', name: 'Flow', x: -60, y: -130, width: 250, height: 420 }
     const sibling = { ...entry, id: 'other', name: 'Other', x: 180 }

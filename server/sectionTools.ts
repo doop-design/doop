@@ -110,6 +110,8 @@ function updateSection(canvas: Canvas, input: Input<'update_section'>): Plan | s
     return { pageId: page.id, ...fitted }
   }
   const move = align ? alignSectionContents(contents, align) : translateSection(contents, dx, dy)
+  if (move === 'conflict')
+    return 'Alignment would change section membership. Check locked frames and overlapping sections.'
   return { ...edit, changes: [...edit.changes, ...move.changes.slice(1)], frames: move.frames }
 }
 

@@ -40,6 +40,7 @@ import {
   arrangeCount,
   canEdit,
   canGroup,
+  canPasteProperties,
   canPickColor,
   canUngroup,
   copyProperties,
@@ -49,7 +50,6 @@ import {
   fontSizeBy,
   groupSelection,
   hasInnerPick,
-  hasStyleClip,
   hideOthers,
   pack,
   pasteProperties,
@@ -428,7 +428,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'edit',
     section: 3,
     keys: [mod('c', { alt: true, code: 'KeyC' })],
-    enabled: picked,
+    enabled: () => store().selectedSectionIds.length === 1 || picked(),
     run: () => void copyProperties(),
   },
   {
@@ -438,7 +438,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 3,
     keys: [mod('v', { alt: true, code: 'KeyV' })],
     edit: true,
-    enabled: () => picked() && hasStyleClip(),
+    enabled: canPasteProperties,
     run: pasteProperties,
   },
   {

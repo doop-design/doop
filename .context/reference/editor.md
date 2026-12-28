@@ -300,6 +300,14 @@ page: [INDEX.md](INDEX.md).
   frames. `sectionClipboard.ts` uses the frame copy machinery to remap internal prototype links,
   then saves the new sections. History groups the operation into one step. A failed save
   removes provisional frames. Undo checks for other people's edits before removing copies.
+  Right-click a title or its active Pages row, or open the title’s **…** menu.
+  **Paste into section** places copied frames or sections in free space without displacing
+  siblings. Redo checks the original destination again. Under **Copy/Paste as**, use
+  Cmd/Ctrl+Alt+C and Cmd/Ctrl+Alt+V to transfer fill, opacity, stroke and corner radius
+  without changing layout, padding or handoff status. **Frame actions** changes stacking,
+  visibility or locking on the frames in the selected branches. For a single section,
+  it also offers the prototype start frame as the canvas thumbnail. **Ungroup section** keeps
+  all frames and child sections.
   Cmd/Ctrl+L, the section menu and Share can link to `?page=<page>&section=<section>`.
   A section link opens its page and zooms to the section. Permissions apply to the entire canvas.
   The section inspector edits position, size, background, opacity, stroke, corner radius and padding.
@@ -313,7 +321,8 @@ page: [INDEX.md](INDEX.md).
   share a direct parent, enclosing sections grow as needed in the same undo step. A fit that
   would change the hierarchy or any frame's owner is rejected. A new wrapper must include
   all selected frames. It can include intervening screens under the same parent.
-  Alignment moves the contents as a group.
+  Alignment moves the contents as a group and declines moves that would reparent a frame
+  or nested section.
   `shared/sectionGeometry.ts` determines membership from full containment at the start of an
   action. The smallest enclosing section owns an overlap, with the last drawn breaking a tie.
   Locked frames stay put. A resize changes membership without scaling any frames.

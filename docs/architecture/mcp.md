@@ -173,6 +173,7 @@ The `section_ids` and `frame_ids` arrays cover all levels below the section. Loc
 Wrapping frames with the same direct parent creates a child. Wrapping or fitting grows enclosing sections when
 needed. If a fit would change the section hierarchy, try smaller padding.
 Pass `fit_to_content: true` to `update_section` to wrap its current contents, or `align` to position them as a group.
+Alignment is rejected if it would change a frame’s owner or a nested section’s parent.
 Changing the section's width or height leaves its contents at their original size.
 
 ### Frames (12)

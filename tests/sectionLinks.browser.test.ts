@@ -55,6 +55,7 @@ describe.skipIf(!findBrowserPath())('section navigation', { timeout: 25_000 }, (
     await waitForFrameZoom(page, 2)
     const title = '[data-section-title="checkout"]'
     await page.click(title, { button: 'right' })
+    await page.locator('[role="menuitem"]::-p-text(Copy/Paste as)').hover()
     await page.locator('[role="menuitem"]::-p-text(Copy prototype link)').click()
     await expect.poll(clipboard).toContain('/c/c/proto?page=main&section=checkout')
     await page.waitForSelector('[role=menu]', { hidden: true })
@@ -63,6 +64,59 @@ describe.skipIf(!findBrowserPath())('section navigation', { timeout: 25_000 }, (
     await page.keyboard.press('Enter')
     await page.keyboard.up('Alt')
     await page.keyboard.up('Meta')
+    await page.waitForSelector('[data-proto-screen="screen"]')
+  })
+
+  it('copies appearance from Pages and applies it from the title menu without changing the destination bounds', async () => {
+    const styled = { ...checkout, color: '#519183', borderRadius: 22, padding: 18 }
+    await openCanvasPage(page, [screen], '', { pages: [{ ...main, sections: [flow, styled, complete] }] })
+    await waitForFrameZoom(page, 1)
+    const item = (label: string) => page.locator(`[role=menuitem]::-p-text(${label})`)
+    await page.click(row, { button: 'right' })
+    await item('Copy/Paste as').hover()
+    await item('Copy properties').click()
+    await page.locator('[data-section-title=done]').click()
+    await page.locator('[aria-label="Section options"]').click()
+    await item('Copy/Paste as').click()
+    await item('Paste properties').click()
+    const style = () =>
+      page.$eval('[data-section=done]', (el) => {
+        const { left, width, borderRadius } = (el as HTMLElement).style
+        return { left, width, borderRadius }
+      })
+    await expect.poll(style).toEqual({ left: '430px', width: '310px', borderRadius: '22px' })
+    await page.keyboard.down('Meta')
+    await page.keyboard.press('z')
+    await page.keyboard.up('Meta')
+    await expect.poll(async () => (await style()).borderRadius).toBe('8px')
+  })
+
+  it('keeps frame actions on screen on a phone and offers the nested prototype start as the thumbnail', async () => {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const receipt = { ...screen, id: 'receipt', name: 'Receipt', x: 490 }
+    await openCanvasPage(page, [screen, receipt], '', { pages: [{ ...main, startFrameId: receipt.id }] })
+    await page.tap('[data-section-title=flow]')
+    await page.tap('button[aria-label="Section options"]')
+    await page.locator('[role=menuitem]::-p-text(Frame actions)').click()
+    const thumbnail = await page.waitForSelector('[role=menuitem]::-p-text(Use start frame as thumbnail)')
+    const rect = await thumbnail!.boundingBox()
+    expect(rect!.x).toBeGreaterThanOrEqual(0)
+    expect(rect!.x + rect!.width).toBeLessThanOrEqual(390)
+    const save = page.waitForRequest((request) => request.url().endsWith('/thumbnail') && request.method() === 'PUT')
+    await thumbnail!.tap()
+    expect(JSON.parse((await save).postData()!)).toEqual({ frameId: receipt.id })
+  })
+
+  it('keeps the title menu read-only for a viewer and lets them play the selected flow', async () => {
+    await openCanvasPage(page, [screen], '', { pages: [main], role: 'view' })
+    await waitForFrameZoom(page, 1)
+    await page.click('[data-section-title=checkout]', { button: 'right' })
+    const menu = await page.waitForSelector('[role=menu]')
+    const labels = await menu!.evaluate((el) => el.textContent)
+    expect(labels).not.toMatch(
+      /Duplicate|Paste into section|Frame actions|Align contents|Rename section|Ungroup section/,
+    )
+    await page.locator('[role="menuitem"]::-p-text(Present from this section)').click()
     await page.waitForSelector('[data-proto-screen="screen"]')
   })
 

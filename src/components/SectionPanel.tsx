@@ -1,15 +1,9 @@
 import { useMemo, type CSSProperties } from 'react'
-import {
-  alignSectionContents,
-  DEFAULT_SECTION_PADDING,
-  DEFAULT_SECTION_RADIUS,
-  MAX_SECTION_RADIUS,
-  type SectionAlignment,
-} from '../../shared/sectionGeometry'
+import { DEFAULT_SECTION_PADDING, DEFAULT_SECTION_RADIUS, MAX_SECTION_RADIUS } from '../../shared/sectionGeometry'
 import type { CanvasSection } from '../../shared/types'
 import { useSectionFields } from '../hooks/use-section-fields'
 import { useT } from '../lib/i18n'
-import { editSections, selectedSection, useSectionDraft } from '../lib/sectionEdits'
+import { selectedSection, useSectionDraft } from '../lib/sectionEdits'
 import { duplicateSections } from '../lib/sectionClipboard'
 import {
   contentsOf,
@@ -21,36 +15,16 @@ import {
 } from '../lib/sections'
 import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
+import { ALIGNMENTS, sectionLayout } from './sectionLayout'
 import { SectionHandoffMark, SectionHandoffPanel } from './SectionHandoff'
 import { SectionMarker, SectionName } from './SectionName'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
-import {
-  AlignCenterHorizontalIcon,
-  AlignCenterVerticalIcon,
-  AlignEndHorizontalIcon,
-  AlignEndVerticalIcon,
-  AlignStartHorizontalIcon,
-  AlignStartVerticalIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  RadiusIcon,
-  SquareDashedIcon,
-  ZoomInIcon,
-} from './ui/icons'
+import { ChevronLeftIcon, ChevronRightIcon, RadiusIcon, SquareDashedIcon, ZoomInIcon } from './ui/icons'
 import { Panel, PanelBody, PanelClose, PanelHeader, type PanelSurface } from './ui/panel'
 import { ColorField, NumberField, PropertyRow, PropertyScrubContext, PropertySection } from './ui/property-field'
 import { Pressable } from './ui/pressable'
 import { Tooltip } from './ui/tooltip'
-
-const ALIGNMENTS = [
-  ['left', 'actions.alignLeft', AlignStartVerticalIcon],
-  ['center', 'actions.alignHorizontalCenters', AlignCenterVerticalIcon],
-  ['right', 'actions.alignRight', AlignEndVerticalIcon],
-  ['top', 'actions.alignTop', AlignStartHorizontalIcon],
-  ['middle', 'actions.alignVerticalCenters', AlignCenterHorizontalIcon],
-  ['bottom', 'actions.alignBottom', AlignEndHorizontalIcon],
-] as const
 
 const BOX_FIELDS = [
   ['x', 'inspector.xPosition', 'X'],
@@ -141,13 +115,7 @@ function SectionProperties({
   const { scrub, number, color, paddingRevision } = useSectionFields(section, pageId, contents)
   const ids = selectableFrameIds(contents)
   const { parent, children } = contents
-  const nested = children.length > 0
-  const canAlign = nested || contents.frames.some((f) => !f.locked)
-  const canWrap = nested || !!contents.frames.length
-  function align(direction: SectionAlignment) {
-    const move = alignSectionContents(contents, direction)
-    editSections(move.changes, move.frames)
-  }
+  const { canAlign, canWrap, align } = sectionLayout(contents)
   return (
     <Panel aria-label={t('stage.sectionProperties')} surface={surface} style={style} className={panelClass(surface)}>
       <PanelHeader className="gap-1 pl-2.5">
@@ -290,7 +258,7 @@ function SectionProperties({
             </PropertySection>
           </PropertyScrubContext.Provider>
         )}
-        {nested && (
+        {children.length > 0 && (
           <PropertySection title={t('stage.nestedSections')}>
             <div className="-mx-1 max-h-36 overflow-y-auto">
               {children.map((child) => (

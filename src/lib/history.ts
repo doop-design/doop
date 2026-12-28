@@ -6,7 +6,7 @@ import { samePages } from '../../shared/pages'
 import { sectionHierarchy } from '../../shared/sectionGeometry'
 import { relinkHistory } from './history/frameCommands'
 import type { CanvasGuide, CanvasPageInfo, Frame, WireFrame } from '../../shared/types'
-import type { Command, Entry, Patch, Recreation, Snapshot, Direction } from './history/entries'
+import type { Command, Entry, Patch, Recreation, Snapshot, Direction, SectionPaste } from './history/entries'
 import { apply, PrerequisiteFailed, recreateFailed, recreates } from './history/replay'
 import { t } from './i18n'
 import { api } from './api'
@@ -353,15 +353,15 @@ export function recordPageCopy(
 
 /** Undo removes the section first so a peer's rename stops us before deleting any screens.
  * Redo reuses the linked-frame batch so every internal prototype target follows the new ids. */
-export function recordSectionCopy(section: Command<'sections'>, frames: Frame[]): Entry {
+export function recordSectionCopy(section: Command<'sections'>, frames: Frame[], paste?: SectionPaste): Entry {
   const entry: Entry = {
     type: 'transfer',
     canvasId: section.canvasId,
     guarded: true,
-    replacement: { cleanup: [] },
+    replacement: { cleanup: [], paste },
     entries: [
       ...frames.map((f): Entry => ({ type: 'create', frameId: f.id, snapshot: snapshot(f), version: f.updatedAt })),
-      section,
+      ...(section.changes.length ? [section] : []),
     ],
   }
   push(entry)

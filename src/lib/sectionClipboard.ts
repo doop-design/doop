@@ -4,7 +4,7 @@ import { rotatedBounds } from '../../shared/frameRotation'
 import { frontOf, sortByStack } from '../../shared/frameStack'
 import { copyPageName, pageFrames } from '../../shared/pages'
 import { remapFrameTargets } from '../../shared/prototype'
-import { sectionHierarchy, sectionParent } from '../../shared/sectionGeometry'
+import { DEFAULT_SECTION_PADDING, frameSection, sectionHierarchy, sectionParent } from '../../shared/sectionGeometry'
 import { MAX_SECTIONS } from '../../shared/sectionWrites'
 import type { CanvasSection, Frame } from '../../shared/types'
 import { useCamera } from './camera'
@@ -13,6 +13,7 @@ import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY, SECTION_CLIP_KEY } from './clipboardK
 import { clientToWorld, type Point } from './commentMove'
 import { createFrameCopies, discardCopies } from './copiedFrames'
 import { beginMutation } from './editorMutation'
+import { readFrameClip } from './frameClipboard'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 import { dropEntry, recordCreates, recordSectionCopy } from './history'
 import type { Command, Entry } from './history/entries'
@@ -20,12 +21,14 @@ import { t } from './i18n'
 import { pageHtmlReady } from './pages'
 import { reservePlacement } from './saveOrder'
 import { saveSections } from './sectionEdits'
+import { checkPaste, pasteObstacles } from './sectionPaste'
 import { selectedBranch } from './sections'
 import { canEditOpenCanvas, useStore } from './store'
 
-type Screen = Pick<Frame, 'id' | 'name' | 'html' | 'x' | 'y' | 'width' | 'height' | 'rotation' | 'hidden' | 'locked'>
+type Screen = ReturnType<typeof readFrameClip>[number] & Pick<Frame, 'hidden' | 'locked'>
 type Clip = { pageId?: string; sections: CanvasSection[]; frames: Screen[] }
 const GAP = 40
+const EPSILON = 1e-6
 
 function snapshot(): Clip | undefined {
   const state = useStore.getState()
@@ -70,13 +73,14 @@ export function hasSectionClip() {
   return !!localStorage.getItem(SECTION_CLIP_KEY)
 }
 
+const frameBox = (f: Screen) => rotatedBounds(f, f.rotation ?? 0)
+
 // Leave room for nested copies inside a larger parent, but never wrap an unrelated screen.
 function freePosition(box: Box, sections: readonly CanvasSection[], frames: readonly Frame[]) {
   let x = box.x
-  const candidates = [
-    ...sections.filter((s) => !sectionParent(box, [s])),
-    ...frames.map((f) => rotatedBounds(f, f.rotation ?? 0)),
-  ].sort((a, b) => a.x - b.x)
+  const candidates = [...sections.filter((s) => !sectionParent(box, [s])), ...frames.map(frameBox)].sort(
+    (a, b) => a.x - b.x,
+  )
   for (const obstacle of candidates) {
     if (obstacle.x >= x + box.width) break
     if (obstacle.y + obstacle.height <= box.y || obstacle.y >= box.y + box.height) continue
@@ -85,7 +89,35 @@ function freePosition(box: Box, sections: readonly CanvasSection[], frames: read
   return { x, y: box.y }
 }
 
-function createCopy(clip: Clip, at: Point, explicitDrag = false) {
+function positionInside(parent: CanvasSection, box: Box, occupied: Box[]) {
+  const dx = parent.width - box.width
+  const dy = parent.height - box.height
+  const padding = Math.max(0, Math.min(parent.padding ?? DEFAULT_SECTION_PADDING, dx / 2, dy / 2))
+  // At the topmost available spot, either the section edge or another item sits above us.
+  const bottoms = [...new Set(occupied.map((b) => b.y + b.height))].sort((a, b) => a - b)
+  occupied.sort((a, b) => a.x - b.x)
+  for (const inset of new Set([padding, 0])) {
+    for (const gap of [GAP, 0]) {
+      const left = parent.x + inset
+      const top = parent.y + inset
+      const right = parent.x + dx - inset + EPSILON
+      const bottom = parent.y + dy - inset + EPSILON
+      for (const y of [top, ...bottoms.map((b) => b + gap)]) {
+        if (y < top) continue
+        if (y > bottom) break
+        let x = left
+        for (const b of occupied) {
+          if (b.x >= x + box.width + gap || x > right) break
+          if (b.y >= y + box.height + gap || b.y + b.height + gap <= y) continue
+          x = Math.max(x, b.x + b.width + gap)
+        }
+        if (x <= right) return { x, y }
+      }
+    }
+  }
+}
+
+function createCopy(clip: Clip, at: Point | { inside: string }, explicitDrag = false) {
   const initial = useStore.getState()
   const { canvas, activePageId: pageId } = initial
   if (!canvas || !pageId || !canEditOpenCanvas(initial)) return
@@ -104,9 +136,20 @@ function createCopy(clip: Clip, at: Point, explicitDrag = false) {
       state.pushNotice(t('stage.sectionLimit', { count: MAX_SECTIONS }))
       return
     }
-    const bounds = boundsOf(clip.sections)!
+    const bounds = boundsOf(clip.sections) ?? boundsOf(clip.frames.map(frameBox))!
     const frames = pageFrames(state.canvas, pageId)
-    const dest = explicitDrag ? at : freePosition({ ...bounds, ...at }, existing, frames)
+    let parent: CanvasSection | undefined
+    let dest: Point
+    if ('inside' in at) {
+      parent = existing.find((s) => s.id === at.inside)
+      if (!parent) return state.pushNotice(t('stage.sectionConflict'))
+      if (!pageHtmlReady(state, pageId)) return state.pushNotice(t('stage.pageLoading'))
+      const position = positionInside(parent, bounds, pasteObstacles(parent, existing, frames))
+      const area = parent.width * parent.height
+      if (!position || clip.sections.some((s) => s.width * s.height >= area))
+        return state.pushNotice(t('stage.sectionPasteNoRoom'))
+      dest = position
+    } else dest = explicitDrag ? at : freePosition({ ...bounds, ...at }, existing, frames)
     const offset = (box: Box) => ({ x: box.x + (dest.x - bounds.x), y: box.y + (dest.y - bounds.y) })
     const { parentById } = sectionHierarchy(clip.sections)
     const selected: string[] = []
@@ -149,8 +192,10 @@ function createCopy(clip: Clip, at: Point, explicitDrag = false) {
     try {
       if (created.length !== clip.frames.length || linkFailed || !mutation.current())
         throw new Error(t('stage.sectionSaveFailed'))
-      entry = recordSectionCopy(edit, created)
-      await saveSections(edit)
+      const paste = parent && { pageId, parent, placement: { ...bounds, ...dest } }
+      const checked = checkPaste(edit, paste, created)
+      entry = recordSectionCopy(edit, created, paste)
+      if (checked) await saveSections(checked)
     } catch (error) {
       if (entry && mutation.current()) dropEntry(entry)
       const leftovers = await discardCopies(created)
@@ -167,9 +212,12 @@ function createCopy(clip: Clip, at: Point, explicitDrag = false) {
       live.selectedIds !== initial.selectedIds
     )
       return
-    live.selectSections(selected)
+    if (selected.length) live.selectSections(selected)
+    else live.selectMany(created.map((f) => f.id))
     if (!explicitDrag)
-      useStore.setState({ flyTo: { section: { ...sections[0]!, ...bounds, ...dest }, reveal: true, at: Date.now() } })
+      useStore.setState({
+        flyTo: { section: { ...(sections[0] ?? parent!), ...bounds, ...dest }, reveal: true, at: Date.now() },
+      })
   }
   mutation.submit(save(pageId).finally(slot.finish), { failure: () => t('stage.sectionSaveFailed') })
 }
@@ -193,5 +241,42 @@ export function pasteSections(at?: Point) {
     createCopy(clip, position)
   } catch {
     useStore.getState().pushNotice(t('stage.sectionSaveFailed'))
+  }
+}
+
+function validBox(box: Box) {
+  return [box.x, box.y, box.width, box.height].every(Number.isFinite) && box.width > 0 && box.height > 0
+}
+
+function validLayout({ sections, frames, pageId }: Clip, branch: boolean) {
+  if (!Array.isArray(sections) || !Array.isArray(frames) || (branch ? !sections.length : !frames.length)) return false
+  if (pageId !== undefined && typeof pageId !== 'string') return false
+  if (sections.length > MAX_SECTIONS || new Set(sections.map((s) => s.id)).size !== sections.length) return false
+  if (sections.some((s) => !validBox(s) || !s.id || typeof s.id !== 'string' || typeof s.name !== 'string'))
+    return false
+  const ids = new Set<string>()
+  for (const f of frames) {
+    if (!validBox(f) || typeof f.name !== 'string' || typeof f.html !== 'string') return false
+    if (f.rotation !== undefined && !Number.isFinite(f.rotation)) return false
+    if (f.id !== undefined) {
+      if (!f.id || typeof f.id !== 'string' || ids.has(f.id)) return false
+      ids.add(f.id)
+    }
+    if (branch && !frameSection(f, sections)) return false
+  }
+  return true
+}
+
+export function pasteIntoSection(section: CanvasSection) {
+  const state = useStore.getState()
+  if (state.selectedSectionIds.length !== 1 || state.selectedSectionId !== section.id || !canEditOpenCanvas(state))
+    return
+  try {
+    const raw = localStorage.getItem(SECTION_CLIP_KEY)
+    const clip: Clip = raw ? JSON.parse(raw) : { sections: [], frames: readFrameClip() }
+    if (!validLayout(clip, !!raw)) return state.pushNotice(t('stage.sectionSaveFailed'))
+    createCopy(clip, { inside: section.id })
+  } catch {
+    state.pushNotice(t('stage.sectionSaveFailed'))
   }
 }

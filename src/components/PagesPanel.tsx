@@ -24,6 +24,7 @@ import { ApiError } from '../lib/api'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
+import { SectionActions } from './SectionActions'
 import { SectionHandoffMark, SectionHandoffMenu } from './SectionHandoff'
 import { SectionMarker, SectionName } from './SectionName'
 import { PageIcon, PlusIcon, SearchIcon } from './ui/icons'
@@ -44,6 +45,7 @@ import {
   ContextMenuTrigger,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuArea,
   useContextMenu,
 } from './ui/context-menu'
@@ -567,8 +569,12 @@ const SectionLink = memo(function SectionLink({
     setRenaming(true)
   }
 
+  const requestRename = () => {
+    pendingRename.current = true
+  }
   const menu = useContextMenu(() => (
     <ContextMenuContent
+      className="max-h-(--radix-context-menu-content-available-height) max-w-[calc(100vw-16px)] overflow-y-auto"
       onCloseAutoFocus={(e) => {
         if (!pendingRename.current) return
         pendingRename.current = false
@@ -576,21 +582,28 @@ const SectionLink = memo(function SectionLink({
         rename()
       }}
     >
-      {editable && (
-        <ContextMenuItem
-          onSelect={() => {
-            pendingRename.current = true
-          }}
-        >
-          {t('stage.sectionRename')}
-        </ContextMenuItem>
+      {selected && !onSectionFocus ? (
+        <SectionActions context section={section} rename={requestRename} />
+      ) : (
+        <>
+          <ContextMenuItem onSelect={() => void copySectionLink(section.id, pageId)}>
+            {t('stage.copyLinkToSection')}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void copySectionPrototypeLink(section.id, pageId)}>
+            {t('stage.copySectionPrototypeLink')}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          {editable && <ContextMenuItem onSelect={requestRename}>{t('stage.sectionRename')}</ContextMenuItem>}
+          <ContextMenuItem
+            onSelect={() => {
+              focusSection(pageId, section.id)
+              onSectionFocus?.()
+            }}
+          >
+            {t('stage.sectionZoom')}
+          </ContextMenuItem>
+        </>
       )}
-      <ContextMenuItem onSelect={() => void copySectionLink(section.id, pageId)}>
-        {t('stage.copyLinkToSection')}
-      </ContextMenuItem>
-      <ContextMenuItem onSelect={() => void copySectionPrototypeLink(section.id, pageId)}>
-        {t('stage.copySectionPrototypeLink')}
-      </ContextMenuItem>
     </ContextMenuContent>
   ))
   return (
@@ -621,7 +634,12 @@ const SectionLink = memo(function SectionLink({
           title={section.name}
           className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-row', !count && 'pl-5')}
           onBlur={() => clearTimeout(zoom.current)}
-          onContextMenu={menu}
+          onContextMenu={(e) => {
+            clearTimeout(zoom.current)
+            const state = useStore.getState()
+            if (!onSectionFocus && state.activePageId === pageId && !selected) state.selectSection(section.id)
+            menu(e)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'F2' && editable) {
               e.preventDefault()

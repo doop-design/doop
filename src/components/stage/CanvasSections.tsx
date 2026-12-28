@@ -9,26 +9,17 @@ import { editorSession } from '../../lib/editorSession'
 import { useT } from '../../lib/i18n'
 import { isControlTarget } from '../../lib/keys'
 import { screenPx } from '../../lib/layoutZoom'
-import { copySectionLink, copySectionPrototypeLink } from '../../lib/sectionLink'
-import { copySections, duplicateSections } from '../../lib/sectionClipboard'
+import { SectionActions } from '../SectionActions'
 import { pageSections, useSectionDraft } from '../../lib/sectionEdits'
-import {
-  removeSelectedSections,
-  selectedBranch,
-  contentsOf,
-  fitSection,
-  focusSection,
-  sectionOpacity,
-  selectableFrameIds,
-} from '../../lib/sections'
+import { removeSelectedSections, fitSection, sectionOpacity } from '../../lib/sections'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
 import type { WorldBox } from '../../lib/viewFit'
 import { composeFrame } from '../../lib/frameCompose'
 import { FrameLabelLayer } from '../FrameLabelLayer'
 import { FrameResizeHandles } from '../FrameResizeHandles'
-import { ContextMenuContent, ContextMenuItem, useContextMenu } from '../ui/context-menu'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
+import { ContextMenuContent, useContextMenu } from '../ui/context-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { IconButton } from '../ui/icon-button'
 import { MoreHorizontalIcon, SectionIcon } from '../ui/icons'
 import { Pressable } from '../ui/pressable'
@@ -56,59 +47,6 @@ const CopyFrame = memo(function CopyFrame({ frame }: { frame: Frame }) {
     />
   )
 })
-
-function SectionActions({
-  section,
-  rename,
-  context = false,
-}: {
-  section: CanvasSection
-  rename: () => void
-  context?: boolean
-}) {
-  const t = useT()
-  const pageId = useStore((s) => s.activePageId)
-  const editable = useStore(canEditOpenCanvas)
-  const inspectorOpen = useStore((s) => s.inspectorOpen)
-  const multiple = useStore((s) => s.selectedSectionIds.length > 1)
-  const contents = contentsOf(section)
-  const ids = selectableFrameIds(multiple ? selectedBranch() : contents)
-  const parent = contents.parent
-  const Item = context ? ContextMenuItem : DropdownMenuItem
-  return (
-    <>
-      {!inspectorOpen && (
-        <Item onSelect={() => useStore.getState().openInspector()}>{t('stage.sectionProperties')}</Item>
-      )}
-      <Item onSelect={() => void copySections()}>{t('common.copy')}</Item>
-      {editable && <Item onSelect={() => void duplicateSections()}>{t('actions.duplicate')}</Item>}
-      <Item onSelect={() => void copySectionLink(section.id)}>{t('stage.copyLinkToSection')}</Item>
-      {!multiple && (
-        <Item onSelect={() => void copySectionPrototypeLink(section.id)}>{t('stage.copySectionPrototypeLink')}</Item>
-      )}
-      {editable && !multiple && <Item onSelect={rename}>{t('stage.sectionRename')}</Item>}
-      <Item onSelect={() => pageId && focusSection(pageId, section.id)}>{t('stage.sectionZoom')}</Item>
-      {parent && (
-        <Item onSelect={() => useStore.getState().selectSection(parent.id)}>{t('stage.sectionSelectParent')}</Item>
-      )}
-      <Item disabled={!ids.length} onSelect={() => useStore.getState().selectMany(ids)}>
-        {t('stage.sectionSelect')}
-      </Item>
-      {editable && (
-        <>
-          {!multiple && (
-            <Item disabled={!contents.frames.length && !contents.children.length} onSelect={() => fitSection(section)}>
-              {t('stage.sectionFit')}
-            </Item>
-          )}
-          <Item tone="danger" onSelect={removeSelectedSections}>
-            {multiple ? t('stage.sectionRemoveMany') : t('stage.sectionRemove')}
-          </Item>
-        </>
-      )}
-    </>
-  )
-}
 
 function SectionTitle({
   section,
@@ -145,7 +83,10 @@ function SectionTitle({
     } else controls.current?.focus({ preventScroll: true })
   }
   const openMenu = useContextMenu(() => (
-    <ContextMenuContent onCloseAutoFocus={afterMenu}>
+    <ContextMenuContent
+      className="max-h-(--radix-context-menu-content-available-height) max-w-[calc(100vw-16px)] overflow-y-auto"
+      onCloseAutoFocus={afterMenu}
+    >
       <SectionActions section={section} rename={rename} context />
     </ContextMenuContent>
   ))

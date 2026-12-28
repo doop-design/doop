@@ -250,7 +250,7 @@ export function insertSection(
   return [insert, ...grown.changes]
 }
 
-export function alignSectionContents(contents: Contents, alignment: SectionAlignment) {
+export function alignSectionContents(contents: ReturnType<typeof sectionContents>, alignment: SectionAlignment) {
   const [parent, ...children] = contents.sections
   const frames = contents.frames.filter((frame) => !frame.locked)
   const box = contentBounds(frames, children)
@@ -263,6 +263,17 @@ export function alignSectionContents(contents: Contents, alignment: SectionAlign
   const delta = start + space * factor
   if (Math.abs(delta) < EPSILON) return { changes: [], frames: [] }
   const move = translateSection({ sections: children, frames }, horizontal ? delta : 0, horizontal ? 0 : delta)
+  // A translated child must not leave a locked screen behind or pick up
+  // another flow's contents at its new position.
+  const moved = new Map(move.changes.map(({ after }) => [after.id, after]))
+  const proposed = contents.pageSections.map((s) => moved.get(s.id) ?? s)
+  if (proposed.some((s) => sectionParent(s, proposed)?.id !== contents.parentById.get(s.id)?.id)) return 'conflict'
+  const positions = new Map(move.frames.map((f) => [f.id, f.after]))
+  for (const frame of contents.pageFrames) {
+    const position = positions.get(frame.id)
+    const after = position ? { ...position, width: frame.width, height: frame.height, rotation: frame.rotation } : frame
+    if (frameSection(frame, contents.pageSections)?.id !== frameSection(after, proposed)?.id) return 'conflict'
+  }
   move.changes.unshift({ before: parent, after: parent })
   return move
 }
