@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DEFAULT_CAPTURE_DELAY_MS, MAX_CAPTURE_DELAY_MS } from './renderLimits.ts'
+import { DEFAULT_CAPTURE_DELAY_MS, MAX_CAPTURE_DELAY_MS, MAX_INSPECTED_FRAMES } from './renderLimits.ts'
 import { keyed } from '../shared/schemaFields.ts'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, MAX_AGENT_FEEDBACK_CHARS } from '../shared/agentFeedback.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
@@ -316,12 +316,26 @@ export const TOOL_SHAPES = {
   list_posthog_pages: pagesInput.shape,
   get_page_insights: insightsInput.shape,
   inspect_frame: {
-    frame_id: z.string(),
+    frame_id: z.string().optional(),
     selectors: z
       .array(z.string())
       .max(20)
       .optional()
       .describe('CSS selectors to report on (up to 20 matches each) instead of the automatic outline'),
+    problems_only: z
+      .boolean()
+      .optional()
+      .describe('With frame_id: true leaves out the design summary and the automatic outline'),
+    frame_ids: z
+      .array(z.string())
+      .min(1)
+      .max(MAX_INSPECTED_FRAMES)
+      .optional()
+      .describe(
+        `Several frames to check instead of frame_id, at most ${MAX_INSPECTED_FRAMES}: answers only the frames with problems, and totals`,
+      ),
+    page_id: pageId("With canvas_id: only this page's frames"),
+    after: z.string().optional().describe('With canvas_id: start after this frame, the next_after of the call before'),
   },
   edit_frame_html: {
     frame_id: z.string(),

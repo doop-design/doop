@@ -81,7 +81,11 @@ const SHARED_PARAMETERS = {
       fit_to_content: FIT_ON.create,
     },
   }),
-  inspect_frame: residentParameters(TOOL_SHAPES.inspect_frame),
+  /* a run inspects one frame, the one it edits; checking many in a call is MCP's (tests/agentToolParity.test.ts) */
+  inspect_frame: residentParameters(TOOL_SHAPES.inspect_frame, {
+    omit: ['problems_only', 'frame_ids', 'page_id', 'after'],
+    required: ['frame_id'],
+  }),
   edit_frame_html: residentParameters(TOOL_SHAPES.edit_frame_html),
   set_frame_html: residentParameters(TOOL_SHAPES.set_frame_html, {
     describe: { html: DOCUMENT_HINT },

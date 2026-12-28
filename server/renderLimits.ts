@@ -4,6 +4,10 @@ import type { Frame } from '../shared/types.ts'
 export const DEFAULT_CAPTURE_DELAY_MS = 120
 export const MAX_CAPTURE_DELAY_MS = 10_000
 
+/** Frames one inspect_frame call renders. Each is a page in the server's browser and the caller waits for them all,
+ *  so a larger canvas is checked a call at a time, each from where the last one stopped. */
+export const MAX_INSPECTED_FRAMES = 20
+
 /** A frame dimension as a renderer takes it: whole design px, at least 1. */
 export function designPx(value: number): number {
   return Math.max(1, Math.round(value))
