@@ -406,7 +406,15 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     const input = '[data-section-name]:focus'
     await page.waitForSelector(input)
     expect((await rect(input)).top).toBeGreaterThan(0)
+    await page.keyboard.type('Access')
+    await page.mouse.wheel({ deltaY: 940 })
+    await expect.poll(names).toEqual(['Access'])
+    await page.keyboard.press('F2')
+    await page.waitForSelector(input)
+    expect((await rect(input)).top).toBeGreaterThan(0)
+    await page.keyboard.type('Discard')
     await page.keyboard.press('Escape')
+    await expect.poll(names).toEqual(['Access'])
     await page.keyboard.press('Delete')
     await expect.poll(names).toEqual([])
   })
@@ -565,6 +573,21 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
       expect((await rect(title)).height).toBe(height)
       expect((await rect('[data-frame-title]')).height > 0).toBe(percent >= 25)
     }
+  })
+
+  it('keeps a rename field clear of the side panel when a neighbour pushes it left', async () => {
+    const first = { ...entry, name: 'A', x: -15, width: 80 }
+    await setSections([first, { ...first, id: 'other', name: 'B', x: 80 }])
+    await page.click('[data-section-title=entry]')
+    const edge = (await rect('[aria-label="Canvas tools"]')).right
+    await page.evaluate((dx) => window.canvasPageHarness.pan(dx), (await rect(box)).left - edge - 35)
+    await page.keyboard.press('F2')
+    const input = '[data-section-name]:focus'
+    await page.waitForSelector(input)
+    await expect
+      .poll(async () => (await rect(input)).right < (await rect('[data-section-title=other]')).left)
+      .toBe(true)
+    expect((await rect(input)).left).toBeGreaterThan(edge)
   })
 
   it('keeps neighbouring flow names legible and separate when zoomed out', async () => {

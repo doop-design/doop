@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { DEFAULT_SECTION_PADDING } from '../../../shared/sectionGeometry'
 import type { CanvasSection } from '../../../shared/types'
 import { useCamera } from '../../lib/camera'
+import { useStore } from '../../lib/store'
+import type { StageInsets } from '../../lib/viewFit'
 
 type Title = { node: HTMLElement; section: CanvasSection; width: number }
 const GAP = 8
@@ -25,8 +27,24 @@ function positionTitles(titles: Title[], zoom: number) {
   }
 }
 
-export function useSectionTitles(sections: readonly CanvasSection[], layer: HTMLElement | null) {
+function revealName(input: HTMLInputElement, layer: HTMLElement, insets: StageInsets) {
+  const bounds = layer.getBoundingClientRect()
+  const field = input.getBoundingClientRect()
+  function offset(start: number, end: number, low: number, high: number) {
+    return start < low || end > high ? (low + high - start - end) / 2 : 0
+  }
+  const dx = offset(field.left, field.right, bounds.left + insets.left, bounds.right - insets.right)
+  const dy = offset(field.top, field.bottom, bounds.top + insets.top, bounds.bottom - insets.bottom)
+  if (!dx && !dy) return
+  const { x, y, zoom } = useCamera.getState().viewport
+  useStore.getState().setViewport({ x: x + dx, y: y + dy, zoom })
+}
+
+export function useSectionTitles(sections: readonly CanvasSection[], layer: HTMLElement | null, insets: StageInsets) {
   const container = useRef<HTMLDivElement>(null)
+  const reveal = useEffectEvent((input: HTMLInputElement) => {
+    if (layer) revealName(input, layer, insets)
+  })
   useLayoutEffect(() => {
     const root = container.current
     if (!root || !sections.length) return
@@ -39,6 +57,16 @@ export function useSectionTitles(sections: readonly CanvasSection[], layer: HTML
     })
     titles.sort(({ section: a }, { section: b }) => b.y - a.y || b.x - a.x || a.width * a.height - b.width * b.height)
     const update = () => positionTitles(titles, useCamera.getState().viewport.zoom)
+    const onFocus = ({ target }: FocusEvent) => {
+      if (!(target instanceof HTMLInputElement) || !target.parentElement) return
+      const title = byNode.get(target.parentElement)
+      if (!title) return
+      // Autofocus runs before ResizeObserver moves the wider field clear of nearby titles.
+      title.width = title.node.offsetWidth
+      update()
+      reveal(target)
+    }
+    root.addEventListener('focusin', onFocus)
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) byNode.get(entry.target)!.width = entry.contentRect.width
       update()
@@ -55,6 +83,7 @@ export function useSectionTitles(sections: readonly CanvasSection[], layer: HTML
       if (viewport.zoom !== previous.viewport.zoom) positionTitles(titles, viewport.zoom)
     })
     return () => {
+      root.removeEventListener('focusin', onFocus)
       unsubscribe()
       observer.disconnect()
       visibility.disconnect()

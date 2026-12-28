@@ -14,7 +14,6 @@ import { pageSections, useSectionDraft } from '../../lib/sectionEdits'
 import { removeSelectedSections, fitSection, nextSectionName, sectionOpacity } from '../../lib/sections'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
-import { useCamera } from '../../lib/camera'
 import type { StageInsets, WorldBox } from '../../lib/viewFit'
 import { composeFrame } from '../../lib/frameCompose'
 import { FrameLabelLayer } from '../FrameLabelLayer'
@@ -29,19 +28,6 @@ import { useSectionDrag } from './useSectionDrag'
 import { useSectionTitles } from './useSectionTitles'
 
 const EMPTY_SECTIONS: CanvasSection[] = []
-
-function revealName(input: HTMLInputElement, layer: HTMLElement, insets: StageInsets) {
-  const bounds = layer.getBoundingClientRect()
-  const field = input.getBoundingClientRect()
-  function offset(start: number, end: number, low: number, high: number) {
-    return start < low || end > high ? (low + high - start - end) / 2 : 0
-  }
-  const dx = offset(field.left, field.right, bounds.left + insets.left, bounds.right - insets.right)
-  const dy = offset(field.top, field.bottom, bounds.top + insets.top, bounds.bottom - insets.bottom)
-  if (!dx && !dy) return
-  const { x, y, zoom } = useCamera.getState().viewport
-  useStore.getState().setViewport({ x: x + dx, y: y + dy, zoom })
-}
 
 function boxStyle(box: WorldBox) {
   return { left: box.x, top: box.y, width: box.width, height: box.height }
@@ -243,7 +229,7 @@ export const CanvasSections = memo(function CanvasSections({
 }) {
   const labels = useContext(FrameLabelLayer)
   const sections = useStore(pageSections) ?? EMPTY_SECTIONS
-  const titleLayer = useSectionTitles(sections, labels)
+  const titleLayer = useSectionTitles(sections, labels, insets)
   const backgrounds = useMemo(() => [...sections].sort((a, b) => b.width * b.height - a.width * a.height), [sections])
   const selectedIds = useStore((s) => s.selectedSectionIds)
   const selectedId = selectedIds.at(-1)
@@ -336,9 +322,6 @@ export const CanvasSections = memo(function CanvasSections({
         createPortal(
           <div
             ref={titleLayer}
-            onFocusCapture={({ target }) => {
-              if (target instanceof HTMLInputElement) revealName(target, labels, insets)
-            }}
             className="pointer-events-none absolute inset-0"
             style={{ translate: 'var(--vx, 0px) var(--vy, 0px)' }}
           >
