@@ -171,3 +171,16 @@ export const extensions: ServerExtension[] = [
   storybookExtension,
   ...optionalFileExtensions,
 ]
+
+// Only these built-in registrars have been checked to publish the same
+// definitions for every account. A new or replaced hook must opt in here.
+const staticMcpHooks = [linearExtension, slackExtension, posthogExtension, storybookExtension].map(
+  (extension) => extension.registerMcpTools,
+)
+
+export function hasStaticMcpTools() {
+  return (
+    extensions.length === staticMcpHooks.length &&
+    extensions.every((extension, index) => extension.registerMcpTools === staticMcpHooks[index])
+  )
+}

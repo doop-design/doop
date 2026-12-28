@@ -15,6 +15,11 @@ client name by a hash of the credential and falls back to the registered OAuth a
 When Glassray is enabled, recent calls belong to one server instance. Each call identifies its
 own canvas directly or through a frame.
 
+For authenticated, unparameterized 2025 `tools/list` requests, the core server reuses the SDK-generated
+definitions by protocol revision and preview support. It retains at most six immutable results.
+Optional registrations, Glassray instrumentation and paginated requests use the full tool server.
+Every request still passes authentication, and tool calls always build their own handlers.
+
 The app's Connect AI dialog walks a person through each client:
 
 | Client                   | How it connects                                                                      |
