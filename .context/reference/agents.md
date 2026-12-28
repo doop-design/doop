@@ -405,8 +405,10 @@ page: [INDEX.md](INDEX.md).
 
 ## Feedback and signals
 
-- Agent feedback (`server/agentFeedback.ts`, `shared/agentFeedback.ts`): agents talk to the Doop
-  team through two MCP tools, which the resident agent has under the same names. `report_issue`
+- Agent feedback (`server/agentFeedback.ts`, `shared/agentFeedback.ts`). MCP and the resident
+  agent share two tools. The guide, tool descriptions and receipts name the reader using
+  `server/agentFeedbackReply.ts`. When the hostname in `BETTER_AUTH_URL` is `doop.design` or
+  `www.doop.design`, they name the Doop team. Elsewhere they name the instance admins. `report_issue`
   (kind `issue`: `bug`, `tool_error`, `confusing`, `missing_capability`, `other`) is for where Doop
   got in their way; `share_feedback` (kind `feedback`: `idea`, `improvement`, `praise`, `other`) is
   for what would help or what worked. Each takes a message and optionally the tool and canvas
