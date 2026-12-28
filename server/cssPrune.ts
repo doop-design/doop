@@ -1,4 +1,7 @@
+import { once } from 'node:events'
+import { Worker } from 'node:worker_threads'
 import type { Page } from 'puppeteer-core'
+import { MAX_IMPORT_CSS_BYTES } from './limits.ts'
 
 /**
  * Drop the CSS a captured page does not use.
@@ -10,8 +13,7 @@ import type { Page } from 'puppeteer-core'
  * captured DOM keeps only what styles this page.
  *
  * The browser is the CSS parser: the sheet is injected into the page and
- * walked through CSSOM, so there is no parser dependency and no drift between
- * what we keep and what Chromium understands.
+ * walked through CSSOM, so Chromium decides which rules to keep.
  */
 
 /** Pruning is a size optimisation, never a correctness requirement, so it
@@ -36,7 +38,7 @@ export interface PrunedPage {
 
 /** @isolated - runs inside the captured page via page.evaluate
  *  (.context/CODESTYLE.md#isolated-functions). */
-export function pruneCssInDocument(rawCss: string, deadlineMs: number): PrunedPage {
+export function pruneCssInDocument(rawCss: string, deadlineMs: number): PrunedPage & { lostFont: boolean } {
   const deadline = performance.now() + deadlineMs
 
   /* Pseudo-classes and pseudo-elements describe state, not structure. Strip
@@ -79,8 +81,12 @@ export function pruneCssInDocument(rawCss: string, deadlineMs: number): PrunedPa
   }
   const namedFamilies = new Set<string>()
   let familiesUnknown = false
+  // Bare declarations inside a nested @media or @scope have their own CSSOM rule.
+  const hasDeclarations = (rule: CSSRule): rule is CSSStyleRule | CSSNestedDeclarations =>
+    rule instanceof CSSStyleRule ||
+    (typeof CSSNestedDeclarations !== 'undefined' && rule instanceof CSSNestedDeclarations)
   const noteFamilies = (rule: CSSRule) => {
-    if (rule instanceof CSSStyleRule) {
+    if (hasDeclarations(rule)) {
       const value = rule.style.getPropertyValue('font-family')
       /* A var() in the font shorthand leaves the font-family longhand empty
          in CSSOM, so the shorthand has to be checked as well. */
@@ -93,15 +99,37 @@ export function pruneCssInDocument(rawCss: string, deadlineMs: number): PrunedPa
   const isGrouping = (rule: CSSRule): rule is CSSGroupingRule =>
     'cssRules' in rule && !(rule instanceof CSSStyleRule) && !(rule instanceof CSSKeyframesRule)
 
+  let lostFont = false
+  const containsLostFont = (rule: CSSRule): boolean => {
+    if ('style' in rule) {
+      const style = rule.style as CSSStyleDeclaration
+      if (
+        !style.getPropertyValue('font') &&
+        Array.from(style).some(
+          (prop) => (prop.startsWith('font-') || prop === 'line-height') && !style.getPropertyValue(prop),
+        )
+      )
+        return true
+    }
+    return 'cssRules' in rule && Array.from((rule as CSSGroupingRule).cssRules).some(containsLostFont)
+  }
+  const serialize = (rule: CSSRule): string => {
+    const text = rule.cssText
+    if (!lostFont && /(?:[;{]\s*)(?:font-[\w-]+|line-height):\s*(?:!important\s*)?;/.test(text)) {
+      lostFont = containsLostFont(rule)
+    }
+    return text
+  }
+
   /* Top-level @font-face decisions wait until every kept rule is known, so
      they pass through the first walk as the rule itself. */
   const keep = (rule: CSSRule): string | CSSFontFaceRule | null => {
-    if (performance.now() >= deadline) return rule.cssText
+    if (performance.now() >= deadline) return serialize(rule)
     if (rule instanceof CSSFontFaceRule) return rule
-    if (rule instanceof CSSStyleRule) {
-      if (!used(rule.selectorText)) return null
+    if (hasDeclarations(rule)) {
+      if (rule instanceof CSSStyleRule && !used(rule.selectorText)) return null
       noteFamilies(rule)
-      return rule.cssText
+      return serialize(rule)
     }
     if (isGrouping(rule)) {
       /* @media, @supports, @layer, @container, @scope… keep the wrapper only
@@ -117,7 +145,7 @@ export function pruneCssInDocument(rawCss: string, deadlineMs: number): PrunedPa
     }
     /* @keyframes, @property, @page, @counter-style… have no selector to
        test. They are small and dropping one breaks a kept rule. */
-    return rule.cssText
+    return serialize(rule)
   }
 
   const style = document.createElement('style')
@@ -142,9 +170,35 @@ export function pruneCssInDocument(rawCss: string, deadlineMs: number): PrunedPa
         .join('\n')
     }
     style.remove()
-    return { css, html: document.documentElement.outerHTML }
+    return { css, html: document.documentElement.outerHTML, lostFont }
   } finally {
     style.remove()
+  }
+}
+
+/** Parse only sheets that can hit Chromium's empty font longhands. Reserve the
+ *  in-page pruning budget even if parsing untrusted CSS takes too long. */
+async function prepareFonts(css: string): Promise<string> {
+  if (!/font-|line-height/i.test(css)) return css
+  const variableFont = /\bfont\s*:/i.test(css) && /var\(/i.test(css)
+  // A comment can separate the property name from the colon. Let PostCSS read it.
+  const systemOrCommentedFont = /\bfont\s*(?:\/\*|:\s*[-\w]+\s*[;!}])/i
+  if (!variableFont && !systemOrCommentedFont.test(css)) return css
+
+  const worker = new Worker(new URL('./separateFontShorthands.ts', import.meta.url), {
+    workerData: css,
+    execArgv: [],
+    resourceLimits: { maxOldGenerationSizeMb: 512 },
+  })
+  try {
+    const signal = AbortSignal.timeout(PRUNE_WAIT_MS - PRUNE_DEADLINE_MS)
+    const [source] = await once(worker, 'message', { signal })
+    return typeof source === 'string' ? source : css
+  } catch {
+    // Chromium can still prune sheets PostCSS rejects.
+    return css
+  } finally {
+    await worker.terminate()
   }
 }
 
@@ -153,11 +207,17 @@ export function pruneCssInDocument(rawCss: string, deadlineMs: number): PrunedPa
  *  back to the unpruned sheet: an oversized import is still an import. */
 export async function pruneUnusedCss(page: Page, css: string): Promise<PrunedPage | null> {
   try {
+    const deadline = performance.now() + PRUNE_WAIT_MS
+    const source = await prepareFonts(css)
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) return null
     const pruned = await Promise.race([
-      page.evaluate(pruneCssInDocument, css, PRUNE_DEADLINE_MS),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), PRUNE_WAIT_MS).unref?.()),
+      page.evaluate(pruneCssInDocument, source, PRUNE_DEADLINE_MS),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), remaining).unref?.()),
     ])
-    return typeof pruned?.css === 'string' && typeof pruned.html === 'string' ? pruned : null
+    if (typeof pruned?.css !== 'string' || typeof pruned.html !== 'string') return null
+    const keepSource = pruned.lostFont && Buffer.byteLength(css) <= MAX_IMPORT_CSS_BYTES
+    return { css: keepSource ? css : pruned.css, html: pruned.html }
   } catch {
     return null
   }
