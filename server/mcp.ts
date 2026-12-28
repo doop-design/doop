@@ -1,6 +1,8 @@
+import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import packageJson from '../package.json' with { type: 'json' }
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { ToolCallback } from '@modelcontextprotocol/server'
 import { wrapMcpServer } from '@glassray/signals/mcp'
 /* starts the Glassray SDK before wrapMcpServer below hands it anything */
 import { signalsEnabled } from './glassray.ts'
@@ -35,7 +37,7 @@ export { mcpAgentKey } from './mcp/context.ts'
 export { describeFeedback } from './mcp/feedback.ts'
 
 export function handleMcpRequest(req: Request, res: Response) {
-  return serveMcpRequest(req, res, buildMcpServer)
+  return serveMcpRequest(req, res, buildMcpServer, modernMcpHandler)
 }
 
 /** owner is the connecting user's display name (for attribution); ownerId is
@@ -45,8 +47,60 @@ export function handleMcpRequest(req: Request, res: Response) {
  *  name remembered from initialize, else the OAuth application's): feedback
  *  records it and agent presence reads its brand from it. */
 export function buildMcpServer(owner?: string, ownerId?: string, clientName?: string): McpServer {
+  const server = new McpServer(identity, { instructions: INSTRUCTIONS })
+  registerTools(server, owner, ownerId, clientName)
+  return server
+}
+
+const identity = { name: 'doop-canvas', version: packageJson.version }
+
+// Wrap with Doop's Zod. Letting the SDK wrap our fields with its own
+// nested Zod can mix incompatible JSON Schema generators during tools/list.
+function toolSchema(shape: z.ZodRawShape | z.ZodType | undefined) {
+  if (!shape || shape instanceof z.ZodType) return shape
+  return z.object(shape)
+}
+
+export async function modernMcpHandler(owner?: string, ownerId?: string, clientName?: string) {
+  const { createMcpHandler, McpServer: ModernServer } = await import('@modelcontextprotocol/server')
+  return createMcpHandler(
+    () => {
+      const modern = new ModernServer(identity, {
+        instructions: INSTRUCTIONS,
+        // This request owns no persistent event bus or change subscriptions.
+        capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
+      })
+      // Keep the v1 registration surface for extensions and Glassray. Only the
+      // modern server is connected. Both SDKs preserve (args, context) vs (context) callback arity.
+      const registrations = new McpServer(identity)
+      type Shape = z.ZodRawShape | z.ZodType
+      type Config = Parameters<typeof registrations.registerTool<Shape, Shape>>[1]
+      function register(name: string, config: Config, callback: ToolCallback<z.ZodType> | ToolCallback) {
+        const { inputSchema, outputSchema, ...metadata } = config
+        const output = toolSchema(outputSchema)
+        if (!inputSchema)
+          return modern.registerTool(name, { ...metadata, outputSchema: output }, callback as ToolCallback)
+        return modern.registerTool(
+          name,
+          {
+            ...metadata,
+            inputSchema: toolSchema(inputSchema),
+            outputSchema: output,
+          },
+          callback as ToolCallback<z.ZodType>,
+        )
+      }
+      registrations.registerTool = register as unknown as McpServer['registerTool']
+      registrations.registerResource = modern.registerResource.bind(modern) as unknown as McpServer['registerResource']
+      registerTools(registrations, owner, ownerId, clientName)
+      return modern
+    },
+    { legacy: 'reject', maxSubscriptions: 0 },
+  )
+}
+
+function registerTools(server: McpServer, owner?: string, ownerId?: string, clientName?: string) {
   const ctx = createToolContext(owner, ownerId, clientName)
-  const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
   loadToolTargets(server)
   // Install the wrapper after loadToolTargets so it can read the canvas for each call.
   if (signalsEnabled()) {
@@ -101,6 +155,4 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   registerInspectionTools(server, ctx)
   registerFrameEditTools(server, ctx)
   registerFrameLifecycleTools(server, ctx)
-
-  return server
 }

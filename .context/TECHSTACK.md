@@ -26,6 +26,7 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
   generated into `src/components/ui`; `cmdk` 1.x behind the ⌘K palette.
 - `@anthropic-ai/sdk` 1.19.0 and `@modelcontextprotocol/sdk` 1.32.2 - power the built-in Doop
   Agent and the MCP server that lets external agents (e.g. Claude Code) design on a canvas.
+- `@modelcontextprotocol/server` 2.4.0 and `@modelcontextprotocol/node` 2.1.2 serve 2026-07-28 requests on `/mcp`.
 - `mcp-remote` 0.18.3 - MCP proxy bundled in the Claude extension by `scripts/build-claude-extension.mjs`.
 - `stripe` 23.3.0 - workspace subscriptions, checkout and webhooks in `server/billing.ts`.
 - `ws` 8.23.2 - WebSocket server for realtime multiplayer (cursors, presence, frame edits,
