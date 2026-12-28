@@ -230,8 +230,8 @@ it('reviews the current nested flow across agent and HTTP handoff, reloads and c
   }
   await owner.patch(base, { linkAccess: 'view' })
   await expect(call('set_section_handoff', ready, reader)).rejects.toThrow('can only view')
-  await expect(call('set_section_handoff', { ...ready, agent_name: 'Bad\u0000name' })).rejects.toThrow('display name')
-  const saved = await call('set_section_handoff', ready)
+  await expect(call('set_section_handoff', { ...ready, agent_name: 'A'.repeat(101) })).rejects.toThrow('display name')
+  const saved = await call('set_section_handoff', { ...ready, agent_name: 'De\u0000signer' })
   expect(saved.handoff).toMatchObject({ approvedBy: 'Owner', approvedVia: 'Designer', note: ready.note })
   await expect(call('set_section_handoff', ready)).rejects.toThrow('changed')
   expect((await read(inner.id)).status).toBeNull()

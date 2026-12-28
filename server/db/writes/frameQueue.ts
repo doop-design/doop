@@ -32,13 +32,17 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
   const writesInFlight = new Map<string, Set<Promise<void>>>()
   const placements = new Map<string, Promise<unknown>>()
 
-  function queuePlacement(ids: string[], enqueue: (ready: Promise<unknown>) => Promise<unknown>) {
+  function inPlacementOrder(ids: string[], write: () => Promise<void>, settled: Promise<boolean> | undefined) {
     const pending = ids.flatMap((id) => [...(writesInFlight.get(id) ?? [])])
-    const done = enqueue(Promise.allSettled(pending))
-    for (const id of ids) placements.set(id, done)
-    void done.finally(() => {
-      for (const id of ids) if (placements.get(id) === done) placements.delete(id)
-    })
+    const done = Promise.allSettled(pending).then(write)
+    // The move still rejects. A waiting save reads the live frame only after its position is restored.
+    const ready = done
+      .catch(() => settled)
+      .finally(() => {
+        for (const id of ids) if (placements.get(id) === ready) placements.delete(id)
+      })
+    for (const id of ids) placements.set(id, ready)
+    return done
   }
 
   function markDirty(frameId: string) {
@@ -75,18 +79,16 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
   }
 
   async function writeFrame(f: Frame, mustLand = false) {
-    const active = writesInFlight.get(f.id) ?? new Set<Promise<void>>()
-    writesInFlight.set(f.id, active)
-    const placement = placements.get(f.id)
     const saves = savesOf(f.id)
     const generation = saves.generation()
-    const save = () => writeFrameRow(f, mustLand, saves)
-    const write = placement
-      ? placement.then(() => {
-          const latest = saves.generation()
-          if (latest && (mustLand || latest === generation)) return save()
-        })
-      : save()
+    for (let pending = placements.get(f.id); pending; pending = placements.get(f.id)) {
+      await pending
+      const latest = saves.generation()
+      if (!latest || (!mustLand && latest !== generation)) return
+    }
+    const active = writesInFlight.get(f.id) ?? new Set<Promise<void>>()
+    writesInFlight.set(f.id, active)
+    const write = writeFrameRow(f, mustLand, saves)
     active.add(write)
     try {
       await write
@@ -141,7 +143,7 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
   return {
     saveFrameNow,
     queueFrameRow,
-    queuePlacement,
+    inPlacementOrder,
     writeFrame,
     frameWritePending,
     retryFrameWrite,

@@ -15,7 +15,7 @@ interface RotationOptions {
   setDragging: (dragging: boolean) => void
   sendDrag: SendDrag
   clearHover: () => void
-  closePopovers: () => void
+  dropPick: () => void
 }
 
 /** A press on a rotate zone outside a corner: the frame turns about its
@@ -23,7 +23,7 @@ interface RotationOptions {
  *  once on release as one undo step. Esc puts the frame back. */
 export function startFrameRotation(
   e: React.PointerEvent<HTMLDivElement>,
-  { frame, surfaceRef, setDragging, sendDrag, clearHover, closePopovers }: RotationOptions,
+  { frame, surfaceRef, setDragging, sendDrag, clearHover, dropPick }: RotationOptions,
 ) {
   const s = useStore.getState()
   const action = resolvePointerAction({
@@ -99,7 +99,7 @@ export function startFrameRotation(
     const before = { rotation: startRotation }
     if (isTemporaryFrame(frame.id)) recordUpdate(frame.id, before, { rotation }, true)
     else commitFrameGesture([{ frameId: frame.id, before, after: { rotation } }], true)
-    closePopovers()
+    dropPick()
   }
   window.addEventListener('pointermove', onMove)
   window.addEventListener('pointerup', onUp)

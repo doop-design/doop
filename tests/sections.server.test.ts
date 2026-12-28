@@ -147,6 +147,24 @@ it('moves a section and its frames together or leaves every position alone', asy
   }
 
   await server.settleWrites()
+  await server.sql(
+    `alter table frames add constraint refuse_section_move check (id <> '${one.id}' or x <> ${one.after.x}) not valid`,
+  )
+  try {
+    expect((await drag(two)).status).toBe(422)
+    const current = await (await owner.get(base)).json()
+    expect(current.pages[0].sections).toEqual([SIGN_IN])
+    for (const frame of [one, two])
+      expect(current.frames).toContainEqual(expect.objectContaining({ id: frame.id, ...frame.before }))
+    await server.settleWrites()
+    expect(
+      await server.sql(`
+      select f.x, (c.pages->0->'sections'->0->>'x')::int as section_x from frames f join canvases c on c.id = f.canvas_id
+      where f.id = '${two.id}'`),
+    ).toEqual([{ x: two.before.x, section_x: SIGN_IN.x }])
+  } finally {
+    await server.sql('alter table frames drop constraint refuse_section_move')
+  }
   expect((await owner.patch(`/api/frames/${one.id}`, { html: '<p>Edited before moving</p>' })).status).toBe(200)
   expect(await (await drag(two)).json()).toEqual([moved])
   const placed = await until(async () => {
