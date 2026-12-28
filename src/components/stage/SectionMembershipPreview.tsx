@@ -4,7 +4,6 @@ import { DEFAULT_SECTION_RADIUS, frameSection, sectionParent } from '../../../sh
 import type { CanvasSection, Frame } from '../../../shared/types'
 import { useT } from '../../lib/i18n'
 import { useFrameSectionDrag, type SectionDraft } from '../../lib/sectionEdits'
-import { nextSectionName } from '../../lib/sections'
 import { useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
 import type { WorldBox } from '../../lib/viewFit'
@@ -84,23 +83,18 @@ const ChangeMarker = memo(function ChangeMarker({ item, from, to, compact }: Cha
 
 export function SectionMembershipPreview({
   sections,
-  drawing,
+  proposed,
   draft,
 }: {
   sections: readonly CanvasSection[]
-  drawing: WorldBox | null
+  proposed: readonly CanvasSection[]
   draft: SectionDraft | null
 }) {
   const drag = useFrameSectionDrag()
   const pageId = useStore((s) => s.activePageId)
-  const canvas = useStore((s) => (drag || draft || drawing ? s.canvas : null))
+  const canvas = useStore((s) => (drag || proposed !== sections ? s.canvas : null))
   const originals = useMemo(() => new Map(drag?.frames.map((frame) => [frame.id, frame])), [drag?.frames])
   if (!canvas || !pageId) return null
-  const proposed = drawing
-    ? [...sections, { ...drawing, name: nextSectionName(sections), id: '' }]
-    : draft
-      ? sections.map((s) => draft.sections.get(s.id) ?? s)
-      : sections
   const changes: Change[] = []
   const targets = new Set<CanvasSection>()
   if (proposed !== sections) {

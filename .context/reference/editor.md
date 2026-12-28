@@ -435,8 +435,11 @@ page: [INDEX.md](INDEX.md).
   is outlines on a Mac, redo elsewhere), `global` for the two that act from fields (⌘K palette, ⌘/
   agent; a bare `/` opens the agent outside fields). A chord whose command is disabled or finds
   nothing falls through to the browser. ⌫, Esc, ↩/Tab and the arrows stay in `CanvasPage`'s own
-  handler (their rules are shown, `hintOnly`), and so does ⌘N, New canvas, which the desktop app
-  answers on every page and a browser never hands the page ([RELEASE.md](../RELEASE.md)). What the commands do lives in `edits.ts`: align /
+  handler (their rules are shown, `hintOnly`). The primary section title handles its own selection
+  keys while mounted so rename focus and keyboard nudges follow the title and pause during loading.
+  In the desktop app, `CanvasPage` handles ⌘N (New canvas) for signed-in users outside
+  presentation mode. Browsers reserve this shortcut ([RELEASE.md](../RELEASE.md)).
+  Command implementations live in `edits.ts`. Align /
   distribute / tidy / pack (`arrange.ts`, pure geometry) move frames as one undo step
   (`patchFrames`) and layers through the runtime's `move` geometry edit; ⌘G / ⌥⌘G wrap sibling
   layers in a `div` (carrying a flex parent's flow; grid children are refused; a frame edited while

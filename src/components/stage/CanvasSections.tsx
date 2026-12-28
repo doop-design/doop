@@ -11,7 +11,7 @@ import { isControlTarget } from '../../lib/keys'
 import { screenPx } from '../../lib/layoutZoom'
 import { SectionActions } from '../SectionActions'
 import { pageSections, useSectionDraft } from '../../lib/sectionEdits'
-import { removeSelectedSections, fitSection, sectionOpacity } from '../../lib/sections'
+import { removeSelectedSections, fitSection, nextSectionName, sectionOpacity } from '../../lib/sections'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
 import { useCamera } from '../../lib/camera'
@@ -69,6 +69,7 @@ const SectionTitle = memo(function SectionTitle({
   interactive,
   stored,
   receiving,
+  primary,
   start,
   nudge,
 }: {
@@ -78,6 +79,7 @@ const SectionTitle = memo(function SectionTitle({
   interactive: boolean
   stored: CanvasSection
   receiving: boolean
+  primary: boolean
   start: ReturnType<typeof useSectionDrag>['start']
   nudge: ReturnType<typeof useSectionDrag>['nudge']
 }) {
@@ -107,7 +109,7 @@ const SectionTitle = memo(function SectionTitle({
 
   if (editing && (!selected || !editable)) setEditing(false)
   useEffect(() => {
-    if (!selected || !interactive || editing) return
+    if (!primary || !interactive || editing) return
     function onKey(e: KeyboardEvent) {
       if (
         e.defaultPrevented ||
@@ -124,9 +126,9 @@ const SectionTitle = memo(function SectionTitle({
       )
         return
       const s = useStore.getState()
-      if (s.selectedSectionId !== section.id || editorSession().sectionPreview) return
+      if (s.selectedSectionId !== stored.id || editorSession().sectionPreview) return
       if (e.key === 'Escape' || (e.key === 'Enter' && e.shiftKey)) {
-        const parent = s.selectedSectionIds.length > 1 ? undefined : sectionParent(section, pageSections(s) ?? [])
+        const parent = s.selectedSectionIds.length > 1 ? undefined : sectionParent(stored, pageSections(s) ?? [])
         if (parent || e.key === 'Escape') s.selectSection(parent?.id ?? null)
         if (parent) {
           e.preventDefault()
@@ -142,14 +144,14 @@ const SectionTitle = memo(function SectionTitle({
       ) {
         if (controls.current) controls.current.inert = false
         setEditing(true)
-      } else if (!nudge(e, section)) return
+      } else if (!nudge(e, stored)) return
       else if (e.target instanceof HTMLButtonElement) controls.current?.focus({ preventScroll: true })
       e.preventDefault()
       e.stopImmediatePropagation()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [section, selected, interactive, editable, editing, nudge])
+  }, [stored, primary, interactive, editable, editing, nudge])
 
   const tone = section.color && backgroundTone(section.color)
   return (
@@ -255,8 +257,23 @@ export const CanvasSections = memo(function CanvasSections({
   const original = moving && sections.find((s) => s.id === selectedId)
   const resizing = moving && original && (moving.width !== original.width || moving.height !== original.height)
   const translating = moving && original && !resizing && (moving.x !== original.x || moving.y !== original.y)
-  const target = translating ? moving : drawing
-  const receivingId = target && sectionParent(target, sections)?.id
+  const preview = translating || resizing ? draft : null
+  const proposed = drawing
+    ? [...sections, { ...drawing, name: nextSectionName(sections), id: '' }]
+    : preview
+      ? sections.map((s) => preview.sections.get(s.id) ?? s)
+      : sections
+  const receiving = new Set<string>()
+  if (drawing) {
+    const parent = sectionParent(drawing, sections)
+    if (parent) receiving.add(parent.id)
+  } else if (translating && preview) {
+    for (const id of selectedIds) {
+      const item = preview.sections.get(id)
+      const parent = item && sectionParent(item, proposed)
+      if (parent && !preview.sections.has(parent.id)) receiving.add(parent.id)
+    }
+  }
   return (
     <>
       {backgrounds.map((stored) => {
@@ -269,7 +286,7 @@ export const CanvasSections = memo(function CanvasSections({
           <div
             key={section.id}
             data-section={section.id}
-            data-section-drop-target={receivingId === section.id ? '' : undefined}
+            data-section-drop-target={receiving.has(section.id) ? '' : undefined}
             className="pointer-events-none absolute"
             style={{
               ...boxStyle(section),
@@ -278,7 +295,7 @@ export const CanvasSections = memo(function CanvasSections({
               boxShadow: `inset 0 0 0 ${screenPx(section.strokeWidth ?? 1)} ${stroke}`,
               outline: selected
                 ? `${screenPx(2)} solid var(--brand)`
-                : receivingId === section.id
+                : receiving.has(section.id)
                   ? `${screenPx(2)} dashed var(--brand)`
                   : undefined,
             }}
@@ -310,11 +327,7 @@ export const CanvasSections = memo(function CanvasSections({
       {labels &&
         createPortal(
           <div className="pointer-events-none absolute inset-0" role="status">
-            <SectionMembershipPreview
-              sections={sections}
-              drawing={drawing}
-              draft={translating || resizing ? draft : null}
-            />
+            <SectionMembershipPreview sections={sections} proposed={proposed} draft={preview} />
           </div>,
           labels,
         )}
@@ -335,7 +348,8 @@ export const CanvasSections = memo(function CanvasSections({
                 stored={stored}
                 section={draft?.sections.get(stored.id) ?? stored}
                 selected={selectedIds.includes(stored.id)}
-                receiving={stored.id === receivingId}
+                receiving={receiving.has(stored.id)}
+                primary={stored.id === selectedId}
                 editable={editable}
                 interactive={interactive}
                 start={start}

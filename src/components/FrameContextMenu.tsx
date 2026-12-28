@@ -249,7 +249,7 @@ function FrameMenuItems({
             </ContextMenuSubContent>
           </ContextMenuSub>
           <ContextMenuSeparator />
-          <ContextMenuItem onSelect={() => wrapInSection(groupIds)}>{t('stage.wrapInSection')}</ContextMenuItem>
+          <ContextMenuItem onSelect={() => wrapInSection(groupIds)}>{t('actions.wrapInSection')}</ContextMenuItem>
           <MoveToPageMenu frames={groupFrames()} />
           <ContextMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>
             {groupSize > 1

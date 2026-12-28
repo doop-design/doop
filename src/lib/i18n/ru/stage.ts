@@ -129,7 +129,6 @@ export const stage: Catalog['stage'] = {
   deleteFrame: 'Удалить фрейм',
   copyFrames: 'Копировать фреймы ({count})',
   cutFrames: 'Вырезать фреймы ({count})',
-  wrapInSection: 'Объединить в новую секцию',
   duplicateFrames: 'Дублировать фреймы ({count})',
   showFrames: 'Показать фреймы ({count})',
   hideFrames: 'Скрыть фреймы ({count})',

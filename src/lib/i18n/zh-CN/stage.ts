@@ -135,7 +135,6 @@ export const stage: Catalog['stage'] = {
   deleteFrame: '删除画框',
   copyFrames: '复制 {count} 个画框',
   cutFrames: '剪切 {count} 个画框',
-  wrapInSection: '放入新分区',
   duplicateFrames: '复制 {count} 个画框副本',
   showFrames: '显示 {count} 个画框',
   hideFrames: '隐藏 {count} 个画框',

@@ -79,6 +79,7 @@ export const actions = {
   /* Object */
   frameSelection: 'Frame selection',
   createComponent: 'Create component',
+  wrapInSection: 'Wrap in new section',
   group: 'Group selection',
   ungroup: 'Ungroup selection',
   groupName: 'Group',

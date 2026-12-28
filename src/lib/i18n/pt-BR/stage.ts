@@ -135,7 +135,6 @@ export const stage: Catalog['stage'] = {
   deleteFrame: 'Excluir frame',
   copyFrames: 'Copiar {count} frames',
   cutFrames: 'Recortar {count} frames',
-  wrapInSection: 'Envolver em nova seção',
   duplicateFrames: 'Duplicar {count} frames',
   showFrames: 'Mostrar {count} frames',
   hideFrames: 'Ocultar {count} frames',

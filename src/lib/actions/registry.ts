@@ -712,7 +712,7 @@ export const ACTIONS: readonly CanvasAction[] = [
   },
   {
     id: 'wrap-in-section',
-    label: 'stage.wrapInSection',
+    label: 'actions.wrapInSection',
     menu: 'object',
     section: 0,
     edit: true,

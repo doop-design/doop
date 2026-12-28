@@ -298,6 +298,30 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await expect.poll(locks).toEqual([false, false, false])
   })
 
+  it('outlines the parent receiving the first of two dragged sections', async () => {
+    const other = { ...entry, id: 'other', name: 'Other', x: 380 }
+    const flow = { id: 'flow', name: 'Flow', x: 170, y: -105, width: 235, height: 405 }
+    await setSections([entry, flow, other])
+    await zoomTo(100, entry)
+    await page.click('[data-section-title="entry"]')
+    await page.keyboard.down('Shift')
+    await page.click('[data-section-title="other"]')
+    await page.keyboard.up('Shift')
+    const handle = await rect('[data-section-title="entry"]')
+    await page.mouse.move(handle.x + 12, handle.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(handle.x + 222, handle.y + 10, { steps: 4 })
+    await page.waitForSelector('[data-section-child-change="entry"][data-to-section="flow"]')
+    expect(
+      await page.$$eval('[data-section][data-section-drop-target]', (els) =>
+        els.map((el) => el.getAttribute('data-section')),
+      ),
+    ).toEqual(['flow'])
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await waitForPreviewToClear()
+  })
+
   it('moves a selection once per branch and restores all originals when an Alt copy is cancelled', async () => {
     const outer = { id: 'outer', name: 'Flow', x: -60, y: -130, width: 250, height: 420 }
     const sibling = { ...entry, id: 'other', name: 'Other', x: 180 }
@@ -320,6 +344,7 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await page.mouse.down()
     await page.mouse.move(handle.left - 35, handle.top + 10)
     await expect.poll(positions).not.toEqual(lefts)
+    expect(await page.$('[data-section][data-section-drop-target]')).toBeNull()
     await page.keyboard.down('Alt')
     await page.waitForSelector('[data-section-copy]')
     await expect.poll(positions).toEqual(lefts)

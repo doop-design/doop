@@ -68,6 +68,7 @@ export const actions: Catalog['actions'] = {
   present: 'Показать',
   frameSelection: 'Выделение во фрейм',
   createComponent: 'Создать компонент',
+  wrapInSection: 'Объединить в новую секцию',
   group: 'Сгруппировать',
   ungroup: 'Разгруппировать',
   groupName: 'Группа',

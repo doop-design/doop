@@ -79,6 +79,7 @@ export const actions: Catalog['actions'] = {
   /* Object */
   frameSelection: 'Criar frame com a seleção',
   createComponent: 'Criar componente',
+  wrapInSection: 'Envolver em nova seção',
   group: 'Agrupar seleção',
   ungroup: 'Desagrupar seleção',
   groupName: 'Grupo',

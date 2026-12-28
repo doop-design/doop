@@ -137,7 +137,6 @@ export const stage = {
   deleteFrame: 'Delete frame',
   copyFrames: 'Copy {count} frames',
   cutFrames: 'Cut {count} frames',
-  wrapInSection: 'Wrap in new section',
   duplicateFrames: 'Duplicate {count} frames',
   showFrames: 'Show {count} frames',
   hideFrames: 'Hide {count} frames',
