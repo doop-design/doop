@@ -106,6 +106,7 @@ const ROUTES = [
   '/api/canvases/:id/pages/:id/duplicate',
   '/api/canvases/:id/pages/:id/flow-start',
   '/api/canvases/:id/pages/:id/sections',
+  '/api/canvases/:id/pages/:id/sections/:id/handoff',
   '/api/canvases/:id/people',
   '/api/canvases/:id/proposals/:id',
   '/api/canvases/:id/publish',
