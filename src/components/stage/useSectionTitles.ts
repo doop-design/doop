@@ -33,8 +33,13 @@ function revealName(input: HTMLInputElement, layer: HTMLElement, insets: StageIn
   function offset(start: number, end: number, low: number, high: number) {
     return start < low || end > high ? (low + high - start - end) / 2 : 0
   }
-  const dx = offset(field.left, field.right, bounds.left + insets.left, bounds.right - insets.right)
-  const dy = offset(field.top, field.bottom, bounds.top + insets.top, bounds.bottom - insets.bottom)
+  const view = window.visualViewport
+  const left = Math.max(bounds.left + insets.left, view?.offsetLeft ?? 0)
+  const top = Math.max(bounds.top + insets.top, view?.offsetTop ?? 0)
+  const right = Math.min(bounds.right - insets.right, view ? view.offsetLeft + view.width : window.innerWidth)
+  const bottom = Math.min(bounds.bottom - insets.bottom, view ? view.offsetTop + view.height : window.innerHeight)
+  const dx = offset(field.left, field.right, left, right)
+  const dy = offset(field.top, field.bottom, top, bottom)
   if (!dx && !dy) return
   const { x, y, zoom } = useCamera.getState().viewport
   useStore.getState().setViewport({ x: x + dx, y: y + dy, zoom })
@@ -66,6 +71,12 @@ export function useSectionTitles(sections: readonly CanvasSection[], layer: HTML
       update()
       reveal(target)
     }
+    // A phone keyboard can cover the field without resizing the stage.
+    const onResize = () => {
+      const field = document.activeElement
+      if (field instanceof HTMLInputElement && root.contains(field)) reveal(field)
+    }
+    window.visualViewport?.addEventListener('resize', onResize)
     root.addEventListener('focusin', onFocus)
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) byNode.get(entry.target)!.width = entry.contentRect.width
@@ -83,6 +94,7 @@ export function useSectionTitles(sections: readonly CanvasSection[], layer: HTML
       if (viewport.zoom !== previous.viewport.zoom) positionTitles(titles, viewport.zoom)
     })
     return () => {
+      window.visualViewport?.removeEventListener('resize', onResize)
       root.removeEventListener('focusin', onFocus)
       unsubscribe()
       observer.disconnect()

@@ -4,7 +4,7 @@ import { backgroundTone } from '../../../shared/pageBackground'
 import { DEFAULT_SECTION_RADIUS, sectionParent } from '../../../shared/sectionGeometry'
 import type { CanvasSection, Frame } from '../../../shared/types'
 import { SectionHandoffMark } from '../SectionHandoff'
-import { SectionName } from '../SectionName'
+import { SectionName, useSectionMenuRename } from '../SectionName'
 import { editorSession } from '../../lib/editorSession'
 import { useT } from '../../lib/i18n'
 import { isControlTarget } from '../../lib/keys'
@@ -72,26 +72,24 @@ const SectionTitle = memo(function SectionTitle({
   const t = useT()
   const [editing, setEditing] = useState(false)
   const controls = useRef<HTMLDivElement>(null)
-  const pendingRename = useRef(false)
-  const rename = () => {
-    pendingRename.current = true
-  }
+  const { requestRename, onOpenChange, onCloseAutoFocus } = useSectionMenuRename(() => setEditing(true))
   function afterMenu(event: Event) {
-    if (useStore.getState().selectedSectionId !== section.id) return
+    onCloseAutoFocus(event)
+    if (event.defaultPrevented || useStore.getState().selectedSectionId !== section.id) return
     event.preventDefault()
-    if (pendingRename.current) {
-      pendingRename.current = false
-      setEditing(true)
-    } else controls.current?.focus({ preventScroll: true })
+    controls.current?.focus({ preventScroll: true })
   }
-  const openMenu = useContextMenu(() => (
-    <ContextMenuContent
-      className="max-h-(--radix-context-menu-content-available-height) max-w-[calc(100vw-16px)] overflow-y-auto"
-      onCloseAutoFocus={afterMenu}
-    >
-      <SectionActions section={section} rename={rename} context />
-    </ContextMenuContent>
-  ))
+  const openMenu = useContextMenu(
+    () => (
+      <ContextMenuContent
+        className="max-h-(--radix-context-menu-content-available-height) max-w-[calc(100vw-16px)] overflow-y-auto"
+        onCloseAutoFocus={afterMenu}
+      >
+        <SectionActions section={section} rename={requestRename} context />
+      </ContextMenuContent>
+    ),
+    { onOpenChange },
+  )
 
   if (editing && (!selected || !editable)) setEditing(false)
   useEffect(() => {
@@ -201,7 +199,7 @@ const SectionTitle = memo(function SectionTitle({
         </Pressable>
       )}
       {selected && !editing && interactive && (
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={onOpenChange}>
           <DropdownMenuTrigger asChild>
             <IconButton
               size="sm"
@@ -212,7 +210,7 @@ const SectionTitle = memo(function SectionTitle({
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent width="lg" align="start" onCloseAutoFocus={afterMenu}>
-            <SectionActions section={section} rename={rename} />
+            <SectionActions section={section} rename={requestRename} />
           </DropdownMenuContent>
         </DropdownMenu>
       )}

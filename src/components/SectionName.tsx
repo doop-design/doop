@@ -1,4 +1,5 @@
-import { memo, useState } from 'react'
+import { memo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { CanvasSection } from '../../shared/types'
 import { useT } from '../lib/i18n'
 import { isComposingEnter } from '../lib/keys'
@@ -11,6 +12,24 @@ export const SectionMarker = memo(function SectionMarker({ section }: { section:
   const color = section.color && `color-mix(in srgb, ${section.color} 60%, var(--ink))`
   return <SectionIcon size="rail" className="flex-none text-ink-faint" style={{ color }} />
 })
+
+// iOS needs focus during the menu tap. Radix defers onCloseAutoFocus to a later task.
+export function useSectionMenuRename(rename: () => void) {
+  const pending = useRef(false)
+  return {
+    requestRename() {
+      pending.current = true
+    },
+    onOpenChange(open: boolean) {
+      if (!open && pending.current) queueMicrotask(() => flushSync(rename))
+    },
+    onCloseAutoFocus(event: Event) {
+      if (!pending.current) return
+      pending.current = false
+      event.preventDefault()
+    },
+  }
+}
 
 export function SectionName({
   section,

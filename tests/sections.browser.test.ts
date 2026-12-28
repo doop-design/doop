@@ -590,6 +590,20 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     expect((await rect(input)).left).toBeGreaterThan(edge)
   })
 
+  it('keeps the focused name above the keyboard when the visual viewport shrinks', async () => {
+    await setSections([{ ...entry, x: 180, y: 195 }])
+    await page.click(title)
+    await page.keyboard.press('F2')
+    const input = '[data-section-name]:focus'
+    await page.waitForSelector(input)
+    const before = await rect(input)
+    const cdp = await page.createCDPSession()
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 })
+    const bottom = await page.evaluate(() => visualViewport!.offsetTop + visualViewport!.height)
+    expect(before.bottom).toBeGreaterThan(bottom)
+    await expect.poll(async () => (await rect(input)).bottom).toBeLessThan(bottom)
+  })
+
   it('keeps neighbouring flow names legible and separate when zoomed out', async () => {
     await page.evaluate(() =>
       window.canvasPageHarness.setPages([

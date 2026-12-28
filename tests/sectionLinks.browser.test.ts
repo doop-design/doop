@@ -120,6 +120,28 @@ describe.skipIf(!findBrowserPath())('section navigation', { timeout: 25_000 }, (
     await page.waitForSelector('[data-proto-screen="screen"]')
   })
 
+  it('focuses the name during the menu gesture so iOS can open the keyboard', async () => {
+    await openCanvasPage(page, [], '', { pages: [main] })
+    const title = '[data-section-title=checkout]'
+    const options = 'button[aria-label="Section options"]'
+    for (const target of [row, title, options]) {
+      if (target === options) {
+        await page.click(title)
+        await page.click(target)
+      } else await page.click(target, { button: 'right' })
+      const rename = await page.waitForSelector('[role=menuitem]::-p-text(Rename section)')
+      const focused = await rename!.evaluate(async (item) => {
+        const nextTask = new Promise((resolve) => setTimeout(resolve, 0))
+        if (item instanceof HTMLElement) item.click()
+        await nextTask
+        return document.activeElement?.matches('[data-section-name]')
+      })
+      expect(focused, target).toBe(true)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[data-section-name]', { hidden: true })
+    }
+  })
+
   it('renames in place and toggles multiple selected rows with Shift', async () => {
     await openCanvasPage(page, [], '', { pages: [main] })
     const bounds = () => page.$eval('[data-section=checkout]', (el) => el.getBoundingClientRect().toJSON())

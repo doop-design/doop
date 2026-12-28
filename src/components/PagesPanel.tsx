@@ -26,7 +26,7 @@ import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
 import { SectionActions } from './SectionActions'
 import { SectionHandoffMark, SectionHandoffMenu } from './SectionHandoff'
-import { SectionMarker, SectionName } from './SectionName'
+import { SectionMarker, SectionName, useSectionMenuRename } from './SectionName'
 import { PageIcon, PlusIcon, SearchIcon } from './ui/icons'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 import { Tooltip } from './ui/tooltip'
@@ -552,7 +552,6 @@ const SectionLink = memo(function SectionLink({
   const ref = useRef<HTMLButtonElement>(null)
   const editable = useStore(canEditOpenCanvas)
   const [renaming, setRenaming] = useState(false)
-  const pendingRename = useRef(false)
   const zoom = useRef(0)
   useEffect(() => () => clearTimeout(zoom.current), [])
   useEffect(() => {
@@ -569,43 +568,39 @@ const SectionLink = memo(function SectionLink({
     setRenaming(true)
   }
 
-  const requestRename = () => {
-    pendingRename.current = true
-  }
-  const menu = useContextMenu(() => (
-    <ContextMenuContent
-      className="max-h-(--radix-context-menu-content-available-height) max-w-[calc(100vw-16px)] overflow-y-auto"
-      onCloseAutoFocus={(e) => {
-        if (!pendingRename.current) return
-        pendingRename.current = false
-        e.preventDefault()
-        rename()
-      }}
-    >
-      {selected && !onSectionFocus ? (
-        <SectionActions context section={section} rename={requestRename} />
-      ) : (
-        <>
-          <ContextMenuItem onSelect={() => void copySectionLink(section.id, pageId)}>
-            {t('stage.copyLinkToSection')}
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={() => void copySectionPrototypeLink(section.id, pageId)}>
-            {t('stage.copySectionPrototypeLink')}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          {editable && <ContextMenuItem onSelect={requestRename}>{t('stage.sectionRename')}</ContextMenuItem>}
-          <ContextMenuItem
-            onSelect={() => {
-              focusSection(pageId, section.id)
-              onSectionFocus?.()
-            }}
-          >
-            {t('stage.sectionZoom')}
-          </ContextMenuItem>
-        </>
-      )}
-    </ContextMenuContent>
-  ))
+  const { requestRename, onOpenChange, onCloseAutoFocus } = useSectionMenuRename(rename)
+  const menu = useContextMenu(
+    () => (
+      <ContextMenuContent
+        className="max-h-(--radix-context-menu-content-available-height) max-w-[calc(100vw-16px)] overflow-y-auto"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        {selected && !onSectionFocus ? (
+          <SectionActions context section={section} rename={requestRename} />
+        ) : (
+          <>
+            <ContextMenuItem onSelect={() => void copySectionLink(section.id, pageId)}>
+              {t('stage.copyLinkToSection')}
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => void copySectionPrototypeLink(section.id, pageId)}>
+              {t('stage.copySectionPrototypeLink')}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            {editable && <ContextMenuItem onSelect={requestRename}>{t('stage.sectionRename')}</ContextMenuItem>}
+            <ContextMenuItem
+              onSelect={() => {
+                focusSection(pageId, section.id)
+                onSectionFocus?.()
+              }}
+            >
+              {t('stage.sectionZoom')}
+            </ContextMenuItem>
+          </>
+        )}
+      </ContextMenuContent>
+    ),
+    { onOpenChange },
+  )
   return (
     <div
       className={cn(
