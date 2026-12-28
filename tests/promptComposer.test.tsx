@@ -248,6 +248,31 @@ describe('the Agents tab composer', () => {
     )
   })
 
+  it('keeps an oversized draft and attachment on form submit without uploading', async () => {
+    const draft = 'Export PDF [END]'.padStart(4001, 'x')
+    useStore.getState().setComposerDraft(canvas.id, draft)
+    await render()
+    await pasteImages(100)
+    const field = composer()
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    const notice = document.getElementById(field.getAttribute('aria-describedby')!)!
+    expect(notice.getAttribute('role')).toBe('status')
+    expect(notice.textContent).toMatch(/4001.*4000/)
+    await press('Enter')
+    await act(async () => {
+      field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(mocks.uploadImageFrames).not.toHaveBeenCalled()
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    expect(field.value).toBe(draft)
+    expect(container.querySelector('img[alt="page-0.png"]')).toBeTruthy()
+
+    await type(draft.slice(1))
+    expect(field.hasAttribute('aria-invalid')).toBe(false)
+    await press('Enter')
+    expect(mocks.uploadImageFrames.mock.calls[0]?.[1][0]?.name).toBe('page-0.png')
+  })
+
   it('keeps the draft and attachment at 129 targets, then sends both at 128', async () => {
     const ids = Array.from({ length: 129 }, (_, i) => `frame-${i}`)
     useStore.setState({ canvas: { ...canvas, frames: ids.map((id) => frameOn(canvas.id, id)) } })

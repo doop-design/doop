@@ -78,6 +78,12 @@ describe('normalize', () => {
     )
   })
 
+  it('accepts a complete agent brief or rejects the step without clipping it', () => {
+    const prompt = 'Export PDF [END]'.padStart(4000, 'x')
+    expect(normalizeSteps([{ type: 'agent', prompt: ` ${prompt} ` }])).toMatchObject([{ prompt }])
+    expect(normalizeSteps([{ type: 'agent', prompt: `x${prompt}` }])).toMatch(/4001.*4000/)
+  })
+
   it('keeps only real steps, and the ids that could name an agent', () => {
     const steps = normalizeSteps([
       { type: 'pull', accountId: 'act_1', filter: 'everything', canvasId: 'c1' },

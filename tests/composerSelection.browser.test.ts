@@ -9,12 +9,14 @@ describe.skipIf(!findBrowserPath())('prompting with a frame selection', () => {
   const pages = pagePerTest()
   let web: BuiltServer
   let server: Server
+  let longInstructions = ''
   let instructions = ''
   let attempts = 0
   const model = createServer(async (request, response) => {
     let body = ''
     for await (const chunk of request) body += chunk
     const message = body && JSON.parse(body).messages?.[0]?.content
+    if (typeof message === 'string' && message.includes('Export PDF [END]')) longInstructions = message
     if (typeof message === 'string' && message.includes('Redesign these screens')) {
       instructions = message
       attempts++
@@ -46,6 +48,48 @@ describe.skipIf(!findBrowserPath())('prompting with a frame selection', () => {
     await web?.close()
     await new Promise<void>((resolve) => model.close(() => resolve()))
   })
+
+  it('keeps an oversized paste editable and sends the full final instruction after correction', async () => {
+    const owner = await new Client(server).signUp('paste@test.dev', 'Paste Tester')
+    await owner.put('/api/me/onboarding', { role: null, intent: null })
+    const canvas = await (await owner.post('/api/canvases', { name: 'Long prompt' })).json()
+    const page = await pages.open()
+    await page.setViewport({ width: 1500, height: 900 })
+    await page
+      .browserContext()
+      .setCookie(...Array.from(owner.cookies, ([name, value]) => ({ name, value, domain: 'localhost' })))
+    await page.goto(`${web.origin}/c/${canvas.id}`)
+    const composer = 'textarea[aria-label="Ask the Doop Agent"]'
+    await page.waitForSelector(composer, { visible: true })
+    await page.click(composer)
+    const prompt = 'Export PDF [END]'.padStart(4000, 'x')
+    const paste = `Extra line\n${prompt}`
+    const allowed = await page.$eval(
+      composer,
+      (field, text) => {
+        const clipboardData = new DataTransfer()
+        clipboardData.setData('text/plain', text)
+        return field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+      },
+      paste,
+    )
+    expect(allowed).toBe(true)
+    await page.keyboard.sendCharacter(paste)
+    await page.waitForSelector('button[aria-label=Send]:disabled')
+    await page.keyboard.press('Enter')
+    expect(await page.$eval(composer, (field) => (field as HTMLTextAreaElement).value)).toBe(paste)
+    const warning = await page.waitForSelector('form [role=status]', { visible: true })
+    expect(await warning!.evaluate((el) => el.textContent)).toMatch(/4011.*4000/)
+    await page.$eval(
+      composer,
+      (field, n) => (field as HTMLTextAreaElement).setSelectionRange(0, n),
+      paste.length - prompt.length,
+    )
+    await page.keyboard.press('Backspace')
+    await page.waitForSelector('button[aria-label=Send]:enabled')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => longInstructions, { timeout: 15_000 }).toContain(prompt)
+  }, 60_000)
 
   it('sends the three selected frames and retries the same failed card on a second Send', async () => {
     /* straight to the server, not through the web server: that listens on `localhost`, which is

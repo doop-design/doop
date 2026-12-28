@@ -1,4 +1,5 @@
 import { AGENT_ROLES, DEFAULT_ROLE_ID, normalizePipeline, roleById, type Roster } from './agents.ts'
+import { promptLengthError } from './cardPrompt.ts'
 import { isAgentHandle } from './customAgents.ts'
 import { optionalExtensions, optionalExamples } from './optionalExtensions.ts'
 import {
@@ -427,11 +428,14 @@ export function normalizeSteps(raw: unknown): Step[] | string {
         canvasId,
       })
     } else if (s.type === 'agent') {
+      const prompt = typeof s.prompt === 'string' ? s.prompt.trim() : ''
+      const error = promptLengthError(prompt)
+      if (error) return error
       out.push({
         id: stepId(s.id, i),
         type: 'agent',
         title: typeof s.title === 'string' ? s.title.trim().slice(0, MAX_NAME) : '',
-        prompt: typeof s.prompt === 'string' ? s.prompt.trim().slice(0, MAX_PROMPT) : '',
+        prompt,
         /* the ids that could name an agent, in order: built-in ones, and ones
            shaped like a custom handle, which only the step's canvas can tell
            from junk. The server narrows this to the one real agent on save
