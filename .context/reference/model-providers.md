@@ -121,6 +121,10 @@ page: [INDEX.md](INDEX.md).
   A Messages endpoint gets the key as `X-Api-Key` under `anthropic-version: 2023-06-01`
   (`CUSTOM_ANTHROPIC_VERSION`), not the SDK's own `Authorization: Bearer` and newer version, which are for
   Anthropic's API.
+  OpenCode Go (`https://opencode.ai/inference/go` and the older `https://opencode.ai/zen/go`) gets
+  `User-Agent: Doop/<version>` and a random `x-opencode-session` on each conversation. The ID stays
+  the same across tool calls and retries. Each repository sketch, design guide and connection test
+  gets its own ID. Explicit headers take precedence, so a manually set session ID spans conversations.
   Advanced: extra headers (routing and framing headers refused), `max_tokens` vs
   `max_completion_tokens`, and echoing `reasoning_content`. A Chat Completions provider can also serve
   catalogue image models (`imageModels`: an `IMAGE_MODELS` id plus the id the endpoint knows it by, ticked in the

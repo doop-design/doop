@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { scopeTargets } from '../shared/cardScope.ts'
 import { isAgentsTask } from '../shared/agentIdentity.ts'
 import type Anthropic from '@anthropic-ai/sdk'
@@ -401,6 +402,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     console.log(
       `[resident] run start canvas=${canvasId} agent=${role.name} model=${model.label}${model.userId ? ` on=${model.userId}` : ''} feedback=${claimed.length} comments=${comments.length} cards=${cards.length}`,
     )
+    const sessionId = randomUUID()
     const messages: Anthropic.MessageParam[] = [{ role: 'user', content: kickoff }]
     const runState = newRunState({
       noChange: allowNoChange ? {} : undefined,
@@ -538,6 +540,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
           const res = await retryModelTurn(
             () =>
               runModel({
+                sessionId,
                 maxTokens: 16000,
                 system: [...system, ...noVisionBlock],
                 tools: runTools,

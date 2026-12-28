@@ -4,6 +4,7 @@ import type { AgentTask } from '../shared/types.ts'
 import type { LocalHarnessRequest } from '../server/localAgentRuns.ts'
 import type { LocalAgentResult } from '../shared/localAgent.ts'
 import type { AgentTurnRequest } from '../server/agentModel.ts'
+import { ModelStreamInterruptedError } from '../server/modelTurnRetry.ts'
 
 /* What a resident run has to look at before it may finish (server/changeChecks.ts), on the
    API path and on the Claude Plan's desktop harness, which learns it from tool results. */
@@ -19,6 +20,8 @@ vi.mock('../server/db/persist.ts', () => ({
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveFrameVersion: () => {},
+  saveGuideline: () => {},
+  saveGuidelineVersion: () => {},
   deleteFrame: () => {},
   saveComponent: () => {},
   deleteComponent: () => {},
@@ -512,12 +515,14 @@ describe('a run through the API', () => {
   /** A model whose turns are `turns` in order (no tools: it finishes), and the reminders it was sent. */
   async function runApi(turns: (() => Anthropic.ToolUseBlockParam[])[]) {
     let turn = 0
+    const sessions: (string | undefined)[] = []
     const reminders: string[] = []
     const card = await runCard({
       provider: 'anthropic-key',
       label: 'Claude (sonnet)',
       userId: OWNER,
       run: vi.fn(async (req: AgentTurnRequest) => {
+        sessions.push(req.sessionId)
         const last = req.messages[req.messages.length - 1]
         if (typeof last?.content === 'string' && last.content.includes(REMINDER)) reminders.push(last.content)
         const blocks = turns[turn++]?.() ?? []
@@ -527,8 +532,27 @@ describe('a run through the API', () => {
         }
       }),
     })
-    return { card, reminders }
+    return { card, reminders, sessions }
   }
+
+  it('keeps one provider session through retries and tool calls and starts a new one for the next run', async () => {
+    const first = await runApi([
+      () => [editNotes()],
+      () => {
+        throw new ModelStreamInterruptedError()
+      },
+      () => [shot(notesId)],
+    ])
+    const second = await runApi([() => [squareCorners()], () => [shot(poolId)]])
+    expect(first.sessions).toHaveLength(4)
+    expect(second.sessions).toHaveLength(3)
+    for (const { card, sessions } of [first, second]) {
+      expect(card.endedAt).toBeDefined()
+      expect(sessions[0]).toEqual(expect.any(String))
+      expect(new Set(sessions).size).toBe(1)
+    }
+    expect(first.sessions[0]).not.toBe(second.sessions[0])
+  })
 
   it.each([
     [
