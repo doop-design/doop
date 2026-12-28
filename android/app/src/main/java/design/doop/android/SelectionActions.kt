@@ -18,7 +18,7 @@ object SelectionActions {
     suspend fun edit(context:Context,frame:Frame,element:ElementSelection?,action:String,markup:String=""):String = withContext(Dispatchers.Main) {
         frame.requireDocument()
         require(element==null || element.html==frame.html) { "This selection changed. Select it again." }
-        withTimeout(10000) { suspendCancellableCoroutine { continuation ->
+        withTimeoutOrNull(10000) { suspendCancellableCoroutine<String> { continuation ->
             val web=WebView(context)
             web.settings.apply { javaScriptEnabled=true;blockNetworkLoads=true;allowFileAccess=false;allowContentAccess=false;domStorageEnabled=false }
             continuation.invokeOnCancellation { android.os.Handler(android.os.Looper.getMainLooper()).post { web.destroy() } }
@@ -38,7 +38,7 @@ object SelectionActions {
                 }
             }
             web.loadDataWithBaseURL("https://selection.invalid/","<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'\"><body></body>","text/html","UTF-8",null)
-        } }
+        } } ?: error("The selection took too long to load. Try again.")
     }
     suspend fun copy(context:Context,frame:Frame,element:ElementSelection?) {
         frame.requireDocument()
