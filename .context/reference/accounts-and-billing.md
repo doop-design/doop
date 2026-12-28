@@ -194,13 +194,15 @@ page: [INDEX.md](INDEX.md).
   Tests: `folders.server.test.ts`, `folderWrites.server.test.ts`.
 - Workspace admins can change frame statuses in Settings. Each status belongs to draft, review, approved
   or done (`shared/frameStatuses.ts`). Approved and done sign off the current design. Editing it returns
-  the frame to review. The canvas room sends status list changes to open editors. See `tests/frameStatuses.server.test.ts`.
+  the frame to review. A canvas goes by the list held with its workspace (`server/canvas/heldWorkspaces.ts`, read from
+  Postgres when the canvas opens); a change is read again and sent to the open editors, so they end on the list stored
+  last. See `tests/frameStatuses.server.test.ts`.
 - Approvers (`workspaces.approvals`): `approvers` keeps marking frames approved to the workspace's
   owner and admins and folder `approve` grants (`canApproveCanvas`), on REST, MCP and the resident
   tool alike; the canvas carries `approver` to the editor, which disables its approval controls.
-- A workspace's name, frame statuses, library publishing and personal-canvas policy are stored before they answer
-  (`storeSettings` in `server/workspaces/workspaces.ts`): a write Postgres refuses changes nothing and answers 503
-  `not_saved`.
+- A workspace's name and settings are read from Postgres and stored before they answer
+  (`server/workspaces/workspaces.ts`): a write Postgres refuses changes nothing and answers 503 `not_saved`
+  (`access_not_saved` for link sharing and approvals).
 - Personal canvases off (`workspaces.personal_canvases`): a member's canvas made without a
   workspace (REST, MCP, duplicates, Community copies) lands in the workspace that keeps them
   (`personalCanvasHome`), and nothing moves out of it to a personal space.

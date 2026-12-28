@@ -18,13 +18,12 @@ import {
   type LibraryOrigin,
 } from '../../../shared/libraryCommands.ts'
 import { topFolder } from '../../../shared/folders.ts'
-import { readWorkspaceFolders, workspaceCanvasIds, type WorkspaceFolders } from '../../workspaces/accessReads.ts'
+import { workspaceCanvasIds } from '../../workspaces/accessReads.ts'
 import * as persist from '../../db/persist.ts'
 import { recordUndo, storeRow } from '../../db/writes/journal.ts'
 import { store } from '../store.ts'
+import { heldWorkspace, holdWorkspace } from '../heldWorkspaces.ts'
 import { billingEnabled } from '../../workspaces/billing.ts'
-import { workspaceActive } from '../../workspaces/workspaceBilling.ts'
-import { getWorkspace } from '../../workspaces/workspaces.ts'
 
 /**
  * Workspace component libraries: what each library canvas has published, and
@@ -59,42 +58,6 @@ export async function hydrateLibraries(): Promise<void> {
     if (list) list.push(snapshot)
     else published.set(snapshot.canvasId, [snapshot])
   }
-}
-
-interface WorkspaceHeld extends WorkspaceFolders {
-  /** is it on a live plan (`workspaceActive`)? */
-  active: boolean
-}
-
-/** The folders and the plan of each workspace with a canvas open, by its id. Which libraries serve
- *  a canvas (`librariesForCanvas`) is asked in the middle of a frame write, which cannot wait for
- *  Postgres, so both are read before it, where the canvas is opened, and read again by the next
- *  opening once 10 s have passed or a change of access or billing was stored
- *  (`WorkspaceFolders.current`). */
-const heldWorkspaces = new Map<string, WorkspaceHeld>()
-
-/** Undefined when what is held may still be used, else its read. */
-function holdWorkspace(workspaceId: string): Promise<void> | undefined {
-  if (heldWorkspaces.get(workspaceId)?.current()) return undefined
-  return Promise.all([readWorkspaceFolders(workspaceId), workspaceActive(workspaceId)]).then(([read, active]) => {
-    /* one that began before such a change never replaces one that began after it */
-    if (read.current() || !heldWorkspaces.get(workspaceId)?.current())
-      heldWorkspaces.set(workspaceId, { ...read, active })
-  })
-}
-
-/** Wired by server/wiring.ts: a canvas's workspace is held from when its content is read, on a server
- *  with a library to serve it or plans that say who may have one, and let go once no canvas of it
- *  is in memory (store.keepPerCanvas). */
-export const libraryWorkspaces = {
-  load(canvasId: string): Promise<void> | undefined {
-    const workspaceId = store.canvasIfLoaded(canvasId)?.workspaceId
-    return workspaceId && (published.size || billingEnabled()) ? holdWorkspace(workspaceId) : undefined
-  },
-  evict() {
-    const open = new Set([...store.canvases.values()].map((canvas) => canvas.workspaceId))
-    for (const workspaceId of heldWorkspaces.keys()) if (!open.has(workspaceId)) heldWorkspaces.delete(workspaceId)
-  },
 }
 
 /** What a canvas has published, whether or not anyone may use it right now. */
@@ -164,11 +127,10 @@ export function landingPageOf(canvas: Canvas): string | undefined {
 export function libraryBlock(
   canvas: Pick<Canvas, 'workspaceId'>,
 ): { reason: 'no_workspace' } | { reason: 'plan_required'; workspaceId: string } | null {
-  if (!canvas.workspaceId) return { reason: 'no_workspace' }
-  const workspace = getWorkspace(canvas.workspaceId)
-  if (!workspace) return { reason: 'no_workspace' }
-  const active = heldWorkspaces.get(workspace.id)?.active ?? !billingEnabled()
-  return active ? null : { reason: 'plan_required', workspaceId: workspace.id }
+  const { workspaceId } = canvas
+  if (!workspaceId) return { reason: 'no_workspace' }
+  const active = heldWorkspace(workspaceId)?.active ?? !billingEnabled()
+  return active ? null : { reason: 'plan_required', workspaceId }
 }
 
 export interface Library {
@@ -183,7 +145,7 @@ type LibraryUser = Pick<Canvas, 'id' | 'workspaceId' | 'folderId'>
  *  level, undefined when its folder is gone or was never read. */
 function rootOf(canvas: Pick<Canvas, 'workspaceId' | 'folderId'>) {
   if (!canvas.folderId) return null
-  const held = heldWorkspaces.get(canvas.workspaceId ?? '')
+  const held = heldWorkspace(canvas.workspaceId ?? '')
   return held && topFolder(held.folders, canvas.folderId)
 }
 

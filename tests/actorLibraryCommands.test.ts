@@ -42,7 +42,8 @@ const propagation = await import('../server/canvas/frames/propagation.ts')
 const { runCanvasWrite, wireCanvasWrites } = await import('../server/canvas/canvasWrites.ts')
 const { createComponentFromHtml, deleteComponent, publishToLibrary, updateComponent } =
   await import('../server/canvas/components/componentActions.ts')
-const { libraryWorkspaces, unpublishLibrary } = await import('../server/canvas/components/componentLibrary.ts')
+const { unpublishLibrary } = await import('../server/canvas/components/componentLibrary.ts')
+const { workspacesInUse } = await import('../server/canvas/heldWorkspaces.ts')
 const { forgetPeopleAccess } = await import('../server/workspaces/accessReads.ts')
 const { libraryAttachmentFor, libraryDryRunCommand, runResolvingLibraries, withLibraryAttached } =
   await import('../server/canvas/components/libraryAttachment.ts')
@@ -96,7 +97,7 @@ async function workspaceCanvas(name: string) {
 async function onPlan(active: boolean) {
   plan.active = active
   forgetPeopleAccess()
-  await libraryWorkspaces.load(consumerId)
+  await workspacesInUse.load(consumerId)
 }
 
 const defs = (canvasId: string) => store.getComponents(canvasId)
