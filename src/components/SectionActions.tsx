@@ -76,7 +76,6 @@ function SectionSubmenu({
       </Sub>
     )
 
-  // On narrow canvases a flyout can run off either side of its parent menu.
   return (
     <>
       <Item

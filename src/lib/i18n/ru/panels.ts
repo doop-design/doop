@@ -163,6 +163,7 @@ export const panels: Catalog['panels'] = {
   activityRetry: 'Повторить',
   activityEmpty: 'Событий пока нет. Добавьте фрейм или подключите агента.',
   promptSendFailed: 'Что-то пошло не так. Попробуйте снова',
+  promptEmptySections: 'Выберите одну секцию или дождитесь загрузки фреймов.',
   promptTooManyTargets: 'Лимит объектов на запрос — {count}.',
   promptRemoveSelectionScope: 'Снять ограничение по выделению',
   promptSelectionCount: 'Выбрано объектов — {count}',

@@ -163,6 +163,7 @@ export const panels = {
   activityEmpty: 'No activity yet. Add a frame, or connect an agent.',
 
   promptSendFailed: 'Something went wrong — try again',
+  promptEmptySections: 'Select a single section or wait for the frames to load.',
   promptTooManyTargets: 'Select up to {count} targets per prompt.',
   promptRemoveSelectionScope: 'Remove selection scope',
   promptSelectionCount: '{count} items selected',

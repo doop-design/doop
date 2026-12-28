@@ -67,5 +67,5 @@ export const sectionToolDescriptions = {
   update_section:
     'Rename or style a section (null restores a style default). Set x or y to move it with nested sections and unlocked frames. Width and height resize only the section. Use fit_to_content or align separately from bounds. Pass pageId if the section ID occurs on multiple pages.',
   delete_section:
-    'Remove a section and keep all frames and nested sections in place. Pass pageId if the section ID occurs on multiple pages.',
+    'Remove a section and keep all frames and nested sections in place. If it has a handoff, ask an approver to clear it first. Pass pageId if the section ID occurs on multiple pages.',
 }

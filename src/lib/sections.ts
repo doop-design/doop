@@ -36,7 +36,6 @@ export function selectedBranch(state = useStore.getState()) {
   return sectionBranches(pageSections(state) ?? [], activePageFrames(state), state.selectedSectionIds)
 }
 
-/** An empty section must never fall back to the whole page during export. */
 export function sectionExportFrames() {
   if (!useStore.getState().selectedSectionId) return null
   return selectedBranch().frames

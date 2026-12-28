@@ -12,7 +12,6 @@ type SnapOptions = {
   includeSections?: boolean
 }
 
-/** Read stationary geometry live, even when a collaborator moves a target during the drag. */
 export function canvasSnapTargets(
   { frames, sections, includeSections = true }: SnapOptions = {},
   copies: readonly CanvasSection[] = [],
@@ -29,7 +28,6 @@ export function canvasSnapTargets(
   return { sections: stationary, frames: boxes, all: [...stationary, ...boxes] }
 }
 
-/** Alignment crosses boundaries, equal gaps only compare siblings in the same flow. */
 export function spacingPeers(box: Rect, targets: ReturnType<typeof canvasSnapTargets>, kind: 'section' | 'frame') {
   const { sections, frames } = targets
   const x = box.x + box.width / 2

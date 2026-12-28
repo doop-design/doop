@@ -423,7 +423,6 @@ function describe(i: Interaction): LinkLabel | null {
 
 type LinkTarget = { box: Frame | CanvasSection; destination: Pick<Interaction, 'target' | 'section'> }
 
-/** Drag to a frame, a section title or the empty space inside a section. */
 function ConnectHandle({
   frame,
   selector,

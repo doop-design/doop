@@ -35,8 +35,6 @@ function reviewPage(page: CanvasPageInfo, designDigest: DesignDigest) {
     const { sections, parentById, frames } = contents
     const section = sections[0]!
     const record = page.sectionHandoffs?.find((r) => r.sectionId === section.id)
-    // A whole flow can move without changing any of its designs. Comment anchors
-    // are annotations, while a new screen or a different nested flow changes scope.
     const children = sections.slice(1).map((s) => [s.id, parentById.get(s.id)?.id] as const)
     const screens = frames.map((frame) => {
       let design = designs.get(frame.id)
@@ -66,8 +64,6 @@ export function handoffDigest(html: string, resources: FrameResources) {
   return digest(composeFrameHtml(html, resources).replace(stamp, ''))
 }
 
-// Client frames and their shared styles are immutable. A token or component
-// edit can change a design without replacing the frame itself.
 const cache = new WeakMap<Frame, FrameResources & { hash: string }>()
 export function handoffDesigns(resources: FrameResources): DesignDigest {
   return (frame) => {

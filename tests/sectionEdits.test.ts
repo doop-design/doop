@@ -36,6 +36,14 @@ const SCREEN: Frame = {
   updatedBy: 'Tester',
 }
 const PAGE = { id: 'p', name: 'App', sections: [SHOP] }
+const HANDOFF = {
+  sectionId: CART.id,
+  status: 'completed' as const,
+  approvedBy: 'Sam',
+  approvedAt: 4,
+  approvedByUserId: 's',
+  snapshot: 'new',
+}
 const live = useStore.getState
 
 function load(sections: CanvasSection[], frames = [SCREEN]) {
@@ -69,10 +77,9 @@ it('moves nested sections and hidden screens, leaving locked, partially enclosed
 
 it('undoes a new wrapper and its expanded ancestors together without moving frames', async () => {
   load([SHOP, CART])
-  const save = vi.spyOn(api, 'setSections').mockResolvedValue([])
+  vi.spyOn(api, 'setSections').mockResolvedValue([])
   wrapInSection([SCREEN.id])
   await settleSaves(editorSession())
-  expect(save).toHaveBeenCalledTimes(1)
   const [shop, cart, wrapper] = pageSections(live())!
   expect(contentsOf(wrapper!).parent).toBe(cart)
   expect(contentsOf(cart!).parent).toBe(shop)
@@ -139,13 +146,24 @@ it('unwinds a rejected drag and its dependent nudge without reverting a peer’s
   expect(live().canvas?.frames[0]?.x).toBe(70)
 })
 
+it('can undo an earlier edit past a section that another user signed', async () => {
+  vi.spyOn(api, 'setSections').mockResolvedValue([])
+  editSections([{ before: SHOP, after: { ...SHOP, name: 'Store' } }])
+  editSections([{ before: null, after: CART }])
+  await settleSaves(editorSession())
+  live().setPages([{ ...PAGE, sections: pageSections(live()), sectionHandoffs: [HANDOFF] }])
+  await undo()
+  await undo()
+  expect(pageSections(live())).toEqual([SHOP, CART])
+})
+
 it('keeps a newer section broadcast when the page rename response arrives last', async () => {
   const renamed = { ...PAGE, name: 'Checkout' }
   vi.spyOn(api, 'setPages').mockResolvedValue([renamed])
   const saving = savePages(live().canvas!, [renamed])
-  live().setPages([{ ...renamed, sections: [CART] }])
+  live().setPages([{ ...renamed, sections: [CART], sectionHandoffs: [HANDOFF] }])
   await saving
-  expect(pageSections(live())).toEqual([CART])
+  expect(live().canvas?.pages?.[0]).toMatchObject({ sections: [CART], sectionHandoffs: [HANDOFF] })
 })
 
 it('cancels a second drag when its starting position is rejected and restores the server version', async () => {

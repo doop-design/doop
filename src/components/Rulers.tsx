@@ -45,7 +45,6 @@ interface Box {
   height: number
 }
 
-/** Count from the selection's top-left, or the world origin when nothing is selected. */
 function rulerSelection(): Box | null {
   const state = useStore.getState()
   if (state.selectedSectionId) {
@@ -66,9 +65,6 @@ function overRuler(axis: Axis, clientX: number, clientY: number): boolean {
   return axis === 'h' ? clientY <= box.bottom : clientX <= box.right
 }
 
-/** Drag a guide: a new one out of a ruler (`before` null), or an existing
- *  one across the canvas. It lands as one undo step; dropped on its ruler it
- *  is gone. Alt places it freely, otherwise it snaps to frames and sections. */
 function dragGuide(e: ReactPointerEvent<HTMLElement>, stage: HTMLElement, axis: Axis, before: CanvasGuide | null) {
   const { canvas, activePageId } = useStore.getState()
   if (canvas && activePageId && e.button === 0) trackGuide(e, stage, axis, before, canvas.id, activePageId)

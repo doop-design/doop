@@ -112,7 +112,6 @@ export function selectedParentSection() {
   return frame && frameSection(frame, sections)
 }
 
-/** Shift+Enter walks from a layer to its frame, then up through the owning sections. */
 export function exitSelection(): boolean {
   const t = target()
   if (!t?.selector || t.pageLevel) {

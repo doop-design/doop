@@ -46,8 +46,6 @@ function snapshotPage(canvas: Canvas, page: CanvasPageInfo) {
   }
 }
 
-/** Resolve sections against the same geometry as the worker's document snapshot.
- * Simultaneous scans may share HTML while their section memberships differ. */
 export async function prototypeReport(canvas: Canvas) {
   const names = new Map(canvas.frames.map((f) => [f.id, f.name]))
   const snapshots = canvasPages(canvas).map((page) => snapshotPage(canvas, page))

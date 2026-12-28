@@ -162,6 +162,7 @@ export const panels: Catalog['panels'] = {
   activityEmpty: '暂无动态。添加一个画框，或连接一个 Agent。',
 
   promptSendFailed: '出错了，请重试',
+  promptEmptySections: '请选择单个分区，或等待画框加载完成。',
   promptTooManyTargets: '每次提示最多选择 {count} 个目标。',
   promptRemoveSelectionScope: '移除选区范围',
   promptSelectionCount: '已选 {count} 项',

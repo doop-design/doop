@@ -351,8 +351,6 @@ export function recordPageCopy(
   })
 }
 
-/** Undo removes the section first so a peer's rename stops us before deleting any screens.
- * Redo reuses the linked-frame batch so every internal prototype target follows the new ids. */
 export function recordSectionCopy(section: Command<'sections'>, frames: Frame[], paste?: SectionPaste): Entry {
   const entry: Entry = {
     type: 'transfer',

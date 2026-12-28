@@ -12,7 +12,6 @@ function neighbors(row: Span[], start: number, end: number) {
   return { before, after }
 }
 
-/** Center between two neighbors or extend the nearest pair's spacing along the same row. */
 export function equalSpacing(rect: Rect, peers: readonly Rect[], key: 'x' | 'y', tolerance: number) {
   const horizontal = key === 'x'
   const size = horizontal ? 'width' : 'height'

@@ -33,6 +33,7 @@ export const stage: Catalog['stage'] = {
   sectionRemoveMany: 'Remover seções e manter os frames',
   sectionSelect: 'Selecionar frames',
   sectionSaveFailed: 'Não foi possível salvar a seção. Tente novamente.',
+  sectionClearHandoff: 'Um aprovador precisa limpar o status de entrega antes de remover esta seção ou a página dela.',
   sectionConflict: 'A seção ou seus frames mudaram. Tente novamente.',
   sectionLimit: 'Uma página pode ter até {count} seções.',
   sectionZoom: 'Ampliar seção',

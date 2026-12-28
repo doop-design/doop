@@ -95,7 +95,6 @@ export function setFlowStart(canvasId: string, pageId: string, frameId: string |
   })
 }
 
-/** The full-page player for a canvas, optionally opening on one frame or section. */
 export function prototypePath(canvasId: string, target?: string | SectionDestination): string {
   const base = '/c/' + encodeURIComponent(canvasId) + '/proto'
   if (!target) return base

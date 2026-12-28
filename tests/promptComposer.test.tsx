@@ -209,6 +209,24 @@ describe('the Agents tab composer', () => {
     )
   })
 
+  it('does not send a canvas-wide edit for two empty sections', async () => {
+    const empty = { id: 'one', name: 'A', x: 0, y: 0, width: 100, height: 100 }
+    const sections = [empty, { ...empty, id: 'two', x: 200 }]
+    useStore.setState({
+      canvas: { ...canvas, pages: [{ id: 'mobile', name: 'Mobile', sections }], frames: [] },
+      activePageId: 'mobile',
+    })
+    useStore.getState().selectSections(['one', 'two'])
+    await render()
+    await type('add a login form')
+    await press('Enter')
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    await press('Escape')
+    await act(async () => useStore.getState().upsertFrame(frameOn('c1', 'a')))
+    await press('Enter')
+    expect(mocks.addCard).toHaveBeenCalledWith('c1', 'add a login form', ['doop'], [], undefined, undefined)
+  })
+
   it('scopes the card to the selected frame', async () => {
     useStore.setState({
       canvas: {

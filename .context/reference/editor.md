@@ -335,7 +335,8 @@ page: [INDEX.md](INDEX.md).
 
 - **Dev handoff** in Section properties is a separate sign-off for each section. An approver
   can choose **Ready for dev**, **Completed** or **Clear status**, add an optional note and
-  confirm. This leaves the statuses of nested sections and individual frames untouched.
+  confirm. An approver must clear a handoff before anyone can remove its section or page.
+  Ungrouping a parent keeps the statuses of nested sections and individual frames intact.
   The frame count includes hidden and locked frames across the entire branch. Expand it
   to see each frame's workspace status and jump to visible frames. Viewers can read the
   status, author, timestamp and note. The **Section handoffs** menu in Pages opens a marked

@@ -329,7 +329,6 @@ export function useFrameDrag({
       /* the guides and every frame of the group change in one store update: each one
          has every subscriber on the canvas check again */
       if (mode === 'move') {
-        // Snap the visible bounds, then translate the original boxes without changing their rotation.
         const sdx = raw.x - orig.x + (snapped.x - bounds.x)
         const sdy = raw.y - orig.y + (snapped.y - bounds.y)
         const patches = Object.fromEntries(group.map((g) => [g.id, { x: g.orig.x + sdx, y: g.orig.y + sdy }]))

@@ -3,7 +3,6 @@ import { equalSpacing } from './equalSpacing'
 import type { ResizeHandle } from './elementResize'
 import { MIN_FRAME_SIZE, movingEdges } from './frameResize'
 
-// The same screen-space tolerance applies to frames, sections, elements and drawing tools.
 const SNAP_PX = 8
 
 export interface SnapGuide {
@@ -69,10 +68,6 @@ function alignmentGuide(axis: SnapGuide['axis'], target: Target, from: number, s
   return { axis, at: target.at, from: Math.min(from, target.from), to: Math.max(from + size, target.to) }
 }
 
-/** Snap a dragged rect to frames, sections and ruler guides. An axis lock ignores the other axis.
- *  Moving considers the frame's start/center/end on both axes; resizing only
- *  the edges the handle drags (the right/bottom ones by default). `zoom`
- *  converts the screen-px tolerance to world units. */
 export function snapFrame(
   mode: 'move' | 'resize',
   rect: Rect,
@@ -138,7 +133,6 @@ export function snapDrawing(
     const b = closest([0], pointer[key], targets, tol)?.target
     const start = a?.at ?? origin[key]
     const end = b?.at ?? pointer[key]
-    // A narrow drag can put both corners within reach of the same line.
     if (start === end && origin[key] !== pointer[key]) {
       return { at: Math.min(origin[key], pointer[key]), size: Math.abs(pointer[key] - origin[key]), hits: [] }
     }

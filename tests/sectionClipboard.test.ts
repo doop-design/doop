@@ -281,31 +281,23 @@ it('rejects malformed clipboard layouts before creating anything', async () => {
   expect(api.setSections).not.toHaveBeenCalled()
 })
 
-it.each(['occupied', 'moved', 'removed', 'page deleted'])(
-  'declines a frame paste redo if its target is %s',
-  async (change) => {
-    copyFrames([screen])
-    state().setActivePage('q')
-    state().setSectionsLocal('q', [outer])
-    state().selectSection(outer.id)
-    pasteIntoSection(outer)
-    await settleSaves(editorSession())
-    const copy = contentsOf(outer).frames[0]!
-    await undo()
-    expect(contentsOf(outer).frames).toHaveLength(0)
-    if (change === 'occupied') state().upsertFrame({ ...copy, id: 'peer' })
-    if (change === 'moved') state().setSectionsLocal('q', [{ ...outer, x: outer.x + 1000 }])
-    if (change === 'removed') state().setSectionsLocal('q', [])
-    if (change === 'page deleted')
-      state().setPages(
-        state().canvas!.pages!.filter((p) => p.id !== 'q'),
-        'c',
-      )
-    await redo()
-    expect(api.createFrame).toHaveBeenCalledOnce()
-    expect(editorSession().history.undo).toHaveLength(0)
-  },
-)
+it.each(['occupied', 'moved', 'removed'])('declines a frame paste redo if its target is %s', async (change) => {
+  copyFrames([screen])
+  state().setActivePage('q')
+  state().setSectionsLocal('q', [outer])
+  state().selectSection(outer.id)
+  pasteIntoSection(outer)
+  await settleSaves(editorSession())
+  const copy = contentsOf(outer).frames[0]!
+  await undo()
+  expect(contentsOf(outer).frames).toHaveLength(0)
+  if (change === 'occupied') state().upsertFrame({ ...copy, id: 'peer' })
+  if (change === 'moved') state().setSectionsLocal('q', [{ ...outer, x: outer.x + 1000 }])
+  if (change === 'removed') state().setSectionsLocal('q', [])
+  await redo()
+  expect(api.createFrame).toHaveBeenCalledOnce()
+  expect(editorSession().history.undo).toHaveLength(0)
+})
 
 it('cleans up an in-flight branch redo when a peer fills the destination', async () => {
   state().selectSection(inner.id)

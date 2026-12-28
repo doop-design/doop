@@ -59,7 +59,6 @@ export function useSectionDrag(stage: RefObject<HTMLDivElement | null>) {
     const contents = section && !handle ? selectedBranch() : null
     const bounds = contents && boundsOf(selectedSections())
     let copying = false
-    // A resize leaves the children in place, so its edges can snap to them.
     const moving = {
       sections: new Set(contents?.sections.map((s) => s.id) ?? (section ? [section.id] : [])),
       frames: new Set(contents?.frames.filter((f) => !f.locked).map((f) => f.id)),

@@ -57,7 +57,6 @@ function authorLine(t: Translate, record: SectionHandoff) {
   })
 }
 
-// A frame can belong to every enclosing section. Share one membership pass across the rail and canvas.
 type PageReview = Pick<State, 'pendingFrames' | 'stalePages'> & { marks: Map<string, Summary> | undefined }
 const summaries = new WeakMap<ClientCanvas, Map<string, PageReview>>()
 function signedSections(canvas: ClientCanvas, page: CanvasPageInfo, { pendingFrames, stalePages }: State) {

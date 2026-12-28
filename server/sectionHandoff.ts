@@ -67,8 +67,6 @@ export async function withSectionReview<T>(
     const members = sectionContents(start.section, start.page.sections ?? [], start.frames).frames
     const { resources, designs } = await prepareDesigns(canvas, members)
 
-    // Review live membership immediately before writing. A worker result is
-    // valid only for the exact document and shared styles it expanded.
     const current = target(canvas, pageId, sectionId)
     if (!current) return work()
     const { page, section, frames } = current

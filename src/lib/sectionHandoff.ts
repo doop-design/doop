@@ -42,7 +42,6 @@ export async function saveSectionHandoff(
   try {
     const { handoff } = await mutation.track(api.setSectionHandoff(canvas.id, pageId, sectionId, status, version, note))
     if (!mutation.current()) return false
-    // A newer room update or a concurrent section move may have beaten this response.
     const live = useStore.getState().canvas!
     const pages = live.pages?.map((p) => {
       if (p.id !== pageId || !p.sections?.some((item) => item.id === sectionId)) return p

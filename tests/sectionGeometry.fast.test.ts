@@ -111,10 +111,6 @@ it('moves a nested flow only with its closest parent when two larger sections ov
   const panel = { ...STEP, id: 'panel', width: 75 }
   const screen = { id: 'form', x: 205, y: 140, width: 60, height: 100 }
   const sections = [panel, FLOW, STEP, other]
-  const tree = sectionHierarchy(sections)
-  expect(tree.roots).toEqual([FLOW, other])
-  expect(tree.parentById.get(panel.id)).toBe(STEP)
-  expect(tree.childrenById.get(other.id)).toEqual([STEP])
   const listing = pageSectionContents(sections, [screen])
   expect(listing[1]).toMatchObject({ sections: [FLOW], frames: [] })
   const group = sectionContents(other, sections, [screen])

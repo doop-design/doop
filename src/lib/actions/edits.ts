@@ -710,8 +710,6 @@ export const textCase = (value: 'uppercase' | 'lowercase' | 'capitalize' | 'none
 export const fontSizeBy = (step: number) =>
   styleEach((info) => (info.fontSize ? { 'font-size': `${Math.max(1, info.fontSize + step)}px` } : null))
 
-/* ---- copy and paste properties ---- */
-
 const VISUAL_PROPERTIES = [
   'background-color',
   'background-image',
@@ -745,7 +743,6 @@ const STYLE_CLIP_KEY = 'doop:style-clip'
 
 type SectionStyle = Pick<CanvasSection, 'color' | 'fillOpacity' | 'stroke' | 'strokeWidth' | 'borderRadius'>
 
-// Include missing values so a default or automatic style clears the previous override.
 function sectionStyle({ color, fillOpacity, stroke, strokeWidth, borderRadius }: SectionStyle) {
   return { color, fillOpacity, stroke, strokeWidth, borderRadius }
 }

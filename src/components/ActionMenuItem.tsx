@@ -18,10 +18,6 @@ export function ActionHint({ id }: { id: string }) {
   return chord ? <MenuHint>{chordHint(chord)}</MenuHint> : null
 }
 
-/** A menu row that runs a registry command on the selection: its
- *  name, chord and enabled state come from the registry, so the menu, the
- *  keyboard and the main menu cannot drift apart. The right-click picked the
- *  layer or frame first, so the selection is what was clicked. */
 export function ActionMenuItem({
   id,
   label,
@@ -83,7 +79,6 @@ export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
   )
 }
 
-/** "Set as thumbnail" (or back to the default): shown at once, put back if the save fails. */
 async function setThumbnail(frame: Frame, picked: boolean) {
   const s = useStore.getState()
   const before = s.canvas?.thumbnailFrameId ?? null
@@ -92,7 +87,6 @@ async function setThumbnail(frame: Frame, picked: boolean) {
   try {
     await api.setCanvasThumbnail(frame.canvasId, next)
   } catch (err) {
-    /* only on the canvas it was changed on: another one opened meanwhile keeps its own */
     const current = useStore.getState()
     if (current.canvas?.id === frame.canvasId && (current.canvas.thumbnailFrameId ?? null) === next)
       current.setThumbnailLocal(before)

@@ -10,7 +10,6 @@ export interface MeasurePointer {
   y: number
   /** a button is down: a drag owns ⌥ (no snapping, a free handle) */
   pressed: boolean
-  /** Over a frame, the canvas paper or a section label. */
   onCanvas: boolean
 }
 

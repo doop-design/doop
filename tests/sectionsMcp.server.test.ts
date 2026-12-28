@@ -267,7 +267,22 @@ it('reviews the current nested flow across agent and HTTP handoff, reloads and c
   await call('set_section_handoff', { ...target, status: null, expectedVersion: (await read()).expectedVersion })
   expect((await read()).status).toBeNull()
   expect((await read(inner.id)).status).toBe('changed')
-  await call('delete_section', { ...target, section_id: inner.id })
+  const nested = { pageId, section_id: inner.id }
+  await expect(call('delete_section', nested)).rejects.toThrow('handoff')
+  const signed = (await (await owner.get(base)).json()).pages
+  const section = signed[0].sections.find((s: { id: string }) => s.id === inner.id)
+  const removal = await owner.put(`${base}/pages/${pageId}/sections`, {
+    changes: [{ before: section, after: null }],
+    frames: [],
+  })
+  expect(removal.status).toBe(403)
+  await owner.patch(`/api/frames/${screen.id}`, { pageId: copy.page.id })
+  const drop = await owner.put(base + '/pages', { expectedPages: signed, pages: [copy.page] })
+  expect(drop.status).toBe(403)
+  const protectedReview = await read(inner.id)
+  expect(protectedReview.lastHandoff.note).toBe(ready.note)
+  await call('set_section_handoff', { ...nested, status: null, expectedVersion: protectedReview.expectedVersion })
+  await call('delete_section', nested)
   const pages = (await (await owner.get(base)).json()).pages
   expect(pages[0].sectionHandoffs).toBeUndefined()
 })

@@ -53,6 +53,11 @@ export function mountPageRoutes(app: express.Express): void {
       return res
         .status(409)
         .json({ error: 'Pages changed since you opened them. Please try again.', pages: canvasPages(canvas) })
+    if (current.some((page) => page.sectionHandoffs?.length && !pages.some((p) => p.id === page.id)))
+      return res.status(403).json({
+        error: 'An approver must clear the section handoffs before deleting this page.',
+        code: 'section_handoff',
+      })
     const firstId = canvas.pages?.[0]?.id ?? `${canvas.id}:page1`
     if (canvas.frames.some((f) => !pages.some((p) => p.id === (f.pageId ?? firstId)))) {
       return res.status(400).json({ error: 'Move the frames to another page before deleting this page.' })
@@ -97,6 +102,7 @@ export function mountPageRoutes(app: express.Express): void {
     const result = await store.queuePageWrite(canvas.id, () => writeSections(canvas, req.params.pageId, body, actor))
     if (result.ok) return res.json(result.sections)
     const { status, error, sections } = result
+    if (status === 403) return res.status(status).json({ error, code: 'section_handoff' })
     if (status !== 409) return res.status(status).json({ error })
     const positions = body.frames.flatMap(({ id }) => {
       const frame = store.getFrame(id)

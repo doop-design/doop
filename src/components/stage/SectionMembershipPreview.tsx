@@ -111,7 +111,6 @@ export function SectionMembershipPreview({
       if (from?.id !== to?.id) changes.push({ item, from, to })
     }
   }
-  // Compare stationary frames at their live positions so a peer's drag never reads as ours.
   const translated = new Map(draft?.frames.map(({ id, before }) => [id, before]))
   for (const item of canvas.frames) {
     if (item.hidden || (drag && !originals.has(item.id)) || framePageId(canvas, item) !== pageId) continue

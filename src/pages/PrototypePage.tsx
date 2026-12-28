@@ -10,15 +10,6 @@ import { Button } from '../components/ui/button'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import { useT } from '@/lib/i18n'
 
-/**
- * /c/<canvasId>/proto[?frame=<id>|?page=<id>&section=<id>] — the prototype player as a
- * page of its own, the link to hand to someone who should click through the
- * flow. It joins the canvas room like the editor (the server's canvas access
- * gate decides who gets in, and frames stay live) but draws no editor chrome.
- * Without a frame it opens on the page's flow start. `guest`: a signed-out
- * visitor, let in only while the canvas is shared by link; refused, App swaps
- * in the sign-in form.
- */
 export function PrototypePage({ canvasId, guest = false }: { canvasId: string; guest?: boolean }) {
   const canvas = useStore((s) => s.canvas)
   const notFound = useStore((s) => s.canvasNotFound)
@@ -72,7 +63,6 @@ export function PrototypePage({ canvasId, guest = false }: { canvasId: string; g
         </AuthCard>
       </AuthScreen>
     )
-  // Page edits while playing must not close the player or replace its starting point.
   setOpening({ frameId: start.id, section })
   return null
 }

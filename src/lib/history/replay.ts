@@ -1,5 +1,5 @@
 import { checkPaste, pasteTarget } from '../sectionPaste'
-import { saveSections } from '../sectionEdits'
+import { handoffRefused, removesHandoff, saveSections } from '../sectionEdits'
 import { loadFramePages } from '../ws'
 import { reverseProperty } from '../propertyEdits'
 import { discardCopies } from '../copiedFrames'
@@ -76,6 +76,11 @@ function settled({ missing, error }: Awaited<ReturnType<typeof settle>>, applied
   return applied
 }
 
+function skipSignedRemoval() {
+  useStore.getState().pushNotice(t('stage.sectionClearHandoff'))
+  return null
+}
+
 function groupOf(entries: Entry[], ordered: boolean): Entry | null {
   const [first, ...rest] = entries
   if (!first) return null
@@ -102,6 +107,7 @@ async function applyOrdered(entries: Entry[], direction: Direction): Promise<Ent
     const outcome = await settle(dependents, 'redo')
     return settled(outcome, groupOf(first ? [first, ...outcome.ok] : outcome.ok, true))
   }
+  if (prerequisite.type === 'pages' && removesHandoff(prerequisite, true)) return skipSignedRemoval()
   const { ok } = await settle(dependents, 'undo')
   if (session.disposed) return null
   try {
@@ -136,7 +142,6 @@ async function applyTransfer(e: Command<'transfer'>, direction: Direction) {
     const batch = entries.filter((child): child is Command<'create' | 'delete'> => child.type === creating)
     const paste = direction === 'redo' ? e.replacement.paste : undefined
     if (batch.length || paste) {
-      // Keep the new screens provisional until their sections are saved too.
       const branch = entries.find((child) => child.type === 'sections')
       if (branch && !useStore.getState().canvas?.pages?.some((page) => page.id === branch.pageId)) {
         useStore.getState().pushNotice(t('stage.sectionConflict'))
@@ -208,14 +213,18 @@ export async function apply(e: Entry, direction: Direction, guarded = false): Pr
       return settled(outcome, groupOf(outcome.ok, false))
     }
     case 'pages':
-      return applyPages(e, direction)
     case 'sections': {
       const session = editorSession()
+      const undo = direction === 'undo'
+      if (removesHandoff(e, undo)) return skipSignedRemoval()
       try {
-        await saveSections(e, direction === 'undo')
+        if (e.type === 'pages') return await applyPages(e, direction)
+        await saveSections(e, undo)
         return e
       } catch (error) {
         if (session.disposed) return null
+        if (handoffRefused(error)) return skipSignedRemoval()
+        if (e.type === 'pages') throw error
         if (isConflict(error)) {
           useStore.getState().pushNotice(t('stage.sectionConflict'))
           return null

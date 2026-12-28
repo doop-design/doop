@@ -78,7 +78,6 @@ function applyLocal({ canvasId, pageId, changes, frames }: Edit) {
 type FrameDrag = { frames: readonly Frame[]; copy: boolean }
 export const useFrameSectionDrag = create<FrameDrag | null>(() => null)
 
-/** Only the gesture and its mode live here. The overlay reads snapped positions from the canvas. */
 export function beginFrameSectionDrag(frames: readonly Frame[]) {
   if (!pageSections(useStore.getState())?.length) return
   const modes = { move: { frames, copy: false }, copy: { frames, copy: true }, embed: null }
@@ -158,10 +157,16 @@ export function installSavedPages(canvasId: string, saved: CanvasPageInfo[], ref
   const live = canvasPages(state.canvas)
   const pages = saved.map((page) => {
     const current = live.find((p) => p.id === page.id)
-    if (!current || current.sections === page.sections) return page
-    if (refreshFrom && current.sections === refreshFrom.find((p) => p.id === page.id)?.sections) return page
-    const { sections: _old, ...rest } = page
-    return current.sections ? { ...rest, sections: current.sections } : rest
+    if (!current) return page
+    const previous = refreshFrom?.find((p) => p.id === page.id)
+    if (previous && current.sections === previous.sections && current.sectionHandoffs === previous.sectionHandoffs)
+      return page
+    const { sections: _sections, sectionHandoffs: _handoffs, ...rest } = page
+    return {
+      ...rest,
+      ...(current.sections && { sections: current.sections }),
+      ...(current.sectionHandoffs && { sectionHandoffs: current.sectionHandoffs }),
+    }
   })
   state.setPages(refreshFrom ? withPendingSections(pages) : pages, canvasId)
 }
@@ -214,6 +219,27 @@ function rollback(edit: Edit, error: unknown) {
   }
 }
 
+export function handoffRefused(error: unknown) {
+  return error instanceof ApiError && error.body.code === 'section_handoff'
+}
+
+export function removesHandoff(edit: Edit | Command<'pages'>, undo = false) {
+  const pages = useStore.getState().canvas?.pages
+  if (edit.type === 'pages') {
+    const from = undo ? edit.after : edit.before
+    const to = undo ? edit.before : edit.after
+    return pages?.some(
+      (page) => page.sectionHandoffs?.length && from.some((p) => p.id === page.id) && !to.some((p) => p.id === page.id),
+    )
+  }
+  const page = pages?.find((p) => p.id === edit.pageId)
+  return page?.sectionHandoffs?.some((record) =>
+    edit.changes.some(({ before, after }) =>
+      undo ? !before && after?.id === record.sectionId : !after && before?.id === record.sectionId,
+    ),
+  )
+}
+
 export function saveSections(entry: Edit, undo = false) {
   const edit = undo ? inverse(entry) : entry
   if (!applyLocal(edit)) return Promise.reject(new ApiError(409, t('stage.sectionConflict')))
@@ -252,6 +278,10 @@ export function editSections(changes: SectionChange[], frames: SectionFrameMove[
       return { ...change, index }
     }),
   }
+  if (removesHandoff(entry)) {
+    useStore.getState().pushNotice(t('stage.sectionClearHandoff'))
+    return
+  }
   const session = editorSession()
   push(entry)
   void saveSections(entry).catch((error: unknown) => {
@@ -260,7 +290,11 @@ export function editSections(changes: SectionChange[], frames: SectionFrameMove[
     useStore
       .getState()
       .pushNotice(
-        error instanceof ApiError && error.status === 409 ? t('stage.sectionConflict') : t('stage.sectionSaveFailed'),
+        handoffRefused(error)
+          ? t('stage.sectionClearHandoff')
+          : error instanceof ApiError && error.status === 409
+            ? t('stage.sectionConflict')
+            : t('stage.sectionSaveFailed'),
       )
   })
 }

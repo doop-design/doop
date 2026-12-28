@@ -66,7 +66,6 @@ function measureCanvasAt(world: { x: number; y: number }, sectionId?: string): S
   if (over) {
     target = s.selectedIds.includes(over.id) ? frameSection(selection, sections) : frameBounds(over)
   } else {
-    // A title sits outside its section. On bare paper, use the innermost section at the pointer.
     const section = sectionId
       ? sections.find((item) => item.id === sectionId)
       : sectionParent({ ...world, width: 0, height: 0 }, sections)

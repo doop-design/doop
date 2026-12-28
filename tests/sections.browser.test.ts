@@ -367,6 +367,13 @@ describe.skipIf(!findBrowserPath())('canvas sections', () => {
     await page.mouse.wheel({ deltaX: 520, deltaY: 0 })
     await expect.poll(async () => (await rect(box)).left).toBeCloseTo(-20, 0)
     expect((await rect(title)).left).toBeCloseTo(-20, 0)
+    await page.keyboard.press('F2')
+    const input = '[data-section-name]:focus'
+    await page.waitForSelector(input)
+    expect((await rect(input)).top).toBeGreaterThan(0)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Delete')
+    await expect.poll(names).toEqual([])
   })
 
   it('snaps a nested branch to a sibling without snapping to its own moving contents', async () => {

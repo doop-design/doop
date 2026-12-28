@@ -11,8 +11,6 @@ import { canEditOpenCanvas, useStore } from './store'
 const overlaps = (a: Box, b: Box) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
-// Only ancestors may surround the new branch. Even an empty, overlapping
-// section could claim a pasted screen.
 export function pasteObstacles(parent: CanvasSection, sections: CanvasSection[], frames: Frame[]) {
   return [
     ...sections.filter((s) => s.id !== parent.id && !sectionParent(parent, [s])),
@@ -43,7 +41,6 @@ export function pasteTarget({ pageId, parent, placement }: SectionPaste, created
   return target
 }
 
-// Check the parent on the server without making it part of the selection or undo.
 export function checkPaste(edit: Command<'sections'> | undefined, paste: SectionPaste | undefined, created: Frame[]) {
   if (!paste) return edit
   const parent = pasteTarget(paste, created)

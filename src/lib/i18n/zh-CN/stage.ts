@@ -32,6 +32,7 @@ export const stage: Catalog['stage'] = {
   sectionRemoveMany: '移除分区并保留画框',
   sectionSelect: '选择画框',
   sectionSaveFailed: '无法保存分区，请重试。',
+  sectionClearHandoff: '移除此分区或其所在页面之前，审批人须先清除交付状态。',
   sectionConflict: '分区或其中的画框已更改，请重试。',
   sectionLimit: '每个页面最多可有 {count} 个分区。',
   sectionZoom: '缩放至分区',

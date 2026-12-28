@@ -34,6 +34,7 @@ export const stage = {
   sectionRemoveMany: 'Remove sections and keep frames',
   sectionSelect: 'Select frames',
   sectionSaveFailed: 'Couldn’t save the section. Please try again.',
+  sectionClearHandoff: 'An approver must clear the handoff before removing this section or its page.',
   sectionConflict: 'This section or its frames changed. Please try again.',
   sectionLimit: 'A page can have up to {count} sections.',
   sectionZoom: 'Zoom to section',

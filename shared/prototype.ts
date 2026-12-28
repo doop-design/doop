@@ -1,4 +1,4 @@
-import type { Canvas, Frame } from './types.ts'
+import type { Canvas, Frame, SectionTarget } from './types.ts'
 import { canvasPages, pageFrames } from './pages.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { isCanvasElementHtml } from './canvasPreview.ts'
@@ -96,14 +96,14 @@ export const MAX_PROTO_DELAY = 600_000
 /** Matches every element that may carry an interaction. */
 export const PROTO_SELECTOR = `[${DOOP_ATTR.on}],[${DOOP_ATTR.interactions}]`
 
-export type SectionDestination = { pageId: string; sectionId: string }
+export type SectionDestination = SectionTarget
 
 function decodePage(value: string) {
   try {
     const id = decodeURIComponent(value)
     if (id.trim() && id.length <= 100 && !id.includes('\0')) return id
   } catch {
-    // A malformed escape invalidates just this interaction.
+    return undefined
   }
 }
 
@@ -121,7 +121,6 @@ export interface Interaction {
   action: ProtoAction
   /** a frame id (navigate, overlay, swap-overlay), a CSS selector (scroll-to) or an http(s) URL (url) */
   target?: string
-  /** A page-scoped Navigate destination in place of a fixed frame. */
   section?: SectionDestination
   transition: ProtoTransition
   duration: number
@@ -400,7 +399,6 @@ export function targetsFrame(i: Interaction): i is Interaction & { target: strin
 const A_TARGET =
   /\b(?:(navigate|swap-overlay|overlay):([\w-]{1,64})|section:([\w:.!~*()%-]{1,900})\/([\w-]{1,40}))(?![\w-])/g
 
-// Match whole actions so a URL fragment or a selector containing a target stays unchanged.
 const JSON_QUOTE = '(?:"|&quot;|&#0*34;|&#[xX]0*22;)'
 const JSON_ACTION = String.raw`${JSON_QUOTE}action${JSON_QUOTE}\s*:\s*${JSON_QUOTE}`
 const ACTION_VALUE = new RegExp(
@@ -414,13 +412,6 @@ const TARGET_ATTRS = new RegExp(
   'gi',
 )
 
-/**
- * Point the frame targets in copied HTML at the copies: every `navigate:`,
- * `overlay:` and `swap-overlay:` in a `data-doop-action` or `data-doop-interactions` value whose
- * frame is in `ids` takes the new id (entity-encoded JSON included); targets
- * outside the copy, and the rest of the document, stay as they are. Copied
- * pages keep section IDs. Copied sections take fresh IDs on their destination page.
- */
 export function remapFrameTargets(
   html: string,
   ids: ReadonlyMap<string, string>,
@@ -445,7 +436,6 @@ export function remapFrameTargets(
   )
 }
 
-/** Links in a compact instance can live in a prop, override or slot outside an action attribute. */
 export function namesFrame(text: string, ids: { has(id: string): boolean }, pageId?: string): boolean {
   for (const match of text.matchAll(A_TARGET)) {
     if (match[2] ? ids.has(match[2]) : pageId !== undefined && pageId === decodePage(match[3]!)) return true
@@ -453,7 +443,6 @@ export function namesFrame(text: string, ids: { has(id: string): boolean }, page
   return false
 }
 
-/** A component's template or default props can link to a copied frame or section. */
 export function opensFrame(
   { template, props }: { template: string; props: readonly unknown[] },
   ids: { has(id: string): boolean },
@@ -598,7 +587,6 @@ export interface PrototypeLink {
   fromFrameId: string
   element: string
   interaction: Interaction
-  /** A missing frame or unavailable section destination. */
   problem?: string
 }
 

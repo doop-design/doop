@@ -75,7 +75,6 @@ export function hasSectionClip() {
 
 const frameBox = (f: Screen) => rotatedBounds(f, f.rotation ?? 0)
 
-// Leave room for nested copies inside a larger parent, but never wrap an unrelated screen.
 function freePosition(box: Box, sections: readonly CanvasSection[], frames: readonly Frame[]) {
   let x = box.x
   const candidates = [...sections.filter((s) => !sectionParent(box, [s])), ...frames.map(frameBox)].sort(
@@ -93,7 +92,6 @@ function positionInside(parent: CanvasSection, box: Box, occupied: Box[]) {
   const dx = parent.width - box.width
   const dy = parent.height - box.height
   const padding = Math.max(0, Math.min(parent.padding ?? DEFAULT_SECTION_PADDING, dx / 2, dy / 2))
-  // At the topmost available spot, either the section edge or another item sits above us.
   const bottoms = [...new Set(occupied.map((b) => b.y + b.height))].sort((a, b) => a - b)
   occupied.sort((a, b) => a.x - b.x)
   for (const inset of new Set([padding, 0])) {
@@ -123,7 +121,6 @@ function createCopy(clip: Clip, at: Point | { inside: string }, explicitDrag = f
   if (!canvas || !pageId || !canEditOpenCanvas(initial)) return
   const canvasId = canvas.id
   const mutation = beginMutation(canvasId)
-  // Rapid pastes need the preceding copy's final bounds before choosing another free spot.
   const slot = reservePlacement(['section-copy:' + canvasId])
   async function save(pageId: string) {
     await slot.ready

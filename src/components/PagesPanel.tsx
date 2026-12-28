@@ -662,7 +662,6 @@ const SectionLink = memo(function SectionLink({
               onSectionFocus?.()
               return
             }
-            // Select immediately, but let a double-click rename without moving the camera.
             state.setActivePage(pageId)
             state.selectSection(section.id)
             zoom.current = window.setTimeout(() => {

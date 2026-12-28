@@ -14,7 +14,8 @@ import { pageSections, useSectionDraft } from '../../lib/sectionEdits'
 import { removeSelectedSections, fitSection, sectionOpacity } from '../../lib/sections'
 import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
-import type { WorldBox } from '../../lib/viewFit'
+import { useCamera } from '../../lib/camera'
+import type { StageInsets, WorldBox } from '../../lib/viewFit'
 import { composeFrame } from '../../lib/frameCompose'
 import { FrameLabelLayer } from '../FrameLabelLayer'
 import { FrameResizeHandles } from '../FrameResizeHandles'
@@ -28,6 +29,19 @@ import { useSectionDrag } from './useSectionDrag'
 import { useSectionTitles } from './useSectionTitles'
 
 const EMPTY_SECTIONS: CanvasSection[] = []
+
+function revealName(input: HTMLInputElement, layer: HTMLElement, insets: StageInsets) {
+  const bounds = layer.getBoundingClientRect()
+  const field = input.getBoundingClientRect()
+  function offset(start: number, end: number, low: number, high: number) {
+    return start < low || end > high ? (low + high - start - end) / 2 : 0
+  }
+  const dx = offset(field.left, field.right, bounds.left + insets.left, bounds.right - insets.right)
+  const dy = offset(field.top, field.bottom, bounds.top + insets.top, bounds.bottom - insets.bottom)
+  if (!dx && !dy) return
+  const { x, y, zoom } = useCamera.getState().viewport
+  useStore.getState().setViewport({ x: x + dx, y: y + dy, zoom })
+}
 
 function boxStyle(box: WorldBox) {
   return { left: box.x, top: box.y, width: box.width, height: box.height }
@@ -125,9 +139,10 @@ function SectionTitle({
       else if (
         s.selectedSectionIds.length === 1 &&
         (e.key === 'F2' || (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)))
-      )
+      ) {
+        if (controls.current) controls.current.inert = false
         setEditing(true)
-      else if (!nudge(e, section)) return
+      } else if (!nudge(e, section)) return
       else if (e.target instanceof HTMLButtonElement) controls.current?.focus({ preventScroll: true })
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -217,7 +232,13 @@ function SectionTitle({
   )
 }
 
-export const CanvasSections = memo(function CanvasSections({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
+export const CanvasSections = memo(function CanvasSections({
+  stage,
+  insets,
+}: {
+  stage: RefObject<HTMLDivElement | null>
+  insets: StageInsets
+}) {
   const labels = useContext(FrameLabelLayer)
   const sections = useStore(pageSections) ?? EMPTY_SECTIONS
   const titleLayer = useSectionTitles(sections, labels)
@@ -302,6 +323,9 @@ export const CanvasSections = memo(function CanvasSections({ stage }: { stage: R
         createPortal(
           <div
             ref={titleLayer}
+            onFocusCapture={({ target }) => {
+              if (target instanceof HTMLInputElement) revealName(target, labels, insets)
+            }}
             className="pointer-events-none absolute inset-0"
             style={{ translate: 'var(--vx, 0px) var(--vy, 0px)' }}
           >

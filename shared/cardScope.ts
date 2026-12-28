@@ -1,4 +1,4 @@
-import type { Canvas, CardScope, CardTarget, FrameCardScope, SectionCardScope } from './types.ts'
+import type { Canvas, CardScope, CardTarget, FrameCardScope, SectionTarget } from './types.ts'
 
 export const MAX_CARD_TARGETS = 128
 
@@ -22,7 +22,7 @@ export function scopeTargets(scope: FrameCardScope): CardTarget[] {
   return [...(scope.additionalTargets ?? []), scope]
 }
 
-export function scopedSection(canvas: Pick<Canvas, 'pages'> | undefined, { pageId, sectionId }: SectionCardScope) {
+export function scopedSection(canvas: Pick<Canvas, 'pages'> | undefined, { pageId, sectionId }: SectionTarget) {
   return canvas?.pages?.find((p) => p.id === pageId)?.sections?.find((section) => section.id === sectionId)
 }
 

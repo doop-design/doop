@@ -33,6 +33,7 @@ export const stage: Catalog['stage'] = {
   sectionRemoveMany: 'Удалить секции и оставить фреймы',
   sectionSelect: 'Выбрать фреймы',
   sectionSaveFailed: 'Не удалось сохранить секцию. Попробуйте ещё раз.',
+  sectionClearHandoff: 'Перед удалением секции или её страницы попросите утверждающего сбросить статус передачи.',
   sectionConflict: 'Секция или её фреймы изменились. Попробуйте ещё раз.',
   sectionLimit: 'На странице может быть до {count} секций.',
   sectionZoom: 'Показать секцию целиком',

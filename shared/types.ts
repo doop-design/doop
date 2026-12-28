@@ -153,6 +153,11 @@ export interface CommunityItem {
   frames: { id: string; name: string; width: number; height: number }[]
 }
 
+export interface SectionTarget {
+  pageId: string
+  sectionId: string
+}
+
 export interface CanvasSection {
   id: string
   name: string
@@ -172,7 +177,6 @@ export interface CanvasPageInfo {
   id: string
   name: string
   sections?: CanvasSection[]
-  /** Server-owned, independent of section geometry, copies and frame approvals. */
   sectionHandoffs?: SectionHandoff[]
   /** The Figma page whose coordinates this page uses across import requests. */
   figmaSource?: { fileKey: string; pageId: string }
@@ -547,12 +551,7 @@ export interface FrameCardScope extends CardTarget {
   additionalTargets?: CardTarget[]
 }
 
-export interface SectionCardScope {
-  pageId: string
-  sectionId: string
-}
-
-export type CardScope = FrameCardScope | SectionCardScope
+export type CardScope = FrameCardScope | SectionTarget
 
 export type RepoCardKind = 'sketch' | 'design-system'
 

@@ -68,7 +68,6 @@ function selectedIds(ids: readonly string[], childrenById: ReadonlyMap<string, C
   return inside
 }
 
-/** A frame belongs to the branch of its innermost owner, including when selected sections overlap. */
 export function sectionBranches<F extends SectionFrame>(
   page: readonly CanvasSection[],
   frames: readonly F[],
@@ -263,8 +262,6 @@ export function alignSectionContents(contents: ReturnType<typeof sectionContents
   const delta = start + space * factor
   if (Math.abs(delta) < EPSILON) return { changes: [], frames: [] }
   const move = translateSection({ sections: children, frames }, horizontal ? delta : 0, horizontal ? 0 : delta)
-  // A translated child must not leave a locked screen behind or pick up
-  // another flow's contents at its new position.
   const moved = new Map(move.changes.map(({ after }) => [after.id, after]))
   const proposed = contents.pageSections.map((s) => moved.get(s.id) ?? s)
   if (proposed.some((s) => sectionParent(s, proposed)?.id !== contents.parentById.get(s.id)?.id)) return 'conflict'

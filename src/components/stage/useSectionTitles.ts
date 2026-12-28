@@ -13,7 +13,6 @@ function positionTitles(titles: Title[], zoom: number) {
     const anchor = section.x * zoom
     let x = anchor
     let y = section.y * zoom - Math.max(ROW, 60 - (section.padding ?? DEFAULT_SECTION_PADDING) * zoom)
-    // Slide beside a neighbour only while the label still covers its own corner.
     for (const other of placed) {
       if (Math.abs(y - other.y) >= ROW || section.x + section.width > other.section.x) continue
       if (other.x - GAP >= anchor) x = Math.min(x, other.x - GAP - width)
@@ -38,14 +37,12 @@ export function useSectionTitles(sections: readonly CanvasSection[], layer: HTML
       byNode.set(node, title)
       return title
     })
-    // Place inner titles first so a crowded stack pushes its parents up.
     titles.sort(({ section: a }, { section: b }) => b.y - a.y || b.x - a.x || a.width * a.height - b.width * b.height)
     const update = () => positionTitles(titles, useCamera.getState().viewport.zoom)
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) byNode.get(entry.target)!.width = entry.contentRect.width
       update()
     })
-    // Offscreen controls should not take keyboard focus when tabbing through the canvas.
     const visibility = new IntersectionObserver((entries) => {
       for (const entry of entries) (entry.target as HTMLElement).inert = !entry.isIntersecting
     })

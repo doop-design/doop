@@ -1,7 +1,4 @@
-/* The View and zoom menus share these preferences per browser. */
-
 export interface ViewOptions {
-  /** Frames, sections and ruler guides. Editing inside a frame has its own snapping rules. */
   canvasSnapping: boolean
   printGuides: boolean
   pixelGrid: boolean

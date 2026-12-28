@@ -163,6 +163,7 @@ export const panels: Catalog['panels'] = {
   activityEmpty: 'Nenhuma atividade ainda. Adicione um frame ou conecte um agente.',
 
   promptSendFailed: 'Algo deu errado — tente de novo',
+  promptEmptySections: 'Selecione uma única seção ou aguarde o carregamento dos quadros.',
   promptTooManyTargets: 'Selecione até {count} itens por solicitação.',
   promptRemoveSelectionScope: 'Remover restrição à seleção',
   promptSelectionCount: '{count} itens selecionados',

@@ -15,8 +15,6 @@ export function sectionChoices(page: CanvasPageInfo) {
   return options
 }
 
-/** Each visit updates the containing section and its ancestors. Playback rechecks membership
- *  when following a link, so a moved or hidden frame can't pull the viewer outside the flow. */
 export function rememberSectionVisit(
   visits: Map<string, string>,
   canvas: Pick<Canvas, 'id' | 'pages' | 'frames'>,

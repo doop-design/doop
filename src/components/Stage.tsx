@@ -1122,7 +1122,7 @@ export function Stage({
             <CommentThreadLayer.Provider value={threadLayer}>
               <FrameLabelLayer.Provider value={labelLayer}>
                 <FramePopoverLayer.Provider value={popoverLayer}>
-                  <CanvasSections key={activePageId} stage={ref} />
+                  {!pageLoading && <CanvasSections key={activePageId} stage={ref} insets={insets} />}
                   <FrameStack layoutZoom={layoutZoom} onFollowLink={followFrameLink} onDrawn={framesDrawn} />
                 </FramePopoverLayer.Provider>
               </FrameLabelLayer.Provider>
@@ -1274,8 +1274,6 @@ export function Stage({
   )
 }
 
-/** The empty canvas's Paste, drawn when its menu opens: whether there is a
- *  section, frame or layer to paste is read then, as the Stage is not drawn again on a copy. */
 function PasteItem({ onSelect }: { onSelect: () => void }) {
   const t = useT()
   return (

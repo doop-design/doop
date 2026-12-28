@@ -9,11 +9,10 @@ import type { sectionEdit } from './sectionSchemas.ts'
 
 type Result =
   | { ok: true; sections: CanvasSection[] }
-  | { ok: false; status: 400 | 404 | 409; error: string; sections?: CanvasSection[] }
+  | { ok: false; status: 400 | 403 | 404 | 409; error: string; sections?: CanvasSection[] }
 
 const uncertain = new WeakSet<Canvas>()
 
-// queuePageWrite serializes section moves with page copies.
 export async function writeSections(
   canvas: Canvas,
   pageId: string,
@@ -29,6 +28,8 @@ export async function writeSections(
   const current = page.sections ?? []
   const sections = applySectionChanges(current, edit.changes)
   if (!sections) return { ok: false, status: 409, error: 'Sections changed. Please try again.', sections: current }
+  if (page.sectionHandoffs?.some((record) => !sections.some((s) => s.id === record.sectionId)))
+    return { ok: false, status: 403, error: 'An approver must clear the handoff before removing this section.' }
   if (sections.length > MAX_SECTIONS)
     return { ok: false, status: 400, error: `A page holds at most ${MAX_SECTIONS} sections.` }
   if (edit.frames.length) {

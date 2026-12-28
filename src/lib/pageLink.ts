@@ -10,7 +10,6 @@ export function pageLink(canvasId: string, pageId: string, origin: string = loca
   return url.href
 }
 
-/** Copied pages may contain sections with the same IDs. Keep both parts of the address. */
 export function linkedSection(canvas: LinkedCanvas, params: URLSearchParams) {
   const pageId = params.get('page')
   const sectionId = params.get('section')
@@ -20,9 +19,6 @@ export function linkedSection(canvas: LinkedCanvas, params: URLSearchParams) {
   if (section) return { pageId, section }
 }
 
-/** The query the address bar should carry while `activePageId` is showing:
- *  keep links into this page and remove destinations elsewhere. Only section
- *  links need a page ID on the default page. */
 export function pageSearch(canvas: LinkedCanvas, search: string, activePageId: string): string {
   const params = new URLSearchParams(search)
   const frameId = params.get('frame')
