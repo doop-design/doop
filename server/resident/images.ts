@@ -32,12 +32,12 @@ export async function frameImageBlocks(
   f: Frame,
   options: { finishAnimations?: boolean; delayMs?: number },
 ): Promise<ImageBlocks> {
-  const image = await frameScreenshot(f, shotOf(f).scale, { maxHeight: MAX_SHOT_HEIGHT, ...options })
+  const { buf, layout } = await frameScreenshot(f, shotOf(f).scale, { maxHeight: MAX_SHOT_HEIGHT, ...options })
   const note =
     f.height > MAX_SHOT_HEIGHT
       ? `Note: this frame is ${Math.round(f.height)}px tall — the screenshot shows only the top ${MAX_SHOT_HEIGHT}px.`
       : ''
-  return imageBlocks(image, true, note)
+  return imageBlocks(buf, true, [note, layout].filter(Boolean).join('\n'))
 }
 
 /** A component's preview sheet, its picture taken as `shotOf` would take one of the

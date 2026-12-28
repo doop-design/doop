@@ -30,13 +30,14 @@ page: [INDEX.md](INDEX.md).
   the next render launches it again). DevTools commands time out at 60s, not 180s.
   Screenshots are capped at 50M device px (`server/renderLimits.ts`; MCP says when it cropped).
   With `RENDER_QUICK_SCREENSHOTS` and Cloudflare Browser Run as the remote browser
-  (`REMOTE_BROWSER_ISOLATED` set), a whole-frame render (`renderFrame`: `/i/`, the screenshot tool,
-  thumbnails, exports that compare images) is one request to Cloudflare's screenshot endpoint
+  (`REMOTE_BROWSER_ISOLATED` set), a whole-frame image request (downloads, thumbnails,
+  exports that compare images) is one request to Cloudflare's screenshot endpoint
   instead of a page on a session (`server/quickScreenshot.ts`): a session bills while it is open,
   idle or not, and the endpoint bills the browser time of each request. The document carries a
   script that marks `<html>` once it has loaded and its fonts have settled, and the endpoint waits
-  for that mark. Layer exports, inspection, fitting, component previews, PDF export and imports
-  run code in the page and stay on sessions; so does a document with its own
+  for that mark. Agent screenshots and their preview cards need the page to measure layout.
+  They stay on sessions along with layer exports, inspection, fitting, component previews,
+  PDF export and imports. Sessions also handle a document with its own
   Content-Security-Policy, and any render past 16 requests in flight. A request that fails is
   logged (`[renderer] screenshot endpoint failed`) and rendered on a session, so the switch
   changes cost and speed, not what is rendered. `/healthz/renderer` adds `quick`: `served`,

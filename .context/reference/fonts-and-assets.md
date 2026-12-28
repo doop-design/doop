@@ -109,7 +109,11 @@ page: [INDEX.md](INDEX.md).
   while the frame, the tokens it names and the components it uses are as they were, one render for a burst,
   and never taken off the per-IP render budget. The preview card's `image_url` (`previewOf`,
   `server/chatgptApp.ts`) uses that URL. The card shares the finished screenshot, separately from
-  downloads. Both tools accept `finish_animations: false` for a fresh capture that leaves animations
+  downloads. Both tools append a `LAYOUT:` note only for off-frame or clipped content, with up to
+  four selectors, directions and excesses in CSS pixels. The capture page measures these after
+  the final resize and animation handling. The cache keeps the note with its JPEG, including
+  when the card requests it first. Use `inspect_frame` for the full report including overlaps.
+  Both tools accept `finish_animations: false` for a fresh capture that leaves animations
   running and neither reads nor fills the cache. For that capture the card links to the frame
   without requesting a second image. An explicit `delay_ms` (CLI `--delay-ms`, 0–10000) replaces
   the 120 ms wait after fonts settle and takes a fresh screenshot with natural playback unless

@@ -187,8 +187,8 @@ const card = (over: Partial<Parameters<typeof getImage>[1]> = {}) =>
 describe('frameScreenshot', () => {
   it('renders a JPEG once and answers an unchanged frame from the cache', async () => {
     const f = frame({ html: '<p>one</p>' })
-    expect((await frameScreenshot(f, 1)).toString()).toBe('rendered')
-    expect((await frameScreenshot(f, 1)).toString()).toBe('rendered')
+    expect((await frameScreenshot(f, 1)).buf.toString()).toBe('rendered')
+    expect((await frameScreenshot(f, 1)).buf.toString()).toBe('rendered')
     expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
     expect(mocks.renderFrame).toHaveBeenCalledWith(
       expect.objectContaining({ id: f.id }),
@@ -214,7 +214,7 @@ describe('frameScreenshot', () => {
   it('is one render for twenty calls at once', async () => {
     const f = frame({ html: '<p>one</p>' })
     const shots = await Promise.all(Array.from({ length: 20 }, () => frameScreenshot(f, 1)))
-    expect(shots.map(String)).toEqual(Array.from({ length: 20 }, () => 'rendered'))
+    expect(shots.map(({ buf }) => buf.toString())).toEqual(Array.from({ length: 20 }, () => 'rendered'))
     expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
   })
 
@@ -222,7 +222,7 @@ describe('frameScreenshot', () => {
     const f = frame({ html: '<p>one</p>' })
     mocks.renderFrame.mockRejectedValueOnce(new Error('chromium crashed'))
     await expect(frameScreenshot(f, 1)).rejects.toThrow('chromium crashed')
-    expect((await frameScreenshot(f, 1)).toString()).toBe('rendered')
+    expect((await frameScreenshot(f, 1)).buf.toString()).toBe('rendered')
   })
 
   it('keeps the top of a tall frame apart from the whole of it', async () => {
@@ -243,7 +243,7 @@ describe('frameScreenshot', () => {
     const f = frame({ html: '<p>one</p>' })
     mocks.renderFrame.mockResolvedValueOnce(Buffer.from('from-the-tool'))
     /* this IP's budget is spent: the tool renders all the same */
-    expect((await frameScreenshot(f, 1)).toString()).toBe('from-the-tool')
+    expect((await frameScreenshot(f, 1)).buf.toString()).toBe('from-the-tool')
     const r = await getImage(f, card({ ip }))
     expect(bytes(r)).toBe('from-the-tool')
     expect(mocks.renderFrame).toHaveBeenCalledTimes(13)
@@ -259,7 +259,7 @@ describe('frameScreenshot', () => {
       1,
       expect.objectContaining({ finishAnimations: true }),
     )
-    expect((await frameScreenshot(f, 1)).toString()).toBe('rendered')
+    expect((await frameScreenshot(f, 1)).buf.toString()).toBe('rendered')
     expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
   })
 
@@ -407,7 +407,7 @@ describe('getImage, with browsers sent to the bucket for bytes', () => {
     vi.advanceTimersByTime(6 * 60_000)
     expect(storedAt(await getImage(f, req()))).toBe(key)
     mocks.renderFrame.mockResolvedValueOnce(Buffer.from('fresh'))
-    expect((await frameScreenshot(f, 1)).toString()).toBe('fresh')
+    expect((await frameScreenshot(f, 1)).buf.toString()).toBe('fresh')
     vi.advanceTimersByTime(6 * 60_000)
     mocks.renderFrame.mockResolvedValueOnce(Buffer.from('download'))
     const download = storedAt(await getImage(f, req({ reuseStored: false })))
@@ -541,11 +541,11 @@ describe('getImage, with browsers sent to the bucket for bytes', () => {
     mocks.getObject.mockResolvedValue(null)
     mocks.renderFrame.mockResolvedValue(Buffer.from('again'))
     const shots = await Promise.all(Array.from({ length: 20 }, () => frameScreenshot(f, 1)))
-    expect(shots.map(String)).toEqual(Array.from({ length: 20 }, () => 'again'))
+    expect(shots.map(({ buf }) => buf.toString())).toEqual(Array.from({ length: 20 }, () => 'again'))
     expect(mocks.renderFrame).toHaveBeenCalledTimes(2)
     /* the card and the next screenshot get those bytes, with no render and nothing new in the bucket */
     expect(bytes(await getImage(f, card()))).toBe('again')
-    expect((await frameScreenshot(f, 1)).toString()).toBe('again')
+    expect((await frameScreenshot(f, 1)).buf.toString()).toBe('again')
     expect(mocks.renderFrame).toHaveBeenCalledTimes(2)
     expect(mocks.putObject).toHaveBeenCalledTimes(1)
   })
@@ -554,7 +554,7 @@ describe('getImage, with browsers sent to the bucket for bytes', () => {
     const f = frame({ html: '<p>one</p>' })
     const key = storedAt(await getImage(f, card()))
     mocks.getObject.mockResolvedValue(Buffer.from('from-the-bucket'))
-    expect((await frameScreenshot(f, 1)).toString()).toBe('from-the-bucket')
+    expect((await frameScreenshot(f, 1)).buf.toString()).toBe('from-the-bucket')
     expect(mocks.getObject).toHaveBeenCalledWith(key)
     expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
   })
