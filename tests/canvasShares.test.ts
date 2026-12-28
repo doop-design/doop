@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { LocalAgentRuns } from '../server/localAgentRuns.ts'
 import { describe, expect, it, vi } from 'vitest'
 import type { Request, Response } from 'express'
 
@@ -48,6 +49,32 @@ describe('user event streams', () => {
     a1.close()
     a2.close()
     b.close()
+  })
+
+  it('sends only a wakeup to the account with queued work', async () => {
+    const alice = openStream('alice')
+    const bob = openStream('bob')
+    const runs = new LocalAgentRuns()
+    try {
+      void runs.start(
+        'alice',
+        { model: 'default' },
+        {
+          canvasId: 'canvas-a',
+          prompt: 'Edit a private design',
+          system: 'Use tools',
+          maxTurns: 4,
+          tools: [],
+          execute: vi.fn(),
+        },
+      )
+      expect(alice.writes.filter((line) => line.startsWith('data:'))).toEqual(['data: {"type":"local-agent"}\n\n'])
+      expect(bob.writes.some((line) => line.startsWith('data:'))).toBe(false)
+    } finally {
+      await runs.cancel('alice')
+      alice.close()
+      bob.close()
+    }
   })
 
   it('forgets a stream once its connection closes', () => {

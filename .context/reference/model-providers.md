@@ -183,11 +183,16 @@ page: [INDEX.md](INDEX.md).
   call itself threw on the person's own connection, never one of ours or a server-tier one. A
   failure the relay words itself (`fromDoop`: the desktop went away, a worker is down) is shown as it
   is. A shell from before `limitReached` is read by its fallback text (`shellResult`).
-  The shell's page polls the relay every 3s under an id it draws per page load
-  (`src/lib/localAgent.ts`), and one id per account answers: another is kept out only while the
-  current one is online and running a job, so a reloaded page takes over an idle one at once and a
-  reload mid-run still ends that run as disconnected (`poll` in `server/localAgentRuns.ts`).
-  Tests: `runFailure.test.ts`, `localAgentRuns.fast.test.ts`, `result_event_reads_is_error_and_errors` in `claude.rs`.
+  The relay sends a `local-agent` ping on the user's `/api/me/events` stream when it queues work.
+  The shell (`src/lib/localAgent.ts`) polls on startup, on an idle ping and on reconnect, then
+  submits each result as soon as the local process finishes. The 3s poll keeps the lease alive,
+  checks for cancellation and covers missed pings and failed submissions. Only the authenticated
+  poll carries the job and token. Each page load draws a new device ID. One ID per account answers.
+  Another is kept out only while the current one is online and running a job. A reloaded page
+  takes over an idle one at once. Reloading mid-run still ends that run as disconnected
+  (`poll` in `server/localAgentRuns.ts`).
+  Tests: `runFailure.test.ts`, `localAgentRuns.fast.test.ts`, `localAgentPolling.test.ts`,
+  `result_event_reads_is_error_and_errors` in `claude.rs`.
 - CLI agents on the desktop (`desktop/src-tauri/src/acp.rs`, `desktop/src-tauri/src/cli_agents.rs`,
   `shared/localAgent.ts`, `server/cliAgentPreferences.ts`, `src/lib/cliAgents.ts`,
   `src/components/CliAgentRow.tsx`): the desktop app also runs tasks on OpenCode (`opencode-local`), with whatever

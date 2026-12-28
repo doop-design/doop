@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
+import { notifyUsers } from './userEvents.ts'
 import {
   CLI_AGENT_NAMES,
   type LocalAgentJob,
@@ -126,6 +127,7 @@ export class LocalAgentRuns {
         },
       }
       this.runs.set(id, run)
+      notifyUsers([userId], { type: 'local-agent' })
       request.signal?.addEventListener(
         'abort',
         () => void this.close(run, { success: false, text: 'Task stopped.', fromDoop: true }),
