@@ -72,27 +72,29 @@ fun ActionDialog(
     pending: Boolean = false,
     content: @Composable ColumnScope.(submit: () -> Unit, busy: Boolean) -> Unit,
 ) {
-    var submitting by remember { mutableStateOf(false) }
+    val app = androidx.lifecycle.viewmodel.compose.viewModel<AppModel>()
+    var submitting by app::submittingDialog
     val busy = submitting || pending
     var error by remember { mutableStateOf<String?>(null) }
     val revealError = remember { BringIntoViewRequester() }
-    val scope = rememberCoroutineScope()
+    val dialog = rememberCoroutineScope()
     fun submit() {
         if (submitting || pending || !confirmEnabled) return
         submitting = true
         error = null
-        scope.launch {
+        app.action {
             try {
                 onConfirm()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error =
+                val message =
                     when {
                         e is java.io.IOException && e !is ApiException ->
                             "Couldn’t reach Doop. Check your connection and try again."
                         else -> e.message ?: "Couldn’t finish. Try again."
                     }
+                if (dialog.isActive) error = message else app.error = message
             } finally {
                 submitting = false
             }

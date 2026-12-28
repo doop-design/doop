@@ -54,6 +54,7 @@ class AndroidFlowTest {
         "blockedUsers" to JSONArray(if(blocked) listOf(collaborator) else emptyList()),
     )
     private val canvasDeletes=AtomicInteger()
+    @Volatile private var deleteGate: CountDownLatch? = null
     @Volatile private var libraryUnavailable = false
     @Volatile private var canvasDeleteForbidden=false
     @Volatile private var deleteAccountResponse=response(obj("message" to "Incorrect password.")).setResponseCode(400)
@@ -223,6 +224,7 @@ class AndroidFlowTest {
                     canvasDeletes.incrementAndGet()
                     if(canvasDeleteForbidden) return MockResponse().setResponseCode(403)
                     created=false
+                    deleteGate?.await(10, TimeUnit.SECONDS)
                     return response(obj("ok" to true))
                 }
                 if(path=="/api/canvases/board") return response(board())
@@ -552,9 +554,23 @@ class AndroidFlowTest {
             f.put("html","<body>New theme</body>")
             broadcast(obj("type" to "views:invalidate"))
             await {model.selected?.html=="<body>New theme</body>"}
+            withContext(Dispatchers.Main) {
+                model.element = ElementSelection("f999", f.getString("html"), "body", "body", "", 0f, 0f, 200f, 300f)
+                model.prompt.edit { append("Change this") }
+                model.commentDraft = "Question"
+            }
             sockets.last().close(1011,"reconnect fixture")
             await {sockets.size>=2 && model.connected && model.selected?.html=="<body>New theme</body>"}
             withContext(Dispatchers.Main) {
+                assertEquals("body", model.element?.selector)
+                assertFalse(model.promptTargetChanged || model.commentTargetChanged)
+            }
+            f.put("html","<body>Changed theme</body>")
+            broadcast(obj("type" to "views:invalidate"))
+            await {model.selected?.html == f.getString("html")}
+            withContext(Dispatchers.Main) {
+                assertNull(model.element)
+                assertTrue(model.promptTargetChanged && model.commentTargetChanged)
                 model.selectPage("page-two")
                 assertTrue(model.pageFrames.isEmpty())
             }
@@ -794,6 +810,28 @@ class AndroidFlowTest {
         checkNotNull(scenario).onActivity { it.startActivity(tap) }
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         compose.onNodeWithText("Unsent draft").assertExists()
+    }
+
+    @Test fun providerSignInCanRecoverWithoutAnInstalledBrowser() {
+        val noBrowser = object : android.content.ContextWrapper(context) {
+            override fun startActivity(intent: Intent, options: android.os.Bundle?) {
+                throw android.content.ActivityNotFoundException()
+            }
+        }
+        assertFalse(openBrowser(noBrowser, "https://example.test"))
+    }
+
+    @Test fun notificationForAnotherCanvasProtectsUnsavedProperties() {
+        openNewFrameProperties()
+        val draft = "<body>In progress</body>"
+        compose.onNodeWithContentDescription("Frame HTML").performTextReplacement(draft)
+        Espresso.closeSoftKeyboard()
+        val tap = Intent().setClassName(context, "${context.packageName}.FollowedCanvas").putExtra("canvasId", "other")
+        checkNotNull(scenario).onActivity { it.startActivity(tap) }
+        awaitText("Switch canvases?")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Frame HTML").assertTextContains(draft)
+        assertEquals(1, sockets.size)
     }
 
     @Test fun contentRulesGateNotificationAndSurviveFailedAcceptance() {
@@ -1520,7 +1558,13 @@ class AndroidFlowTest {
         compose.onNodeWithText("Delete canvas?").assertDoesNotExist()
         assertEquals(0,canvasDeletes.get())
         openConfirmation()
-        compose.onNodeWithText("Delete").performClick()
+        val gate = CountDownLatch(1)
+        deleteGate = gate
+        try {
+            compose.onNodeWithText("Delete").performClick()
+            compose.waitUntil(5000) { canvasDeletes.get() == 1 }
+            checkNotNull(scenario).recreate()
+        } finally { gate.countDown() }
         awaitText("Your next idea starts here")
         compose.onNodeWithText("Android test canvas").assertDoesNotExist()
         compose.onNodeWithText("Delete canvas?").assertDoesNotExist()

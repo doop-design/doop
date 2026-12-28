@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent) {
         intent.data?.let { if (it.scheme == "doop" && it.host == "auth") app.handleAuth(it) }
         if (intent.component?.className == "$packageName.FollowedCanvas")
-            intent.getStringExtra("canvasId")?.let { app.openBoard(it) }
+            intent.getStringExtra("canvasId")?.let { app.openFromNotification(it) }
     }
 
     override fun onStart() {
@@ -158,6 +158,18 @@ fun DoopApp(app: AppModel) {
                     LibraryScreen(app, previews)
                 }
         }
+        if (app.switchToBoard != null && board != null) {
+            val busy = board.busy || board.selectionBusy || board.sendingPrompt || board.postingComment || app.submittingDialog
+            DoopDialog(
+                title = "Switch canvases?",
+                onDismissRequest = { app.finishSwitch(false) },
+                text = { Text("Switching will discard unsaved drafts and clear undo history for this canvas.") },
+                confirmButton = {
+                    TextButton(onClick = { app.finishSwitch(true) }, enabled = !busy) { Text("Switch") }
+                },
+                dismissButton = { TextButton(onClick = { app.finishSwitch(false) }) { Text("Cancel") } },
+            )
+        }
         app.error?.let { message -> ErrorDialog(message) { app.error = null } }
     }
 }
@@ -222,6 +234,10 @@ private fun ConnectionRecovery(app: AppModel) {
     }
 }
 
-fun openBrowser(context: android.content.Context, url: String) {
-    CustomTabsIntent.Builder().build().launchUrl(context, url.toUri())
-}
+internal fun openBrowser(context: android.content.Context, url: String): Boolean =
+    try {
+        CustomTabsIntent.Builder().build().launchUrl(context, url.toUri())
+        true
+    } catch (_: android.content.ActivityNotFoundException) {
+        false
+    }

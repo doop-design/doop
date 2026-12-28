@@ -244,7 +244,7 @@ private fun AccountProfile(name: String, email: String, enabled: Boolean, onClic
 
 @Composable
 private fun AccountPanel(app: AppModel, name: String, email: String, onDismiss: () -> Unit) {
-    var editingName by rememberSaveable { mutableStateOf(false) }
+    var editingName by androidx.compose.runtime.retain.retain { mutableStateOf(false) }
     if (editingName) {
         var draft by rememberSaveable { mutableStateOf(name) }
         ActionDialog(

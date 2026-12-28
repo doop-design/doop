@@ -1,22 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../server/db/persist.ts', () => ({
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveActivity: () => {},
-  saveFrameVersion: () => {},
-  saveTask: () => {},
-  saveComponent: () => {},
-  deleteComponent: () => {},
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-import { store } from '../server/store.ts'
-import * as actions from '../server/actions.ts'
-import * as propagation from '../server/propagation.ts'
-import { blankComponent, contextFor } from '../server/components.ts'
-import { compactDocument } from '../server/componentEngine.ts'
-import { changeInstances, instancesIn, findComponentCandidates } from '../server/componentActions.ts'
+import { store } from '../server/canvas/store.ts'
+import * as actions from '../server/canvas/actions.ts'
+import * as propagation from '../server/canvas/frames/propagation.ts'
+import { blankComponent, contextFor } from '../server/canvas/components/components.ts'
+import { compactDocument } from '../server/canvas/components/componentEngine.ts'
+import { changeInstances, instancesIn } from '../server/canvas/components/componentActions.ts'
+import { findComponentCandidates } from '../server/canvas/components/componentCandidates.ts'
 import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
@@ -431,7 +423,7 @@ describe('hostile markup', () => {
     const around = doc(deep(20_000, `<doop-use component="Button"></doop-use>`))
     expect(actions.updateFrame(page.id, { html: around }, actor)).toBeDefined()
     /* reading such a frame for candidates does not throw */
-    expect(() => findComponentCandidates(store.getCanvas(canvas.id)!)).not.toThrow()
+    expect(() => findComponentCandidates(store.getCanvas(canvas.id)!.frames)).not.toThrow()
 
     const main = actions.createFrame(canvas.id, { name: 'Deep', html: '' }, actor)!
     const before = current(canvas.id, def.id).rev

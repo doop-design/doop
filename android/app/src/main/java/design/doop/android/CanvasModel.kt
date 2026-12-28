@@ -34,6 +34,8 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
     internal var closedReason by mutableStateOf<String?>(null)
         private set
     var busy by mutableStateOf(false);private set
+    internal var selectionBusy by mutableStateOf(false)
+    internal val checkingElement get() = element != null && selected?.content == FrameContent.Pending
     var viewportCommand by mutableIntStateOf(0)
     var modelAccount by mutableStateOf(JSONObject());private set
     private var history by mutableStateOf<List<Undo>>(emptyList())
@@ -387,7 +389,9 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
         if(pages.none { it.id==activePage }) { activePage=pages.first().id;viewportCommand++ }
         val lostFrame = selectedId != null && pageFrames.none { it.id == selectedId }
         val lostElement = element?.let { e ->
-            b.frames.none { it.id == e.frameId && it.html == e.html && it.canPreview }
+            b.frames.none {
+                it.id == e.frameId && (it.content == FrameContent.Pending || (it.html == e.html && it.canPreview))
+            }
         } == true
         if (lostFrame || lostElement) {
             if (promptUsesSelection && prompt.text.isNotBlank()) promptScope = PromptScope.NeedsConfirmation
@@ -554,6 +558,7 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
             val frame = checkNotNull(selected) { "This frame changed. Select it again." }
             val target = obj("frameId" to frame.id)
             element?.let {
+                check(!checkingElement) { "Wait for the selection to load." }
                 check(it.frameId == frame.id && it.html == frame.html) { "This element changed. Select it again." }
                 target.put("selector", it.selector)
             }
@@ -565,6 +570,7 @@ class CanvasModel(val id:String,val client:DoopClient,private val userName:Strin
         check(canComment) { "You need comment access to post a comment." }
         val body=obj("text" to text.trim())
         val path=if(frame!=null) {
+            check(selection == null || !checkingElement) { "Wait for the selection to load." }
             check(selection==null || board?.frames?.find { it.id==frame.id }?.html==selection.html) { "This element changed. Select it again." }
             body.put("selector",selection?.selector ?: "body").put("snippet",selection?.text ?: "")
             "/api/frames/${frame.id}/comments"

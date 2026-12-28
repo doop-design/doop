@@ -18,13 +18,13 @@ import {
   runAutomation,
   tickWorkflows,
   updateAutomation,
-} from '../server/automations.ts'
-import { store } from '../server/store.ts'
-import * as actions from '../server/actions.ts'
+} from '../server/integrations/automations.ts'
+import { store } from '../server/canvas/store.ts'
+import * as actions from '../server/canvas/actions.ts'
 import * as persist from '../server/db/persist.ts'
-import { consumeResidentTask } from '../server/allowance.ts'
-import { onFeedback } from '../server/resident.ts'
-import { isBanned } from '../server/auth.ts'
+import { consumeResidentTask } from '../server/workspaces/allowance.ts'
+import { onFeedback } from '../server/agents/resident.ts'
+import { isBanned } from '../server/accounts/auth.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import type { Automation, Step } from '../shared/automations.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
@@ -46,12 +46,12 @@ vi.mock('../server/db/index.ts', async () => {
     }),
   }
 })
-vi.mock('../server/resident.ts', () => ({ onFeedback: vi.fn() }))
-vi.mock('../server/auth.ts', () => ({
+vi.mock('../server/agents/resident.ts', () => ({ onFeedback: vi.fn() }))
+vi.mock('../server/accounts/auth.ts', () => ({
   getUserName: vi.fn().mockResolvedValue('Owner'),
   isBanned: vi.fn().mockResolvedValue(false),
 }))
-vi.mock('../server/allowance.ts', () => ({
+vi.mock('../server/workspaces/allowance.ts', () => ({
   consumeResidentTask: vi.fn().mockResolvedValue({ ok: true, byoModel: true }),
   refundResidentTask: vi.fn(),
 }))
@@ -136,14 +136,12 @@ function linear(): Step {
     description: 'Check the new sizes.',
   }
 }
-async function workflow(steps: Step[] = [slack()]): Promise<Automation> {
-  const result = await createAutomation(owner.id, {
+function workflow(steps: Step[] = [slack()]): Promise<Automation> {
+  return createAutomation(owner.id, {
     name: 'Approved campaign',
     trigger: { type: 'approval', canvasId: canvas.id },
     steps,
   })
-  expect(typeof result).not.toBe('string')
-  return result as Automation
 }
 function approve(frame = source) {
   return actions.setFrameApproval(frame.id, true, owner)!
@@ -248,9 +246,9 @@ it('does not replay older approvals on setup or re-enable; Run now can process e
 })
 
 it('enforces canvas access both at setup and at execution', async () => {
-  expect(
-    await createAutomation('stranger', { trigger: { type: 'approval', canvasId: canvas.id }, steps: [slack()] }),
-  ).toBe('the approval canvas is not yours')
+  await expect(
+    createAutomation('stranger', { trigger: { type: 'approval', canvasId: canvas.id }, steps: [slack()] }),
+  ).rejects.toThrow('the approval canvas is not yours')
   const a = await workflow([agent(), slack()])
   approve()
   await tickWorkflows()

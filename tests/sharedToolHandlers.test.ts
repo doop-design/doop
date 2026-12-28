@@ -1,36 +1,22 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* Both surfaces write the canvas; these tests only compare what each answers, so
    persistence is stubbed. */
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
-vi.mock('../server/db/persist.ts', () => ({
-  readCanvas: async () => undefined,
-  frameCanvasId: async () => undefined,
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveFrameVersion: () => {},
-  saveFrameNow: async () => {},
-  saveCanvas: () => {},
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  deleteDecision: vi.fn(async () => {}),
-  saveProposal: () => {},
-}))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const { buildMcpServer } = await import('../server/mcp.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { RowBatch } = await import('../server/db/writes/rowBatch.ts')
+const { transaction } = await import('../server/db/writes/journal.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { buildMcpServer } = await import('../server/agents/mcp.ts')
 const { agentTouch, agentsInRoom, startPresenceExpiry } = await import('../server/realtime/presence.ts')
-const { execTool, newRunState } = await import('../server/resident.ts')
+const { execTool, newRunState } = await import('../server/agents/resident.ts')
+const { NotSaved } = await import('../server/db/writes/notSaved.ts')
 const { canvasPages } = await import('../shared/pages.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 
@@ -57,7 +43,7 @@ function body(text: string): unknown {
 async function overMcp(name: string, args: Record<string, unknown>): Promise<Answer> {
   const result = await client.callTool({ name, arguments: { canvas_id: canvasId, agent_name: 'Claude', ...args } })
   const [first] = result.content as { type: string; text: string }[]
-  /* every MCP refusal starts "Error: " (server/mcp/responses.ts `err`), whatever the tool */
+  /* every MCP refusal starts "Error: " (server/agents/mcp/responses.ts `err`), whatever the tool */
   return { error: result.isError === true, body: body(first!.text.replace(/^Error: /, '')) }
 }
 
@@ -146,14 +132,10 @@ describe('MCP status across a pause', () => {
 
   it('keeps the announcement through a pause between streamed edits and the end of the stream', async () => {
     await overMcp('set_status', { status })
-    for (const done of [false, true]) {
+    const version = String(store.getFrame(frameId)!.updatedAt)
+    for (const chunk of [{ start: true, version }, { done: true }]) {
       await vi.advanceTimersByTimeAsync(65_000)
-      const result = await write('append_frame_html', {
-        frame_id: frameId,
-        html_chunk: '<p>Pricing</p>',
-        start: !done,
-        done,
-      })
+      const result = await write('append_frame_html', { frame_id: frameId, html_chunk: '<p>Pricing</p>', ...chunk })
       expect(result).not.toContain('set_status')
       expect(live()).toBe(status)
     }
@@ -179,6 +161,23 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
   it('update_canvas', async () => {
     const { mcp, run } = await both('update_canvas', { name: 'Renamed' })
     expect(mcp).toEqual({ error: false, body: { ok: true, id: canvasId, name: 'Renamed' } })
+    expect(run).toEqual(mcp)
+  })
+
+  it('says a change was not saved, in the words a person gets', async ({ onTestFinished }) => {
+    const rename = vi.spyOn(store, 'renameCanvas').mockImplementation(() => {
+      throw new NotSaved(new Error('Failed query: update "canvases"'))
+    })
+    onTestFinished(() => rename.mockRestore())
+    const { mcp, run } = await both('update_canvas', { name: 'Renamed' })
+    expect(mcp).toEqual({ error: true, body: "Couldn't save that change. Try again." })
+    expect(run).toEqual(mcp)
+    expect(rename).toHaveBeenCalledTimes(2)
+  })
+
+  it('edit_frame_html with nothing to find', async () => {
+    const { mcp, run } = await both('edit_frame_html', { frame_id: frameId, old_str: '', new_str: html })
+    expect(mcp).toEqual({ error: true, body: 'old_str must be a non-empty exact HTML string' })
     expect(run).toEqual(mcp)
   })
 
@@ -364,7 +363,7 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
     const saved = await both('save_decision', { decision: 'Keep corners round' })
     expect(saved.mcp.body).toMatchObject({ saved: false })
     expect(saved.run).toEqual(saved.mcp)
-    const { captureDecision } = await import('../server/actions/memory.ts')
+    const { captureDecision } = await import('../server/canvas/actions/memory.ts')
     for (const source of ['feedback', 'comment'] as const)
       captureDecision(canvasId, { source, from: 'Designer', text: 'Use orange' })
     expect(actions.getDecisions(canvasId)).toEqual([])
@@ -380,14 +379,17 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
       basedOn: [id],
     })
     const persist = await import('../server/db/persist.ts')
-    vi.mocked(persist.deleteDecision).mockRejectedValueOnce(new Error('database unavailable'))
-    await expect(actions.deleteDecision(canvasId, id, actor())).rejects.toThrow('database unavailable')
+    vi.spyOn(persist, 'deleteDecision').mockImplementation((rows) => rows.also('the deletion', sql`select 1`))
+    const storing = vi.spyOn(RowBatch.prototype, 'store').mockRejectedValueOnce(new Error('database unavailable'))
+    const deleteDecision = () => transaction(async () => actions.deleteDecision(canvasId, id, actor()))
+    await expect(deleteDecision()).rejects.toThrow(NotSaved)
     expect(actions.getDecisions(canvasId)).toHaveLength(1)
     expect(suggestion.status).toBe('pending')
-    const deleting = actions.deleteDecision(canvasId, id, actor())
+    storing.mockResolvedValue()
+    const deleting = deleteDecision()
     actions.recordChatDecision(canvasId, 'Keep the accents green', actor())
     expect(await deleting).toBe(true)
-    actions.setDecisionSummary(canvasId, id, 'Prefer rounded shapes')
+    await actions.setDecisionSummary(canvasId, id, 'Prefer rounded shapes')
     expect(actions.getDecisions(canvasId).map((d) => d.text)).toEqual(['Keep the accents green'])
     expect(suggestion.status).toBe('dismissed')
     actions.resolveProposal(canvasId, suggestion.id, true, actor())

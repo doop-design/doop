@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { MAX_AGENT_WEBHOOKS_PER_CANVAS } from '../shared/webhooks.ts'
+import { InputError } from '../server/http/inputError.ts'
 import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
 
 /* The registry writes through to the database and reads it once at boot; a
@@ -25,11 +26,11 @@ vi.mock('../server/db/index.ts', () => {
   })
   return { db: chain }
 })
-vi.mock('../server/access.ts', () => ({
+vi.mock('../server/workspaces/access.ts', () => ({
   hasDurableCanvasAccess: mocks.access,
   durableHolders: async (ids: string[], canvas: unknown) => ids.filter((id) => mocks.access(id, canvas)),
 }))
-vi.mock('../server/store.ts', () => ({
+vi.mock('../server/canvas/store.ts', () => ({
   store: {
     getCanvas: (id: string) => (id === 'c1' ? CANVAS : id === 'c2' ? OTHER : undefined),
     canvasIfLoaded: (id: string) => (id === 'c1' ? CANVAS : id === 'c2' ? OTHER : undefined),
@@ -64,7 +65,7 @@ const COMMENT: ElementComment = {
   at: 1,
 }
 
-const webhooks = await import('../server/webhooks.ts')
+const webhooks = await import('../server/integrations/webhooks.ts')
 
 function ok(status = 200) {
   return { ok: status < 300, status, body: { cancel: async () => {} } }
@@ -157,7 +158,7 @@ describe('registry', () => {
   })
 
   it('rejects bad input as a user error', async () => {
-    await expect(register('alice', [])).rejects.toBeInstanceOf(webhooks.WebhookInputError)
+    await expect(register('alice', [])).rejects.toBeInstanceOf(InputError)
     await expect(register('alice', ['no.such.event'])).rejects.toThrow(/at least one event/)
     await expect(register('alice', ['comment.created'], 'http://localhost/')).rejects.toThrow(/private/)
   })

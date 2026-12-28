@@ -102,7 +102,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
     var assignment by model::assignment
     var references by model::references
     val sending = model.sendingPrompt
-    var actionBusy by remember { mutableStateOf(false) }
+    var actionBusy by model::selectionBusy
     var deleting by remember(readOnly) { mutableStateOf<Pair<Frame, ElementSelection?>?>(null) }
     var inspector by model::inspector
     val scoped = model.promptUsesSelection
@@ -117,6 +117,17 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
         else {
             app.closeBoard()
             app.action { app.reload() }
+        }
+    }
+    fun runEdit(block: suspend () -> Unit) {
+        if (actionBusy) return
+        actionBusy = true
+        model.action {
+            try {
+                block()
+            } finally {
+                actionBusy = false
+            }
         }
     }
     fun runAction(block: suspend () -> Unit) {
@@ -386,12 +397,12 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                             }
                             if (model.hasEditAccess) {
                                 Tool("Paste", DoopIcons.ContentPaste, model.canEdit && ready) {
-                                    runAction { SelectionActions.paste(context, model) }
+                                    runEdit { SelectionActions.paste(context, model) }
                                 }
                                 Tool("Duplicate selection", DoopIcons.CopyAll, editable) {
                                     val f = selection ?: return@Tool
                                     val e = model.element
-                                    runAction {
+                                    runEdit {
                                         if (e == null) model.addFrame(f)
                                         else
                                             model.patchFrame(
@@ -658,7 +669,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                                             containerColor = MaterialTheme.colorScheme.primary,
                                             contentColor = MaterialTheme.colorScheme.onPrimary,
                                         ),
-                                    enabled = draft.text.isNotBlank() && model.canEdit && !model.promptTargetChanged && !sending && !app.switchingModelAccount,
+                                    enabled = draft.text.isNotBlank() && model.canEdit && !(scoped && model.checkingElement) && !model.promptTargetChanged && !sending && !app.switchingModelAccount,
                                 ) {
                                     if (sending)
                                         CircularProgressIndicator(
@@ -749,7 +760,7 @@ fun CanvasScreen(app: AppModel, model: CanvasModel) {
                     if (model.canEdit)
                         ActionRow("Paste", DoopIcons.ContentPaste) {
                             menu = false
-                            runAction { SelectionActions.paste(context, model) }
+                            runEdit { SelectionActions.paste(context, model) }
                         }
                     ActionRow("Share canvas link", DoopIcons.Link) {
                         menu = false

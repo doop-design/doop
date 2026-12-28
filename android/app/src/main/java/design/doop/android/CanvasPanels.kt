@@ -571,7 +571,7 @@ private fun ColumnScope.CommentsPanel(
         trailing = {
             ToolHint("Post comment") {
                 FilledIconButton(
-                    enabled = draft.isNotBlank() && !sending && model.canComment && !model.commentTargetChanged,
+                    enabled = draft.isNotBlank() && !sending && model.canComment && !model.checkingElement && !model.commentTargetChanged,
                     onClick = {
                         focus.clearFocus()
                         app.postComment(model)

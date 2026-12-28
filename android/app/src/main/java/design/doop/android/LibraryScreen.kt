@@ -58,7 +58,7 @@ internal fun LibraryScreen(app: AppModel, previews: CanvasPreviews) {
     var libraryHeading by remember { mutableStateOf<FocusRequester?>(null) }
     val search = query.text.toString()
     var workspace by rememberSaveable { mutableStateOf<String?>(null) }
-    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameId by androidx.compose.runtime.retain.retain { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<JSONObject?>(null) }
     var workspaceMenu by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }

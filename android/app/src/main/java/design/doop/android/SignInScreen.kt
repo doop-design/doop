@@ -202,7 +202,8 @@ internal fun SignInScreen(app: AppModel) {
                         for ((id, label) in providers) {
                             ProviderButton(id, label, register, !busy) {
                                 focus.clearFocus()
-                                openBrowser(context, app.providerUrl(id).toString())
+                                if (!openBrowser(context, app.providerUrl(id).toString()))
+                                    app.error = "Enable a browser to sign in with $label."
                             }
                         }
                     }

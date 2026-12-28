@@ -18,6 +18,9 @@ class AppModel(application: Application): AndroidViewModel(application) {
     internal var safety by mutableStateOf<CommunitySafety?>(null)
         private set
     private var pendingBoardId: String? = null
+    internal var switchToBoard by mutableStateOf<String?>(null)
+        private set
+    internal var submittingDialog by mutableStateOf(false)
     var canvases by mutableStateOf<List<JSONObject>>(emptyList())
     var workspaces by mutableStateOf<List<JSONObject>>(emptyList())
     var providers by mutableStateOf(JSONObject())
@@ -410,6 +413,21 @@ class AppModel(application: Application): AndroidViewModel(application) {
         }
     }
 
+    internal fun openFromNotification(id: String) {
+        if (board == null || board?.id == id) {
+            switchToBoard = null
+            openBoard(id)
+        } else {
+            switchToBoard = id
+        }
+    }
+
+    internal fun finishSwitch(open: Boolean) {
+        val target = switchToBoard ?: return
+        switchToBoard = null
+        if (open) openBoard(target)
+    }
+
     fun openBoard(id:String) {
         if (loading || safety?.termsAccepted != true) {
             if (loading || user != null || restoreFailed) pendingBoardId = id
@@ -422,7 +440,7 @@ class AppModel(application: Application): AndroidViewModel(application) {
         board = CanvasModel(id, client, user?.optString("name") ?: "Android", viewModelScope)
         if (foreground) board?.start()
     }
-    fun closeBoard() { pendingBoardId = null;board?.dispose();board=null }
+    fun closeBoard() { switchToBoard = null;pendingBoardId = null;board?.dispose();board=null }
     fun updateForeground(value:Boolean) {
         foreground=value
         if (value) board?.start() else board?.stop()
