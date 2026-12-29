@@ -42,6 +42,14 @@ export function nearestPathAnchor(points: Point[], at: Point, zoom: number, excl
   return nearest
 }
 
+export const DEFAULT_POLYGON_SIDES = 5
+export const DEFAULT_STAR_POINTS = 5
+export const DEFAULT_STAR_INNER_RATIO = 0.45
+export const ARROW_MARKER_PATH = 'M 2 2 L 10 6 L 2 10'
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const LINE_PAD = 2
+const ARROW_PAD = 6
+
 export interface Drawing {
   tool: DrawingTool
   x: number
@@ -51,6 +59,25 @@ export interface Drawing {
   points?: PathPoint[]
   closed?: boolean
   text?: string
+  /** Endpoint coordinates in world (or frame-local) space for line and arrow tools. */
+  x1?: number
+  y1?: number
+  x2?: number
+  y2?: number
+  /** Side count for regular polygon tool (default 5). */
+  sides?: number
+  /** Outer point count for star tool (default 5). */
+  starPoints?: number
+  /** Inner-to-outer radius ratio for star tool in [0.05, 0.95] (default 0.45). */
+  innerRatio?: number
+}
+
+export function isLineTool(tool: DrawingTool): tool is 'line' | 'arrow' {
+  return tool === 'line' || tool === 'arrow'
+}
+
+function isSvgTool(tool: DrawingTool): boolean {
+  return tool === 'path' || tool === 'line' || tool === 'arrow' || tool === 'polygon' || tool === 'star'
 }
 
 export interface DrawingTarget {
@@ -74,6 +101,10 @@ export function drawingInk(target: DrawingTarget, tone: ResolvedTheme): string {
 const names: Record<DrawingTool, string> = {
   rectangle: 'Rectangle',
   circle: 'Circle',
+  line: 'Line',
+  arrow: 'Arrow',
+  polygon: 'Polygon',
+  star: 'Star',
   path: 'Vector path',
   text: 'Text',
   frame: 'Frame',
@@ -98,8 +129,93 @@ export function drawingTarget(point: Point, tool: DrawingTool): DrawingTarget | 
   }
 }
 
-/** Normalize reverse drags; circles stay round and Shift constrains boxes. */
+/** Snap a line endpoint to the nearest angle increment around `start` (default 45°: 0°, 45°, 90°, ...). */
+export function snapLineEnd(start: Point, end: Point, stepRadians = Math.PI / 4): Point {
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const length = Math.hypot(dx, dy)
+  if (length === 0) return { x: start.x, y: start.y }
+  const angle = Math.round(Math.atan2(dy, dx) / stepRadians) * stepRadians
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  return {
+    x: start.x + (Math.abs(cos) < 1e-12 ? 0 : cos * length),
+    y: start.y + (Math.abs(sin) < 1e-12 ? 0 : sin * length),
+  }
+}
+
+/** Build a padded bounding box and endpoints for a line or arrow primitive. */
+export function lineDrawing(tool: 'line' | 'arrow', start: Point, end: Point, snap = false): Drawing {
+  const to = snap ? snapLineEnd(start, end) : end
+  const pad = tool === 'arrow' ? ARROW_PAD : LINE_PAD
+  const x = Math.min(start.x, to.x) - pad
+  const y = Math.min(start.y, to.y) - pad
+  const width = Math.max(1, Math.max(start.x, to.x) + pad - x)
+  const height = Math.max(1, Math.max(start.y, to.y) + pad - y)
+  return { tool, x, y, width, height, x1: start.x, y1: start.y, x2: to.x, y2: to.y }
+}
+
+/** Local endpoints inside a line/arrow drawing's SVG viewBox. */
+export function lineLocalEndpoints(drawing: Drawing): { x1: number; y1: number; x2: number; y2: number } {
+  if (drawing.x1 === undefined || drawing.y1 === undefined || drawing.x2 === undefined || drawing.y2 === undefined) {
+    return { x1: 0, y1: round(drawing.height / 2), x2: round(drawing.width), y2: round(drawing.height / 2) }
+  }
+  return {
+    x1: round(drawing.x1 - drawing.x),
+    y1: round(drawing.y1 - drawing.y),
+    x2: round(drawing.x2 - drawing.x),
+    y2: round(drawing.y2 - drawing.y),
+  }
+}
+
+/** Regular N-sided polygon vertices inscribed in `(x, y, width, height)`, starting at top center (-90°). */
+export function polygonPoints(width: number, height: number, sides = DEFAULT_POLYGON_SIDES, x = 0, y = 0): Point[] {
+  const n = Math.max(3, Math.round(sides))
+  const rx = width / 2
+  const ry = height / 2
+  const cx = x + rx
+  const cy = y + ry
+  const pts: Point[] = []
+  for (let i = 0; i < n; i++) {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / n
+    pts.push({ x: round(cx + Math.cos(angle) * rx), y: round(cy + Math.sin(angle) * ry) })
+  }
+  return pts
+}
+
+/** N-point star vertices inscribed in `(x, y, width, height)` with configurable inner radius ratio. */
+export function starPoints(
+  width: number,
+  height: number,
+  points = DEFAULT_STAR_POINTS,
+  innerRatio = DEFAULT_STAR_INNER_RATIO,
+  x = 0,
+  y = 0,
+): Point[] {
+  const n = Math.max(3, Math.round(points))
+  const ratio = Math.min(0.95, Math.max(0.05, innerRatio))
+  const rx = width / 2
+  const ry = height / 2
+  const cx = x + rx
+  const cy = y + ry
+  const pts: Point[] = []
+  const total = n * 2
+  for (let i = 0; i < total; i++) {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / total
+    const scale = i % 2 === 0 ? 1 : ratio
+    pts.push({ x: round(cx + Math.cos(angle) * rx * scale), y: round(cy + Math.sin(angle) * ry * scale) })
+  }
+  return pts
+}
+
+/** Serialize vertices for an SVG `<polygon points="...">` attribute. */
+export function formatPolygonPoints(points: Point[]): string {
+  return points.map((p) => `${round(p.x)},${round(p.y)}`).join(' ')
+}
+
+/** Normalize reverse drags; circles stay round, lines angle-snap on Shift, and Shift constrains boxes. */
 export function drawingBounds(tool: DrawingTool, start: Point, end: Point, square = false): Drawing {
+  if (isLineTool(tool)) return lineDrawing(tool, start, end, square)
   let dx = end.x - start.x
   let dy = end.y - start.y
   if (tool === 'circle' || square) {
@@ -107,17 +223,36 @@ export function drawingBounds(tool: DrawingTool, start: Point, end: Point, squar
     dx = (dx < 0 ? -1 : 1) * size
     dy = (dy < 0 ? -1 : 1) * size
   }
-  return { tool, x: start.x + Math.min(0, dx), y: start.y + Math.min(0, dy), width: Math.abs(dx), height: Math.abs(dy) }
+  const base: Drawing = {
+    tool,
+    x: start.x + Math.min(0, dx),
+    y: start.y + Math.min(0, dy),
+    width: Math.abs(dx),
+    height: Math.abs(dy),
+  }
+  if (tool === 'polygon') base.sides = DEFAULT_POLYGON_SIDES
+  if (tool === 'star') {
+    base.starPoints = DEFAULT_STAR_POINTS
+    base.innerRatio = DEFAULT_STAR_INNER_RATIO
+  }
+  return base
 }
 
 export function defaultDrawing(tool: DrawingTool, at: Point): Drawing {
+  if (isLineTool(tool)) return lineDrawing(tool, at, { x: at.x + 120, y: at.y })
   const size =
     tool === 'frame'
       ? { width: 640, height: 480 }
       : tool === 'text'
         ? { width: 240, height: 40 }
         : { width: 120, height: 120 }
-  return { tool, ...at, ...size }
+  const base: Drawing = { tool, ...at, ...size }
+  if (tool === 'polygon') base.sides = DEFAULT_POLYGON_SIDES
+  if (tool === 'star') {
+    base.starPoints = DEFAULT_STAR_POINTS
+    base.innerRatio = DEFAULT_STAR_INNER_RATIO
+  }
+  return base
 }
 
 /** A little padding keeps horizontal/vertical paths and their stroke visible. */
@@ -141,7 +276,7 @@ function round(value: number): number {
  *  box grows out to the next whole pixel on every side, so the ink stays
  *  exactly where it was drawn. */
 export function onPixelGrid(drawing: Drawing): Drawing {
-  if (drawing.tool !== 'path') {
+  if (drawing.tool !== 'path' && !isLineTool(drawing.tool)) {
     const width = Math.max(1, Math.round(drawing.width))
     const height = Math.max(1, Math.round(drawing.height))
     return { ...drawing, x: Math.round(drawing.x), y: Math.round(drawing.y), width, height }
@@ -155,10 +290,8 @@ export function onPixelGrid(drawing: Drawing): Drawing {
 
 /** DOM creation keeps typed text literal, including HTML-looking strings. */
 export function drawingElement(doc: Document, drawing: Drawing, standalone: boolean, ink = DRAWING_INK): Element {
-  const el =
-    drawing.tool === 'path'
-      ? doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
-      : doc.createElement(drawing.tool === 'text' ? 'p' : 'div')
+  const svg = isSvgTool(drawing.tool)
+  const el = svg ? doc.createElementNS(SVG_NS, 'svg') : doc.createElement(drawing.tool === 'text' ? 'p' : 'div')
   el.setAttribute(DOOP_ATTR.drawing, drawing.tool)
   el.setAttribute('data-name', names[drawing.tool])
   // Placed the way a design tool places a layer: absolute, by left and top
@@ -168,17 +301,64 @@ export function drawingElement(doc: Document, drawing: Drawing, standalone: bool
     'style',
     `position:absolute;left:${standalone ? 0 : round(drawing.x)}px;top:${standalone ? 0 : round(drawing.y)}px;width:${standalone ? '100%' : `${round(drawing.width)}px`};height:${standalone ? '100%' : `${round(drawing.height)}px`};margin:0;`,
   )
-  if (drawing.tool === 'path') {
+  if (svg) {
     el.setAttribute('viewBox', `0 0 ${round(drawing.width)} ${round(drawing.height)}`)
-    el.setAttribute('preserveAspectRatio', 'none')
-    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path')
-    path.setAttribute('d', pathData(drawing))
-    path.setAttribute('fill', 'none')
-    path.setAttribute('stroke', ink)
-    path.setAttribute('stroke-width', '2')
-    path.setAttribute('stroke-linecap', 'round')
-    path.setAttribute('stroke-linejoin', 'round')
-    el.append(path)
+    if (drawing.tool === 'path') {
+      el.setAttribute('preserveAspectRatio', 'none')
+      const path = doc.createElementNS(SVG_NS, 'path')
+      path.setAttribute('d', pathData(drawing))
+      path.setAttribute('fill', 'none')
+      path.setAttribute('stroke', ink)
+      path.setAttribute('stroke-width', '2')
+      path.setAttribute('stroke-linecap', 'round')
+      path.setAttribute('stroke-linejoin', 'round')
+      el.append(path)
+    } else if (isLineTool(drawing.tool)) {
+      el.setAttribute('overflow', 'visible')
+      const { x1, y1, x2, y2 } = lineLocalEndpoints(drawing)
+      const line = doc.createElementNS(SVG_NS, 'line')
+      line.setAttribute('x1', String(x1))
+      line.setAttribute('y1', String(y1))
+      line.setAttribute('x2', String(x2))
+      line.setAttribute('y2', String(y2))
+      line.setAttribute('stroke', ink)
+      line.setAttribute('stroke-width', '2')
+      line.setAttribute('stroke-linecap', 'round')
+      if (drawing.tool === 'arrow') {
+        const markerId = `doop-arrow-${crypto.randomUUID().slice(0, 8)}`
+        const defs = doc.createElementNS(SVG_NS, 'defs')
+        const marker = doc.createElementNS(SVG_NS, 'marker')
+        marker.setAttribute('id', markerId)
+        marker.setAttribute('markerWidth', '12')
+        marker.setAttribute('markerHeight', '12')
+        marker.setAttribute('refX', '10')
+        marker.setAttribute('refY', '6')
+        marker.setAttribute('orient', 'auto')
+        marker.setAttribute('markerUnits', 'userSpaceOnUse')
+        const head = doc.createElementNS(SVG_NS, 'path')
+        head.setAttribute('d', ARROW_MARKER_PATH)
+        head.setAttribute('fill', 'none')
+        head.setAttribute('stroke', ink)
+        head.setAttribute('stroke-width', '2')
+        head.setAttribute('stroke-linecap', 'round')
+        head.setAttribute('stroke-linejoin', 'round')
+        marker.append(head)
+        defs.append(marker)
+        el.append(defs)
+        line.setAttribute('marker-end', `url(#${markerId})`)
+      }
+      el.append(line)
+    } else {
+      el.setAttribute('preserveAspectRatio', 'none')
+      const polygon = doc.createElementNS(SVG_NS, 'polygon')
+      const pts =
+        drawing.tool === 'polygon'
+          ? polygonPoints(drawing.width, drawing.height, drawing.sides)
+          : starPoints(drawing.width, drawing.height, drawing.starPoints, drawing.innerRatio)
+      polygon.setAttribute('points', formatPolygonPoints(pts))
+      polygon.setAttribute('fill', DRAWING_FILL)
+      el.append(polygon)
+    }
   } else {
     const style = (el as HTMLElement).style
     if (drawing.tool === 'text') {
@@ -246,12 +426,16 @@ export function saveDrawing(
       const corner = drawnIn ?? frame
       const dx = corner.x + at.x
       const dy = corner.y + at.y
-      // Path points and bounds must use the same coordinate system.
+      // Path points and line endpoints must use the same coordinate system as bounds.
       const local = onPixelGrid({
         ...drawing,
         x: drawing.x - dx,
         y: drawing.y - dy,
         points: drawing.points?.map((p) => ({ ...p, x: p.x - dx, y: p.y - dy })),
+        x1: drawing.x1 !== undefined ? drawing.x1 - dx : undefined,
+        y1: drawing.y1 !== undefined ? drawing.y1 - dy : undefined,
+        x2: drawing.x2 !== undefined ? drawing.x2 - dx : undefined,
+        y2: drawing.y2 !== undefined ? drawing.y2 - dy : undefined,
       })
       const el = drawingElement(doc, local, false)
       el.id = `doop-drawing-${crypto.randomUUID()}`

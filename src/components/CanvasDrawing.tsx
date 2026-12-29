@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -25,12 +26,18 @@ import { usePaper } from '../lib/paper'
 import { CanvasLandings } from './LandingDrawings'
 import { Textarea } from './ui/textarea'
 import {
+  ARROW_MARKER_PATH,
   defaultDrawing,
   drawingBounds,
   drawingTarget,
+  formatPolygonPoints,
+  isLineTool,
+  lineLocalEndpoints,
   nearestPathAnchor,
   pathData,
   pathDrawing,
+  polygonPoints,
+  starPoints,
   DRAWING_FILL,
   drawingInk,
   type Drawing,
@@ -413,6 +420,8 @@ function DrawingPreview({
   const t = useT()
   const paper = usePaper()
   const ink = drawingInk(draft.target, paper.tone)
+  const rawMarkerId = useId()
+  const arrowMarkerId = `doop-arrow-preview-${rawMarkerId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   if (draft.typing)
     return (
       <Textarea
@@ -498,6 +507,89 @@ function DrawingPreview({
           />
         )}
       </svg>
+    )
+  }
+  if (isLineTool(d.tool)) {
+    const { x1, y1, x2, y2 } = lineLocalEndpoints(d)
+    return (
+      <svg
+        data-line-preview={d.tool}
+        className="pointer-events-none absolute z-20 overflow-visible"
+        style={{ left: d.x, top: d.y }}
+        width={d.width}
+        height={d.height}
+        viewBox={`0 0 ${d.width} ${d.height}`}
+      >
+        {d.tool === 'arrow' && (
+          <defs>
+            <marker
+              id={arrowMarkerId}
+              markerWidth={12}
+              markerHeight={12}
+              refX={10}
+              refY={6}
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path
+                d={ARROW_MARKER_PATH}
+                fill="none"
+                stroke={ink}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </marker>
+          </defs>
+        )}
+        <line
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={ink}
+          strokeWidth={2}
+          strokeLinecap="round"
+          markerEnd={d.tool === 'arrow' ? `url(#${arrowMarkerId})` : undefined}
+        />
+        {[
+          [x1, y1],
+          [x2, y2],
+        ].map(([cx, cy], i) => (
+          <circle
+            key={i}
+            cx={cx}
+            cy={cy}
+            r="calc(2.5px / var(--zoom, 1))"
+            fill="white"
+            stroke="var(--brand)"
+            strokeWidth="calc(0.75px / var(--zoom, 1))"
+          />
+        ))}
+      </svg>
+    )
+  }
+  if (d.tool === 'polygon' || d.tool === 'star') {
+    const pts =
+      d.tool === 'polygon'
+        ? polygonPoints(d.width, d.height, d.sides)
+        : starPoints(d.width, d.height, d.starPoints, d.innerRatio)
+    return (
+      <div
+        data-shape-preview={d.tool}
+        className="pointer-events-none absolute z-20 [box-shadow:0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
+        style={{ left: d.x, top: d.y, width: d.width, height: d.height }}
+      >
+        <svg
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${Math.max(1, d.width)} ${Math.max(1, d.height)}`}
+          preserveAspectRatio="none"
+          className="overflow-visible"
+        >
+          <polygon points={formatPolygonPoints(pts)} fill={DRAWING_FILL} />
+        </svg>
+      </div>
     )
   }
   return <DraftBox d={d} />

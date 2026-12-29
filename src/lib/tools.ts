@@ -4,11 +4,21 @@
 
 import type { PlainMessageKey } from './i18n'
 
-export type DrawingTool = 'rectangle' | 'circle' | 'path' | 'text' | 'frame'
+export type DrawingTool = 'rectangle' | 'circle' | 'line' | 'arrow' | 'polygon' | 'star' | 'path' | 'text' | 'frame'
 export type Tool = 'select' | 'hand' | 'zoom' | 'comment' | DrawingTool
 
 export function isDrawingTool(tool: Tool): tool is DrawingTool {
-  return tool === 'rectangle' || tool === 'circle' || tool === 'path' || tool === 'text' || tool === 'frame'
+  return (
+    tool === 'rectangle' ||
+    tool === 'circle' ||
+    tool === 'line' ||
+    tool === 'arrow' ||
+    tool === 'polygon' ||
+    tool === 'star' ||
+    tool === 'path' ||
+    tool === 'text' ||
+    tool === 'frame'
+  )
 }
 
 /** `label` is a message key: translate it where the tool is drawn. */
@@ -18,6 +28,10 @@ export const TOOLS: { id: Tool; label: PlainMessageKey; key: string }[] = [
   { id: 'frame', label: 'canvas.toolFrame', key: 'F' },
   { id: 'rectangle', label: 'canvas.toolRectangle', key: 'R' },
   { id: 'circle', label: 'canvas.toolCircle', key: 'O' },
+  { id: 'line', label: 'canvas.toolLine', key: 'L' },
+  { id: 'arrow', label: 'canvas.toolArrow', key: 'Shift+L' },
+  { id: 'polygon', label: 'canvas.toolPolygon', key: 'G' },
+  { id: 'star', label: 'canvas.toolStar', key: 'S' },
   { id: 'path', label: 'canvas.toolPath', key: 'P' },
   { id: 'text', label: 'canvas.toolText', key: 'T' },
   { id: 'comment', label: 'canvas.toolComment', key: 'C' },
@@ -72,8 +86,20 @@ export function resolvePointerAction({ tool, target, button, pointerType, spaceH
   return tool === 'comment' ? 'comment' : 'frame-drag'
 }
 
-/** The tool a bare key press picks, or null when the key is not a tool key. */
+/** The tool a key press picks, or null when the key is not a tool key.
+ *  Accepts bare keys (`'l'`, `'L'`) and Shift-qualified keys (`'Shift+L'`). */
 export function toolForKey(key: string): Tool | null {
-  const found = TOOLS.find((t) => t.key.toLowerCase() === key.toLowerCase())
+  const lower = key.toLowerCase()
+  if (!lower || lower === 'shift+') return null
+  const found = TOOLS.find((t) => t.key.toLowerCase() === lower)
   return found?.id ?? null
+}
+
+/** Resolve a keyboard event's key and Shift state against tool shortcuts.
+ *  Bare keys never match Shift-qualified tools, and Shift presses only match
+ *  Shift-qualified tools so other Shift shortcuts (e.g. Shift+R for rulers)
+ *  keep flowing to the action registry. */
+export function toolForKeyEvent(key: string, shiftKey = false): Tool | null {
+  if (!key) return null
+  return toolForKey(shiftKey ? `Shift+${key}` : key)
 }

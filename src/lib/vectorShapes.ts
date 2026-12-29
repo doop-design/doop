@@ -7,6 +7,14 @@ const VECTOR_SHAPE = /^(path|rect|circle|ellipse|line|polyline|polygon)$/
 const VECTOR_SKIP =
   /^(defs|clippath|mask|symbol|pattern|marker|lineargradient|radialgradient|filter|foreignobject|text)$/
 
+export function isVectorShapeTag(tag: string): boolean {
+  return VECTOR_SHAPE.test(tag.toLowerCase())
+}
+
+export function isVectorSkipTag(tag: string): boolean {
+  return VECTOR_SKIP.test(tag.toLowerCase())
+}
+
 export function vectorShapes(el: Element | null): SVGElement[] {
   if (!el || el.namespaceURI !== 'http://www.w3.org/2000/svg') return []
   const tag = el.tagName.toLowerCase()
