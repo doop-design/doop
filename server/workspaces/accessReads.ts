@@ -313,6 +313,7 @@ export interface ListedCanvas {
   name: string
   createdAt: number
   updatedAt: number
+  archivedAt: number | null
   /** the preview frame stored on its row: `''` for none, null before one was worked out */
   previewFrameId: string | null
 }
@@ -334,6 +335,7 @@ export async function readCanvasesReaching(person: PersonAccess): Promise<Listed
       name: t.canvases.name,
       createdAt: t.canvases.createdAt,
       updatedAt: t.canvases.updatedAt,
+      archivedAt: t.canvases.archivedAt,
       previewFrameId: t.canvases.previewFrameId,
     })
     .from(t.canvases)
@@ -374,6 +376,7 @@ export async function readCanvasesReaching(person: PersonAccess): Promise<Listed
     name: r.name,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
+    archivedAt: r.archivedAt,
     previewFrameId: r.previewFrameId,
   }))
 }

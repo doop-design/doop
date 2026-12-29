@@ -8,6 +8,7 @@ export const rail: Catalog['rail'] = {
   allCanvases: '全部画布',
   ownedByMe: '我拥有的',
   sharedWithMe: '与我共享',
+  archived: '已归档',
   workspaces: '工作区',
   newWorkspace: '新建工作区',
   createWorkspace: '创建工作区',

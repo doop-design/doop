@@ -15,6 +15,9 @@ export const home = {
   startImportFailed: 'Couldn’t start the import',
   briefNotQueued: 'The brief didn’t queue — try sending it again',
   duplicateFailed: 'Couldn’t duplicate canvas',
+  archiveFailed: 'Couldn’t change archive status',
+  archived: 'Canvas archived',
+  restored: 'Canvas restored',
   shareFailed: 'Couldn’t open sharing',
   linkCopied: 'Canvas link copied',
   movedTo: 'Moved to {name}',
@@ -30,6 +33,7 @@ export const home = {
   ownedByMe: 'Owned by me',
   sharedWithMe: 'Shared with me',
   allCanvases: 'All canvases',
+  archivedCanvases: 'Archived canvases',
 
   /* a workspace without a plan */
   noPlanTitle: '{name} has no plan yet.',
@@ -85,6 +89,8 @@ export const home = {
   renameFailed: 'Couldn’t rename the canvas',
   move: 'Move…',
   moveToWorkspace: 'Move to workspace…',
+  archive: 'Archive',
+  unarchive: 'Unarchive',
 
   /* hero */
   greeting: 'Ask me what to design',

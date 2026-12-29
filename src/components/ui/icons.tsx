@@ -43,6 +43,7 @@ import {
   Diamond,
   Calendar,
   BookOpen,
+  Archive,
   Brain,
   Building2,
   Check,
@@ -219,6 +220,7 @@ export const ShareIcon = icon(Share2)
 export const CopyIcon = icon(Copy)
 export const ClipboardIcon = icon(Clipboard)
 export const TrashIcon = icon(Trash2)
+export const ArchiveIcon = icon(Archive)
 export const CheckIcon = icon(Check)
 export const ChevronRightIcon = icon(ChevronRight)
 export const ChevronDownIcon = icon(ChevronDown)

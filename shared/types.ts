@@ -97,6 +97,8 @@ export interface FrameVersion extends FrameVersionInfo {
 export interface CanvasMeta {
   id: string
   name: string
+  /** Present when hidden from the active canvas list. Direct links still work. */
+  archivedAt?: number
   /** user id of the creator; unset for legacy/seeded canvases (visible to everyone) */
   ownerId?: string
   /** true when this canvas is on the list because the user was invited */

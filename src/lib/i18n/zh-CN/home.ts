@@ -15,6 +15,9 @@ export const home: Catalog['home'] = {
   startImportFailed: '无法启动导入',
   briefNotQueued: '需求未能加入队列——请重试发送',
   duplicateFailed: '无法复制画布',
+  archiveFailed: '无法更改归档状态',
+  archived: '画布已归档',
+  restored: '画布已恢复',
   shareFailed: '无法打开分享窗口',
   linkCopied: '画布链接已复制',
   movedTo: '已移至 {name}',
@@ -30,6 +33,7 @@ export const home: Catalog['home'] = {
   ownedByMe: '我拥有的',
   sharedWithMe: '与我共享',
   allCanvases: '全部画布',
+  archivedCanvases: '已归档画布',
 
   /* a workspace without a plan */
   noPlanTitle: '{name} 尚未选择套餐。',
@@ -85,6 +89,8 @@ export const home: Catalog['home'] = {
   renameFailed: '无法重命名画布',
   move: '移动…',
   moveToWorkspace: '移至工作区…',
+  archive: '归档',
+  unarchive: '取消归档',
 
   /* hero */
   greeting: '告诉我你想设计什么',

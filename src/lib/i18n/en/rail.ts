@@ -7,6 +7,7 @@ export const rail = {
   allCanvases: 'All canvases',
   ownedByMe: 'Owned by me',
   sharedWithMe: 'Shared with me',
+  archived: 'Archived',
   workspaces: 'Workspaces',
   newWorkspace: 'New workspace',
   createWorkspace: 'Create workspace',

@@ -19,7 +19,7 @@ async function countBy(column: typeof t.canvases.workspaceId | typeof t.canvases
   const rows = await db
     .select({ id: column, n: count() })
     .from(t.canvases)
-    .where(inArray(column, [...new Set(ids)]))
+    .where(and(inArray(column, [...new Set(ids)]), isNull(t.canvases.archivedAt)))
     .groupBy(column)
   return new Map(rows.flatMap((r) => (r.id ? [[r.id, r.n] as const] : [])))
 }

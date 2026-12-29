@@ -153,6 +153,7 @@ const standIn: Persist = {
   saveCanvasCopy: notFound,
   savePageCopy: written,
   claimCanvasRow: async () => true,
+  setCanvasArchived: async () => true,
   writeCanvasAccess: async (_canvasId, change) => ({ linkClosed: false, unlisted: !!change.unlist, token: null }),
   writeCanvasListing: async (_canvasId, listing) => (listing ? Date.now() : null),
   saveMember: written,

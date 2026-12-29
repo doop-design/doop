@@ -108,8 +108,8 @@ export function mountCanvasRoutes(app: express.Express): void {
     return [...visible].filter((id) => agentsInRoom(id).some((agent) => agent.status))
   })
 
-  on('GET /api/canvases', signedIn, async ({ user }) => {
-    const list = await listedCanvasesFor(user.id)
+  on('GET /api/canvases', signedIn, async ({ user, query }) => {
+    const list = await listedCanvasesFor(user.id, query.archived === '1')
     /* the people on each canvas (owner first, then invited members) resolve
        to names in one query — the home tiles wear them as an avatar stack */
     const peopleIds = new Set(list.flatMap(({ people }) => people))
@@ -148,6 +148,15 @@ export function mountCanvasRoutes(app: express.Express): void {
       return refuse(403, 'you cannot add canvases to that folder')
     const name = body.name || 'Untitled canvas'
     return withWireComponents(await store.createStoredCanvas(name, user.id, workspaceId, folder?.id))
+  })
+
+  on('PUT /api/canvases/:id/archive', anyCanvas, async ({ canvas, user, body }) => {
+    if (!canvas.ownerId) return refuse(403, 'claim it first')
+    if (!(await canManageCanvas(user.id, canvas)))
+      return refuse(403, 'only the canvas owner or a workspace admin can archive it')
+    if (!(await persist.setCanvasArchived(canvas.id, body.archived))) return refuse(404, 'canvas not found')
+    if (canvas.workspaceId) void tellMembers(canvas.workspaceId)
+    return { ok: true }
   })
 
   on('POST /api/canvases/:id/duplicate', anyCanvas, async ({ canvas, user }) => {

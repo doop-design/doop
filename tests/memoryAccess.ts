@@ -77,6 +77,7 @@ export async function readCanvasesReaching(): Promise<ListedCanvas[]> {
       name: c.name,
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
+      archivedAt: null,
       previewFrameId: c.previewFrameId ?? null,
     })),
   )

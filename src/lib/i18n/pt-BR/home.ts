@@ -16,6 +16,9 @@ export const home: Catalog['home'] = {
   startImportFailed: 'Não foi possível iniciar a importação',
   briefNotQueued: 'O briefing não entrou na fila — tente enviá-lo de novo',
   duplicateFailed: 'Não foi possível duplicar o canvas',
+  archiveFailed: 'Não foi possível alterar o arquivamento',
+  archived: 'Canvas arquivado',
+  restored: 'Canvas restaurado',
   shareFailed: 'Não foi possível abrir o compartilhamento',
   linkCopied: 'Link do canvas copiado',
   movedTo: 'Movido para {name}',
@@ -31,6 +34,7 @@ export const home: Catalog['home'] = {
   ownedByMe: 'Meus canvases',
   sharedWithMe: 'Compartilhados comigo',
   allCanvases: 'Todos os canvases',
+  archivedCanvases: 'Canvases arquivados',
 
   /* a workspace without a plan */
   noPlanTitle: '{name} ainda não tem plano.',
@@ -86,6 +90,8 @@ export const home: Catalog['home'] = {
   renameFailed: 'Não foi possível renomear o canvas',
   move: 'Mover…',
   moveToWorkspace: 'Mover para um workspace…',
+  archive: 'Arquivar',
+  unarchive: 'Desarquivar',
 
   /* hero */
   greeting: 'Me diga o que desenhar',

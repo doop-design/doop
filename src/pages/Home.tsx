@@ -59,6 +59,7 @@ import {
 } from '../components/ui/dropdown-menu'
 import {
   BuildingIcon,
+  ArchiveIcon,
   ChevronRightIcon,
   CopyIcon,
   EditIcon,
@@ -95,6 +96,7 @@ function workspaceOf(scope: HomeScope): string | undefined {
 
 export function Home() {
   const [canvases, setCanvases] = useState<CanvasMeta[] | null>(null)
+  const [archivedCanvases, setArchivedCanvases] = useState<CanvasMeta[] | null>(null)
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
   /* an empty list is an answer too: someone removed from their last workspace */
   const [workspacesLoaded, setWorkspacesLoaded] = useState(false)
@@ -310,6 +312,16 @@ export function Home() {
     }
   }
 
+  async function setArchived(canvas: CanvasMeta, archived: boolean) {
+    try {
+      await api.setCanvasArchived(canvas.id, archived)
+      showToast(t(archived ? 'home.archived' : 'home.restored'))
+      reload()
+    } catch (error) {
+      showToast(errorMessage(error, t('home.archiveFailed')))
+    }
+  }
+
   async function share(canvas: CanvasMeta) {
     try {
       setShareCanvas(await api.getCanvas(canvas.id))
@@ -338,15 +350,15 @@ export function Home() {
 
   function reload() {
     const seq = ++reloadSeq.current
-    api
-      .listCanvases()
-      .then((list) => {
+    Promise.all([api.listCanvases(), api.listCanvases(true)])
+      .then(([list, archived]) => {
         if (seq < shown.current.canvases) return
         shown.current.canvases = seq
         setCanvases(list)
+        setArchivedCanvases(archived)
         /* every fresh list is a chance to drop tabs for canvases that are
            gone — deleted here, in another session, or by someone else */
-        pruneTabs(new Set(list.map((c) => c.id)))
+        pruneTabs(new Set([...list, ...archived].map((c) => c.id)))
       })
       .catch(console.error)
     api
@@ -401,13 +413,13 @@ export function Home() {
       folderId
         ? c.folderId === folderId
         : c.workspaceId === ws && (!c.folderId || (!!folderList && !known.has(c.folderId)))
-    const list = (canvases ?? []).filter((c) =>
+    const list = (scope === 'archived' ? (archivedCanvases ?? []) : (canvases ?? [])).filter((c) =>
       ws ? inView(c) : scope === 'mine' ? !c.shared : scope === 'shared' ? !!c.shared : true,
     )
     if (sort === 'name') return [...list].sort((a, b) => a.name.localeCompare(b.name))
     if (sort === 'created') return [...list].sort((a, b) => b.createdAt - a.createdAt)
     return list
-  }, [canvases, scope, sort, folderList])
+  }, [canvases, archivedCanvases, scope, sort, folderList])
 
   /* the folders shown above the canvases: the workspace's top-level ones, or the one in view's own */
   const shownFolders = scopedWorkspace ? (folderList ?? []).filter((f) => f.parentId === scopedFolder) : []
@@ -415,14 +427,17 @@ export function Home() {
   /* a new folder goes where the person is, if they may add there */
   const mayAddFolder = !!currentWorkspace && (!currentFolder || folderRoleAllows(currentFolder.role, 'edit'))
 
-  const empty = canvases !== null && canvases.length === 0
+  const showing = scope === 'archived' ? archivedCanvases : canvases
+  const empty = scope !== 'archived' && canvases !== null && canvases.length === 0
   const listTitle = currentWorkspace
     ? currentWorkspace.name
-    : scope === 'mine'
-      ? t('home.ownedByMe')
-      : scope === 'shared'
-        ? t('home.sharedWithMe')
-        : t('home.allCanvases')
+    : scope === 'archived'
+      ? t('home.archivedCanvases')
+      : scope === 'mine'
+        ? t('home.ownedByMe')
+        : scope === 'shared'
+          ? t('home.sharedWithMe')
+          : t('home.allCanvases')
 
   return (
     <DashLayout className={railLayout}>
@@ -629,7 +644,7 @@ export function Home() {
                   </Button>
                 }
               />
-            ) : canvases !== null && visible.length === 0 ? (
+            ) : showing !== null && visible.length === 0 ? (
               shownFolders.length ? null : (
                 <p className="mt-7 text-copy text-ink-soft">
                   {currentFolder ? t('folders.emptyFolder') : t('home.nothingHere')}
@@ -637,7 +652,7 @@ export function Home() {
               )
             ) : view === 'grid' ? (
               <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-3.5 xs:grid-cols-[repeat(auto-fill,minmax(230px,1fr))] md:gap-[18px]">
-                {canvases === null && [0, 1, 2, 3].map((i) => <Skeleton key={i} index={i} shape="tile" aspect="5/3" />)}
+                {showing === null && [0, 1, 2, 3].map((i) => <Skeleton key={i} index={i} shape="tile" aspect="5/3" />)}
                 {visible.map((c) => (
                   <Tile key={c.id}>
                     <Pressable onClick={() => open(c.id, c.name)}>
@@ -665,11 +680,12 @@ export function Home() {
                       onRename={() => setRenameCanvas(c)}
                       onMove={workspaces.length && canManage(c) ? () => setMoveCanvas(c) : undefined}
                       onMoveToFolder={c.workspaceId && canManage(c) ? () => setFolderMove(c) : undefined}
+                      onArchive={canManage(c) ? () => setArchived(c, !c.archivedAt) : undefined}
                       onDelete={canManage(c) ? () => setDeleteCanvas(c) : undefined}
                     />
                   </Tile>
                 ))}
-                {canvases !== null && (
+                {scope !== 'archived' && canvases !== null && (
                   <Pressable
                     className="grid min-h-[132px] place-items-center content-center gap-2.5 rounded-panel border border-dashed border-line p-6 text-body text-ink-faint transition-colors hover:border-ink-faint hover:text-ink xs:min-h-full"
                     aria-label={t('home.createNewCanvasAria')}
@@ -717,6 +733,7 @@ export function Home() {
                         onRename={() => setRenameCanvas(c)}
                         onMove={workspaces.length && canManage(c) ? () => setMoveCanvas(c) : undefined}
                         onMoveToFolder={c.workspaceId && canManage(c) ? () => setFolderMove(c) : undefined}
+                        onArchive={canManage(c) ? () => setArchived(c, !c.archivedAt) : undefined}
                         onDelete={canManage(c) ? () => setDeleteCanvas(c) : undefined}
                       />
                     </div>
@@ -963,6 +980,7 @@ function CanvasActions({
   onRename,
   onMove,
   onMoveToFolder,
+  onArchive,
   onDelete,
 }: {
   canvas: CanvasMeta
@@ -974,6 +992,7 @@ function CanvasActions({
   onMove?: () => void
   /** file it in a folder of its workspace */
   onMoveToFolder?: () => void
+  onArchive?: () => void
   onDelete?: () => void
 }) {
   const t = useT()
@@ -1012,6 +1031,11 @@ function CanvasActions({
         {onMoveToFolder && (
           <DropdownMenuItem onSelect={onMoveToFolder}>
             <FolderIcon className="size-4" /> {t('folders.moveToFolder')}
+          </DropdownMenuItem>
+        )}
+        {onArchive && (
+          <DropdownMenuItem onSelect={onArchive}>
+            <ArchiveIcon className="size-4" /> {t(canvas.archivedAt ? 'home.unarchive' : 'home.archive')}
           </DropdownMenuItem>
         )}
         {onDelete && (
