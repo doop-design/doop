@@ -17,8 +17,17 @@ import type { Actor, Frame } from '../../../shared/types.ts'
 import { prepareWrite, recordPrepared } from './components.ts'
 import { detailsStoreOf } from './frameDetails.ts'
 import { fileNewFrame, type FrameFiling } from './frameFiling.ts'
-import { memoryStreams } from './playback.ts'
+import { broadcast, resolveActor } from './effects.ts'
+import { frameForViewers, memoryStreams } from './playback.ts'
 import { propagateFromFrameWrite } from './propagation.ts'
+
+/** Keep the height in sync with an existing Hug setting. */
+export const applyHugHeight = atomic(function applyHugHeight(frameId: string, height: number | undefined) {
+  const frame = store.applyHugHeight(frameId, height)
+  if (!frame) return
+  const actor = resolveActor({ name: 'Doop', kind: 'agent' })
+  broadcast(frame.canvasId, { type: 'frame:updated', frame: frameForViewers(frame), actor, rerender: true })
+})
 
 /** An edit prepared ahead, on a worker or from what it changes, to be committed as it stands. */
 export interface PreparedEdit {

@@ -61,6 +61,7 @@ import { storable } from '../../shared/storableText.ts'
 import { detached, inTransaction, transaction } from '../db/writes/journal.ts'
 import type { FrameMetaPatch } from './pageTools.ts'
 import { store } from './store.ts'
+import { stampCurrent, type RenderStamp } from './frames/styleVersion.ts'
 import { runOperation, WorkBudgetError } from './workBudget.ts'
 import {
   answerWrite,
@@ -184,6 +185,16 @@ export type FrameMetaCommand = {
   frameId: string
   patch: FrameMetaPatch
   actor: Actor
+  heightMeasured?: boolean
+  ifUpdatedAt?: number
+}
+
+/** Save a background height measurement if its input is still current. */
+type ApplyHugHeightCommand = {
+  type: 'apply-hug-height'
+  frameId: string
+  height: number | undefined
+  stamp: RenderStamp
 }
 
 /** Several frames' places in their page's stack, all or none. */
@@ -458,6 +469,7 @@ export type CanvasWrite =
   | EditFrameHtmlCommand
   | EditElementCommand
   | FrameMetaCommand
+  | ApplyHugHeightCommand
   | RestackFramesCommand
   | SetApprovalCommand
   | AgentApprovalCommand
@@ -646,6 +658,13 @@ const local = {
   'create-tokens': tokensLocally,
   'set-tokens': tokensLocally,
   'set-token-themes': tokensLocally,
+  'apply-hug-height': (_canvasId, { frameId, height, stamp }) => {
+    const frame = store.getFrame(frameId)
+    if (frame?.heightMode !== 'hug' || actions.isFrameMidStream(frameId)) return 'skipped' as const
+    if (!stampCurrent(frame, stamp)) return 'stale' as const
+    actions.applyHugHeight(frameId, height)
+    return 'applied' as const
+  },
   'frame-meta': detailsLocally,
   'restack-frames': detailsLocally,
   'set-approval': detailsLocally,

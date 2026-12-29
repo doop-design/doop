@@ -9,7 +9,7 @@ import { frameRowFields, type FrameRowSource } from '../../shared/frameFields.ts
 /** A frame's row, with `html` as its HTML (at rest, or '' when the actor holds it). The
  *  fields follow shared/frameFields.ts `frameRowFields`, as an actor's own rows do. */
 export function frameRow(frame: FrameRowSource, html: string) {
-  return { ...frameRowFields(frame), html }
+  return { ...frameRowFields(frame), heightMode: frame.heightMode ?? null, html }
 }
 
 export function componentRow(canvasId: string, def: ComponentDef) {

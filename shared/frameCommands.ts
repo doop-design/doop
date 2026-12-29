@@ -13,7 +13,7 @@ import { fieldsAfter, isDesignChange, newFrameFields, type FrameFields, type Pla
 import { restingHtml } from './frameRest.ts'
 import { newInlineData, type Existing, type InlineData, type Surface } from './inlineData.ts'
 import type { StreamStore } from './streamCommands.ts'
-import type { Frame } from './types.ts'
+import type { Frame, FramePatch } from './types.ts'
 import { withWebFontLinks } from './webFonts.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 
@@ -143,9 +143,7 @@ function editInForms(forms: FrameForms, find: string, replace: string, component
 export type { FrameFields } from './frameFields.ts'
 
 /** What a write may change of a frame (actions.updateFrame). */
-export type FramePatchFields = Partial<
-  Pick<Frame, 'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'html' | 'hidden' | 'locked' | 'z' | 'rotation'>
->
+export type FramePatchFields = FramePatch
 
 /** A new frame (actions.createFrame): on the canvas's first page unless `pageId` names one. */
 export interface NewFrameFields {
@@ -155,6 +153,7 @@ export interface NewFrameFields {
   y?: number
   width?: number
   height?: number
+  heightMode?: Frame['heightMode']
   html?: string
   demo?: boolean
   hidden?: boolean
@@ -533,6 +532,7 @@ const FIELD_KINDS = {
   y: 'number',
   width: 'number',
   height: 'number',
+  heightMode: 'string',
   html: 'string',
   demo: 'boolean',
   hidden: 'boolean',
@@ -540,13 +540,28 @@ const FIELD_KINDS = {
   z: 'number',
   rotation: 'number',
 } as const
-const PATCH_FIELDS = ['name', 'pageId', 'x', 'y', 'width', 'height', 'html', 'hidden', 'locked', 'z', 'rotation']
+const PATCH_FIELDS = [
+  'name',
+  'pageId',
+  'x',
+  'y',
+  'width',
+  'height',
+  'heightMode',
+  'html',
+  'hidden',
+  'locked',
+  'z',
+  'rotation',
+]
 
 /** Each field of `fields` one of `allowed`, of its kind (a number finite), or absent. */
 function checkFields(fields: Record<string, unknown>, allowed: readonly string[], what: string) {
   for (const [key, value] of Object.entries(fields)) {
     if (!allowed.includes(key)) throw new InvalidCommandError(`${what} has no field ${key}`)
     if (value === undefined) continue
+    if (key === 'heightMode' && value !== 'fixed' && value !== 'hug')
+      throw new InvalidCommandError(`${what}.heightMode is invalid`)
     const kind = FIELD_KINDS[key as keyof typeof FIELD_KINDS]
     if (typeof value !== kind || (kind === 'number' && !Number.isFinite(value)))
       throw new InvalidCommandError(`${what}.${key} is not a ${kind === 'number' ? 'finite number' : kind}`)

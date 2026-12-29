@@ -113,6 +113,8 @@ function writerOf(command: DetailsWrite, { frame }: Before): Actor {
 export function detailsFilingOf(command: DetailsWrite, before: Before): actions.FrameFiling {
   const actor = writerOf(command, before)
   switch (command.type) {
+    case 'frame-meta':
+      return { actor, kind: 'write', heightMeasured: command.heightMeasured }
     case 'set-approval':
       return { actor, kind: 'approval', approval: { user: command.user } }
     case 'agent-approval':

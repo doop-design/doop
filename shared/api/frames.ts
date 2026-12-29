@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { HtmlEdit } from '../compactSave.ts'
 import { MAX_ELEMENT_SELECTOR_CHARS } from '../elementIds.ts'
 import { MAX_STACK_WRITES } from '../frameStack.ts'
-import type { Frame, FrameVersion, FrameVersionInfo } from '../types.ts'
+import { FRAME_HEIGHT_MODES, type Frame, type FrameVersion, type FrameVersionInfo } from '../types.ts'
 import { actor, anyText, finiteNumber, flag, frameVersion, orDefault, orIgnored, worded } from './fields.ts'
 import { json, type RouteTable } from './route.ts'
 
@@ -14,6 +14,7 @@ const fields = {
   y: finiteNumber,
   width: finiteNumber,
   height: finiteNumber,
+  heightMode: z.enum(FRAME_HEIGHT_MODES),
   html: z.string(),
   /** the stacking order the Layers panel sets */
   z: finiteNumber,
@@ -30,6 +31,7 @@ const newFrame = z.object({
   y: orDefault(fields.y),
   width: orDefault(fields.width),
   height: orDefault(fields.height),
+  heightMode: fields.heightMode.optional(),
   html: orDefault(fields.html),
   z: orDefault(fields.z),
   rotation: orDefault(finiteNumber),

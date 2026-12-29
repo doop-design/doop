@@ -394,6 +394,9 @@ export async function runOnServer(
   send: (command: CanvasWrite) => Promise<unknown>,
 ): Promise<{ result: unknown } | undefined> {
   switch (command.type) {
+    case 'apply-hug-height':
+      // Actor frames only fit once. Ignore a queued fit from before the canvas moved.
+      return { result: 'skipped' }
     case 'propagate-frame':
       return {
         result: await rerenderInMemory(canvasId, command.frameId, command.componentIds, command.actor, command.turn),

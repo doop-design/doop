@@ -147,6 +147,16 @@ export type PageCopyPlan = {
   guides: CanvasGuide[]
 }
 
+let scheduleHeightFit: ((frameId: string, dependency?: string) => void) | undefined
+
+export function setHeightFitScheduler(schedule: NonNullable<typeof scheduleHeightFit>) {
+  scheduleHeightFit = schedule
+}
+
+export function requestHeightFit(frame: Frame) {
+  if (frame.heightMode === 'hug') afterCommit(() => scheduleHeightFit?.(frame.id))
+}
+
 const names = (pages: CanvasPageInfo[]) => pages.map((page) => page.name)
 
 /** Where a canvas in memory keeps its design. By what the canvas says and not by who takes its writes
@@ -1874,6 +1884,18 @@ class Store {
     return this.getCanvas(canvasId)?.components ?? []
   }
 
+  /** Shared CSS can change layout without changing the stored frame HTML. */
+  private bumpSharedStyles(canvas: Canvas, dependencies: readonly string[], includeLoaded = true) {
+    if (!dependencies.length) return
+    for (const dependency of dependencies) bumpStyle(canvas.id, dependency)
+    afterCommit(() => {
+      for (const frame of canvas.frames) {
+        if (frame.heightMode !== 'hug' || (!includeLoaded && htmlLoaded(frame))) continue
+        for (const dependency of dependencies) scheduleHeightFit?.(frame.id, dependency)
+      }
+    })
+  }
+
   /** Add or replace by id; the database hears at the commit. Definitions are replaced,
    *  never changed in place, so the one this replaced is what an undo puts back. */
   saveComponent(canvasId: string, def: ComponentDef) {
@@ -1892,8 +1914,11 @@ class Store {
     if (def.source && def.source.canvasId !== replaced?.source?.canvasId) this.reachChanged(canvasId)
     /* its stylesheet is part of every render of a frame using it, and so is its markup: a
        frame stores a reference to it, not the markup (server/canvas/frames/styleVersion.ts, frameRest.ts) */
-    if (replaced?.css !== def.css || replaced.head.join('\n') !== def.head.join('\n') || !rendersSame(replaced, def))
-      bumpStyle(canvasId, componentDependency(def.id))
+    const stylesChanged = !replaced || replaced.css !== def.css || replaced.head.join('\n') !== def.head.join('\n')
+    if (stylesChanged || !rendersSame(replaced, def)) {
+      // Loaded instances are measured after propagation rewrites their markup.
+      this.bumpSharedStyles(c, [componentDependency(def.id)], stylesChanged)
+    }
     recordUndo(() => {
       /* saved again since by someone else: theirs stands */
       const now = c.components?.indexOf(def) ?? -1
@@ -2026,8 +2051,9 @@ class Store {
     const { written, removed, themes: rethemed } = tokenChanges(before, { tokens, themes })
     if (!written.length && !removed.length && !rethemed) return false
     const names = [...removed, ...written.map((token) => token.name)]
-    for (const name of names) bumpStyle(canvasId, tokenDependency(name))
-    if (rethemed) bumpStyle(canvasId, THEMES_DEPENDENCY)
+    const dependencies = names.map(tokenDependency)
+    if (rethemed) dependencies.push(THEMES_DEPENDENCY)
+    this.bumpSharedStyles(c, dependencies)
     this.remember(c, ['tokens', 'tokenThemes', 'updatedAt'])
     c.tokens = [...tokens].sort(byTokenOrder)
     c.tokenThemes = themes.length ? [...themes] : undefined
@@ -2079,6 +2105,7 @@ class Store {
       if (this.frameIndex.get(id) === canvasId) this.frameIndex.delete(id)
     })
     this.touchCanvas(c, updatedAt)
+    requestHeightFit(frame)
     this.saveFrameLater(frame, true)
     this.saveCanvasLater(c)
     return frame
@@ -2115,12 +2142,14 @@ class Store {
     fields: FrameFields,
     {
       html,
+      heightMeasured = false,
       annotation = false,
       committed = false,
       stored = false,
       changedBy = html === undefined ? null : { writer: fields.updatedBy },
     }: {
       html?: string
+      heightMeasured?: boolean
       /** nobody edited the design (`annotatedFields`): the canvas is no more recent for it */
       annotation?: boolean
       /** the canvas's actor has it, at the version `fields` say */
@@ -2138,6 +2167,12 @@ class Store {
     const content = contentOf(frame)
     const stamp = nextVersion(fields.updatedAt, committed || stored ? frame.updatedAt : content.last)
     const next = { ...unsetFields(frame), ...fields, updatedAt: stamp }
+    const modeChanged = next.heightMode !== frame.heightMode
+    const refit =
+      !heightMeasured &&
+      next.heightMode === 'hug' &&
+      (modeChanged || next.width !== frame.width || (html !== undefined && (!htmlLoaded(frame) || html !== frame.html)))
+    if (modeChanged || heightMeasured) next.heightFitFailed = undefined
     const restacked = next.z !== frame.z
     const takeBack = rememberFields(frame, [...Object.keys(next), ...(html === undefined ? [] : ['html'])])
     Object.assign(frame, next)
@@ -2168,6 +2203,7 @@ class Store {
           broadcast(frame.canvasId, { type: 'frame:updated', frame, actor })
         })
       })
+    if (refit) requestHeightFit(frame)
     if (!annotation) this.touchCanvas(c, stamp)
     if (!stored) this.saveFrameLater(frame) // debounced: streaming appends land as one write per burst
     this.saveCanvasLater(c)
@@ -2194,6 +2230,7 @@ class Store {
     /* it lined up the rendering this one replaces, from definitions that have changed */
     keepFrameMap(frame, undefined)
     frame.rendered = mark
+    requestHeightFit(frame)
     recordUndo(() => {
       /* written or rendered again since, dropped from memory, or gone: that state stands */
       if (this.getFrame(frame.id) !== frame || !htmlLoaded(frame)) return
@@ -2203,6 +2240,25 @@ class Store {
       if (before.rendered === undefined) delete frame.rendered
       else frame.rendered = before.rendered
     })
+    return frame
+  }
+
+  /** A measured height is derived from the design, so it keeps the edit version and author. */
+  applyHugHeight(frameId: string, height: number | undefined): Frame | undefined {
+    const frame = this.getFrame(frameId)
+    if (frame?.heightMode !== 'hug') return undefined
+    requireBoundary('store.applyHugHeight')
+    const before = { height: frame.height, heightFitFailed: frame.heightFitFailed, rendered: frame.rendered }
+    const updatedAt = frame.updatedAt
+    const rendered = Math.max(Date.now(), (frame.rendered ?? 0) + 1)
+    frame.height = height ?? frame.height
+    frame.heightFitFailed = height === undefined
+    frame.rendered = rendered
+    recordUndo(() => {
+      if (this.getFrame(frameId) === frame && frame.updatedAt === updatedAt && frame.rendered === rendered)
+        Object.assign(frame, before)
+    })
+    if (frame.height !== before.height) this.saveFrameLater(frame)
     return frame
   }
 

@@ -41,7 +41,7 @@ export function keepWrite(
   frame: Frame,
   { fields, html, map, committed }: FrameWrite,
   by: ContentWriter | null,
-  how: { annotation?: boolean; stored?: boolean } = {},
+  how: { heightMeasured?: boolean; annotation?: boolean; stored?: boolean } = {},
 ) {
   const changed = committed ? committed.changed : html !== undefined
   store.keepFrame(frame, fields, { ...how, html, committed: !!committed, changedBy: changed ? by : null })

@@ -666,6 +666,13 @@
       "when": 1798538378327,
       "tag": "0094_workspace_foreign_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798538895340,
+      "tag": "0095_frame_height_mode",
+      "breakpoints": true
     }
   ]
 }

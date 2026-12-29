@@ -104,6 +104,7 @@ export function createDragCopies(frames: Frame[], group: { id: string; orig: Rec
           frame: {
             name: srcFrame.name,
             html: srcFrame.html,
+            heightMode: srcFrame.heightMode,
             ...(srcFrame.rotation ? { rotation: srcFrame.rotation } : {}),
             ...rect,
           },

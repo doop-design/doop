@@ -34,6 +34,7 @@ import {
 /** Who wrote, and as what. */
 export interface FrameFiling extends AnnotationFiling {
   kind: 'write' | 'approval' | 'annotation' | 'stream' | 'restore'
+  heightMeasured?: boolean
   /** a direct property edit: its design history is its writer's own to file */
   property?: boolean
   /** its row and its design history are stored already */
@@ -57,12 +58,12 @@ export function fileFrame(write: FrameWrite, how: FrameFiling): Frame | undefine
 
 /** A change that leaves the document alone, which is then neither read nor written out, or whose document only the
  *  canvas's actor holds. */
-function fileFields(frame: Frame, write: FrameWrite, { actor, approval }: FrameFiling) {
+function fileFields(frame: Frame, write: FrameWrite, { actor, approval, heightMeasured }: FrameFiling) {
   const { id, canvasId, name, hidden, locked } = frame
   const prior = priorStateWithout(frame)
   const unread = isUnread(frame, write)
   const replaced = unread ? write.committed?.replaced : undefined
-  keepWrite(frame, write, contentBy(actor))
+  keepWrite(frame, write, contentBy(actor), { heightMeasured })
   if (replaced !== undefined) noteHtmlChange({ ...prior, html: replaced }, actor, 'replace')
   /* its row is written without its document, so its asset refs are worked out from the document read back */
   if (unread) afterCommit(() => noteRefsUnknown(frame))

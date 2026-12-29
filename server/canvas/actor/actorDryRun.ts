@@ -113,12 +113,22 @@ export function withMintedIds(command: CanvasWrite, seed: string): CanvasWrite {
 export function dryRunOf(command: CanvasWrite, before: Before): DryRunCommand | undefined {
   const by = 'actor' in command ? command.actor.name : undefined
   switch (command.type) {
-    case 'create-frame':
-    case 'write-frame':
+    case 'create-frame': {
+      const { heightMode: _mode, ...input } = command.input
+      return documentCommandOf({ ...command, input })
+    }
+    case 'write-frame': {
+      const { heightMode: _mode, ...patch } = command.patch
+      return documentCommandOf({ ...command, patch })
+    }
     case 'edit-frame-html':
     case 'edit-element':
       return documentCommandOf(command)
-    case 'frame-meta':
+    case 'frame-meta': {
+      // Actors store dimensions only. Keep the measured height as a one-time fit.
+      const { heightMode: _mode, ...patch } = command.patch
+      return detailsCommandOf({ ...command, patch }, before)
+    }
     case 'restack-frames':
     case 'set-approval':
     case 'agent-approval':

@@ -1,5 +1,6 @@
 import { requestedStatus, isSignOff } from '../../../shared/frameStatuses.ts'
 import { AGENT_WORK_FRESH_MS, deletedAgentWork, signalsEnabled, userReaction } from '../../agents/glassray.ts'
+import { updateFrameMetaWithFit } from '../../agents/frameFit.ts'
 import { normalizeRotation } from '../../../shared/frameRotation.ts'
 import type { Canvas } from '../../../shared/types.ts'
 import type express from 'express'
@@ -85,6 +86,17 @@ export function mountFrameEditRoutes(app: express.Express): void {
     if (document !== undefined) patch.html = document
     else if (compact) return refuse(422, SEND_WHOLE)
     if (patch.pageId !== undefined && !hasPage(canvas, patch.pageId)) return refuse(400, 'page not found')
+    // A mode change alone measures before saving. Combined edits refit after the write.
+    if (
+      patch.heightMode === 'hug' &&
+      current.heightMode !== 'hug' &&
+      rotation === undefined &&
+      Object.keys(patch).length === 1
+    ) {
+      const { ifUpdatedAt } = versionCheck(expectedUpdatedAt)
+      const fitted = await updateFrameMetaWithFit(canvas, current.id, {}, 'height', actor, ifUpdatedAt)
+      return fitted.ok ? fitted.value.frame : refuse(422, fitted.error)
+    }
     const saved = await runCanvasWrite(current.canvasId, {
       type: 'write-frame',
       uploaderId: user.id,

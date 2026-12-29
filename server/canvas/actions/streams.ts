@@ -6,7 +6,7 @@ import { env } from '../../env.ts'
 import * as propagation from '../frames/propagation.ts'
 import { afterCommit, atomic } from '../../db/writes/journal.ts'
 import { prepareChunk } from '../components/components.ts'
-import { store } from '../store.ts'
+import { requestHeightFit, store } from '../store.ts'
 import { warmHostedIcons, withHostedIcons } from '../../assets/iconProxy.ts'
 import { WriteRefusedError } from '../../lib/writeRefusal.ts'
 import { canvasSupplies } from '../frames/canvasFaces.ts'
@@ -179,6 +179,7 @@ export function finishStream(frameId: string, logDone: boolean, { closed = false
   const html = streamClosing(streamHost(current.canvasId), frameId, current.html)?.html
   const author = authorOf(s.actor)
   const frame = html !== undefined ? store.updateFrame(frameId, { html }, s.actor.name, { author })! : current
+  if (html === undefined) requestHeightFit(frame)
   /* the store keeps what arrived; viewers get it healed, like every chunk,
      so a script cut off mid-way never runs in their frames */
   if (html !== undefined)

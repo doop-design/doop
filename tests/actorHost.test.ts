@@ -48,6 +48,7 @@ const { ActorCacheWriteError, noteAppliedBaseline } = await import('../server/ca
 const { memoryStreams } = await import('../server/canvas/actions/playback.ts')
 const { browserEditSettingsFor } = await import('../server/canvas/actor/actorDryRun.ts')
 const { isActorCanvas } = await import('../server/canvas/actor/actorFrames.ts')
+const { renderStamp } = await import('../server/canvas/frames/styleVersion.ts')
 const { runOperation } = await import('../server/canvas/workBudget.ts')
 const { canvasPages } = await import('../shared/pages.ts')
 const { execTool, newRunState } = await import('../server/agents/resident.ts')
@@ -415,6 +416,31 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
       expect(
         filedVersions.filter((v) => v.frameId === pair[side].frames.Versioned).map((v) => v.html.includes('After')),
       ).toEqual([false, true])
+  })
+
+  it('stores a measured height once on an actor without enabling background fits', async () => {
+    const frameId = pair.actor.frames.Screen!
+    const result = await runOperation('test', claimed.id, () =>
+      runCanvasWrite(claimed.id, {
+        type: 'frame-meta',
+        frameId,
+        patch: { height: 235, heightMode: 'hug' },
+        heightMeasured: true,
+        actor: ada,
+      }),
+    )
+    expect(result).toMatchObject({ ok: true, value: { height: 235 } })
+    expect(store.getFrame(frameId)?.heightMode).toBeUndefined()
+
+    const refit = await both((side, ids) => ({
+      type: 'apply-hug-height',
+      frameId: ids.Screen!,
+      height: 300,
+      stamp: renderStamp(frameOf(side, 'Screen')!),
+    }))
+    expect(refit.local.result).toBe('skipped')
+    expect(refit.actor).toEqual(refit.local)
+    expect(store.getFrame(frameId)?.height).toBe(235)
   })
 
   it('lets nothing but the feeder write the cache', async () => {

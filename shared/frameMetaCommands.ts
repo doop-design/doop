@@ -59,7 +59,7 @@ import { namesFrame, opensFrame, remapFrameTargets } from './prototype.ts'
 
 /** The commands, as a host that keeps the canvas takes them. `by` is the writer's name. */
 export type FrameMetaCommand =
-  | { type: 'frame-meta'; frameId: string; patch: FrameMetaPatch; by: string }
+  | { type: 'frame-meta'; frameId: string; patch: FrameMetaPatch; by: string; ifUpdatedAt?: number }
   | { type: 'restack-frames'; frames: StackWrite[]; by: string }
   /** a person's status for a frame, `targetId` among `statuses`; without one, a sign-off
    *  (`ready`) or its withdrawal. `by` is the name it is written under */
@@ -279,8 +279,8 @@ type Of<T extends FrameMetaCommandType> = Extract<FrameMetaCommand, { type: T }>
 function frameMeta(store: FrameDetailsStore, command: Of<'frame-meta'>, now: () => number): FrameMetaOutcome {
   const checked = checkFrameMetaPatch(command.patch, store.pages())
   if ('refusal' in checked) return { ok: false, refusal: checked.refusal }
-  const before = store.frame(command.frameId)
-  if (!before) return { ok: false, missing: true }
+  const before = current(store, command.frameId, command.ifUpdatedAt)
+  if ('ok' in before) return before
   const { patch } = checked
   const next = fieldsAfter(store, before, patch, command.by, now, isDesignChange(patch, { ...before, html: '' }))
   store.updateFrame(next)
@@ -561,6 +561,7 @@ const META_FIELDS = {
   y: 'number',
   width: 'number',
   height: 'number',
+  heightMode: 'string',
   locked: 'boolean',
   rotation: 'number',
 } as const
@@ -605,6 +606,8 @@ export function checkFrameMetaCommand(command: unknown): asserts command is Fram
     case 'frame-meta': {
       if (!isRecord(command.patch)) throw new InvalidCommandError('frame-meta has no patch')
       for (const [key, value] of Object.entries(command.patch)) {
+        if (key === 'heightMode' && value !== undefined && value !== 'fixed' && value !== 'hug')
+          throw new InvalidCommandError('patch.heightMode is invalid')
         const kind = META_FIELDS[key as keyof typeof META_FIELDS] as string | undefined
         if (!kind) throw new InvalidCommandError(`patch has no field ${key}`)
         if (value !== undefined && typeof value !== kind) throw new InvalidCommandError(`patch.${key} is not a ${kind}`)

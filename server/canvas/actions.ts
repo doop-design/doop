@@ -134,7 +134,7 @@ export { propagationPending, queuePropagation, propagateIntoFrame } from './acti
 export { adoptStreamWrite, settleStream, closeStream, appendFrameHtml } from './actions/streams.ts'
 export { adoptRestoredVersion, type RestoredFrame, restoreFrameVersion } from './actions/restore.ts'
 export { rerenderFromActor } from './actions/actorFrames.ts'
-export { createFrame, updateFrame } from './actions/frames.ts'
+export { createFrame, updateFrame, applyHugHeight } from './actions/frames.ts'
 export { type FrameFiling, fileFrame, fileNewFrame, fileDeletion } from './actions/frameFiling.ts'
 export { runFrameDetails, restackFrames, setFrameApproval, deleteFrame } from './actions/frameDetails.ts'
 export { frameStatusesFor, frameStatusView } from './actions/frameStatuses.ts'

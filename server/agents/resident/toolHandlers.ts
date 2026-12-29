@@ -737,6 +737,7 @@ export async function runResidentTool(
             frame.y,
             frame.width,
             frame.height,
+            frame.heightMode ?? 'fixed',
             !!frame.locked,
             frame.rotation ?? 0,
           ].join('\u0000')
@@ -753,6 +754,7 @@ export async function runResidentTool(
             y: num(raw.y),
             width: num(raw.width),
             height: num(raw.height),
+            heightMode: raw.heightMode === 'fixed' || raw.heightMode === 'hug' ? raw.heightMode : undefined,
             locked: typeof raw.locked === 'boolean' ? raw.locked : undefined,
             rotation: num(raw.rotation),
           },

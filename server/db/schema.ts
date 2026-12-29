@@ -1,5 +1,6 @@
 import { user } from './authSchema.ts'
 import type { ReportKind } from '../../shared/contentSafety.ts'
+import type { FrameHeightMode } from '../../shared/types.ts'
 import type { PrintColor } from '../../shared/printColors.ts'
 import {
   pgTable,
@@ -433,6 +434,7 @@ export const frames = pgTable(
     hidden: boolean('hidden'),
     /** Figma-style lock; null = unlocked */
     locked: boolean('locked'),
+    heightMode: text('height_mode').$type<FrameHeightMode>(),
     /** stacking order on the page (shared/frameStack.ts); null = by created_at */
     z: doublePrecision('z'),
     /** degrees clockwise about the centre (shared/frameRotation.ts); null = 0 */

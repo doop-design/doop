@@ -1,7 +1,7 @@
 import { normalizeRotation } from './frameRotation.ts'
 import { frontOf } from './frameStack.ts'
 import { isApproved, reopenedRecord } from './frameStatuses.ts'
-import type { Frame, FrameApproval } from './types.ts'
+import type { Frame, FrameApproval, FramePatch } from './types.ts'
 
 /**
  * The rules for a frame's fields that every host keeping frames applies the same way: the
@@ -34,6 +34,15 @@ function placeNewFrame(
 /** A frame moved to another page lands in front there, as Figma does. */
 function pageMoveZ(onNewPage: readonly PlacedFrame[], current: number | undefined): number | undefined {
   return frontOf(onNewPage) ?? current
+}
+
+export function fixesHugHeight(before: FramePatch, patch: FramePatch) {
+  return (
+    before.heightMode === 'hug' &&
+    patch.heightMode === undefined &&
+    patch.height !== undefined &&
+    patch.height !== before.height
+  )
 }
 
 /** Does this change move what a reviewer signed off on (its HTML or its size)? */
@@ -79,6 +88,7 @@ export function fieldsAfter(
   now: () => number,
   designChanged: boolean,
 ): FrameFields {
+  if (fixesHugHeight(before, changes)) changes = { ...changes, heightMode: 'fixed' }
   const moved =
     changes.pageId !== undefined && changes.pageId !== before.pageId && changes.z === undefined
       ? { z: pageMoveZ(store.pageFrames(changes.pageId), before.z) }
@@ -98,7 +108,9 @@ export function fieldsAfter(
  *  is given a size. */
 export function newFrameFields(
   input: Pick<Frame, 'name'> &
-    Partial<Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'demo' | 'hidden' | 'locked' | 'z' | 'rotation'>>,
+    Partial<
+      Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'heightMode' | 'demo' | 'hidden' | 'locked' | 'z' | 'rotation'>
+    >,
   made: Pick<Frame, 'id' | 'canvasId' | 'pageId'>,
   onPage: readonly PlacedFrame[],
   by: string,
@@ -110,6 +122,7 @@ export function newFrameFields(
     ...placeNewFrame(input, onPage, now),
     width: input.width ?? 640,
     height: input.height ?? 480,
+    ...(input.heightMode ? { heightMode: input.heightMode } : {}),
     createdAt: now,
     updatedAt: now,
     updatedBy: by,
@@ -120,10 +133,11 @@ export function newFrameFields(
   })
 }
 
-type Flagged = 'pageId' | 'demo' | 'hidden' | 'locked' | 'z' | 'rotation' | 'approval'
+type Flagged = 'heightMode' | 'pageId' | 'demo' | 'hidden' | 'locked' | 'z' | 'rotation' | 'approval'
 
 /** A frame's fields as a store may hand them back: unset ones as null, flags as numbers. */
 export type LooseFrameFields = {
+  heightMode?: Frame['heightMode'] | null
   pageId?: string | null
   demo?: boolean | number | null
   hidden?: boolean | number | null
@@ -138,9 +152,10 @@ export type LooseFrameFields = {
 export function normalizeFrameFields<T extends LooseFrameFields>(
   frame: T,
 ): Omit<T, Flagged> & Pick<FrameFields, Flagged> {
-  const { pageId, demo, hidden, locked, z, rotation, approval, ...rest } = frame
+  const { heightMode, pageId, demo, hidden, locked, z, rotation, approval, ...rest } = frame
   return {
     ...rest,
+    ...(heightMode ? { heightMode } : {}),
     ...(pageId == null ? {} : { pageId }),
     ...(demo ? { demo: true } : {}),
     ...(hidden ? { hidden: true } : {}),
@@ -191,7 +206,7 @@ export function frameRowFields(frame: FrameRowSource) {
 /** What a move, rename, resize, turn or lock of a frame may change (update_frame, the frame
  *  REST route's metadata, a page move). */
 export type FrameMetaPatch = Partial<
-  Pick<Frame, 'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'locked' | 'rotation'>
+  Pick<Frame, 'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'heightMode' | 'locked' | 'rotation'>
 >
 
 /** Why a frame's metadata patch is refused before any frame is read: it changes nothing, it
