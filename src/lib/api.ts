@@ -293,7 +293,9 @@ export const api = {
     }
     return working
   },
-  listCanvases: () => call('GET /api/canvases'),
+  listCanvases: (archived = false) => call('GET /api/canvases', { query: { archived: archived ? '1' : undefined } }),
+  setCanvasArchived: (id: string, archived: boolean) =>
+    call('PUT /api/canvases/:id/archive', { id, body: { archived } }),
   getCanvas: (id: string) => call('GET /api/canvases/:id', { id }),
   deleteCanvas: (id: string) => call('DELETE /api/canvases/:id', { id }),
   canvasActivity: (id: string) => call('GET /api/canvases/:id/activity', { id }),

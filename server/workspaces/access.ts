@@ -282,8 +282,11 @@ async function decideEach(
 /** Every canvas a user has for good, newest change first, as their dashboard lists it: read from
  *  Postgres (accessReads.ts `readCanvasesReaching`), each row decided like a single canvas.
  *  `people` is its owner, then the people invited to it. */
-export async function listedCanvasesFor(userId: string): Promise<{ meta: CanvasMeta; people: string[] }[]> {
-  const rows = await heldRows(userId)
+export async function listedCanvasesFor(
+  userId: string,
+  archived = false,
+): Promise<{ meta: CanvasMeta; people: string[] }[]> {
+  const rows = (await heldRows(userId)).filter((row) => !!row.archivedAt === archived)
   /* its name, last change and frames come from the server's copy: a content save reaches the row
      a moment after it, and Home shows a rename or an edit at once. Taken before the query below,
      which a canvas may leave memory during */
@@ -317,6 +320,7 @@ export async function listedCanvasesFor(userId: string): Promise<{ meta: CanvasM
     const meta: CanvasMeta = {
       id: access.id,
       name: copy?.name ?? row.name,
+      ...(row.archivedAt ? { archivedAt: row.archivedAt } : {}),
       ownerId: access.ownerId,
       shared: access.ownerId !== userId || undefined,
       ...(access.workspaceId ? { workspaceId: access.workspaceId } : {}),
@@ -341,12 +345,14 @@ async function heldRows(userId: string) {
 /** The name of every canvas a user has for good, as its row holds it: what Home's activity feed
  *  labels its lines with. Reads no frames. */
 export async function canvasNamesFor(userId: string): Promise<Map<string, string>> {
-  return new Map((await heldRows(userId)).map(({ access, name }) => [access.id, name]))
+  return new Map(
+    (await heldRows(userId)).filter(({ archivedAt }) => !archivedAt).map(({ access, name }) => [access.id, name]),
+  )
 }
 
 /** Every canvas a user has for good, for their dashboard, search and agents (`listedCanvasesFor`). */
-export async function canvasesFor(userId: string): Promise<CanvasMeta[]> {
-  return (await listedCanvasesFor(userId)).map(({ meta }) => meta)
+export async function canvasesFor(userId: string, archived = false): Promise<CanvasMeta[]> {
+  return (await listedCanvasesFor(userId, archived)).map(({ meta }) => meta)
 }
 
 /** Is this person the canvas's owner, and still able to edit it for good? What

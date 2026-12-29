@@ -180,6 +180,16 @@ export async function claimCanvasRow(canvasId: string, ownerId: string): Promise
   return rows.length > 0
 }
 
+/** Archive state is list metadata, not canvas content: an edit must not overwrite it. */
+export async function setCanvasArchived(canvasId: string, archived: boolean): Promise<boolean> {
+  const rows = await db
+    .update(t.canvases)
+    .set({ archivedAt: archived ? sql`coalesce(${t.canvases.archivedAt}, ${Date.now()})` : null })
+    .where(eq(t.canvases.id, canvasId))
+    .returning({ id: t.canvases.id })
+  return rows.length > 0
+}
+
 /** Make a new canvas's row now, with every column: awaited before the canvas is handed out, so
  *  every canvas a request can see has a row to decide its access from. */
 export function insertCanvas(c: Canvas): Promise<void> {

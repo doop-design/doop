@@ -1,0 +1,1 @@
+ALTER TABLE "canvases" ADD COLUMN "archived_at" bigint;

@@ -29,6 +29,8 @@ const BY_CONTEXT = [
   'get_feedback', // feedback, cards and comments arrive in the kickoff
   'get_comments',
   'list_canvases', // a resident run is scoped to its canvas
+  'archive_canvas', // a resident run must not hide the canvas it is working on
+  'unarchive_canvas',
   'list_folders',
   'create_canvas',
   /* organising a workspace (folders, filing and deleting canvases) is the person's own agent's

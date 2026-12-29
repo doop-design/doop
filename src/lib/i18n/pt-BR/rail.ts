@@ -8,6 +8,7 @@ export const rail: Catalog['rail'] = {
   allCanvases: 'Todos os canvases',
   ownedByMe: 'Meus canvases',
   sharedWithMe: 'Compartilhados comigo',
+  archived: 'Arquivados',
   workspaces: 'Workspaces',
   newWorkspace: 'Novo workspace',
   createWorkspace: 'Criar workspace',

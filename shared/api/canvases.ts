@@ -59,7 +59,14 @@ const idOrNull = (text: string) => z.string(text).nullable()
 const done = json<{ ok: true }>()
 
 export const canvasRoutes = {
-  'GET /api/canvases': { answer: json<ListedCanvas[]>() },
+  'GET /api/canvases': {
+    query: z.object({ archived: orIgnored(z.literal('1')) }),
+    answer: json<ListedCanvas[]>(),
+  },
+  'PUT /api/canvases/:id/archive': {
+    body: z.object({ archived: z.boolean() }),
+    answer: done,
+  },
   /** in the folder named, else the workspace named, else where the caller's new canvases go */
   'POST /api/canvases': {
     body: z.object({

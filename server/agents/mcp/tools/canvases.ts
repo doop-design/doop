@@ -3,10 +3,10 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../../canvas/store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
-import { canvasesFor, folderAccess, folderRoleFor, mayFileIn } from '../../../workspaces/access.ts'
+import { canManageCanvas, canvasesFor, folderAccess, folderRoleFor, mayFileIn } from '../../../workspaces/access.ts'
 import { workspaceActive } from '../../../workspaces/workspaceBilling.ts'
 import * as workspaces from '../../../workspaces/workspaces.ts'
-import { isWorkspaceMember, workspaceRolesOf } from '../../../workspaces/workspaceMembers.ts'
+import { isWorkspaceMember, tellMembers, workspaceRolesOf } from '../../../workspaces/workspaceMembers.ts'
 import * as folders from '../../../workspaces/folders.ts'
 import * as persist from '../../../db/persist.ts'
 import { canvasOverview, isCompactCanvasView } from '../../canvasOverview.ts'
@@ -32,13 +32,13 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'List canvases',
       description:
-        "List the connected user's design canvases with their ids and names — personal ones, ones shared with them, and every canvas in their workspaces they may open (workspace_id / workspace_name set, and folder_id / folder_name for one filed in a folder).",
+        "List the connected user's active design canvases with their ids and names — personal ones, ones shared with them, and every canvas in their workspaces they may open. Pass archived=true to list archived canvases instead.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      inputSchema: {},
+      inputSchema: { archived: z.boolean().optional() },
     },
     /* '' matches no ownerId: a session without a user sees nothing */
-    async () => {
-      const listed = await canvasesFor(ownerId ?? '')
+    async ({ archived }) => {
+      const listed = await canvasesFor(ownerId ?? '', archived)
       /* a canvas not in memory is counted from the table, never opened for a list */
       const unloaded = listed.filter((m) => !store.canvasIfLoaded(m.id)).map((m) => m.id)
       const [stored, folderNames, workspaceNames] = await Promise.all([
@@ -56,6 +56,32 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
       )
     },
   )
+
+  for (const [name, archived] of [
+    ['archive_canvas', true],
+    ['unarchive_canvas', false],
+  ] as const) {
+    server.registerTool(
+      name,
+      {
+        title: archived ? 'Archive canvas' : 'Unarchive canvas',
+        description: archived
+          ? 'Hide a canvas from active lists and search without deleting its contents. Its direct link still works. Only use when the person asked to archive it.'
+          : 'Restore an archived canvas to active lists and search. Only use when the person asked to restore it.',
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+        inputSchema: { canvas_id: z.string() },
+      },
+      async ({ canvas_id }) => {
+        const canvas = await canvasFor(canvas_id, 'view')
+        if (!canvas) return noCanvas(canvas_id)
+        if (!canvas.ownerId || !(await canManageCanvas(ownerId, canvas)))
+          return err('only the canvas owner or a workspace admin can change its archive state')
+        if (!(await persist.setCanvasArchived(canvas_id, archived))) return noCanvas(canvas_id)
+        if (canvas.workspaceId) void tellMembers(canvas.workspaceId)
+        return text({ id: canvas_id, archived })
+      },
+    )
+  }
 
   server.registerTool(
     'list_folders',

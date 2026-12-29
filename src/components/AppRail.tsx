@@ -42,6 +42,7 @@ import {
   TextIcon,
   BotIcon,
   BookOpenIcon,
+  ArchiveIcon,
   UserIcon,
   UsersIcon,
   WebIcon,
@@ -367,6 +368,9 @@ export function AppRail({
       <IconButton aria-label={t('rail.sharedWithMe')} on={active === 'shared'} onClick={() => scope('shared')}>
         <UsersIcon size="rail" />
       </IconButton>
+      <IconButton aria-label={t('rail.archived')} on={active === 'archived'} onClick={() => scope('archived')}>
+        <ArchiveIcon size="rail" />
+      </IconButton>
       <Rule />
       {spaces.map((w) => (
         <div key={w.id} className="contents">
@@ -491,6 +495,14 @@ export function AppRail({
           onClick={() => scope('shared')}
         >
           {t('rail.sharedWithMe')}
+        </DashNavItem>
+        <DashNavItem
+          density="rail"
+          icon={<ArchiveIcon size="rail" />}
+          active={active === 'archived'}
+          onClick={() => scope('archived')}
+        >
+          {t('rail.archived')}
         </DashNavItem>
       </nav>
 

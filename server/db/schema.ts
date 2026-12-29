@@ -84,6 +84,7 @@ export const canvases = pgTable(
     decisionCaptureEnabled: boolean('decision_capture_enabled').notNull().default(true),
     id: text('id').primaryKey(),
     name: text('name').notNull(),
+    archivedAt: bigint('archived_at', { mode: 'number' }),
     ownerId: text('owner_id'),
     /** 'edit' | 'none'; null = 'none' (private — link sharing is opt-in) */
     linkAccess: text('link_access'),
