@@ -56,7 +56,7 @@ export function carryBindings(next: Element, previous: Element | undefined, keep
 
 const declaredOf = (declared: ComponentProp[], name: string) => declared.find((prop) => prop.name === name)
 
-/** Enum props can exist solely in the declaration because they set attributes on the root. */
+/** Enum and boolean props can exist solely in the declaration because they set attributes on the root. */
 export function derivePropsAndSlots(
   template: string,
   declared: ComponentProp[],
@@ -106,6 +106,9 @@ export function derivePropsAndSlots(
           .filter(Boolean),
       })
     }
+  }
+  for (const prop of declared) {
+    if (prop.type === 'boolean' && isPropName(prop.name) && !props.has(prop.name)) props.set(prop.name, prop)
   }
   return { props: [...props.values()], slots }
 }
