@@ -20,8 +20,7 @@ import {
   ICON_STROKE,
   SquareDashedIcon,
 } from './ui/icons'
-import { Toolbar, ToolbarButton, ToolbarControl, ToolbarDivider } from './ui/toolbar'
-import { Tooltip } from './ui/tooltip'
+import { Toolbar, ToolbarControl, ToolbarDivider } from './ui/toolbar'
 
 const NO_FRAMES: readonly Frame[] = []
 
@@ -148,19 +147,14 @@ export function MultiSelectBar({ hidden = false }: { hidden?: boolean }) {
 
       <ToolbarDivider className="mx-0.5 shrink-0" />
 
-      <Tooltip label={t('stage.wrapInSection')} side="bottom">
-        <span className="inline-flex shrink-0">
-          <ToolbarButton
-            aria-label={t('stage.wrapInSection')}
-            disabled={wrapping}
-            className="w-auto gap-1.5 px-2 font-medium whitespace-nowrap text-ink"
-            onClick={() => void onWrapInSection()}
-          >
-            <SquareDashedIcon />
-            <span>{t('stage.wrapInSection')}</span>
-          </ToolbarButton>
-        </span>
-      </Tooltip>
+      <ToolbarControl
+        label={t('stage.wrapInSection')}
+        side="bottom"
+        disabled={wrapping}
+        onClick={() => void onWrapInSection()}
+      >
+        <SquareDashedIcon />
+      </ToolbarControl>
     </Toolbar>
   )
 }
