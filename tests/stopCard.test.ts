@@ -1,26 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentTask } from '../shared/types.ts'
-import type { AgentTurnRequest } from '../server/agentModel.ts'
+import type { AgentTurnRequest } from '../server/models/agentModel.ts'
 
 const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
 
-vi.mock('../server/db/persist.ts', () => ({
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-}))
-vi.mock('../server/agentModel.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../server/agentModel.ts')>()),
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/models/agentModel.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/models/agentModel.ts')>()),
   pickModel: mocks.pickModel,
 }))
 
-const actions = await import('../server/actions.ts')
+const actions = await import('../server/canvas/actions.ts')
+const persist = await import('../server/db/persist.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 
 const AGENT = roleName(DEFAULT_ROLE_ID)
@@ -42,13 +33,10 @@ function card(id: string): AgentTask {
 function seed(tasks: AgentTask[]) {
   actions.hydrateLogs({
     tasks: new Map([[CANVAS, tasks]]),
-    feedback: new Map(),
-    decisions: new Map(),
-    proposals: new Map(),
   })
 }
 
-const cardById = async (id: string) => (await actions.tasks(CANVAS)).find((t) => t.id === id)!
+const cardById = async (id: string) => (await persist.readTasks(CANVAS)).find((t) => t.id === id)!
 
 beforeEach(() => {
   actions.wire(
@@ -103,7 +91,7 @@ describe('a run whose card is stopped', () => {
     )
     mocks.pickModel.mockResolvedValue({ provider: 'anthropic', label: 'Test', userId: 'ann', run })
 
-    const resident = await import('../server/resident.ts')
+    const resident = await import('../server/agents/resident.ts')
     resident.onFeedback(CANVAS)
     await running
     expect((await cardById('c1')).agentName).toBe(AGENT)
@@ -112,7 +100,9 @@ describe('a run whose card is stopped', () => {
     await vi.waitFor(() => expect(signal?.aborted).toBe(true))
     /* the run lets go: the agent's status clears, the card stays stopped */
     await vi.waitFor(async () =>
-      expect((await actions.tasks(CANVAS)).some((t) => t.agentName === AGENT && !t.queuedBy && !t.endedAt)).toBe(false),
+      expect((await persist.readTasks(CANVAS)).some((t) => t.agentName === AGENT && !t.queuedBy && !t.endedAt)).toBe(
+        false,
+      ),
     )
     expect(run).toHaveBeenCalledTimes(1)
     expect(await cardById('c1')).toMatchObject({ failureReason: 'Stopped by Bob.' })
@@ -144,7 +134,7 @@ describe('a run whose card is stopped', () => {
       run: vi.fn(),
     })
 
-    const resident = await import('../server/resident.ts')
+    const resident = await import('../server/agents/resident.ts')
     resident.onFeedback(CANVAS)
     await running
     await actions.stopCard(CANVAS, 'c1', 'Bob')

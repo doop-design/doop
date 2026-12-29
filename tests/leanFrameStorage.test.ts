@@ -4,39 +4,18 @@ import { MAX_COMPONENT_HISTORY } from '../shared/components'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
-vi.mock('../server/db/persist.ts', () => ({
-  saveComponent: () => {},
-  deleteComponent: () => {},
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveToken: () => {},
-  deleteToken: () => {},
-  saveReference: () => {},
-  saveCanvasCopy: async () => {},
-  saveFrameVersion: () => {},
-  frameWritePending: () => false,
-  componentWritePending: () => false,
-}))
-vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/assets/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const propagation = await import('../server/propagation.ts')
-const { blankComponent } = await import('../server/components.ts')
-const { compactFrameHtml } = await import('../server/componentActions.ts')
-const { composedHtml, sourceHtml, stampRender } = await import('../server/frameCompose.ts')
-const { renderStamp, stampCurrent } = await import('../server/styleVersion.ts')
-const { transaction } = await import('../server/journal.ts')
-const { printShell } = await import('../server/pdfExport.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const propagation = await import('../server/canvas/frames/propagation.ts')
+const { blankComponent } = await import('../server/canvas/components/components.ts')
+const { compactFrameHtml } = await import('../server/canvas/components/componentActions.ts')
+const { composedHtml, sourceHtml, stampRender } = await import('../server/canvas/frames/frameCompose.ts')
+const { renderStamp, stampCurrent } = await import('../server/canvas/frames/styleVersion.ts')
+const { transaction } = await import('../server/db/writes/journal.ts')
+const { printShell } = await import('../server/render/pdfExport.ts')
 
 /**
  * What a frame stores, and what a change to the canvas's shared styles writes.
@@ -112,6 +91,32 @@ const restyleMain = (frameId: string, padding: string) =>
   actions.updateFrame(frameId, { html: html(frameId).replace(/padding: \d+px/, `padding: ${padding}`) }, human)
 
 afterEach(() => unstubAllEnvs())
+
+it('expires a component preview when a missing dependency in a themed expression becomes available', () => {
+  const { canvasId, page, plain } = setup()
+  actions.createTokens(
+    canvasId,
+    [
+      {
+        name: '--surface',
+        type: 'color',
+        value: '#abc',
+        themes: { dark: 'color-mix(in srgb, var(--future, red) 40%, white)' },
+      },
+    ],
+    human,
+  )
+  actions.setTokens(canvasId, [{ name: '--brand', value: 'var(--surface)' }], human)
+  expect(composedHtml(canvasId, html(page.id))).toContain('var(--future, red)')
+  const rendered = renderOf(page.id)
+  const untouched = renderOf(plain.id)
+  actions.createTokens(canvasId, [{ name: '--other', type: 'color', value: 'blue' }], human)
+  expect(rendered.current()).toBe(true)
+  actions.createTokens(canvasId, [{ name: '--future', type: 'color', value: 'orange' }], human)
+  expect(composedHtml(canvasId, html(page.id))).toContain('--future:orange')
+  expect(rendered.current()).toBe(false)
+  expect(untouched.current()).toBe(true)
+})
 
 describe.each([
   ['lean storage (the default)', undefined, true],
@@ -233,15 +238,6 @@ describe.each([
     expect(shell).toContain(`<style ${DOOP_ATTR.tokens}>`)
     expect(shell).toContain('--ink:#111')
     expect(shell).toMatch(new RegExp(`<style ${DOOP_ATTR.componentCss}=&quot;[^&]+&quot;>`))
-  })
-
-  it('a pinned reference is a document of its own', () => {
-    const { canvasId, page } = start()
-    const reference = actions.pinReference(canvasId, page.id, human)!
-    expect(reference.html).toBe(composedHtml(canvasId, html(page.id)))
-    actions.setTokens(canvasId, [{ name: '--ink', value: 'hotpink' }], human)
-    /* it keeps the values it was pinned with */
-    expect(store.getReferences(canvasId)[0]!.html).toContain('--ink:#111')
   })
 })
 

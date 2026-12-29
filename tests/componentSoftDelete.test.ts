@@ -1,37 +1,19 @@
-import { activityOf, saveActivity } from './support/activityLog.ts'
+import { activityOf } from './support/persistStandIn.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
-vi.mock('../server/db/persist.ts', () => ({
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveFrameNow: async () => {},
-  saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
-  saveFrameVersion: () => {},
-  saveTask: () => {},
-  saveComponent: () => {},
-  deleteComponent: () => {},
-  deleteFrame: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveDecision: () => {},
-  saveProposal: () => {},
-}))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-import { buildMcpServer } from '../server/mcp.ts'
-import { execTool, newRunState, RESIDENT_TOOL_NAMES } from '../server/resident.ts'
-import { store } from '../server/store.ts'
-import * as actions from '../server/actions.ts'
-import { settleIdleStreams } from '../server/canvasWrites.ts'
-import * as propagation from '../server/propagation.ts'
-import { blankComponent } from '../server/components.ts'
+import { buildMcpServer } from '../server/agents/mcp.ts'
+import { execTool, newRunState, RESIDENT_TOOL_NAMES } from '../server/agents/resident.ts'
+import { store } from '../server/canvas/store.ts'
+import * as actions from '../server/canvas/actions.ts'
+import { settleIdleStreams } from '../server/canvas/canvasWrites.ts'
+import * as propagation from '../server/canvas/frames/propagation.ts'
+import { blankComponent } from '../server/canvas/components/components.ts'
 import {
   catalog,
   changeInstances,
@@ -45,7 +27,7 @@ import {
   restoreComponent,
   syncComponent,
   updateComponent,
-} from '../server/componentActions.ts'
+} from '../server/canvas/components/componentActions.ts'
 import { DEFAULT_ROLE_ID, roleName } from '../shared/agents.ts'
 import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
@@ -114,7 +96,7 @@ describe('deleting a component', () => {
     const { canvas, button } = setup()
     await propagation.whenIdle()
     const before = allHtml(canvas.id)
-    const frameWrites = vi.spyOn(store, 'updateFrame')
+    const frameWrites = vi.spyOn(store, 'keepFrame')
 
     const result = deleteComponent(canvas.id, 'Button', actor)
 
@@ -130,7 +112,10 @@ describe('deleting a component', () => {
     /* 3 pages use it directly, 3 through a Card, and the Card's main holds one */
     expect(result).toMatchObject({ deleted: 'Button', instances_kept: 7, frames: 7 })
     expect(catalog(canvas).map((entry) => entry.name)).toEqual(['Card'])
-    expect(deletedComponentsInUse(canvas)).toMatchObject([{ id: button.id, name: 'Button', instances: 7 }])
+    /* the list tells the ones placed from the ones a Card brings */
+    expect(deletedComponentsInUse(canvas)).toMatchObject([
+      { id: button.id, name: 'Button', instances: 4, inside: ['Card'], frames: 4 },
+    ])
   })
 
   it('is refused twice, and names what can be done instead', () => {
@@ -401,9 +386,9 @@ describe('detaching every instance', () => {
         run()
       })) as typeof setImmediate)
     const perTurn = new Map<number, number>()
-    vi.spyOn(store, 'updateFrame').mockImplementation(function (this: typeof store, ...args) {
+    vi.spyOn(store, 'keepFrame').mockImplementation(function (this: typeof store, ...args) {
       perTurn.set(turn, (perTurn.get(turn) ?? 0) + 1)
-      return Object.getPrototypeOf(store).updateFrame.apply(store, args)
+      return Object.getPrototypeOf(store).keepFrame.apply(store, args)
     })
 
     const queued = detachAllInstances(canvas.id, 'Button', actor)
@@ -536,7 +521,9 @@ describe('agents', () => {
 
     const listed = await call('get_canvas', { canvas_id: canvas.id })
     expect(listed.data.components.map((entry: { name: string }) => entry.name)).toEqual(['Card'])
-    expect(listed.data.deletedComponents).toMatchObject([{ id: button.id, name: 'Button', instances: 7 }])
+    expect(listed.data.deletedComponents).toMatchObject([
+      { id: button.id, name: 'Button', instances: 4, inside: ['Card'], frames: 4 },
+    ])
 
     const frame = await call('get_frame', { frame_id: frames[0]!.id })
     expect(frame.text).not.toContain('<doop-use component=\\"Button\\"')

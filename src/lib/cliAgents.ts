@@ -5,7 +5,8 @@
  * that carries the tasks out is the Claude Plan's (localAgent.ts).
  */
 import { create } from 'zustand'
-import { api, type CliAgentStatus } from './api'
+import type { CliAgentStatus } from '../../shared/api/agentSettings'
+import { api } from './api'
 import { useStore } from './store'
 import { CLI_AGENTS, type CliAgentId } from '../../shared/localAgent'
 
@@ -14,11 +15,12 @@ export interface CliNativeStatus {
   installed: boolean
   /** this Doop account agreed, on this computer, to the agent running its tasks */
   enabled: boolean
-  /** older than the version whose lock-down to Doop's tools was checked */
+  /** The desktop cannot safely run this CLI. Older shells also set this when the version is unreadable. */
   outdated?: boolean
-  minVersion?: string
+  /** No minimum exists for a newer major the desktop does not support. */
+  minVersion?: string | null
   cliPath?: string
-  cliVersion?: string
+  cliVersion?: string | null
   /** the model ids its CLI lists, when the status was asked for them */
   models?: string[]
 }

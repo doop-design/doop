@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot.ts'
-import { framePreviewHtml, previewOf, type CanvasPreview } from '../server/chatgptApp.ts'
+import { findBrowserPath } from '../server/render/screenshot.ts'
+import { framePreviewHtml, previewOf, type CanvasPreview } from '../server/agents/chatgptApp.ts'
 import type { Frame } from '../shared/types.ts'
 import { pagePerTest } from './browser.ts'
 
@@ -35,6 +35,27 @@ describe.skipIf(!findBrowserPath())('the frame preview card', () => {
 
   const opened = () => page.evaluate(() => (window as unknown as { opened: string[] }).opened)
   const hrefOf = (selector: string) => page.$eval(selector, (el) => el.getAttribute('data-href'))
+
+  it('opens a natural capture’s frame without loading a second screenshot', async () => {
+    const data = previewOf(canvas, [frame('f1', 'Hero')])
+    data.frames[0]!.image_url = ''
+    await showCard(data)
+    expect(await page.$('.shot')).toBeNull()
+    expect(await page.$eval('.empty', (el) => el.textContent)).toBe('Captured during playback')
+    await page.click('.open')
+    expect(await opened()).toEqual([data.frames[0]!.url])
+  })
+
+  it('offers the live frame instead of retrying an expired timed capture', async () => {
+    const data = previewOf(canvas, [frame('f1', 'Hero')])
+    data.frames[0]!.image_url += '&capture=expired'
+    await showCard(data)
+    await page.waitForSelector('.shot.missing')
+    expect(await page.$('.retry')).toBeNull()
+    expect(await page.$eval('.shot.missing', (el) => el.textContent)).toContain('Open in Doop')
+    await page.click('.shot.missing')
+    expect(await opened()).toEqual([data.frames[0]!.url])
+  })
 
   it('opens the one frame it shows, from the button and from the image', async () => {
     const data = previewOf(canvas, [frame('f1', 'Hero')])

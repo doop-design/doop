@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { activeComponents, type WireComponentDef } from '../../shared/components'
 import type { WorkspaceSummary } from '../../shared/types'
-import { api, errorMessage, type CanvasLibrary, type ComponentLibrary, type LibraryChangeEntry } from '../lib/api'
+import type { CanvasLibrary, ComponentLibrary, LibraryChangeEntry } from '../../shared/api/components'
+import { api, errorMessage } from '../lib/api'
+import { trackComponentInteraction } from '../lib/componentEvents'
 import { LIBRARY_COMPONENT_DRAG_TYPE, libraryDragData, placeComponent } from '../lib/components'
 import { useT } from '../lib/i18n'
 import { dismissUpsell, libraryAttention, upsellVisible } from '../lib/library'
@@ -23,7 +25,7 @@ import { Pressable } from './ui/pressable'
  * The workspace library in the Components panel: what the workspace has
  * published for this canvas to use, the updates waiting to be pulled, the
  * canvas's own publish step, and, on a canvas that cannot have a library, the
- * card that says how to get one. Spec: .context/specs/workspace-component-library.md.
+ * card that says how to get one. See .context/reference/component-libraries.md.
  */
 
 function notice(text: string) {
@@ -45,6 +47,7 @@ function LibraryCard({
   const [busy, setBusy] = useState(false)
   const add = async () => {
     if (busy) return
+    trackComponentInteraction('insert_instance')
     setBusy(true)
     try {
       const def = await api.importComponent(canvasId, library.id, entry.id)
@@ -85,7 +88,7 @@ function LibraryCard({
       >
         <ComponentThumb
           title={t('components.previewTitle', { name: entry.name })}
-          sheetKey={`${library.id}:${entry.id}:${entry.rev ?? 0}`}
+          sheetKey={`${canvasId}:${library.id}:${entry.id}:${entry.rev ?? 0}`}
           load={() => api.libraryPreview(canvasId, library.id, entry.id)}
         />
         <span className="flex min-w-0 items-center gap-1.5 text-body text-ink">
@@ -126,6 +129,7 @@ export function LibraryNotices({
   if (!status || !canEdit || (!attention.unpublished && !attention.updates && !behind.length)) return null
   const updates = status.updates
   const pullAll = async () => {
+    trackComponentInteraction('pull_update')
     setBusy(true)
     try {
       for (const update of updates) await api.syncComponent(canvasId, update.id)
@@ -136,7 +140,7 @@ export function LibraryNotices({
       setBusy(false)
     }
   }
-  const instances = updates.reduce((total, update) => total + update.instances, 0)
+  const instances = updates.reduce((total, update) => total + (update.instances ?? 0), 0)
   return (
     <>
       {attention.unpublished > 0 && (
@@ -216,6 +220,7 @@ export function PublishLibraryDialog({
         : t('components.libraryChangePublished')
 
   const publish = async () => {
+    trackComponentInteraction('publish_library')
     setBusy(true)
     setError(null)
     try {
@@ -228,6 +233,7 @@ export function PublishLibraryDialog({
     }
   }
   const stop = async () => {
+    trackComponentInteraction('unpublish_library')
     setBusy(true)
     try {
       await api.unpublishLibrary(canvasId)

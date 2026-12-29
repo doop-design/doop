@@ -2,7 +2,8 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AdminUser, AgentKeyInfo } from '../src/lib/api'
+import type { AgentKeyInfo } from '../shared/api/agentSettings'
+import type { AdminUser } from '../shared/api/admin'
 import type { WebhookInfo } from '../shared/webhooks'
 
 /* The destructive actions below used to gate on window.confirm, which the
@@ -114,6 +115,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  history.replaceState(null, '', '/')
   vi.restoreAllMocks()
 })
 
@@ -174,10 +176,8 @@ it('removes a webhook only after the dialog is confirmed', async () => {
 
 it('bans and unbans accounts from /admin only after the dialog is confirmed', async () => {
   mocks.adminUsers.mockResolvedValue([user('u1', 'Ada', false), user('u2', 'Grace', true)])
+  history.replaceState(null, '', '/admin?pane=users')
   await mount(<Admin />)
-  /* the rail item also renders its count, so match the label as a prefix */
-  const accounts = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('Accounts'))!
-  await act(async () => accounts.click())
 
   /* each account row's own Ban/Unban button: climb from the button to the
      widest ancestor that still holds no other ban control, then match its text */

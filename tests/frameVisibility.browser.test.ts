@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 
 type Message = { type: string; reqId?: string; html?: string; ok?: boolean }
@@ -64,7 +64,10 @@ describe.skipIf(!findBrowserPath())('layer visibility during text editing', () =
     await send({ type: 'doop:edit', on: true })
     await ask({ type: 'doop:visibility', selector: '#target', hidden: true })
     await ask({ type: 'doop:visibility', selector: '#target', hidden: false })
+    await frame.click('#other')
+    await page.keyboard.type(' shown')
     const shown = await finishEdit()
+    expect(shown).toContain('shown')
     expect(shown).not.toContain('data-doop-hidden')
     expect(shown).not.toContain('data-doop-display')
     expect(shown).toContain('display: flex !important')

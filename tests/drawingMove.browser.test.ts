@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import {
   drag,
   drawingPage,
@@ -91,6 +91,65 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(await page.evaluate(() => window.drawingHarness.state().selectedIds)).toEqual(['other'])
     expect(saved).toMatchObject([source, other])
   })
+
+  it('drags selected frames together but picks a layer on a plain click', async () => {
+    const source = layerFrame(rectangle)
+    const other = { ...source, id: 'other', name: 'Other', x: 850 }
+    await seedFrames([source, other])
+    await page.evaluate(() => {
+      window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 })
+      window.drawingHarness.selectFrames(['layers', 'other'])
+    })
+    const rect = await visibleDrawing('Layers', '#rect')
+    await drag([rect.x + 40, rect.y + 40], [rect.x + 90, rect.y + 40])
+    await expect.poll(() => saved.map((f) => f.x)).toEqual([source.x + 50, other.x + 50])
+    expect(await page.evaluate(() => window.drawingHarness.state().selectedIds)).toEqual(['layers', 'other'])
+    await page.mouse.click(rect.x + 90, rect.y + 40)
+    await expect
+      .poll(() => page.evaluate(() => window.drawingHarness.state()), { timeout: 3000 })
+      .toMatchObject({
+        selectedIds: ['layers'],
+        selectedElement: { frameId: 'layers', selector: '#rect' },
+      })
+  })
+
+  it('still toggles layers with Shift inside one selected frame', async () => {
+    const second = rectangle.replace('id="rect"', 'id="second"').replace('left:50px', 'left:250px')
+    await seedFrames([layerFrame(rectangle + second)])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const a = await visibleDrawing('Layers', '#rect')
+    const b = await visibleDrawing('Layers', '#second')
+    await page.mouse.click(a.x + 40, a.y + 40)
+    await page.waitForFunction(() => window.drawingHarness.state().selectedElement?.selector === '#rect')
+    await page.keyboard.down('Shift')
+    await page.mouse.click(b.x + 40, b.y + 40)
+    await page.waitForFunction(() => window.drawingHarness.state().selectedElements.length === 2)
+    await page.mouse.click(a.x + 40, a.y + 40)
+    await page.keyboard.up('Shift')
+    await expect.poll(() => page.evaluate(() => window.drawingHarness.state().selectedElements)).toEqual(['#second'])
+  })
+
+  it.each(['doop:move-hit-result', 'doop:probe-result'] as const)(
+    'keeps a newer frame selection when a click receives a late %s',
+    async (reply) => {
+      const source = layerFrame(rectangle)
+      await seedFrames([source, { ...source, id: 'other', name: 'Other', x: 850 }])
+      await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+      const rect = await visibleDrawing('Layers', '#rect')
+      await holdReplies(reply)
+      await page.mouse.click(rect.x + 40, rect.y + 40)
+      await page.waitForFunction(() => !!window.heldReplies?.events.length)
+      await page.evaluate(async () => {
+        window.drawingHarness.selectFrames(['layers', 'other'])
+        window.releaseReplies()
+        await new Promise((resolve) => setTimeout(resolve, 350))
+      })
+      expect(await page.evaluate(() => window.drawingHarness.state())).toMatchObject({
+        selectedIds: ['layers', 'other'],
+        selectedElement: null,
+      })
+    },
+  )
 
   it.each(['svg', 'drawing'])('constrains a %s vertically when Shift is held before the drag', async (kind) => {
     const content =
@@ -647,6 +706,33 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(await page.$$('iframe[title="Copy at origin"]')).toHaveLength(0)
   })
 
+  it('keeps the floating copy of a shape let go on the canvas until the frame made for it shows it', async () => {
+    await seedFrames([
+      layerFrame(
+        '<div id="rect" data-doop-drawing="rectangle" style="position:absolute;left:40px;top:40px;width:100px;height:80px;background:coral"></div><p>Below</p>',
+      ),
+    ])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const rect = await visibleDrawing('Layers', '#rect')
+    const order = await page.evaluateHandle(() => {
+      const order: string[] = []
+      const source = document.querySelector<HTMLIFrameElement>('iframe[title="Layers"]')!.contentWindow
+      window.addEventListener('message', (event) => {
+        if (event.data?.type === 'doop:html-result' && event.source !== source) order.push('the frame shows it')
+      })
+      new MutationObserver((changes) => {
+        const removed = changes.flatMap(({ removedNodes }) => [...removedNodes])
+        if (removed.some((node) => node instanceof Element && node.querySelector('iframe[title="Moving drawing"]')))
+          order.push('the copy goes')
+      }).observe(document.body, { childList: true, subtree: true })
+      return order
+    })
+    await drag([rect.x + 50, rect.y + 40], [rect.x + 803, rect.y + 70])
+    await waitForFrames(2)
+    await expect.poll(() => order.jsonValue()).toHaveLength(2)
+    expect(await order.jsonValue()).toEqual(['the frame shows it', 'the copy goes'])
+  })
+
   it('⌥-drags a flow layer straight out of its frame without saving its source first', async () => {
     const source = layerFrame(`<style>body { display:flex; flex-direction:column; padding:20px }</style>
       <div id="card" style="width:100px;height:60px;background:coral"></div><p style="margin:0">Below</p>`)
@@ -821,7 +907,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     /* the temporary copy is cleared and nothing was saved */
     await expect.poll(() => iframe.$$eval('[data-doop-drawing]', (els) => els.length)).toBe(1)
     expect(patchRequests).toBe(0)
-    /* switching back to Select allows a later drag without frameShows blocking */
+    /* switching back to Select allows a later drag: the frame shows the saved document again */
     await page.keyboard.press('v')
     await expect.poll(() => page.evaluate(() => window.drawingHarness.state().tool)).toBe('select')
     await drag([orig.x + 40, orig.y + 30], [orig.x + 120, orig.y + 130])

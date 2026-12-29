@@ -1,18 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { storedComments } from './support/persistStandIn.ts'
 import type { AgentRole } from '../shared/agents.ts'
 import type { AgentTask, ElementComment } from '../shared/types.ts'
 
 /* the queue mirrors every write into Postgres; only what a run reads matters here */
-vi.mock('../server/db/persist.ts', () => ({
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 const body = (name: string) => `Follow the ${name} rules on every heading and label.`
 const row = (scope: string, handle: string) => ({
@@ -36,9 +28,8 @@ vi.mock('../server/db/index.ts', async (original) => ({
   },
 }))
 
-const actions = await import('../server/actions.ts')
-const { hydrateSkills } = await import('../server/skills.ts')
-const { requestedSkillsPrompt } = await import('../server/resident.ts')
+const { hydrateSkills } = await import('../server/workspaces/skills.ts')
+const { earlierInThread, requestedSkillsPrompt } = await import('../server/agents/resident/prompts.ts')
 
 const CANVAS = 'canvas-1'
 const ours = { workspaceId: 'ours', ownerId: 'alice' }
@@ -77,20 +68,15 @@ describe('the skills a run is given', () => {
     expect(requestedSkillsPrompt(ours, { ...none, items })).toContain(body('brand-check'))
   })
 
-  it('keeps the skill named earlier in a reply’s thread, but not later in it', () => {
+  it('keeps the skill named earlier in a reply’s thread, but not later in it', async () => {
     const root = comment('c1', '@doop /brand-check the hero', 1)
     const reply = comment('c2', '@doop make it bigger', 2, 'c1')
     const later = comment('c3', 'done, applied /tone too', 3, 'c1')
-    actions.hydrateLogs({
-      tasks: new Map(),
-      feedback: new Map(),
-      decisions: new Map(),
-      proposals: new Map(),
-    })
-    actions.setComments(CANVAS, [later, reply, root])
-    expect(requestedSkillsPrompt(ours, { ...none, comments: [reply] })).toContain(body('brand-check'))
+    storedComments.push(root, reply, later)
+    const comments = [reply, ...(await earlierInThread(reply))]
+    expect(requestedSkillsPrompt(ours, { ...none, comments })).toContain(body('brand-check'))
     /* alice has /tone, but only the agent's later message names it */
-    expect(requestedSkillsPrompt({ ownerId: 'alice' }, { ...none, comments: [reply] })).toBeUndefined()
+    expect(requestedSkillsPrompt({ ownerId: 'alice' }, { ...none, comments })).toBeUndefined()
   })
 
   it('gives the skill a team named in the running agent’s instructions', () => {

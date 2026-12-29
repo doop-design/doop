@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Client, startServer, type Server } from './harness.ts'
+import { Client, sharedServer, type Server } from './harness.ts'
 import { authorizeResumePath, SIGN_IN_PATH } from '../shared/signInPath.ts'
 
 /* Registration is open to anyone, so a stranger could register a client
@@ -14,7 +14,7 @@ import { authorizeResumePath, SIGN_IN_PATH } from '../shared/signInPath.ts'
 let server: Server
 
 beforeAll(async () => {
-  server = await startServer()
+  server = await sharedServer()
 }, 70_000)
 
 afterAll(() => server?.stop())
@@ -194,6 +194,9 @@ describe('MCP authorize consent', () => {
       expect((await person.get(`/api/mcp-consent?oauth_query=${query}`)).status).toBe(404)
       expect((await person.post('/api/mcp-consent', { accept: true, oauth_query: forged })).status).toBe(404)
     }
+    /* no cache keeps any answer, one that refuses the body either */
+    const undecided = await person.post('/api/mcp-consent', { oauth_query: oauthQuery(consent) })
+    expect([undecided.status, undecided.headers.get('Cache-Control')]).toEqual([400, 'no-store'])
     /* signed out, there is nobody to approve for */
     const anonymous = await new Client(server).post('/api/mcp-consent', {
       accept: true,

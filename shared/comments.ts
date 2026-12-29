@@ -1,5 +1,17 @@
 import type { ElementComment } from './types.ts'
 
+/** Only people start threads. Older replies could have been sent by an
+ *  external agent using the same account, so require a known human author. */
+export function canEditComment(c: ElementComment, userId: string | undefined): boolean {
+  return (
+    !!userId &&
+    c.fromUserId === userId &&
+    !c.resolvedAt &&
+    !c.forAgent &&
+    (c.authorKind === 'user' || (!c.authorKind && !c.parentId))
+  )
+}
+
 /** A comment pinned to a point on the canvas rather than to an element. */
 export type CanvasComment = ElementComment & { frameId?: undefined; pageId: string; x: number; y: number }
 
@@ -46,6 +58,12 @@ export type CommentAnchorInput =
       elementOrigin?: { x: number; y: number }
     }
   | { pageId: string; x: number; y: number }
+
+/** Where a comment sits, as it is kept. */
+export type CommentPlace = Pick<
+  ElementComment,
+  'frameId' | 'elementId' | 'snippet' | 'pageId' | 'x' | 'y' | 'elementOrigin'
+>
 
 /** Whether a dropped anchor is where the thread already sits: the same
  *  element and placement, or a frame-wide or canvas pin at the same point. */

@@ -1,12 +1,15 @@
 import { prepareCaptureStyles, captureLoadFailed } from '../lib/captureStyleAssets'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { composeFrame, showFrameHtml } from '../lib/frameCompose'
+import type { HitInfo } from '../frame-runtime/hit'
+import { composeFrame } from '../lib/frameCompose'
+import type { FrameSession } from '../lib/frameSession'
 import { frameDesignPoint, frameWorldPoint, rotateVector, turnedDropRect } from '../../shared/frameRotation'
 import { createPortal } from 'react-dom'
 import type { Frame } from '../../shared/types'
 import { isCanvasElement } from '../lib/drawing'
-import { standaloneSelector } from '../lib/layerEdits'
-import { elementPath, outermostSelectors } from '../lib/layers'
+import { linkedLayers, standaloneSelector } from '../lib/layerTargets'
+import { elementPath } from '../../shared/elementPath'
+import { outermostSelectors } from '../lib/layers'
 import {
   drawingDropFrame,
   drawingPreview,
@@ -19,10 +22,9 @@ import {
 import {
   editElementGeometry,
   elementMoveTarget,
-  frameShows,
   inspectElement,
-  noteFrameDocument,
   requestFrame,
+  showFrameDocument,
   styleGesture,
   type ElementInfo,
   type LayoutDrop,
@@ -31,6 +33,7 @@ import { gesture } from '../lib/gesture'
 import { iframeBleed } from '../lib/frameBleed'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, layoutZoomFor, MAX_ZOOM } from '../lib/layoutZoom'
 import { visibleGuides } from '../lib/guides'
+import { printSnapGuides } from '../lib/printGuides'
 import { snapFrame } from '../lib/snap'
 import { replayWithKeys, snapBypassHeld, swallowAltKeyupOnce } from '../lib/keys'
 import { useT } from '../lib/i18n'
@@ -46,7 +49,7 @@ import {
   type WorldRect,
 } from '../lib/layerEdits'
 import { currentPageCanvas } from '../lib/pages'
-import { pickedSelectors, useStore } from '../lib/store'
+import { holdSelection, pickedSelectors, useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 
@@ -72,21 +75,9 @@ interface OriginCopies {
 type Press = ReactPointerEvent<HTMLDivElement>
 type Fallback = (press: Press, move: PointerEvent | null, released: boolean) => void
 
-export interface ElementMoveHit {
-  selector: string
-  tag: string
-  text: string
-  snippet: string
-  rect: DrawingRect
-  sizable?: boolean
-  locked?: boolean
-  /** the parent box and siblings, in design px, for snapping */
-  snapRects?: DrawingRect[]
-}
-
 /** Hit testing happens inside the iframe. Buffer pointer events while it
  * answers so even a fast drag follows the visible element under the press. */
-export function useElementMove(frame: Frame, layoutZoom: number) {
+export function useElementMove(frame: Frame, session: FrameSession, layoutZoom: number) {
   const t = useT()
   const [preview, setPreview] = useState<Preview | null>(null)
   /* a document of its own: the canvas's token values and component styles go in */
@@ -101,12 +92,12 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     world: Element
     origin: { x: number; y: number }
   } | null>(null)
-  const cleanup = useRef<(() => void) | null>(null)
+  const activePress = useRef<{ cancel: () => void; selectionHandled: Promise<boolean> } | null>(null)
   const hiddenBy = useRef<object | null>(null)
   const ended = useRef(new WeakSet<object>())
   const finishing = useRef<Promise<void>>(Promise.resolve())
   const lastClick = useRef<{ selector: string; at: number; x: number; y: number } | null>(null)
-  useEffect(() => () => cleanup.current?.(), [])
+  useEffect(() => () => activePress.current?.cancel(), [])
 
   /* the drawing follows the pointer as a copy over the canvas (it may leave
      its frame, which clips), so the original is hidden while the copy shows */
@@ -129,7 +120,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     fallback: Fallback,
     /* `picked`: this frame's picked layers as the second press found them */
     onDoubleClick: (selector: string, picked: string[]) => void,
-    onLayerHit: (hit: ElementMoveHit) => void,
+    onLayerHit: (hit: HitInfo) => void,
   ): boolean {
     const s = useStore.getState()
     /* ⌥-drag with a layer of this frame picked copies the layer, not the
@@ -185,7 +176,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     }
     e.preventDefault()
     e.stopPropagation()
-    cleanup.current?.()
+    activePress.current?.cancel()
     const pageId = s.activePageId
     const owner = {}
     const pointerId = e.pointerId
@@ -200,7 +191,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     let rect: DrawingRect | null = null
     let html = ''
     let target: Frame | null = null
-    let layer: ElementMoveHit | null = null
+    let layer: HitInfo | null = null
     /* a drawn shape at the frame's top level moves as a layer, in place and in
        its stacking, while it is over its frame, and floats over the canvas
        only once it leaves, to land in another frame or on the canvas: a layer
@@ -216,7 +207,8 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     /* the point the last finished preview put the layer at */
     let appliedPoint: { x: number; y: number; pointerX: number; pointerY: number } | null = null
     let inFlight = false
-    let picked = false
+    let selectionHandled = false
+    const stands = holdSelection()
     /* ⌥ read live through the gesture: it starts as the press's chord and
        follows every pointermove and key event after it */
     let altHeld = duplicating
@@ -256,7 +248,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
        (maybe turned) frame and unturned: a copy leaving the frame leaves
        the frame's turn behind */
     let canvasBox: DrawingRect | null = null
-    const outsideBox = (hitLayer: ElementMoveHit): DrawingRect => {
+    const outsideBox = (hitLayer: HitInfo): DrawingRect => {
       if (canvasBox) return canvasBox
       const { width, height } = hitLayer.rect
       const centre = frameWorldPoint(
@@ -294,6 +286,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     let followerOrigins: OriginCopies['items'] = []
     let drawingShown = false
     function syncDupOverlay() {
+      if (!bounds) return
       if (hit && !layer) {
         const show = altHeld && moved && !closed
         if (show && !drawingShown && hiddenBy.current === owner) {
@@ -347,14 +340,19 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       syncDupOverlay()
     }
 
+    // Shift clicks and hits without a movable layer select through the frame.
+    // Handing the press back is a completed hit test, even though we cancel the move.
+    function passToFrame(move: PointerEvent | null) {
+      selectionHandled = true
+      fallback(press, move, !!released)
+    }
     function pickHit() {
-      if (picked) return
-      picked = true
+      if (selectionHandled) return
+      selectionHandled = true
       /* the hit test answers after the press, on a busy page after the
          release: a pick made in between is newer than this press and stays
          (a double-click that went into a group, which this would pick back) */
-      const now = useStore.getState()
-      if (now.selectedElement !== s.selectedElement || now.selectedElements !== s.selectedElements) return
+      if (!stands()) return
       useStore.getState().select(frame.id)
       if (layer) {
         /* a drag of one of several picked layers keeps the pick, the pressed
@@ -389,32 +387,13 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       if (info && layer && live?.html === frame.html && state.selectedElement?.selector === layer.selector)
         onLayerHit({ ...layer, rect: info.rect })
     }
-    /** Put the saved document back in the iframe when a temporary copy
-     *  document was shown and the gesture aborted without saving: if the
-     *  store's HTML never changed, FrameView will not push it again on its
-     *  own, so leaving the temporary copy in place would block later drags */
-    async function restoreSavedDocument() {
-      const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
-      if (!live || live.html !== frame.html) return
-      noteFrameDocument(frame.id, null)
-      if (await showFrameHtml(frame.id, live.html)) {
-        const current = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
-        if (current?.html === live.html) noteFrameDocument(frame.id, live.html)
-      }
-    }
-    /** Put a copy of the layer right after it in the live document only: the
+    /** Put a copy right after its original in the live document only: the
      *  store keeps the original until the gesture commits, so the copy and
      *  its move land as one undo step, and a cancelled drag leaves nothing */
-    async function insertCopy(): Promise<string | null> {
-      const planned = planCopy()
-      if (!planned) return null
-      noteFrameDocument(frame.id, null)
-      if (!(await showFrameHtml(frame.id, planned.html))) {
-        await restoreSavedDocument()
-        return null
-      }
-      noteFrameDocument(frame.id, planned.html)
-      return planned.selector
+    async function insertCopy(copyHtml: string): Promise<boolean> {
+      if ((await session.show(copyHtml)) && sourceUnchanged()) return true
+      await session.show()
+      return false
     }
     /* back over its own frame, the copy shows in the document again */
     function leaveOutside() {
@@ -472,7 +451,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       window.removeEventListener('blur', onBlur)
       surface.removeEventListener('lostpointercapture', onLostCapture)
       if (surface.hasPointerCapture(pointerId)) surface.releasePointerCapture(pointerId)
-      cleanup.current = null
+      activePress.current = null
       if (altSeen) swallowAltKeyupOnce()
       if (landed) void landed.then(() => endPreview(owner))
       else endPreview(owner)
@@ -528,18 +507,14 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
                 pickCopies()
                 return
               }
-              if (!(await insertCopy())) return
-              if (!sourceUnchanged()) {
-                await restoreSavedDocument()
-                return
-              }
+              if (!(await insertCopy(planned.html))) return
               /* the copy taken where the drag ended, inside a gesture of its
                  own so its followers ride and the commit is the one undo step */
               await styleGesture(frame.id, planned.selector, 'begin', planned.followers)
               await editElementGeometry(frame.id, planned.selector, { kind: 'move', x: final.x, y: final.y })
               if (!sourceUnchanged()) {
                 await styleGesture(frame.id, planned.selector, 'cancel')
-                await restoreSavedDocument()
+                await session.show()
                 return
               }
               const done = await styleGesture(frame.id, planned.selector, 'commit')
@@ -554,16 +529,11 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
                  found in the document that holds the copy. The copy sits by
                  its original there, so a group placing its layers by hand is
                  told where the drag drew it */
-              if (!(await insertCopy())) return
-              if (!sourceUnchanged()) {
-                await restoreSavedDocument()
-                return
-              }
+              if (!(await insertCopy(planned.html))) return
               const at = { x: final.x, y: final.y, width: layer!.rect.width, height: layer!.rect.height }
               const hit = await elementMoveTarget(frame.id, planned.selector, final.pointerX, final.pointerY, at)
               const onto = hit?.drop ?? result.drop
-              if (!sourceUnchanged() || !dropLayerCopy(frame, pressed, onto.target, onto.styles))
-                await restoreSavedDocument()
+              if (!sourceUnchanged() || !dropLayerCopy(frame, pressed, onto.target, onto.styles)) await session.show()
               return
             }
           }
@@ -620,7 +590,10 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
          held */
       const snapped = snapBypassHeld(ev)
         ? null
-        : snapFrame('move', rect, targets, useCamera.getState().viewport.zoom, visibleGuides())
+        : snapFrame('move', rect, targets, useCamera.getState().viewport.zoom, [
+            ...visibleGuides(),
+            ...printSnapGuides(frame),
+          ])
       if (snapped) {
         rect = { ...rect, x: locked === 'x' ? rect.x : snapped.x, y: locked === 'y' ? rect.y : snapped.y }
         useStore.getState().setSnapGuides(snapped.guides.filter((g) => (g.axis === 'v' ? 'x' : 'y') !== locked))
@@ -768,20 +741,11 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
              resolves its target in the document that holds the copy */
           const duplicated = styledCopy(frame.html, hit!.selector)
           if (!duplicated) return undefined
-          noteFrameDocument(frame.id, null)
-          if (!(await showFrameHtml(frame.id, duplicated.html))) {
-            await restoreSavedDocument()
-            return undefined
-          }
-          noteFrameDocument(frame.id, duplicated.html)
-          if (!sourceUnchanged()) {
-            await restoreSavedDocument()
-            return undefined
-          }
+          if (!(await insertCopy(duplicated.html))) return undefined
           const rehit = await drawingDropQuery(point, duplicated.selector)
           const onto = rehit?.drop ?? result.drop
           if (sourceUnchanged() && dropLayerCopy(frame, hit!.selector, onto.target, onto.styles)) return frame.id
-          await restoreSavedDocument()
+          await session.show()
           return undefined
         }
       }
@@ -843,12 +807,12 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       // A Shift press remains a selection toggle until it actually drags.
       if (!complete && press.shiftKey) {
         lastClick.current = null
-        fallback(press, null, true)
+        passToFrame(null)
         return
       }
       if (layer && !leaving) {
         // Keep clicks and double-click text editing on the existing probe path.
-        if (!complete) fallback(press, null, true)
+        if (!complete) passToFrame(null)
         return
       }
       /* a drawn shape's click is its own, picked by the press (pickHit) with
@@ -871,13 +835,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     }
     /** until the source, and the frame it went into, show what was saved */
     async function shown(into: string | undefined) {
-      const frames = useStore.getState().canvas?.frames ?? []
-      await Promise.all(
-        [frame.id, into].map(async (id) => {
-          const live = id ? frames.find((f) => f.id === id) : undefined
-          if (live) await frameShows(live.id, live.html)
-        }),
-      )
+      await Promise.all([session.show(), into && into !== frame.id && showFrameDocument(into)])
     }
     function onCancel(ev: PointerEvent) {
       if (ev.pointerId === pointerId) cancel()
@@ -907,7 +865,10 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       cancel()
     }
     const unsubscribe = useStore.subscribe((next) => {
-      if (!sourceUnchanged(next)) cancel()
+      /* A released click still waiting for its hit must not replay over
+         a newer frame selection. pickHit marks its own selection first. */
+      if ((released && !moved && !selectionHandled && next.selectedIds !== s.selectedIds) || !sourceUnchanged(next))
+        cancel()
     })
     surface.setPointerCapture(pointerId)
     window.addEventListener('pointermove', onMove)
@@ -917,7 +878,12 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     window.addEventListener('keyup', onKey, true)
     window.addEventListener('blur', onBlur)
     surface.addEventListener('lostpointercapture', onLostCapture)
-    cleanup.current = cancel
+    // Keep bounds unset so onMove cannot start a preview or save styles.
+    // onUp still handles a plain click or a Shift selection toggle.
+    function selectionOnly() {
+      if (!press.shiftKey) pickHit()
+      if (released) onUp(released)
+    }
     const selected = s.selectedElement?.frameId === frame.id ? s.selectedElement.selector : undefined
     /* every picked layer of this frame: a press on one of them, or inside one,
        moves (or, ⌥, copies) them all */
@@ -927,7 +893,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
     const drawingHit = finishing.current.then(async () => {
       const ready = prepareCaptureStyles(frame.html)
       if (ready && !(await ready.then(() => true).catch(captureLoadFailed))) return undefined
-      if (!(await frameShows(frame.id, frame.html))) return undefined
+      if (!(await session.show())) return undefined
       /* a copy is made of a layer, a drawing included, by the layer move */
       return frame.html.includes(DOOP_ATTR.drawing) && !duplicating
         ? requestFrame(frame.id, 'doop:drawing-hit', {
@@ -937,10 +903,12 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
           })
         : null
     })
-    void drawingHit.then(async (reply) => {
+    const hitTest = drawingHit.then(async (reply) => {
       if (closed) return
       if (reply === undefined) return cancel()
-      hit = reply?.hit ?? null
+      // onUp treats a hit as ready. Keep buffering the release until the
+      // second hit test tells us whether the drawing moves as a layer.
+      const drawing = reply?.hit ?? null
       const askMoveHit = () =>
         requestFrame(frame.id, 'doop:move-hit', {
           ...frameDesignPoint(origin, frame),
@@ -948,15 +916,13 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
         })
       /* a drawn shape the layer move takes as it is moves as a layer while
          over its frame (`leaving`); one it would not take floats from the start */
-      let moveHit: ElementMoveHit | null = null
-      if (hit && !standalone) {
+      let moveHit: HitInfo | null = null
+      if (drawing && !standalone) {
         moveHit = (await askMoveHit())?.hit ?? null
         if (closed) return
-        if (moveHit?.selector === hit.selector) {
-          leaving = hit
-          hit = null
-        }
+        if (moveHit?.selector === drawing.selector) leaving = drawing
       }
+      hit = leaving ? null : drawing
       if (!hit) {
         const response = moveHit && leaving ? { hit: moveHit } : await askMoveHit()
         if (closed) return
@@ -966,6 +932,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
         if (layer) {
           const pressed = layer.selector
           followers = pickedHere.includes(pressed) ? pickedHere.filter((x) => x !== pressed) : []
+          if (linkedLayers(frame, [pressed, ...followers]) === 'internal') return selectionOnly()
           bounds = { ...layer.rect, x: frame.x + layer.rect.x, y: frame.y + layer.rect.y }
           snapTargets = toSnapTargets(layer.snapRects)
           if (!press.shiftKey) pickHit()
@@ -976,10 +943,11 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
           return
         }
         cancel()
-        fallback(press, lastMove, !!released)
+        passToFrame(lastMove)
         return
       }
       const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+      if (linkedLayers(frame, [hit.selector]) === 'internal') return selectionOnly()
       const el = live?.html === frame.html ? movableDrawing(live, standalone ? undefined : hit.selector) : null
       if (!el) return cancel()
       bounds = { ...hit.rect, x: frame.x + hit.rect.x, y: frame.y + hit.rect.y }
@@ -992,6 +960,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       if (lastMove) onMove(lastMove)
       if (released) onUp(released)
     })
+    activePress.current = { cancel, selectionHandled: hitTest.then(() => selectionHandled) }
     return true
   }
 
@@ -1006,12 +975,8 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
 
   return {
     start,
-    /** the press under way, to end later with `cancel` */
-    press: () => cleanup.current,
-    /** ends `press` if it is still the one under way, so a hit test it waits on picks nothing */
-    cancel: (press: (() => void) | null) => {
-      if (press && cleanup.current === press) press()
-    },
+    /** The press under way, including a released click still waiting for its hit test. */
+    press: () => activePress.current,
     moving: movingOwner !== null,
     preview: (
       <>

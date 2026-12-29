@@ -4,13 +4,14 @@ import { buildKit, cleanRules, cssEscape, darkSelector, kitTokens, tokenType } f
 import { groupComponents, parseStoryIndex, storybookBase, storyUrl } from '../shared/storybookIndex.ts'
 import { propName, type ComponentCapture } from '../shared/storybookAcquire.ts'
 import type { StoryCapture } from '../shared/storybookCapture.ts'
-import { extractComponentCss, unmatchedSelectors, unreadCss } from '../server/componentCss.ts'
+import { extractComponentCss, unmatchedSelectors, unreadCss } from '../server/canvas/components/componentCss.ts'
 import { parse } from 'parse5'
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 
+/* each capture its own copy of the rules, so a test that adds one leaves RULES as the next test expects it */
 const story = (html: string, rules: string[], vars: Record<string, string> = {}): StoryCapture => ({
   html,
-  rules,
+  rules: [...rules],
   vars,
   fontFaces: [],
   text: { 'font-family': 'Inter, sans-serif', color: 'rgb(17, 17, 17)' },

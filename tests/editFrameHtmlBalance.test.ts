@@ -1,35 +1,26 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
 
-const versions = vi.hoisted(() => [] as { html: string }[])
-vi.mock('../server/db/persist.ts', () => ({
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveToken: () => {},
-  deleteToken: () => {},
-  saveComponent: () => {},
-  saveCanvasCopy: async () => {},
-  frameWritePending: () => false,
-  componentWritePending: () => false,
-  saveFrameVersion: (version: { html: string }) => void versions.push(version),
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/assets/fonts.ts', () => ({ fontsForCanvas: () => [] }))
+/* canvas-actors: a canvas in `claimed` has its writes committed by its actor, played by the test */
+const { claimed, runOnActor } = vi.hoisted(() => ({ claimed: new Set<string>(), runOnActor: vi.fn() }))
+vi.mock('../server/canvas/actor/actorFrames.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/canvas/actor/actorFrames.ts')>()),
+  isActorCanvas: (canvasId: string) => claimed.has(canvasId),
 }))
-vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const { runComponentTool } = await import('../server/componentTools.ts')
-const { runCanvasWrite, wireCanvasWrites } = await import('../server/canvasWrites.ts')
-const { compactFrameHtml, unbalancedProblem } = await import('../server/componentActions.ts')
-const { tagBalance } = await import('../server/componentEngine.ts')
-const { runOperation } = await import('../server/workBudget.ts')
+vi.mock('../server/canvas/actor/actorHost.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/canvas/actor/actorHost.ts')>()),
+  runOnActor,
+}))
+
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { runComponentTool } = await import('../server/agents/componentTools.ts')
+const { runCanvasWrite, wireCanvasWrites } = await import('../server/canvas/canvasWrites.ts')
+const { compactFrameHtml, unbalancedProblem } = await import('../server/canvas/components/componentActions.ts')
+const { tagBalance } = await import('../shared/componentEngine.ts')
+const { runOperation } = await import('../server/canvas/workBudget.ts')
 
 /**
  * edit_frame_html is a plain find-and-replace. A replacement that opened a <doop-use> or a
@@ -179,6 +170,23 @@ describe('edit_frame_html keeps <doop-use> and <template> balanced', () => {
       'new_str closes a <doop-use> before opening one where old_str does not',
     )
     expect(store.getFrame(frameId)!.html).toBe(before)
+  })
+
+  it('refuses it on a canvas whose writes its actor commits, before the actor is asked', async () => {
+    const { canvasId, frameId } = await screen()
+    claimed.add(canvasId)
+    try {
+      const answer = await edit(
+        canvasId,
+        frameId,
+        '<p id="target">replace me</p>',
+        '</doop-use><doop-use component="Panel">',
+      )
+      expect(!answer.ok && 'unbalanced' in answer).toBe(true)
+      expect(runOnActor).not.toHaveBeenCalled()
+    } finally {
+      claimed.delete(canvasId)
+    }
   })
 
   it('takes an edit whose find text and replacement close and reopen alike', async () => {

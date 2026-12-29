@@ -1,8 +1,8 @@
-import { api } from '../lib/api'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
 import { useStore } from '../lib/store'
 import { useFrameHtmlEditor } from '../hooks/use-frame-html-editor'
+import { useFrameReads } from '../hooks/use-frame-reads'
 import {
   copyFramePng,
   downloadFrameExport,
@@ -20,33 +20,57 @@ import { FrameHistoryModal } from './FrameHistoryModal'
 import { FrameApprovalControl } from './FrameApproval'
 import { cn } from '@/lib/utils'
 import { Panel, PanelClose, PanelHeader, type PanelSurface } from './ui/panel'
-import { CopyIcon, DownloadIcon, FrameIcon, LockIcon, RotationIcon } from './ui/icons'
+import {
+  CopyIcon,
+  DownloadIcon,
+  EyeIcon,
+  EyeClosedIcon,
+  FrameIcon,
+  Grid2x2Icon,
+  LockIcon,
+  RotationIcon,
+} from './ui/icons'
+import {
+  DropdownMenu,
+  DropdownMenuCaption,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu'
+import { IconButton } from './ui/icon-button'
 import { Button } from './ui/button'
 import { Spinner } from './ui/toast'
 import { Input } from './ui/input'
 import { Textarea } from './ui/textarea'
-import { NumberField, PropertyScrubContext, PropertySection, StaticField } from './ui/property-field'
+import {
+  NumberField,
+  PropertyReadContext,
+  PropertyScrubContext,
+  PropertySection,
+  StaticField,
+} from './ui/property-field'
+import { DEFAULT_BLEED_MM, PAPER_SIZES, trimSizeMm } from '../../shared/printSizes'
+import { screenSizeFor } from '../../shared/frameSizes'
+import { frameTemplateGroups } from '../lib/frameTemplates'
 import { normalizeRotation } from '../../shared/frameRotation'
 import { MIN_FRAME_SIZE } from '../lib/frameResize'
 import { useT } from '../lib/i18n'
 import { trackExport, trackPngCopy } from '../lib/exportEvents'
-import {
-  onFrameChange,
-  readFrameFill,
-  styleElement,
-  styleGesture,
-  type FrameFill,
-  type StylePatch,
-} from '../lib/frameBridge'
+import { readFrameFill, styleElement, styleGesture, type FrameFill, type StylePatch } from '../lib/frameBridge'
 import { isCanvasElement } from '../lib/drawing'
+import { SlotDraftRecovery } from './ComponentSection'
 import { FillSection } from './ElementPanel'
 
 /* the rail's filled buttons: a grey well, 28px, tall enough to hit on a phone */
-const fillBtn = 'h-7 rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep max-md:min-h-10'
+const fillBtn = 'h-7 rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep phone:min-h-10'
 /* half the row less half the gap; a label wider than that wraps the button onto a line of its own */
 const codeBtn = 'grow basis-[calc(50%_-_0.1875rem)] gap-1.5'
 /* the position and size fields, tall enough to hit on a phone */
-const boxField = 'max-md:h-10 max-md:min-h-10'
+const boxField = 'phone:h-10 phone:min-h-10'
 
 type BoxKey = 'x' | 'y' | 'width' | 'height' | 'rotation'
 type FrameBox = Pick<Frame, BoxKey>
@@ -163,7 +187,7 @@ export function Inspector({
       className={cn(
         surface === 'floating' && 'top-2.5 bottom-3.5 w-[244px] transition-[right] duration-150',
         surface === 'docked' && 'w-[244px] border-l',
-        'max-md:overflow-y-auto max-md:overscroll-contain',
+        'phone:overflow-y-auto phone:overscroll-contain',
         className,
       )}
       style={style}
@@ -196,10 +220,11 @@ export function Inspector({
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <SlotDraftRecovery frameId={frame.id} />
         <InspectorGroup title={t('inspector.groupDevelopment')}>
           <FrameApprovalControl key={frame.id} frame={frame} hasUnsavedChanges={saveState === 'dirty'} />
         </InspectorGroup>
-        {/* Reset the box drafts together so a typed value never carries over to another frame. */}
+        {/* Reset the drafts together so a typed value never carries over to another frame. */}
         <PropertyScrubContext.Provider key={frame.id} value={boxScrub}>
           <InspectorGroup title={t('inspector.sectionPosition')}>
             <div className="grid grid-cols-2 gap-1.5">
@@ -223,7 +248,10 @@ export function Inspector({
               />
             </div>
           </InspectorGroup>
-          <InspectorGroup title={t('inspector.sectionLayout')}>
+          <InspectorGroup
+            title={t('inspector.sectionLayout')}
+            action={<FrameSizeMenu frame={frame} onPick={(size) => commitMeta(size)} />}
+          >
             <div className="grid grid-cols-2 gap-1.5">
               <NumberField
                 label={t('inspector.width')}
@@ -253,9 +281,10 @@ export function Inspector({
                 onCommit={(rotation) => editBox({ rotation: normalizeRotation(rotation) ?? 0 })}
               />
             </div>
+            <PrintDimensions frame={frame} />
           </InspectorGroup>
+          {!frame.locked && !isCanvasElement(frame.html) && <FrameFillSection frame={frame} />}
         </PropertyScrubContext.Provider>
-        {!frame.locked && !isCanvasElement(frame.html) && <FrameFillSection frame={frame} />}
         <InspectorGroup title={t('inspector.groupExport')}>
           <div className="grid grid-cols-2 gap-1.5">
             <div className="col-span-2">
@@ -302,16 +331,6 @@ export function Inspector({
             </Button>
           </div>
         </InspectorGroup>
-        <InspectorGroup title={t('inspector.groupMemory')}>
-          <Button
-            variant="bare"
-            className={cn(fillBtn, 'w-full')}
-            title={t('inspector.pinReferenceTitle')}
-            onClick={() => api.pinReference(frame.canvasId, frame.id).catch(console.error)}
-          >
-            {t('inspector.pinReference')}
-          </Button>
-        </InspectorGroup>
         {/* a frame is its HTML: the editor is always there, last in the panel,
             so nobody has to find a toggle to see or change the code */}
         <section className="flex min-h-0 flex-col">
@@ -348,7 +367,7 @@ export function Inspector({
               ref={textareaRef}
               aria-label={t('inspector.editHtml')}
               variant="code"
-              className="h-[320px] flex-none max-md:h-auto max-md:min-h-[160px] max-md:flex-1"
+              className="h-[320px] flex-none phone:h-auto phone:min-h-[160px] phone:flex-1"
               value={htmlReady ? draft : ''}
               readOnly={!htmlReady}
               spellCheck={false}
@@ -394,48 +413,15 @@ export function Inspector({
   )
 }
 
-/* a burst of render and font-load events shares one read, as the element panel's does */
-const FILL_READ_DELAY_MS = 120
-
-type FillRead = { frameId: string; fill: FrameFill }
-
-/* Read the frame's fill into state. Every read takes a ticket, and only the
-   newest one's answer lands: reads after an edit and after a render can
-   come back out of order, and a stale answer must not move the field. */
-function readFillInto(latest: { current: number }, frameId: string, setRead: (read: FillRead) => void) {
-  const ticket = ++latest.current
-  readFrameFill(frameId)
-    .then((fill) => {
-      if (fill && ticket === latest.current) setRead({ frameId, fill })
-    })
-    .catch(console.error)
-}
-
 /** The frame's Fill, as Figma's frame has one: the background of the root
  *  element that paints the frame, edited with the element panel's own Fill
  *  section (color, opacity, tokens, an image fill) through the live frame,
  *  so the edit is saved and undone like any style edit. */
 function FrameFillSection({ frame }: { frame: Frame }) {
   const t = useT()
-  const [read, setRead] = useState<FillRead | null>(null)
-  const latest = useRef(0)
-  const fill = read?.frameId === frame.id ? read.fill : null
-
-  useEffect(() => {
-    let timer: number | null = null
-    const refresh = () => {
-      if (timer) window.clearTimeout(timer)
-      timer = window.setTimeout(() => readFillInto(latest, frame.id, setRead), FILL_READ_DELAY_MS)
-    }
-    readFillInto(latest, frame.id, setRead)
-    const off = onFrameChange(frame.id, refresh)
-    return () => {
-      /* an answer still on its way belongs to the frame or document before */
-      latest.current += 1
-      off()
-      if (timer) window.clearTimeout(timer)
-    }
-  }, [frame.id, frame.html])
+  const [fill, setFill] = useState<FrameFill | null>(null)
+  const read = useCallback(() => readFrameFill(frame.id), [frame.id])
+  useFrameReads(frame.id, read, setFill)
 
   /* until the frame answers (its page loading, its iframe not up yet) */
   if (!fill)
@@ -447,43 +433,36 @@ function FrameFillSection({ frame }: { frame: Frame }) {
   if (fill.locked) return null
   const { selector } = fill
 
-  function apply(styles: StylePatch) {
-    /* the color is the fill: a gradient over it goes, and a token set
-       through the shorthand is unset before the longhand replaces it */
-    const patch: StylePatch = {
-      ...(fill?.shorthand && 'background-color' in styles ? { background: null } : {}),
-      ...styles,
-      ...(fill?.overlay && 'background-color' in styles ? { 'background-image': 'none' } : {}),
-    }
-    styleElement(frame.id, selector, patch)
-      .then(() => readFillInto(latest, frame.id, setRead))
+  function showAfter(edit: Promise<unknown>) {
+    edit
+      .then(read)
+      .then((next) => {
+        if (next) setFill(next)
+      })
       .catch(console.error)
   }
-  function scrub(phase: 'begin' | 'commit' | 'cancel') {
-    styleGesture(frame.id, selector, phase)
-      .then(() => readFillInto(latest, frame.id, setRead))
-      .catch(console.error)
-  }
+  const apply = (styles: StylePatch) => showAfter(styleElement(frame.id, selector, styles))
+  const scrub = (phase: 'begin' | 'commit' | 'cancel') => showAfter(styleGesture(frame.id, selector, phase))
 
   return (
     <PropertyScrubContext.Provider
       value={{ onStart: () => scrub('begin'), onEnd: (cancel) => scrub(cancel ? 'cancel' : 'commit') }}
     >
-      <FillSection
-        frame={frame}
-        selector={selector}
-        info={{ backgroundColor: fill.backgroundColor, inline: fill.inline, vector: null, image: fill.image }}
-        apply={apply}
-      />
+      <PropertyReadContext.Provider value={fill}>
+        <FillSection frame={frame} selector={selector} info={{ ...fill, vector: null }} apply={apply} />
+      </PropertyReadContext.Provider>
     </PropertyScrubContext.Provider>
   )
 }
 
 /** One titled block of the rail: a 12px grey heading over its controls. */
-function InspectorGroup({ title, children }: { title: string; children: ReactNode }) {
+function InspectorGroup({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="border-b border-line-soft px-3 py-2">
-      <h3 className="mb-1.5 flex h-5 items-center text-label font-normal text-ink-soft">{title}</h3>
+      <div className="mb-1.5 flex h-5 items-center justify-between">
+        <h3 className="text-label font-normal text-ink-soft">{title}</h3>
+        {action}
+      </div>
       {children}
     </section>
   )
@@ -504,11 +483,104 @@ function NameInput({ value, onCommit }: { value: string; onCommit: (v: string) =
       variant="bare"
       inputSize="auto"
       aria-label={t('inspector.frameName')}
-      className="h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus md:text-body max-md:min-h-10"
+      className="h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus desktop:text-body phone:min-h-10"
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => draft !== value && onCommit(draft)}
       onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
     />
+  )
+}
+
+/** The paper or screen size a frame is drawn at, if any: what the size menu checks. */
+function frameSizeValue(frame: Frame): string | null {
+  const trim = trimSizeMm(frame, DEFAULT_BLEED_MM)
+  const paper = PAPER_SIZES.find((size) => trim.paper?.startsWith(size.label))
+  if (paper) return `print:${paper.id}:${trim.paper?.endsWith('landscape') ? 'l' : 'p'}`
+  const screen = screenSizeFor(frame)
+  return screen ? `screen:${screen.id}` : null
+}
+
+/** The template button in the Layout header (as Padding's per-side button): screen and social sizes in px (shared/frameSizes.ts) and paper
+ *  sizes plus the standard bleed (shared/printSizes.ts), one submenu per kind, the frame's own size checked. */
+function FrameSizeMenu({ frame, onPick }: { frame: Frame; onPick: (size: { width: number; height: number }) => void }) {
+  const t = useT()
+  const value = frameSizeValue(frame) ?? ''
+  const pick = (next: string) => {
+    for (const group of frameTemplateGroups) {
+      const template = group.items.find((item) => item.value === next)
+      if (template) {
+        onPick({ width: template.width, height: template.height })
+        return
+      }
+    }
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild disabled={frame.locked}>
+        <Button
+          variant="bare"
+          size="icon-sm"
+          className="size-5 rounded-tag text-ink-faint data-[state=open]:bg-paper-deep data-[state=open]:text-ink"
+          aria-label={t('inspector.frameSize')}
+          title={t('inspector.frameSize')}
+        >
+          <Grid2x2Icon size="rail" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent width="md">
+        <DropdownMenuCaption>{t('inspector.frameSize')}</DropdownMenuCaption>
+        <DropdownMenuRadioGroup value={value} onValueChange={pick}>
+          {frameTemplateGroups.map((group) => (
+            <DropdownMenuSub key={group.label}>
+              <DropdownMenuSubTrigger>
+                {t(group.label)}
+                {group.items.some((item) => item.value === value) && (
+                  <span className="ml-auto text-caption text-ink-faint">
+                    {group.items.find((item) => item.value === value)?.label}
+                  </span>
+                )}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent
+                width="md"
+                className="max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto"
+              >
+                {group.items.map((item) => (
+                  <DropdownMenuRadioItem key={item.value} value={item.value} description={item.detail}>
+                    {item.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function PrintDimensions({ frame }: { frame: Frame }) {
+  const t = useT()
+  const shown = useStore((s) => s.viewOptions.printGuides)
+  const toggle = useStore((s) => s.toggleViewOption)
+  const trim = trimSizeMm(frame, DEFAULT_BLEED_MM)
+  if (!trim.paper) return null
+  return (
+    <div className="mt-1.5 flex items-center justify-between gap-1 px-0.5 text-caption text-ink-faint">
+      <p>
+        {t('inspector.paperTrim', {
+          width: Math.round(trim.width * 10) / 10,
+          height: Math.round(trim.height * 10) / 10,
+          bleed: DEFAULT_BLEED_MM,
+        })}
+      </p>
+      <IconButton
+        size="sm"
+        aria-label={shown ? t('canvas.hidePrintGuides') : t('canvas.showPrintGuides')}
+        onClick={() => toggle('printGuides')}
+      >
+        {shown ? <EyeIcon size="rail" /> : <EyeClosedIcon size="rail" />}
+      </IconButton>
+    </div>
   )
 }

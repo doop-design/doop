@@ -157,4 +157,32 @@ export const stage = {
   markResolved: 'Mark this thread as resolved',
   resolveFailed: 'Couldn’t resolve the comment. Please try again.',
   commentFailed: 'Couldn’t post your comment. Please write it again.',
+  editNotSaved: 'Someone else changed this frame, so your last change wasn’t saved.',
+  textReplaced: 'Someone else changed this text while you were typing. Your version was kept.',
+  undoTextChanged: 'This text has changed since, so that step can’t be undone.',
+  redoTextChanged: 'This text has changed since, so that step can’t be redone.',
+  canvasLoading: 'Loading canvas…',
+  framesCount: '{count} frames',
+  editComment: 'Edit comment',
+  commentEdited: 'Edited',
+  keepMentions: 'Keep the same mentions. To tag someone else, post a reply.',
+  commentChanged: 'This comment changed. Cancel and edit it again to see the latest text.',
+  editCommentFailed: 'Couldn’t save your edit. Please try again.',
+
+  /* PostHog */
+  posthogShowClicks: 'Show PostHog click heatmap',
+  posthogShowRageClicks: 'Show PostHog rage clicks',
+  posthogHide: 'Hide PostHog heatmap',
+  posthogReadThisFar: '{percent}% of visitors read this far',
+  posthogClicksCaption: {
+    one: 'PostHog · {count} click · {days} days',
+    other: 'PostHog · {count} clicks · {days} days',
+  },
+  posthogRageCaption: {
+    one: 'PostHog · {count} rage click · {days} days',
+    other: 'PostHog · {count} rage clicks · {days} days',
+  },
+  posthogNoClicks: 'PostHog has no clicks on {page} at about this width in {days} days',
+  posthogNoRageClicks: 'PostHog has no rage clicks on {page} at about this width in {days} days',
+  posthogHeatmapFailed: 'Couldn’t load the PostHog heatmap',
 } as const

@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { ElementHandle, KeyInput, Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import type { ElementComment, Frame } from '../shared/types'
 
@@ -87,7 +87,7 @@ describe.skipIf(!findBrowserPath())('wheel over a comment thread', { timeout: 30
     )
     await page.waitForSelector('[aria-label="Canvas tools"]')
     await page.evaluate((camera) => window.rulersHarness.viewport(camera), CAMERA)
-    await (await page.waitForSelector('[title^="Tester:"]'))!.click()
+    await (await page.waitForSelector('[aria-label^="Tester:"]'))!.click()
     await page.waitForSelector('[data-comment-popover]')
     await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
     const list = await page.waitForFunction(() =>

@@ -1,7 +1,57 @@
-# Canvas performance: the steps
+# Canvas performance: big canvases that follow your hand
 
-Owner: sasensi. Goal and decisions: [../specs/canvas-performance.md](../specs/canvas-performance.md). Read against
-`origin/main` at `efe71794`.
+Owner: sasensi. Decided 2026-12-03, read against `origin/main` at `efe71794`.
+
+## The problem
+
+On a big canvas the editor stops keeping up with the person using it: zooming, panning and dragging stutter, the camera
+keeps moving after the hand has stopped, frames go blank, a canvas takes seconds to open and Chrome holds gigabytes. The
+[baseline](#baseline) has the numbers. The diagnosis found three kinds of cause:
+
+1. **Work Doop does for nothing.** Camera steps restyle the chrome of every frame and force synchronous layouts; a drag
+   updates the store in a way that re-renders everything that reads the canvas.
+2. **The camera.** Each zoom step changes the scale of every live iframe, and 250 ms after a zoom the world's CSS
+   zoom changes, which lays out every frame document again.
+3. **Off-screen frames cost as much as visible ones.** They lay out, run their animations and timers, and hold
+   memory, wherever the camera is.
+
+A first branch (#689) was shelved: 60 commits were too much to review or bisect, it still flickered on the sample
+canvas, and a selection outline no longer sat pixel-exact on its shape, which no number caught. It is a map of causes
+and measurements; no code is copied from it, each fix is written again, small, on today's `main`.
+
+## The goal
+
+The canvas follows the hand on the canvases people really have. The sample canvas has
+95 frames over 6 pages, up to 28 frames on a page, 3.4 MB of HTML, components, tokens and
+running animations.
+
+There is no target number. The work is a series of improvements: each change is better on the benchmark, makes
+nothing worse, and is worth the code it adds.
+
+## Principles
+
+1. **Measure first.** A baseline on `main` before the first change, and the same benchmark on every change after.
+2. **One cause per change.** Each pull request fixes one thing, small enough to read, understand and explain.
+3. **The simplest fix that works.** Removing wasted work beats adding a mechanism; a new mechanism has to say what
+   simpler option it beat. Over-engineering is the main risk this plan guards against.
+4. **Nothing worse, in numbers or on screen.** The benchmark covers the numbers. What is on screen is covered by
+   naming, for each change, the parts of the editor it could affect and checking them in the running app. "Worse" is
+   measured against noise: the benchmark runs `main` and the branch alternately, and a row is worse only when the
+   branch's runs all fall outside the range `main` shows against itself, by more than a small floor.
+5. **The product rules hold.** An off-screen frame is never shown as an image of itself, nobody sees frames pop in,
+   and animations keep running. Pausing animations off screen is a product decision, taken outside this plan.
+
+## Scope
+
+- **In:** the work Doop does for nothing on camera steps and drags (including frames re-rendering together, audit
+  item Q52), the camera, the cost of off-screen frames, how fast a canvas opens in the browser, and the browser's
+  memory.
+- **Browsers:** measured and optimised on Chromium: Chrome and Edge on the web, the Windows app (WebView2) and the
+  macOS and Linux apps (CEF). Safari and Firefox must keep working and are checked now and then;
+  no time goes into making them faster.
+- **Out:** anything on the server (what it sends when a canvas opens belongs to
+  the server-state work), refactoring for its own sake (splitting FrameView or the store, audit items
+  Q50 and Q53: a perf change takes out only the piece it needs), and the iOS and Android apps.
 
 Step 1 is written out in full. The steps after it name the area, the causes known from November and what each risks;
 their pull requests are worked out when the step starts, against the new baseline.
@@ -9,7 +59,7 @@ their pull requests are worked out when the step starts, against the new baselin
 ## Every pull request
 
 - One cause, small enough to read in one sitting.
-- Opens with plain words: the problem, the fix and the trade-offs, through a scenario ("zoom out on Kevin's canvas
+- Opens with plain words: the problem, the fix and the trade-offs, through a scenario ("zoom out on the sample canvas
   and …").
 - The `bun run bench:canvas` table for `main` and the branch. Quick mode while working; full mode once the change is
   mature, pasted in the description.
@@ -22,20 +72,20 @@ their pull requests are worked out when the step starts, against the new baselin
 ## Steps
 
 1. **The benchmark.** `bun run bench:canvas` compares two builds of the editor in a real browser and prints one
-   table. One pull request, with its entry in [../TECHSTACK.md](../TECHSTACK.md) beside
+   table. Done; how it works is in [../reference/operations.md](../reference/operations.md) beside
    `bun run bench`. Not part of `bun run test` or CI.
    - **Two builds:** the working tree and a git ref (`origin/main` by default), each with its own production build
      and server, on free ports and a throwaway database, never `data/pg`.
    - **The browser:** a real Chrome window, not headless, with frames out of process as Chrome, Edge and the desktop
      apps run them (puppeteer's defaults put them in process, which changes the numbers completely).
-   - **Canvases:** a copy of Kevin's canvas (`/c/pAEZOg2hMg`, read through the Doop MCP, its images and fonts served
+   - **Canvases:** a copy of the sample canvas (read through the Doop MCP, its images and fonts served
      locally so no run touches the network); 60 synthetic frames on one page; 400 synthetic frames on one page. The
      synthetic frames are landing pages, cards and phone screens with photos, made by a generator; the generator is
-     committed, not its output. The copy of Kevin's canvas weighs about 18 MB with its images and fonts, so it is not
+     committed, not its output. The copy of the sample canvas weighs about 18 MB with its images and fonts, so it is not
      committed either: each machine makes it once with an agent key (`capture.ts`), and keeps it for its before and
      after runs.
    - **Gestures:** open the canvas, zoom out and in, pan at a few zoom levels, zoom to fit, stay idle, drag a frame
-     and back, and switch pages (Kevin's canvas). Input is synthetic wheel and pointer events at 60 Hz.
+     and back, and switch pages (the sample canvas). Input is synthetic wheel and pointer events at 60 Hz.
    - **Numbers:** frames per second and the worst frame during each gesture; how long the camera keeps moving after
      the last input; blank frames on screen (a screen recording compared with a picture of each frame alone, so a
      frame that is white by design does not count); time until the screen is complete after opening; CPU while
@@ -69,13 +119,13 @@ change runs alone.
 
 ## Baseline
 
-Full runs (`bun run bench:canvas`, three rounds), `main` at `e6547329`, medians of `main`'s runs: Kevin's canvas from
+Full runs (`bun run bench:canvas`, three rounds), `main` at `e6547329`, medians of `main`'s runs: the sample canvas from
 its own run once the canvas copy kept its component stylesheets. Windows 11, i7-9700, Chrome 157, a 1600 x 1000 window,
 the machine busy with other work before some runs. Read these as the shape of the problem rather than exact figures, and
 compare a change against `main` on the same day, never against this table. Every row of the bench is in its output;
 these are the ones that say most.
 
-| row                                         | Kevin's canvas | 60 frames |        400 frames |
+| row                                         | Example canvas | 60 frames |        400 frames |
 | ------------------------------------------- | -------------: | --------: | ----------------: |
 | open: every frame in, ms                    |          1,945 |     1,370 |            17,316 |
 | open: screen complete, ms                   |          never |     never | 2 runs of 3 never |
@@ -94,10 +144,10 @@ these are the ones that say most.
 What stands out:
 
 - **Opening:** the screen is never complete. A frame partly on screen at the edge (60 frames) stays white after the
-  editor has settled. On Kevin's canvas the frame the link opens on, "Generative UI — landing", stays white with its
+  editor has settled. On the sample canvas the opening frame stays white with its
   Fill field on "Loading the frame"; rendered alone it brings Chrome down (it nests a sandboxed `srcdoc` iframe), so
   the bench has no reference for it and does not judge it; the screen still never completes.
-- **Kevin's canvas:** Chrome keeps more than two cores busy while nobody touches it (its animations) and holds 3.5 GB;
+- **Sample canvas:** Chrome keeps more than two cores busy while nobody touches it (its animations) and holds 3.5 GB;
   zooming out runs at 20 fps with only 28 frames on the page; going to another page and back shows about 11
   frame-seconds of blank frames.
 - **400 frames:** every gesture but ⇧1 runs at 13 to 16 fps, and the camera keeps moving one and a half to two seconds
@@ -106,4 +156,4 @@ What stands out:
 ## Done when
 
 - Each step's known causes are fixed, or left on purpose with the reason written here.
-- The full benchmark on `main` beats the baseline on Kevin's canvas, with no row worse.
+- The full benchmark on `main` beats the baseline on the sample canvas, with no row worse.

@@ -5,31 +5,14 @@ import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /* Frame writes mirror into Postgres and broadcast; only the saved HTML and
    what the room is sent matter here. */
-vi.mock('../server/db/persist.ts', () => ({
-  saveComponent: () => {},
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveToken: () => {},
-  deleteToken: () => {},
-  saveCanvasCopy: async () => {},
-  saveFrameVersion: () => {},
-}))
-vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/assets/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const { createComponentFromHtml, updateComponent } = await import('../server/componentActions.ts')
-const propagation = await import('../server/propagation.ts')
-const { previewDocument } = await import('../server/componentPreview.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { createComponentFromHtml, updateComponent } = await import('../server/canvas/components/componentActions.ts')
+const propagation = await import('../server/canvas/frames/propagation.ts')
+const { previewDocument } = await import('../server/render/componentPreview.ts')
 
 /**
  * Design tokens on frame writes: a write that names a token gets its value
@@ -191,28 +174,6 @@ describe('design tokens on frame writes', () => {
     expect(store.getFrame(frame.id)!.html).toContain(':root{--spacing-8:32px}')
   })
 
-  it('where frames are lean, writes a frame only for a token that brings a font, alias included', () => {
-    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'true')
-    const canvasId = setup()
-    const frame = actions.createFrame(
-      canvasId,
-      { name: 'Title', html: '<main style="font-family:var(--font-title);color:var(--row-hover)">Title</main>' },
-      human,
-    )!
-    sent.length = 0
-    actions.createTokens(canvasId, [{ name: '--row-hover', type: 'color', value: 'var(--color-ink)' }], human)
-    expect(sent.filter((msg) => msg.type === 'frame:updated')).toEqual([])
-    actions.createTokens(
-      canvasId,
-      [
-        { name: '--font-brand', type: 'fontFamily', value: 'Inter, sans-serif' },
-        { name: '--font-title', type: 'fontFamily', value: 'var(--font-brand)' },
-      ],
-      human,
-    )
-    expect(store.getFrame(frame.id)!.html).toContain(DOOP_ATTR.webfonts)
-  })
-
   it('writes the block into a streaming frame from its first chunk, without stacking it', () => {
     const canvasId = setup()
     const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
@@ -338,6 +299,33 @@ describe('design tokens on frame writes', () => {
     expect(store.getTokens(canvasId).some((t) => t.name === '--color-ink')).toBe(false)
   })
 
+  it('renames a whole batch in one pass over the frames, a swap included', () => {
+    const canvasId = setup()
+    /* a human write: an agent's create plays back as a reveal, which defers the broadcast */
+    const frame = actions.createFrame(
+      canvasId,
+      {
+        name: 'Swatch',
+        html: '<html><head></head><body style="color:var(--color-ink);margin:var(--spacing-4)"></body></html>',
+      },
+      human,
+    )!
+    sent.length = 0
+    actions.setTokens(
+      canvasId,
+      [
+        { name: '--color-ink', newName: '--swap' },
+        { name: '--spacing-4', newName: '--color-ink' },
+        { name: '--swap', newName: '--spacing-4' },
+      ],
+      human,
+    )
+    expect(store.getFrame(frame.id)!.html).toContain('color:var(--spacing-4);margin:var(--color-ink)')
+    expect(store.getTokens(canvasId).find((t) => t.name === '--color-primary')!.value).toBe('var(--spacing-4)')
+    /* three renames, one rewrite of the frame */
+    expect(sent.filter((m) => m.type === 'frame:updated' && m.frameId === frame.id)).toHaveLength(1)
+  })
+
   it('refuses bad input in-band and lands the rest of a batch', () => {
     const canvasId = setup()
     const results = actions.createTokens(
@@ -408,7 +396,7 @@ describe('renames reach component definitions', () => {
   }
 
   it('gives every definition naming a renamed token a revision with the new name', () => {
-    const { canvasId, def } = withChip()
+    const { canvasId, def, screen } = withChip()
     sent.length = 0
     actions.setTokens(
       canvasId,
@@ -428,6 +416,10 @@ describe('renames reach component definitions', () => {
     expect(sent.filter((m) => m.type === 'component')).toHaveLength(2)
     /* the main names the new token as its definition does */
     expect(store.getFrame(after.mainFrameId!)!.html).toContain('padding:var(--space-4)')
+    /* the instance's mark moved through both revisions in the one pass: no override */
+    const html = store.getFrame(screen.id)!.html
+    expect(html).toContain(`data-doop-rev="${after.renderRev ?? after.rev}"`)
+    expect(html).not.toContain('data-doop-overrides')
   })
 
   it('follows a theme rename into a definition’s markup and rules', () => {

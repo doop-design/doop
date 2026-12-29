@@ -1,3 +1,6 @@
+import { user } from './authSchema.ts'
+import type { ReportKind } from '../../shared/contentSafety.ts'
+import type { PrintColor } from '../../shared/printColors.ts'
 import {
   pgTable,
   text,
@@ -12,8 +15,8 @@ import {
   customType,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
-import { open, seal } from '../secretBox.ts'
-import type { CanvasGuide, CanvasPageInfo, FrameApproval } from '../../shared/types.ts'
+import { open, seal } from '../ops/secretBox.ts'
+import type { ActorKind, CanvasGuide, CanvasPageInfo, FrameApproval } from '../../shared/types.ts'
 import type { FrameStatus } from '../../shared/frameStatuses.ts'
 import type { AutomationRunState, AutomationTrigger, Schedule, Step } from '../../shared/automations.ts'
 import type { StorybookRunResult, StorybookSourceComponent } from '../../shared/storybookSource.ts'
@@ -26,7 +29,7 @@ import type {
 } from '../../shared/components.ts'
 
 /** A credential kept on a user's behalf: sealed on write and opened on read
- *  (server/secretBox.ts), so call sites see plaintext and the row does not.
+ *  (server/ops/secretBox.ts), so call sites see plaintext and the row does not.
  *  Never filter on one: every write seals with a fresh IV, so equal secrets
  *  store as different strings. */
 const sealedText = customType<{ data: string; driverData: string }>({
@@ -63,96 +66,211 @@ export const liveActivityStarters = pgTable('live_activity_starters', {
  * One Postgres-dialect schema for every environment: PGlite (embedded, file
  * in ./data) during development, a managed Postgres via DATABASE_URL in
  * production. Timestamps are epoch-ms bigints to match the in-memory types.
- * No FK constraints — memory is the source of truth and writes are async
- * fire-and-forget, so we don't want ordering between them to matter.
+ * No FK constraints — frames and components are written in the background,
+ * so we don't want ordering between them and the other rows to matter.
  */
 
-export const canvases = pgTable('canvases', {
-  pages: jsonb('pages').$type<CanvasPageInfo[]>(),
-  /** ruler guides of every page; null = none */
-  guides: jsonb('guides').$type<CanvasGuide[]>(),
-  /** design token themes (light, dark, …) in display order; null = none */
-  tokenThemes: jsonb('token_themes').$type<string[]>(),
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  ownerId: text('owner_id'),
-  /** 'edit' | 'none'; null = 'none' (private — link sharing is opt-in) */
-  linkAccess: text('link_access'),
-  /** set when the owner has listed this canvas in the community gallery;
-   *  null = private to its collaborators. Publishing grants read-only
-   *  previews and copies, never access to the canvas itself. */
-  publishedAt: bigint('published_at', { mode: 'number' }),
-  /** gallery blurb and category — meaningful only while published */
-  description: text('description'),
-  category: text('category'),
-  /** how many times the gallery has copied this canvas — the "trending" signal */
-  copyCount: integer('copy_count').notNull().default(0),
-  /** the shared workspace this canvas lives in; null = the owner's personal
-   *  space. Every workspace member can open a workspace canvas. */
-  workspaceId: text('workspace_id'),
-  /** the folder of its workspace it is filed in (folders below); null = the
-   *  workspace's top level */
-  folderId: text('folder_id'),
-  /** the frame a person or agent picked as the canvas's thumbnail ("Set as
-   *  thumbnail"); null = none picked */
-  thumbnailFrameId: text('thumbnail_frame_id'),
-  /** the frame dashboards preview: the picked thumbnail, else the first suitable frame
-   *  of the first page in reading order (server/store.ts `refreshPreview`); kept
-   *  here so a canvas lists its preview without its frames' HTML. '' = worked
-   *  out, nothing to show; null = not worked out yet (the most recently edited
-   *  frame stands in) */
-  previewFrameId: text('preview_frame_id'),
+export const canvases = pgTable(
+  'canvases',
+  {
+    pages: jsonb('pages').$type<CanvasPageInfo[]>(),
+    /** ruler guides of every page; null = none */
+    guides: jsonb('guides').$type<CanvasGuide[]>(),
+    /** the print color map, hex -> exact inks (shared/printColors.ts); null = none */
+    printColors: jsonb('print_colors').$type<PrintColor[]>(),
+    /** design token themes (light, dark, …) in display order; null = none */
+    tokenThemes: jsonb('token_themes').$type<string[]>(),
+    decisionCaptureEnabled: boolean('decision_capture_enabled').notNull().default(true),
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    ownerId: text('owner_id'),
+    /** 'edit' | 'none'; null = 'none' (private — link sharing is opt-in) */
+    linkAccess: text('link_access'),
+    /** set when the owner has listed this canvas in the community gallery;
+     *  null = private to its collaborators. Publishing grants read-only
+     *  previews and copies, never access to the canvas itself. */
+    publishedAt: bigint('published_at', { mode: 'number' }),
+    /** gallery blurb and category — meaningful only while published */
+    description: text('description'),
+    category: text('category'),
+    /** how many times the gallery has copied this canvas — the "trending" signal */
+    copyCount: integer('copy_count').notNull().default(0),
+    /** the shared workspace this canvas lives in; null = the owner's personal
+     *  space. Every workspace member can open a workspace canvas. */
+    workspaceId: text('workspace_id'),
+    /** the folder of its workspace it is filed in (folders below); null = the
+     *  workspace's top level */
+    folderId: text('folder_id'),
+    /** 'actor': frames, components, their revisions and design tokens live in the canvas's
+     *  actor, and this database holds none of them (server/canvas/actor/actorFrames.ts,
+     *  server/canvas/actor/actorContent.ts); null: the frames, components, component_revisions and
+     *  design_tokens tables */
+    frameStore: text('frame_store'),
+    /** A fresh token on each access change until the actor confirms it closed its sockets. */
+    pendingActorRevoke: text('pending_actor_revoke'),
+    /** Retained for earlier servers. New writes use frame_store. */
+    contentStore: text('content_store'),
+    /** the frame a person or agent picked as the canvas's thumbnail ("Set as
+     *  thumbnail"); null = none picked */
+    thumbnailFrameId: text('thumbnail_frame_id'),
+    /** the frame dashboards preview: the picked thumbnail, else the first suitable frame
+     *  on the first nonempty page (server/canvas/store.ts `refreshPreview`); kept
+     *  here so a canvas lists its preview without its frames' HTML. '' = worked
+     *  out, nothing to show; null = not worked out yet (the most recently edited
+     *  frame stands in) */
+    previewFrameId: text('preview_frame_id'),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  /* the access lists find a person's, a workspace's and the link-opened canvases by these
+     (server/workspaces/accessReads.ts); `updated_at` stays unindexed so a canvas's saves remain HOT updates */
+  (t) => [
+    index('canvases_owner_idx').on(t.ownerId),
+    index('canvases_workspace_idx').on(t.workspaceId),
+    index('canvases_pending_actor_revoke_idx')
+      .on(t.id)
+      .where(sql`${t.pendingActorRevoke} is not null`),
+    index('canvases_link_access_idx').on(t.linkAccess),
+  ],
+)
+
+/* A visitor may still have a live actor socket after an app restart. Store only
+   the pair needed to revoke it on account removal, never the ticket or URL. */
+export const actorTicketHolders = pgTable(
+  'actor_ticket_holders',
+  {
+    userId: text('user_id').notNull(),
+    canvasId: text('canvas_id')
+      .notNull()
+      .references(() => canvases.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.canvasId] }), index('actor_ticket_canvas_idx').on(t.canvasId)],
+)
+
+/** Per-user feature flags (server/accounts/featureFlags.ts): a row turns `flag` on for
+ *  `user_id`; no row is off. Changed with `bun run flags`, read every 30s. */
+export const featureFlags = pgTable(
+  'feature_flags',
+  {
+    flag: text('flag').notNull(),
+    userId: text('user_id').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.flag, t.userId] })],
+)
+
+/** canvas-actors: a deleted canvas whose actor has not yet confirmed it
+ *  dropped its frames and closed its sockets. Retried until it does, at
+ *  boot too (server/canvas/actor/actorFrames.ts `resumeActorCleanups`). */
+export const actorCleanups = pgTable('actor_cleanups', {
+  canvasId: text('canvas_id').primaryKey(),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
-  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })
+
+/** Pending changes from earlier actor implementations. Kept for rolling upgrades. */
+export const actorContentOutbox = pgTable(
+  'actor_content_outbox',
+  {
+    canvasId: text('canvas_id').notNull(),
+    /** 'component' | 'token' | 'themes' */
+    kind: text('kind').notNull(),
+    /** the component's id, the token's name, 'tokenThemes' */
+    key: text('key').notNull(),
+    value: jsonb('value'),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.canvasId, table.kind, table.key] })],
+)
 
 /** A shared workspace: a team's home for canvases. Membership (below) grants
  *  access to every canvas inside it, so a workspace is the org-level unit
- *  the per-canvas invite model never had. Billing is per workspace, per
- *  seat (see shared/billing.ts): the Stripe columns are the mirror of the
- *  subscription, written by the webhook and the post-checkout sync — never
- *  by a UI request directly. Without Stripe configured (self-hosting) the
- *  status column is ignored and every workspace is active. */
+ *  the per-canvas invite model never had. What it pays for is in
+ *  `workspace_subscriptions` (below). */
 export const workspaces = pgTable('workspaces', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   ownerId: text('owner_id').notNull(),
-  /** 'inactive' (never paid) | 'trialing' | 'active' | 'past_due' | 'canceled' */
-  status: text('status').notNull().default('inactive'),
-  /** 'team'; null until a plan was chosen */
-  plan: text('plan'),
-  /** 'month' | 'year' */
-  interval: text('interval'),
-  /** the paid seat count Stripe is billing for */
-  seats: integer('seats').notNull().default(0),
   /** the seats the owner chose to pay for: the billed quantity is this or
    *  the member count, whichever is larger, so invites fill bought seats first */
   seatsBought: integer('seats_bought').notNull().default(1),
+  /** From `status` to `billingEventAt`: what it paid for before the tables below, neither read nor
+   *  written any more. Kept for one release, for the servers before it. */
+  status: text('status').notNull().default('inactive'),
+  plan: text('plan'),
+  interval: text('interval'),
+  seats: integer('seats').notNull().default(0),
   stripeCustomerId: text('stripe_customer_id'),
   stripeSubscriptionId: text('stripe_subscription_id'),
-  /** epoch ms the current billing period ends (= the next renewal) */
   currentPeriodEnd: bigint('current_period_end', { mode: 'number' }),
   cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
-  /** Stripe's `created` of the last subscription event applied (epoch s) —
-   *  an older event arriving late must not roll the mirror back */
   billingEventAt: bigint('billing_event_at', { mode: 'number' }),
   /** who may publish to the workspace's component library: 'admins' (owner and
-   *  admins only); null is everyone who can edit the library canvas */
+   *  admins only); anything else, null too, is everyone who can edit the library canvas */
   libraryPublish: text('library_publish'),
   /** 'off': no canvas in it may be shared by link or listed in the Community
-   *  gallery; null allows both (each canvas's owner decides) */
+   *  gallery; anything else, null too, allows both (each canvas's owner decides) */
   linkSharing: text('link_sharing'),
   /** its frame statuses (shared/frameStatuses.ts); null uses the defaults */
   frameStatuses: jsonb('frame_statuses').$type<FrameStatus[]>(),
   /** 'approvers': only folder approvers and the owner/admins mark frames
-   *  approved; null is everyone who can edit the canvas */
+   *  approved; anything else, null too, is everyone who can edit the canvas */
   approvals: text('approvals'),
   /** 'off': its members keep no canvases in their personal space, every new
-   *  one is filed here; null allows them */
+   *  one is filed here; anything else, null too, allows them */
   personalCanvases: text('personal_canvases'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })
+
+/** The Stripe customer a workspace pays as, made the first time it checks out. */
+export const stripeCustomers = pgTable('stripe_customers', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  /** cus_… */
+  stripeId: text('stripe_id').notNull(),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+})
+
+/** A subscription as Stripe last answered for it: a copy, never decided here. One that ended stays. */
+export const stripeSubscriptions = pgTable('stripe_subscriptions', {
+  /** sub_… */
+  id: text('id').primaryKey(),
+  /** Stripe's own word: 'active', 'past_due', 'incomplete'… (`workspaceStatusFrom` in shared/billing.ts) */
+  status: text('status').notNull(),
+  /** 'month' | 'year'; null for a price Doop does not sell */
+  interval: text('interval'),
+  /** the seats Stripe is billing for */
+  quantity: integer('quantity').notNull(),
+  /** epoch ms the current billing period ends (= the next renewal) */
+  currentPeriodEnd: bigint('current_period_end', { mode: 'number' }),
+  cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
+})
+
+/** The plans a workspace has had: one for each Stripe subscription, and one for each plan given by
+ *  hand, which lasts until its row is deleted. The live one counts (`readBillings` in
+ *  server/workspaces/workspaceBilling.ts). Without Stripe configured (self-hosting) every workspace
+ *  is active and needs no row here. */
+export const workspaceSubscriptions = pgTable(
+  'workspace_subscriptions',
+  {
+    id: text('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** 'team' */
+    plan: text('plan').notNull(),
+    /** null for a plan given by hand */
+    stripeSubscriptionId: text('stripe_subscription_id').references(() => stripeSubscriptions.id),
+    /** who gave it, for a plan given by hand */
+    grantedBy: text('granted_by'),
+    /** epoch ms it was bought or given */
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [uniqueIndex('workspace_subscriptions_stripe_idx').on(table.workspaceId, table.stripeSubscriptionId)],
+)
 
 /** Who is in a workspace, and as what. The owner IS listed here (role
  *  'owner'), unlike canvas_members — every seat is a row, so the seat count
@@ -204,7 +322,7 @@ export const canvasMembers = pgTable(
   (t) => [primaryKey({ columns: [t.canvasId, t.userId] })],
 )
 
-/** A folder in a workspace (shared/folders.ts, server/folders.ts). Who may
+/** A folder in a workspace (shared/folders.ts, server/workspaces/folders.ts). Who may
  *  open the canvases in it is set on its top-level folder: `access` for the
  *  workspace's other members plus folder_grants; a subfolder follows its
  *  top-level folder and stores no access of its own. */
@@ -266,6 +384,26 @@ export const userGroupMembers = pgTable(
   (t) => [primaryKey({ columns: [t.groupId, t.userId] }), index('user_group_members_user_idx').on(t.userId)],
 )
 
+/** A property edit and its acknowledgement commit together. Only the digest
+ * of the authenticated intent is needed to recognize a retry. */
+export const propertyEdits = pgTable(
+  'property_edits',
+  {
+    canvasId: text('canvas_id').notNull(),
+    requestId: text('request_id').notNull(),
+    digest: text('digest').notNull(),
+    version: bigint('version', { mode: 'number' }).notNull(),
+    changed: boolean('changed').notNull(),
+    /** Guarded inverse, consumed atomically by undo or redo. No document snapshot. */
+    inverse: text('inverse'),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.canvasId, t.requestId] }),
+    index('property_edits_expiry_idx').on(t.canvasId, t.expiresAt),
+  ],
+)
+
 export const frames = pgTable(
   'frames',
   {
@@ -277,6 +415,8 @@ export const frames = pgTable(
     y: doublePrecision('y').notNull(),
     width: doublePrecision('width').notNull(),
     height: doublePrecision('height').notNull(),
+    /** A missing actor row was recovered before its assets. A restart must still repair them. */
+    assetRefsPending: boolean('asset_refs_pending'),
     html: text('html').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
@@ -292,8 +432,33 @@ export const frames = pgTable(
     /** degrees clockwise about the centre (shared/frameRotation.ts); null = 0 */
     rotation: doublePrecision('rotation'),
     approval: jsonb('approval').$type<FrameApproval>(),
+    /** What the frame's stored HTML says of it, written with it (server/canvas/frames/storedText.ts): its length
+     *  (0 for a blank one), its own colors and fonts, the page it is synced from. True, with its
+     *  `component_refs`, while `outline_at` is `updated_at`: a frame saved by a release without
+     *  these moves only the second. Null: not known until the frame's next save. */
+    outlineAt: bigint('outline_at', { mode: 'number' }),
+    htmlLength: integer('html_length'),
+    colors: jsonb('colors').$type<string[]>(),
+    fonts: jsonb('fonts').$type<string[]>(),
+    syncMarker: text('sync_marker'),
   },
   (t) => [index('frames_canvas_idx').on(t.canvasId)],
+)
+
+/** Which components a frame uses: how many instances of each its own HTML places. Written in the
+ *  transaction that writes the frame's HTML. What those components are built from is in their
+ *  definitions, not here, so a change to a component leaves these rows as they are. Component ids
+ *  are the canvas's own: a copied canvas keeps them. */
+export const componentRefs = pgTable(
+  'component_refs',
+  {
+    frameId: text('frame_id')
+      .notNull()
+      .references(() => frames.id, { onDelete: 'cascade' }),
+    componentId: text('component_id').notNull(),
+    placed: integer('placed').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.frameId, t.componentId] })],
 )
 
 /** Frame design history: the HTML (and size) a frame had before a burst of
@@ -342,7 +507,7 @@ export const syncKeys = pgTable(
 )
 
 /** A Storybook a canvas imported components from, kept so it can be synced again
- *  (.context/specs/storybook-import.md, "Sync"). One per canvas and Storybook URL; cold path,
+ *  (.context/reference/storybook.md, "Sync"). One per canvas and Storybook URL; cold path,
  *  read when someone imports or syncs. */
 export const storybookSources = pgTable(
   'storybook_sources',
@@ -426,7 +591,7 @@ export const agentKeys = pgTable(
  *  server-side; API responses carry connection metadata only. Revocation =
  *  row deletion (plus uninstalling the app / revoking the PAT on GitHub).
  *  Frames imported through a connection carry a marker meta in their HTML
- *  (see server/github.ts), same provenance pattern as design-sync frames —
+ *  (see server/integrations/github.ts), same provenance pattern as design-sync frames —
  *  no frame column. */
 export const githubConnections = pgTable(
   'github_connections',
@@ -459,8 +624,13 @@ export const tasks = pgTable(
     color: text('color').notNull(),
     status: text('status').notNull(),
     startedAt: bigint('started_at', { mode: 'number' }).notNull(),
+    /** when the run this status is a step of began; null for its first one */
+    runStartedAt: bigint('run_started_at', { mode: 'number' }),
     endedAt: bigint('ended_at', { mode: 'number' }),
     auto: boolean('auto').notNull().default(false),
+    /** a job with countable steps (an import): how many are done, of how many */
+    progressDone: integer('progress_done'),
+    progressTotal: integer('progress_total'),
     queuedBy: text('queued_by'),
     claimedAt: bigint('claimed_at', { mode: 'number' }),
     failedAt: bigint('failed_at', { mode: 'number' }),
@@ -484,6 +654,8 @@ export const tasks = pgTable(
     runner: text('runner'),
     /** a card's agent answer: the latest run's closing words */
     reply: text('reply'),
+    /** the label of the model that run ran on */
+    ranOn: text('ran_on'),
   },
   (t) => [
     /* a canvas's newest tasks, read when it opens and for the home list */
@@ -520,6 +692,8 @@ export const feedback = pgTable(
     runner: text('runner'),
     /** the closing words of the run that handled it */
     reply: text('reply'),
+    /** the label of the model that run ran on */
+    ranOn: text('ran_on'),
   },
   (t) => [index('feedback_canvas_idx').on(t.canvasId, t.at)],
 )
@@ -544,6 +718,8 @@ export const comments = pgTable(
     y: doublePrecision('y'),
     fromName: text('from_name').notNull(),
     fromUserId: text('from_user_id'),
+    authorKind: text('author_kind').$type<ActorKind>(),
+    editedAt: bigint('edited_at', { mode: 'number' }),
     text: text('text').notNull(),
     at: bigint('at', { mode: 'number' }).notNull(),
     forAgent: boolean('for_agent').notNull().default(false),
@@ -575,7 +751,7 @@ export const assets = pgTable(
     uploadedBy: text('uploaded_by').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
     /** what the picture shows, written once by a small vision model
-     *  (server/imageDescriptions.ts) so agents reading the canvas know;
+     *  (server/assets/imageDescriptions.ts) so agents reading the canvas know;
      *  null until described, and for good after three failed attempts */
     description: text('description'),
     describedAt: bigint('described_at', { mode: 'number' }),
@@ -734,6 +910,7 @@ export const components = pgTable(
     mainFrameId: text('main_frame_id'),
     code: jsonb('code').$type<ComponentCode>(),
     source: jsonb('source').$type<NonNullable<ComponentDef['source']>>(),
+    communityOrigin: jsonb('community_origin').$type<NonNullable<ComponentDef['communityOrigin']>>(),
     /** Retired: revisions live in `component_revisions`. Neither read nor written; kept, with
      *  a default, so the release before this one still runs on the table. A later migration drops it. */
     legacyHistory: jsonb('history').$type<ComponentSnapshot[]>().notNull().default([]),
@@ -774,7 +951,7 @@ export const componentRevisions = pgTable(
 /** What a workspace library has published: one snapshot per component of a
  *  library canvas. A canvas is a library while it has rows here, and serves the
  *  workspace it is in at that moment (read from the canvas, not stored). Small
- *  and read on frame writes, so mirrored in memory (server/componentLibrary.ts). */
+ *  and read on frame writes, so mirrored in memory (server/canvas/components/componentLibrary.ts). */
 export const libraryComponents = pgTable(
   'library_components',
   {
@@ -837,8 +1014,7 @@ export const designTokens = pgTable(
   (t) => [primaryKey({ columns: [t.canvasId, t.name] })],
 )
 
-/** Frames pinned to Memory as style exemplars: the HTML is a snapshot taken
- *  at pin time, deliberately decoupled from the (mutable, deletable) frame. */
+/* Legacy snapshots kept for existing installations. Only canvas deletion touches them. */
 export const memoryReferences = pgTable(
   'memory_references',
   {
@@ -969,7 +1145,7 @@ export const agentDefaults = pgTable('agent_defaults', {
 })
 
 /* The curated background library behind search_backgrounds
-   (server/backgrounds.ts). Bytes live in object storage under bg/<id>.webp
+   (server/assets/backgrounds.ts). Bytes live in object storage under bg/<id>.webp
    and bg/<id>-t.webp; this row is everything the search ranks on. */
 export const backgrounds = pgTable('backgrounds', {
   id: text('id').primaryKey(),
@@ -1000,15 +1176,20 @@ export const integrations = pgTable(
   {
     id: text('id').primaryKey(),
     userId: text('user_id').notNull(),
-    /** 'meta' */
+    /** The connection provider. */
     provider: text('provider').notNull(),
     accessToken: sealedText('access_token').notNull(),
+    /** Some OAuth providers rotate this token on every refresh. */
+    refreshToken: sealedText('refresh_token'),
     /** epoch ms the token expires; null = the provider said it doesn't */
     expiresAt: bigint('expires_at', { mode: 'number' }),
     /** the provider-side identity the token belongs to — display only */
     accountName: text('account_name'),
-    /** what the connection unlocks: Meta ad accounts the user may pull from */
+    /** what the connection unlocks: Meta ad accounts the user may pull from;
+     *  empty for providers without sub-accounts */
     accounts: jsonb('accounts').$type<{ id: string; name: string }[]>().notNull(),
+    /** A provider-specific API origin, if the connection overrides the default. */
+    apiBase: text('api_base'),
     connectedAt: bigint('connected_at', { mode: 'number' }).notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
@@ -1077,6 +1258,14 @@ export const localAgentPreferences = pgTable('local_agent_preferences', {
   model: text('model').notNull().default('default'),
   /** `claude --effort`; null = the CLI's own setting */
   effort: text('effort'),
+})
+
+/** One row per account after the onboarding survey was answered or skipped. */
+export const onboardingProfiles = pgTable('onboarding_profiles', {
+  userId: text('user_id').primaryKey(),
+  role: text('role'),
+  intent: text('intent'),
+  completedAt: bigint('completed_at', { mode: 'number' }).notNull(),
 })
 
 /** A CLI agent on the person's desktop (OpenCode), driven over ACP: on or
@@ -1282,3 +1471,47 @@ export const instanceSettings = pgTable('instance_settings', {
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   updatedBy: text('updated_by'),
 })
+
+export const safetyTerms = pgTable('safety_terms', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  version: text('version').notNull(),
+  acceptedAt: bigint('accepted_at', { mode: 'number' }).notNull(),
+})
+
+export const userBlocks = pgTable(
+  'user_blocks',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    blockedId: text('blocked_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.blockedId] }), index('user_blocks_blocked_idx').on(t.blockedId)],
+)
+
+export const safetyReports = pgTable(
+  'safety_reports',
+  {
+    id: text('id').primaryKey(),
+    reporterId: text('reporter_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    subjectId: text('subject_id').references(() => user.id, { onDelete: 'set null' }),
+    canvasId: text('canvas_id').notNull(),
+    kind: text('kind').$type<ReportKind>().notNull(),
+    targetId: text('target_id'),
+    reason: text('reason').notNull(),
+    details: text('details').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    resolvedAt: bigint('resolved_at', { mode: 'number' }),
+    resolvedBy: text('resolved_by').references(() => user.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    index('safety_reports_queue_idx').on(t.resolvedAt, t.createdAt),
+    index('safety_reports_author_idx').on(t.reporterId, t.createdAt),
+  ],
+)

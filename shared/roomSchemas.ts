@@ -28,10 +28,19 @@ const join = z.object({
   /* neither is read: the server names a visitor from their session */
   name: z.string(),
   kind: z.enum(['user', 'agent']),
+  frameViews: z
+    .object({
+      mode: z.enum(['composed', 'source']),
+      version: z.int().min(1).max(999999999),
+      ifEnabled: z.boolean().optional(),
+    })
+    .optional(),
   pagesOnDemand: z.boolean().optional(),
   composesFrames: z.boolean().optional(),
+  actorReads: z.boolean().optional(),
   pageId: z.string().optional(),
   frameId: z.string().optional(),
+  maxEventBytes: z.int().positive().optional(),
 })
 
 /** a camera followers can apply: finite, with a positive zoom and stage (shared/viewport.ts) */
@@ -39,12 +48,14 @@ const peerViewportSchema = z.custom<PeerViewport>(isPeerViewport, 'not a usable 
 
 export const clientMessageSchema = z.discriminatedUnion('type', [
   join,
+  z.object({ type: z.literal('room:limits') }),
   z.object({ type: z.literal('page:load'), pageId: id }),
   /* a list of any length: the server keeps the known pages and caps them (shownPages) */
   z.object({ type: z.literal('pages:shown'), pageIds: z.array(z.string()) }),
   z.object({ type: z.literal('cursor'), x: finite, y: finite }),
   z.object({ type: z.literal('viewport'), viewport: peerViewportSchema }),
   z.object({ type: z.literal('editing'), frameId: id.nullable() }),
+  z.object({ type: z.literal('typing'), frameId: id.nullable() }),
   z.object({
     type: z.literal('frame:drag'),
     frameId: id,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { guideDelta, snapFrame, snapPointToGuides } from '../src/lib/snap'
-import { parseGuide, sameGuide } from '../shared/guides'
+import { printSnapGuides } from '../src/lib/printGuides'
+import { isGuideId, sameGuide } from '../shared/guides'
+import { pageRoutes } from '../shared/api/pages'
 import type { CanvasGuide, Frame } from '../shared/types'
 
 const guide = (axis: 'v' | 'h', at: number, id = `${axis}${at}`): CanvasGuide => ({ id, pageId: 'p', axis, at })
@@ -70,22 +72,20 @@ describe('guideDelta and snapPointToGuides', () => {
   })
 })
 
-describe('parseGuide', () => {
-  it('accepts a guide on a known page and rounds its position', () => {
-    expect(parseGuide('g1', { pageId: 'p', axis: 'h', at: 10.123 }, ['p'])).toEqual({
-      id: 'g1',
-      pageId: 'p',
-      axis: 'h',
-      at: 10.12,
-    })
+describe('a guide', () => {
+  const sent = pageRoutes['PUT /api/canvases/:id/guides/:guideId'].body
+
+  it('is saved with its position rounded', () => {
+    expect(sent.parse({ pageId: 'p', axis: 'h', at: 10.123 })).toEqual({ pageId: 'p', axis: 'h', at: 10.12 })
   })
 
-  it('rejects malformed guides', () => {
-    expect(typeof parseGuide('bad id!', { pageId: 'p', axis: 'h', at: 0 }, ['p'])).toBe('string')
-    expect(typeof parseGuide('g', { pageId: 'p', axis: 'x', at: 0 }, ['p'])).toBe('string')
-    expect(typeof parseGuide('g', { pageId: 'p', axis: 'v', at: Number.NaN }, ['p'])).toBe('string')
-    expect(typeof parseGuide('g', { pageId: 'p', axis: 'v', at: 2e6 }, ['p'])).toBe('string')
-    expect(parseGuide('g', { pageId: 'other', axis: 'v', at: 0 }, ['p'])).toBe('page not found')
+  it('is refused when it is malformed, and says why', () => {
+    const refusal = (body: unknown) => sent.safeParse(body).error?.issues[0]?.message
+    expect(refusal({ pageId: 'p', axis: 'x', at: 0 })).toBe("A guide's axis is 'v' or 'h'.")
+    expect(refusal({ pageId: 'p', axis: 'v', at: Number.NaN })).toMatch(/^A guide sits within/)
+    expect(refusal({ pageId: 'p', axis: 'v', at: 2e6 })).toMatch(/^A guide sits within/)
+    expect(refusal({ axis: 'v', at: 0 })).toBe('page not found')
+    expect([isGuideId('g1'), isGuideId('bad id!')]).toEqual([true, false])
   })
 
   it('compares guides by value', () => {
@@ -93,5 +93,28 @@ describe('parseGuide', () => {
     expect(sameGuide(guide('v', 1), { ...guide('v', 1), at: 2 })).toBe(false)
     expect(sameGuide(null, undefined)).toBe(true)
     expect(sameGuide(null, guide('v', 1))).toBe(false)
+  })
+})
+
+describe('print frame guides', () => {
+  /* A4 plus 3 mm bleed: the trim 12 px in, the safe line at 24 px */
+  const flyer = frame(100, 50, 818, 1147)
+
+  it('puts the trim and safe lines on whole px in world space', () => {
+    const at = (id: string) => printSnapGuides(flyer).find((g) => g.id === `print:${flyer.id}:${id}`)?.at
+    expect(at('trim:left')).toBe(112)
+    expect(at('trim:top')).toBe(62)
+    expect(at('safe:right')).toBe(100 + 818 - 24)
+    expect(at('safe:bottom')).toBe(50 + 1147 - 24)
+  })
+
+  it('pulls an element dragged near the safe line onto it', () => {
+    const moved = snapFrame('move', { x: 126, y: 77, width: 200, height: 80 }, [], 1, printSnapGuides(flyer))
+    expect({ x: moved.x, y: moved.y }).toEqual({ x: 124, y: 74 })
+  })
+
+  it('has none on a frame that is no paper size, or a turned one', () => {
+    expect(printSnapGuides(frame(0, 0, 640, 360))).toEqual([])
+    expect(printSnapGuides({ ...flyer, rotation: 10 })).toEqual([])
   })
 })

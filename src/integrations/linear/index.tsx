@@ -1,13 +1,14 @@
 import { connectIntegration } from '../../lib/integrationConnect'
 import { useState } from 'react'
 import type { ClientIntegration, SettingsCardProps } from '../index'
-import { ApiError, req, type IntegrationsStatus } from '../../lib/api'
+import type { IntegrationsStatus } from '../../../shared/api/integrations'
+import { ApiError, call } from '../../lib/api'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Modal, ModalActions, ModalLede, ModalTitle } from '../../components/ui/modal'
 import { Note } from '../../components/ui/note'
 import { DisconnectButton, IntegrationCard } from '../ui'
-import { BrandMark } from '@/components/ui/brand-mark'
+import { AppIcon } from '@/components/ui/brand-mark'
 import { useT } from '@/lib/i18n'
 
 interface LinearStatus {
@@ -24,7 +25,7 @@ function statusOf(status: IntegrationsStatus): LinearStatus {
 }
 
 function LinearTile({ size = 24, className }: { size?: number; className?: string }) {
-  return <BrandMark brand="linear" size={size} className={className} />
+  return <AppIcon brand="linear" size={size} flat className={className} />
 }
 
 function LinearSettingsCard({ status, busy, setBusy, setStatus, requestDisconnect, showToast }: SettingsCardProps) {
@@ -65,12 +66,7 @@ function LinearSettingsCard({ status, busy, setBusy, setStatus, requestDisconnec
     setBusy(true)
     setError(null)
     try {
-      setStatus(
-        await req<IntegrationsStatus>('/api/integrations/linear/token', {
-          method: 'POST',
-          body: JSON.stringify({ token: token.trim() }),
-        }),
-      )
+      setStatus(await call('POST /api/integrations/linear/token', { body: { token: token.trim() } }))
       setToken('')
       setReplacing(false)
       setOpen(false)
@@ -89,7 +85,7 @@ function LinearSettingsCard({ status, busy, setBusy, setStatus, requestDisconnec
   return (
     <>
       <IntegrationCard
-        tile={<LinearTile size={36} />}
+        tile={<AppIcon brand="linear" size={36} />}
         name="Linear"
         detail={
           linear.agent?.connected
@@ -216,12 +212,12 @@ function LinearSettingsCard({ status, busy, setBusy, setStatus, requestDisconnec
   )
 }
 
-export const linearIntegration: ClientIntegration = {
+export const linearIntegration = {
   id: 'linear',
   name: 'Linear',
   Tile: LinearTile,
   SettingsCard: LinearSettingsCard,
   isConnected: (status) => statusOf(status).connected,
-  disconnect: () => req<IntegrationsStatus>('/api/integrations/linear', { method: 'DELETE' }),
+  disconnect: () => call('DELETE /api/integrations/linear'),
   disconnectCopy: 'automations.linearDisconnectCopy',
-}
+} satisfies ClientIntegration

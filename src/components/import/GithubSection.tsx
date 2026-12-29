@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { api, ApiError, type GithubConnectionInfo, type InstallationRepo, type RepoManifest } from '../../lib/api'
+import type { GithubConnectionInfo, InstallationRepo, RepoManifest } from '../../../shared/api/github'
+import { api, ApiError, errorMessage } from '../../lib/api'
+import { urlOf } from '../../lib/apiUrl'
 import { AppIcon } from '../ui/brand-mark'
 import { ImportStepFooter, ImportStepHeader } from '../ImportSources'
 import { posthog } from '../../lib/posthog'
@@ -143,9 +145,15 @@ export function GithubSection({
     }
   }
 
+  /* off the list at once; a repository the server kept comes back, with the reason */
   function disconnect(connId: string) {
-    api.deleteGithubConnection(canvasId, connId).catch(console.error)
+    const gone = connections?.find((x) => x.id === connId)
+    setError(null)
     setConnections((c) => c?.filter((x) => x.id !== connId) ?? null)
+    api.deleteGithubConnection(canvasId, connId).catch((e: unknown) => {
+      if (gone) setConnections((c) => (c?.some((x) => x.id === connId) ? c : [gone, ...(c ?? [])]))
+      setError(errorMessage(e, t('canvas.disconnectRepoFailed')))
+    })
   }
 
   /* the picker offers what this canvas has not connected yet */
@@ -235,7 +243,11 @@ export function GithubSection({
             {!unconnectedRepos.length && <Note>{t('canvas.allConnected')}</Note>}
             <div className="flex items-center gap-3 pt-1">
               <Button variant="bare" size="inline" className="text-ink-faint" asChild>
-                <a href={`/api/canvases/${canvasId}/github/app/install`} target="_blank" rel="noreferrer">
+                <a
+                  href={urlOf('GET /api/canvases/:id/github/app/install', { id: canvasId })}
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   {t('canvas.addRepos')}
                 </a>
               </Button>

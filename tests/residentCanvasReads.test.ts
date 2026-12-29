@@ -2,25 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* The reads only look; the writes these tests make are stubbed out of the database. */
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
-vi.mock('../server/db/persist.ts', () => ({
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveFrameNow: async () => {},
-  saveCanvas: () => {},
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-}))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const { execTool, newRunState } = await import('../server/resident.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { execTool, newRunState } = await import('../server/agents/resident.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 
 /* A run on Kevin's canvas reads Ana's canvases: the one she shared by link, and the one she did not. */
@@ -80,6 +67,26 @@ beforeEach(async () => {
 })
 
 describe('the Doop Agent reads another canvas', () => {
+  it('searches non-demo frames by name and page and preserves their canvas-wide numbers across pages of results', async () => {
+    const canvas = store.getCanvas(workId)!
+    const original = canvas.frames[0]!
+    canvas.frames.push(
+      { ...original, id: 'demo', demo: true, name: 'Sheet demo' },
+      { ...original, id: 'elsewhere', pageId: 'other', name: 'Sheet elsewhere' },
+      { ...original, id: 'one', pageId: 'p', name: 'Sheet One' },
+      { ...original, id: 'two', pageId: 'p', name: 'Sheet Two' },
+    )
+    const args = { query: 'SHEET', page_id: 'p', limit: 1 }
+    const first = JSON.parse((await call('list_frames', args)).text)
+    expect(first).toEqual({ frames: [{ number: 3, id: 'one', name: 'Sheet One', pageId: 'p' }], next_offset: 1 })
+    expect(JSON.parse((await call('list_frames', { ...args, offset: first.next_offset })).text)).toEqual({
+      frames: [{ number: 4, id: 'two', name: 'Sheet Two', pageId: 'p' }],
+      next_offset: null,
+    })
+    expect((await call('list_frames', { limit: 51 })).error).toBe(true)
+    expect((await call('get_frame_images', { frame_id: privateFrameId })).error).toBe(true)
+  })
+
   it('reads its own canvas when no canvas_id is given', async () => {
     const own = await call('get_canvas', {})
     expect(own.error).toBe(false)
@@ -125,7 +132,6 @@ describe('the Doop Agent reads another canvas', () => {
       text: `no canvas with id ${privateId} that the person you work for can view`,
     })
     expect((await call('get_tokens', { canvas_id: privateId })).error).toBe(true)
-    expect((await call('get_reference', { canvas_id: privateId, reference_id: 'any' })).error).toBe(true)
     /* a frame out of reach answers as a missing one does */
     const missing = await call('get_frame_html', { frame_id: 'nope' })
     expect(await call('get_frame_html', { frame_id: privateFrameId })).toEqual(missing)

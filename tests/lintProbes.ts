@@ -1,5 +1,5 @@
 /**
- * Probe files for the lint rules that came over from ESLint (.context/CODESTYLE.md#linting): undefined names in
+ * Probe files for the lint rules that came over from ESLint (.context/LINT.md): undefined names in
  * plain JavaScript, `process.env` in the server, isolated functions and the component layer. Each probe is a path
  * laid out like the repo, its source, and every report expected in it as `line: message`. ESLint reported exactly
  * these on exactly these files before it was removed, so a probe that changes its answer is a change in coverage.
@@ -231,8 +231,8 @@ export const PROCESS_ENV_PROBES: LintProbe[] = [
   ['server/db/nested/reads.ts', ENV_READS, ENV_READ_REPORTS],
   /* the three files that may */
   ['server/env.ts', ENV_READS, []],
-  ['server/geminiCloudWorker.ts', ENV_READS, []],
-  ['server/geminiCloudWorkerMain.ts', ENV_READS, []],
+  ['server/models/geminiCloudWorker.ts', ENV_READS, []],
+  ['server/models/geminiCloudWorkerMain.ts', ENV_READS, []],
   /* only those three, by path */
   ['server/nested/env.ts', ENV_READS, ENV_READ_REPORTS],
   /* and only the server's TypeScript */
@@ -449,7 +449,7 @@ export const ISOLATED_PROBES: LintProbe[] = [
     [outside(3, 'fromThePage', MARKED)],
   ],
   ['server/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
-  ['server/storybook/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
+  ['server/integrations/storybook/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
   ['shared/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
   ['cli/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
   ['server/isolatedMarks.ts', ISOLATED_MARKS, ISOLATED_MARK_REPORTS],

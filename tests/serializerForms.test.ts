@@ -6,38 +6,20 @@ import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { comparableMarkup, sameMarkup } from '../shared/attrAngles.ts'
 import type { ComponentDef } from '../shared/components.ts'
 
-vi.mock('../server/db/persist.ts', () => ({
-  saveCanvas: () => {},
-  saveFrame: () => {},
-  saveFrameNow: async () => {},
-  deleteFrame: () => {},
-  saveFrameVersion: () => {},
-  frameWritePending: () => false,
-  retryFrameWrite: () => {},
-  refreshAssetRefs: () => {},
-  saveComponent: () => {},
-  deleteComponent: () => {},
-  saveLibraryComponent: () => {},
-  deleteLibraryComponent: () => {},
-  saveActivity: () => {},
-  saveTask: () => {},
-  saveToken: () => {},
-  deleteToken: () => {},
-  saveComment: () => {},
-  saveFeedback: () => {},
-}))
-vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/assets/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const propagation = await import('../server/propagation.ts')
-const { prepareFrameHtml } = await import('../server/components.ts')
-const { compactFrameHtml, createComponentFromHtml, editFrameHtml } = await import('../server/componentActions.ts')
-const { sourceHtml } = await import('../server/frameCompose.ts')
-const { forgetKeptReferences, restingHtml, wakingHtml } = await import('../server/frameRest.ts')
-const { forgetKeptTemplates } = await import('../server/componentEngine.ts')
-const { libraryChanges, publishLibrary } = await import('../server/componentLibrary.ts')
-const { transaction } = await import('../server/journal.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const propagation = await import('../server/canvas/frames/propagation.ts')
+const { prepareFrameHtml } = await import('../server/canvas/components/components.ts')
+const { runFrameHtml } = await import('../server/canvas/actions/frames.ts')
+const { compactFrameHtml, createComponentFromHtml } = await import('../server/canvas/components/componentActions.ts')
+const { sourceHtml } = await import('../server/canvas/frames/frameCompose.ts')
+const { forgetKeptReferences, restingHtml, wakingHtml } = await import('../server/canvas/frames/frameRest.ts')
+const { forgetKeptTemplates } = await import('../server/canvas/components/componentEngine.ts')
+const { libraryChanges, publishLibrary } = await import('../server/canvas/components/componentLibrary.ts')
+const { transaction } = await import('../server/db/writes/journal.ts')
 
 /**
  * Markup the server wrote before parse5 8.1, read and written by a server on 8.1.
@@ -87,6 +69,13 @@ const def = (canvasId: string, name: string) => defsOf(canvasId).find((each) => 
 const atRest = (canvasId: string, source: string) => restingHtml(source, defsOf(canvasId))
 const awake = (canvasId: string, stored: string) => wakingHtml(stored, defsOf(canvasId), 'test')
 const revs = (canvasId: string) => defsOf(canvasId).map((each) => `${each.name}@${each.rev}/${each.history.length}`)
+
+/** The frame after one find-and-replace in it, as edit_frame_html makes it, or why there was none. */
+function edited(frameId: string, find: string, replace: string) {
+  const command = { type: 'edit-frame-html', frameId, find, replace, by: human.name, inline: 'mcp' } as const
+  const outcome = runFrameHtml(store.getFrame(frameId)!.canvasId, command, human)
+  return outcome.ok ? html(frameId) : 'problem' in outcome && outcome.problem
+}
 
 /** What the write pipeline makes of this HTML, as a save of it would store it in memory. */
 function written(canvas: Canvas, frameId: string, source: string): string {
@@ -222,9 +211,7 @@ describe('a canvas parse5 8.0.1 wrote', () => {
       [find, find.replace('Mine', 'Yours')],
       ['<main class="[&>section]:p-4" x-show="n > 1">', '<main class="[&>section]:p-8">'],
     ] as const) {
-      const edit = editFrameHtml(store.getFrame(page.id)!, from, to)
-      expect(edit).toHaveProperty('html')
-      actions.updateFrame(page.id, { html: (edit as { html: string }).html }, human)
+      expect(edited(page.id, from, to)).toEqual(expect.any(String))
     }
     expect(html(page.id)).toContain('<main class="[&>section]:p-8">')
     expect(html(page.id)).toContain('Yours <b>x</b>')
@@ -374,13 +361,6 @@ describe('markup stored before parse5 8.1', () => {
 })
 
 describe('edit_frame_html over both forms', () => {
-  const edited = (frameId: string, find: string, replace: string) => {
-    const edit = editFrameHtml(store.getFrame(frameId)!, find, replace)
-    if (!('html' in edit)) return edit
-    actions.updateFrame(frameId, { html: edit.html }, human)
-    return html(frameId)
-  }
-
   it('finds text with > in an attribute where the frame holds it as written', () => {
     const { canvas, frame } = setup()
     const page = frame(PAGE)

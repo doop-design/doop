@@ -5,7 +5,7 @@
 // docs cannot silently rot. Zero dependencies; Node 18+.
 //
 // Installed by the `context-pattern` skill. ADAPT THE CONFIG BLOCK BELOW to the
-// repo -- at minimum SOURCE_DIRS and REQUIRED_CONTEXT_DOCS. Everything under
+// repo -- at minimum REQUIRED_CONTEXT_DOCS and ALWAYS_LOADED_BUDGETS. Everything under
 // "Rules" is generic and should not need editing.
 //
 // Errors fail the build (exit 1). Warnings are printed and pass.
@@ -25,7 +25,7 @@
 // direction depends on what reading the index costs:
 //
 //   .context/INDEX.md      @-imported by CLAUDE.md, so it loads on every agent
-//   (Rule 4, WARNING)      session. A repo with years of accumulated specs/ and
+//   (Rule 4, WARNING)      session. A repo with years of accumulated
 //                          plans/ is right to let finished work age out of it.
 //                          Erroring here fails healthy repos and "fixes" them
 //                          by bloating the one file the convention exists to
@@ -70,37 +70,46 @@ const REQUIRED_ROOT_FILES = ['CLAUDE.md', 'README.md']
 // convention says never require a doc the repo cannot fill with real content.
 const REQUIRED_CONTEXT_DOCS = ['INDEX.md', 'TECHSTACK.md', 'DESIGN.md', 'CODESTYLE.md', 'RELEASE.md']
 
-// Subfolders of .context/ that own their own complete INDEX.md. These grow one
-// file per unit of work forever, so their index is a link (never @-imported)
-// and completeness in it is free -- which is why symmetry is an ERROR here but
-// only a warning for the root index. Folders NOT listed here (e.g. reference/)
-// keep their entries inline in the root index.
-const CHILD_INDEX_DIRS = ['specs', 'plans']
-
-// Directories holding source the docs describe, for the freshness check.
-// Non-existent entries are skipped, so listing extras is harmless.
-const SOURCE_DIRS = ['src', 'server', 'shared', 'desktop', 'tests']
-
-// File extensions counted as source for the freshness check.
-const SOURCE_EXT_RE = /\.(go|java|kt|rs|py|ts|tsx|js|jsx|mjs|cjs|vue|svelte)$/
-
-// Path fragments excluded from the freshness check (generated or vendored).
-const GENERATED_MARKERS = [
-  'node_modules',
-  'dist',
-  'build',
-  'target',
-  'vendor',
-  '.generated',
-  'wailsjs',
-  'src-tauri/gen',
-]
+// Subfolders of .context/ that own their own complete INDEX.md, which is why
+// symmetry is an ERROR here but only a warning for the root index. plans/ holds
+// work that is not finished: when it ships, its behaviour moves to reference/
+// and the plan is deleted, so there is no folder of old specs to go stale.
+// Folders NOT listed here keep their entries inline in the root index.
+// reference/ is listed: it holds one page of feature behaviour per area, and
+// its INDEX.md (auto-imported) names every page.
+const CHILD_INDEX_DIRS = ['plans', 'reference']
 
 // Max lines for CLAUDE.md before warning. The convention's guidance is 200.
 const CLAUDE_MD_MAX_LINES = 200
 
 // Strings that mark a doc as still-unfilled scaffolding.
 const PLACEHOLDER_MARKERS = ['_(populate)_', '<!-- SCAFFOLD:', '[Placeholder]']
+
+// Byte budgets for what every agent session loads: CLAUDE.md and every file it
+// @-imports, followed through the imported files. Over budget is an ERROR, since
+// a warning is what let TECHSTACK.md reach 230 KB. Each file has its own budget
+// and its own advice, so a file that grows is the one that gets trimmed: under
+// one shared total, sessions that went a few bytes over reworded whichever file
+// was easiest. An always-loaded file with no budget here is an ERROR too.
+// Together these stay under 27 KB.
+const ALWAYS_LOADED_BUDGETS = {
+  'CLAUDE.md': { max: 4_000, advice: 'Project facts belong in .context/.' },
+  '.context/INDEX.md': { max: 3_500, advice: 'It lists docs and says where new text goes.' },
+  '.context/TECHSTACK.md': {
+    max: 7_000,
+    advice:
+      'It says what package.json cannot, never versions: feature behaviour goes in .context/reference/, how tests run ' +
+      'in .context/TESTING.md.',
+  },
+  '.context/CODESTYLE.md': {
+    max: 9_500,
+    advice: 'How lint is built and tested goes in .context/LINT.md; a rule for one feature, on its reference page.',
+  },
+  '.context/reference/INDEX.md': {
+    max: 3_000,
+    advice: 'It names pages, not entries: a new entry goes on its page only.',
+  },
+}
 
 // ========================== END CONFIG - ADAPT ME ==========================
 
@@ -133,14 +142,15 @@ function markdownLinkTargets(src) {
   return targets
 }
 
-// Recursively collect files under `dir`, optionally filtered by `filterFn`.
-function walk(dir, filterFn) {
+// Recursively collect files under `dir`, optionally filtered by `filterFn`. A
+// directory `skipDirFn` returns true for is not entered at all.
+function walk(dir, filterFn, skipDirFn) {
   const out = []
   if (!existsSync(dir)) return out
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, entry.name)
     if (entry.isDirectory()) {
-      out.push(...walk(p, filterFn))
+      if (!skipDirFn?.(p)) out.push(...walk(p, filterFn, skipDirFn))
     } else if (!filterFn || filterFn(p, entry)) {
       out.push(p)
     }
@@ -167,13 +177,11 @@ if (claudeMd === null) {
     )
   }
 
-  // Over-importing: specs/plans/reference should be INDEX links, not @-imports,
+  // Over-importing: plans/reference should be INDEX links, not @-imports,
   // because every @-import is paid for on every session.
-  const overImports = [...claudeMd.matchAll(/^@(\.context\/(?:specs|plans|reference)\/\S+)/gm)]
+  const overImports = [...claudeMd.matchAll(/^@(\.context\/(?:plans|reference)\/\S+)/gm)]
   for (const m of overImports) {
-    warn(
-      `CLAUDE.md @-imports "${m[1]}"; specs/plans/reference belong in INDEX.md as links, not as always-loaded imports`,
-    )
+    warn(`CLAUDE.md @-imports "${m[1]}"; plans/reference belong in INDEX.md as links, not as always-loaded imports`)
   }
 }
 
@@ -226,8 +234,8 @@ if (indexSrc === null) {
   // A DIRECT child of a child-index folder is Rule 9's business, not this
   // warning's. Anything nested DEEPER than that is nobody's otherwise -- Rule 9
   // only reads the folder's top level -- so it stays here rather than falling
-  // through both rules unchecked. It is also off-convention: specs/ and plans/
-  // are flat, and only reference/ nests by topic.
+  // through both rules unchecked. It is also off-convention: plans/ is flat,
+  // and only reference/ nests by topic.
   const isDirectChildOf = (rel, dir) => {
     const prefix = `${dir}/`
     return rel.startsWith(prefix) && !rel.slice(prefix.length).includes('/')
@@ -255,40 +263,6 @@ for (const f of REQUIRED_CONTEXT_DOCS) {
   const hit = PLACEHOLDER_MARKERS.find((marker) => content.includes(marker))
   if (hit) {
     warn(`.context/${f} still contains the placeholder marker "${hit}"; fill it in or delete it`)
-  }
-}
-
-// ---------------- Rule 6: freshness (warning only) ----------------
-// If source has changed more recently than every doc describing it, nudge.
-// Mtimes are meaningless right after a fresh checkout (everything lands at
-// once), so this only bites in a real working tree -- which is when it helps.
-
-const sourceFiles = SOURCE_DIRS.flatMap((d) =>
-  walk(join(ROOT, d), (p) => {
-    if (!SOURCE_EXT_RE.test(p)) return false
-    return !GENERATED_MARKERS.some((marker) => p.includes(marker))
-  }),
-)
-
-const docFiles = [claudeMdPath, ...walk(CONTEXT_DIR, (p) => extname(p) === '.md')].filter(existsSync)
-
-if (sourceFiles.length > 0 && docFiles.length > 0) {
-  const newestDocMtime = Math.max(...docFiles.map((p) => statSync(p).mtimeMs))
-
-  let newestSourceMtime = 0
-  let newestSourcePath = null
-  for (const s of sourceFiles) {
-    const mtime = statSync(s).mtimeMs
-    if (mtime > newestSourceMtime) {
-      newestSourceMtime = mtime
-      newestSourcePath = s
-    }
-  }
-
-  if (newestSourcePath && newestSourceMtime > newestDocMtime) {
-    warn(
-      `Stale docs: ${relative(ROOT, newestSourcePath)} is newer than every file in CLAUDE.md / .context/ - consider updating the docs`,
-    )
   }
 }
 
@@ -413,8 +387,8 @@ for (const dir of CHILD_INDEX_DIRS) {
       // Resolve against every base the convention plausibly means, because a
       // form that silently matches nothing would turn this error into a
       // guarantee it is not making. Bare name -> this folder; a path -> either
-      // repo-root-relative (.context/specs/x.md) or .context-relative
-      // (specs/x.md), both of which people write.
+      // repo-root-relative (.context/plans/x.md) or .context-relative
+      // (plans/x.md), both of which people write.
       const bases = name.includes('/') ? [ROOT, CONTEXT_DIR] : [childDir]
       if (bases.some((base) => existsSync(join(base, name)))) {
         err(`.context/${dir}/INDEX.md lists "${name}" as archived, but the file still exists`)
@@ -434,6 +408,53 @@ for (const dir of CHILD_INDEX_DIRS) {
   // the only thing that makes it reachable.
   if (indexSrc !== null && !rootLinkedPaths.has(`${dir}/INDEX.md`) && !rootLinkedPaths.has(`./${dir}/INDEX.md`)) {
     err(`.context/INDEX.md does not link to .context/${dir}/INDEX.md, so the ${dir} index is unreachable`)
+  }
+}
+
+// ------- Rule 13: the always-loaded context stays within its budget -------
+// Follows @-imports the way Claude Code does: an `@path` token outside code
+// spans and fences, resolved against the importing file, up to five hops.
+
+function importedPaths(file) {
+  const src = readIfExists(file)
+  if (src === null) return []
+  const prose = src.replace(/^```[\s\S]*?^```/gm, '').replace(/`[^`\n]*`/g, '')
+  const out = []
+  for (const m of prose.matchAll(/(?:^|[\s([])@([\w./~-]+\.md)\b/g)) {
+    const target = resolve(dirname(file), m[1])
+    if (existsSync(target)) out.push(target)
+  }
+  return out
+}
+
+if (claudeMd !== null) {
+  const loaded = new Map()
+  let frontier = [claudeMdPath]
+  for (let depth = 0; depth <= 5 && frontier.length > 0; depth++) {
+    const next = []
+    for (const file of frontier) {
+      if (loaded.has(file)) continue
+      loaded.set(file, statSync(file).size)
+      next.push(...importedPaths(file))
+    }
+    frontier = next
+  }
+
+  const rel = (p) => relative(ROOT, p).split('\\').join('/')
+  for (const [file, size] of loaded) {
+    const budget = ALWAYS_LOADED_BUDGETS[rel(file)]
+    if (budget === undefined) {
+      err(
+        `${rel(file)} loads into every agent session but has no byte budget: add it to ALWAYS_LOADED_BUDGETS in ` +
+          'scripts/doc-lint.mjs, or link it without the @ so it is read on demand',
+      )
+    } else if (size > budget.max) {
+      err(
+        `${rel(file)} is ${size} bytes, over its ${budget.max}-byte budget, and it loads into every agent session. ` +
+          `${budget.advice} Move what not every task needs to an on-demand page (.context/INDEX.md, "Where new ` +
+          'documentation goes") rather than shortening unrelated lines to make room',
+      )
+    }
   }
 }
 

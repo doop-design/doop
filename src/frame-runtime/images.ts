@@ -1,10 +1,12 @@
+import { unwrapOpacity, withOpacity } from '../lib/fillOpacity'
 import { candidate } from './textCandidate'
 import type { ElementInfo } from '../lib/frameBridge'
 import { designRect, viewX } from './bleed'
 import { isLocked, styleTarget } from './dom'
 import { px } from './cssValues'
-import { postEdited } from './edit'
-import { cssPath, ownRotation, renderedBox, renderScale } from './geometry'
+import { elementPath } from '../../shared/elementPath'
+import { inOpenText, postEdited } from './save'
+import { ownRotation, renderedBox, renderScale } from './geometry'
 import { endStyleEdit, flushStyleSave, styleEdit } from './styles'
 import type { Rect, Size } from './types'
 
@@ -49,7 +51,7 @@ export function imageFill(el: Element, cs: CSSStyleDeclaration): ImageFill | nul
     }
   }
   // A single CSS image fill; leave gradients and layered backgrounds intact.
-  const match = cs.backgroundImage.match(/^url\("([^"]*)"\)$/)
+  const match = unwrapOpacity(cs.backgroundImage).image.match(/^url\("([^"]*)"\)$/)
   return match
     ? {
         kind: 'background',
@@ -72,7 +74,7 @@ export function imageCropTarget(query: ImageCropQuery): ImageCropTarget | null {
     if (!hit || isLocked(hit)) return null
     if (hit.tagName !== 'IMG' && candidate(hit)) return null
     el = hit
-    selector = hit === document.documentElement ? 'html' : hit === document.body ? 'body' : cssPath(hit)
+    selector = hit === document.documentElement ? 'html' : hit === document.body ? 'body' : elementPath(hit)
   }
   if (!el || !selector || isLocked(el)) return null
   const cs = getComputedStyle(el)
@@ -117,7 +119,8 @@ export function imageCropTarget(query: ImageCropQuery): ImageCropTarget | null {
     boxInset,
     rotation,
     borderRadius: cs.borderRadius || '0px',
-    opacity: Number.isFinite(parsedOpacity) ? parsedOpacity : 1,
+    opacity:
+      (Number.isFinite(parsedOpacity) ? parsedOpacity : 1) * (img ? 1 : unwrapOpacity(cs.backgroundImage).opacity),
     naturalWidth: img && img.naturalWidth > 0 ? img.naturalWidth : null,
     naturalHeight: img && img.naturalHeight > 0 ? img.naturalHeight : null,
   }
@@ -172,8 +175,9 @@ export function replaceImage(
     }
     img.src = url
   } else {
-    el.style.setProperty('background-image', 'url(' + JSON.stringify(url) + ')', 'important')
+    const layer = withOpacity('url(' + JSON.stringify(url) + ')', unwrapOpacity(cs.backgroundImage).opacity)
+    el.style.setProperty('background-image', layer, 'important')
   }
-  postEdited(true)
+  postEdited(true, inOpenText(el))
   return true
 }

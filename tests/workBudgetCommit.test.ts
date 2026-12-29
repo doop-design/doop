@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type Anthropic from '@anthropic-ai/sdk'
 import type { ComponentDef } from '../shared/components.ts'
-import type { ActivityItem, Actor, Canvas, Frame, FrameVersion, ServerMessage } from '../shared/types.ts'
+import type { Actor, Canvas, Frame, FrameVersion, ServerMessage } from '../shared/types.ts'
 
 /* The database, as far as this file needs one: what each persist call would leave in its
    table. A refused operation must leave it exactly as it was, and after any operation it
    must hold what memory holds. A frame's row holds it at rest, its component instances as
-   references (server/frameRest.ts), as the real persist layer writes it: what the row
+   references (server/canvas/frames/frameRest.ts), as the real persist layer writes it: what the row
    holds is what reading it back gives (`stored`), so a frame rendered again in memory
    because its component changed, with no row written, is still what the database holds. */
 const rest = vi.hoisted(() => ({ of: (_canvasId: string, html: string) => html }))
@@ -15,58 +15,46 @@ const db = vi.hoisted(() => ({
   components: new Map<string, { canvasId: string; id: string; row: string }>(),
   pages: new Map<string, string>(),
   activity: new Map<string, string[]>(),
-  versions: new Map<string, unknown>(),
+  versions: new Map<string, FrameVersion>(),
   library: new Map<string, { canvasId: string; id: string; rev: number }>(),
   tasks: new Map<string, { canvasId: string; row: string }>(),
   tokens: new Map<string, { canvasId: string; row: string }>(),
 }))
 
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
-vi.mock('../server/db/persist.ts', () => ({
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  writeCanvasAccess: async () => ({ linkClosed: false }),
-  noteActorSettings: () => {},
-  saveCanvas: (c: Canvas) => void db.pages.set(c.id, JSON.stringify(c.pages ?? null)),
-  refreshAssetRefs: () => {},
-  saveFrame: (f: Frame) =>
-    void db.frames.set(f.id, { canvasId: f.canvasId, name: f.name, html: rest.of(f.canvasId, f.html) }),
-  deleteFrame: (id: string) => void db.frames.delete(id),
-  saveActivity: (canvasId: string, item: ActivityItem) =>
-    void db.activity.set(canvasId, [item.id, ...(db.activity.get(canvasId) ?? [])]),
-  saveFrameVersion: (version: FrameVersion) => void db.versions.set(version.id, version),
-  getFrameVersion: (_frameId: string, versionId: string) => Promise.resolve(db.versions.get(versionId)),
-  saveTask: (canvasId: string, task: { id: string }) =>
-    void db.tasks.set(task.id, { canvasId, row: JSON.stringify(task) }),
-  saveComponent: (canvasId: string, def: ComponentDef) =>
-    void db.components.set(`${canvasId}:${def.id}`, { canvasId, id: def.id, row: JSON.stringify(def) }),
-  deleteComponent: (canvasId: string, id: string) => void db.components.delete(`${canvasId}:${id}`),
-  saveLibraryComponent: (snapshot: { canvasId: string; id: string; rev: number }) =>
-    void db.library.set(`${snapshot.canvasId}:${snapshot.id}`, {
-      canvasId: snapshot.canvasId,
-      id: snapshot.id,
-      rev: snapshot.rev,
-    }),
-  deleteLibraryComponent: (canvasId: string, id: string) => void db.library.delete(`${canvasId}:${id}`),
-  saveToken: (canvasId: string, token: { name: string }) =>
-    void db.tokens.set(`${canvasId}:${token.name}`, { canvasId, row: JSON.stringify(token) }),
-  deleteToken: (canvasId: string, name: string) => void db.tokens.delete(`${canvasId}:${name}`),
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveDecision: () => {},
-  saveProposal: () => {},
-  saveGuideline: () => {},
-  saveGuidelineVersion: () => {},
-}))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/db/persist.ts', async () =>
+  (await import('./support/persistStandIn.ts')).persistStandIn({
+    saveCanvas: (_rows, c) => void db.pages.set(c.id, JSON.stringify(c.pages ?? null)),
+    saveFrame: (f) =>
+      void db.frames.set(f.id, { canvasId: f.canvasId, name: f.name, html: rest.of(f.canvasId, f.html) }),
+    deleteFrame: (id) => void db.frames.delete(id),
+    saveActivity: (_rows, canvasId, item) =>
+      void db.activity.set(canvasId, [item.id, ...(db.activity.get(canvasId) ?? [])]),
+    saveFrameVersion: (version) => void db.versions.set(version.id, version),
+    getFrameVersion: async (_frameId, versionId) => db.versions.get(versionId),
+    saveTask: (_rows, canvasId, task) => void db.tasks.set(task.id, { canvasId, row: JSON.stringify(task) }),
+    saveComponent: (canvasId, def) =>
+      void db.components.set(`${canvasId}:${def.id}`, { canvasId, id: def.id, row: JSON.stringify(def) }),
+    deleteComponent: (canvasId, id) => void db.components.delete(`${canvasId}:${id}`),
+    saveLibraryComponent: (_rows, snapshot) =>
+      void db.library.set(`${snapshot.canvasId}:${snapshot.id}`, {
+        canvasId: snapshot.canvasId,
+        id: snapshot.id,
+        rev: snapshot.rev,
+      }),
+    deleteLibraryComponent: (_rows, canvasId, id) => void db.library.delete(`${canvasId}:${id}`),
+    saveToken: (_rows, canvasId, token) =>
+      void db.tokens.set(`${canvasId}:${token.name}`, { canvasId, row: JSON.stringify(token) }),
+    deleteToken: (_rows, canvasId, name) => void db.tokens.delete(`${canvasId}:${name}`),
+  }),
+)
 
 /* a workspace is its id here (a real one lives in the database), and every one has a library */
-vi.mock('../server/workspaces.ts', async (original) => ({
-  ...(await original<typeof import('../server/workspaces.ts')>()),
+vi.mock('../server/workspaces/workspaces.ts', async (original) => ({
+  ...(await original<typeof import('../server/workspaces/workspaces.ts')>()),
   getWorkspace: (id: string) => ({ id, name: 'Team' }),
-  isActive: () => true,
-  mayPublishLibrary: () => true,
+  mayPublishLibrary: async () => true,
 }))
 
 /* A clock the test owns, and a parser that can be made slow on its Nth call: the Nth parse of
@@ -89,12 +77,13 @@ vi.mock('parse5', async (original) => {
   }
 })
 
-import { store } from '../server/store.ts'
-import * as actions from '../server/actions.ts'
-import { settleIdleStreams } from '../server/canvasWrites.ts'
-import * as propagation from '../server/propagation.ts'
-import { blankComponent } from '../server/components.ts'
-import { publishedOn, publishLibrary } from '../server/componentLibrary.ts'
+import { store } from '../server/canvas/store.ts'
+import * as actions from '../server/canvas/actions.ts'
+import { tasksNow } from '../server/canvas/actions/taskLog.ts'
+import { settleIdleStreams } from '../server/canvas/canvasWrites.ts'
+import * as propagation from '../server/canvas/frames/propagation.ts'
+import { blankComponent } from '../server/canvas/components/components.ts'
+import { publishedOn, publishLibrary } from '../server/canvas/components/componentLibrary.ts'
 import {
   changeInstances,
   createComponentFromElement,
@@ -105,13 +94,14 @@ import {
   insertInstance,
   restoreComponent,
   updateComponent,
-} from '../server/componentActions.ts'
-import { componentWriteNotes, runComponentTool, type ToolContext } from '../server/componentTools.ts'
-import { execTool, newRunState } from '../server/resident.ts'
-import { parse, runOperation, WorkBudgetError } from '../server/workBudget.ts'
+} from '../server/canvas/components/componentActions.ts'
+import { runComponentTool, type ToolContext } from '../server/agents/componentTools.ts'
+import { reviewWrittenFrame } from '../server/agents/frameReview.ts'
+import { execTool, newRunState } from '../server/agents/resident.ts'
+import { parse, runOperation, WorkBudgetError } from '../server/canvas/workBudget.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
-import { restingHtml, wakingHtml } from '../server/frameRest.ts'
+import { restingHtml, wakingHtml } from '../server/canvas/frames/frameRest.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /** The modelled database's own parsing (a row made compact, a row read back) is not part of
@@ -232,14 +222,14 @@ async function setup() {
 type Made = Awaited<ReturnType<typeof setup>>
 
 /** Everything of a canvas a refused operation must leave exactly as it was, in memory. */
-async function memory(canvas: Canvas) {
+function memory(canvas: Canvas) {
   return structuredClone({
     frames: canvas.frames.map((frame) => ({ id: frame.id, name: frame.name, html: frame.html, at: frame.updatedAt })),
     components: canvas.components ?? [],
     pages: canvasPages(canvas),
     tokens: canvas.tokens ?? [],
     activity: [...(db.activity.get(canvas.id) ?? [])],
-    tasks: (await actions.tasks(canvas.id)).map((task) => JSON.stringify(task)),
+    tasks: tasksNow(canvas.id).map((task) => JSON.stringify(task)),
     streaming: canvas.frames.filter((frame) => actions.isFrameStreaming(frame.id)).map((frame) => frame.id),
     published: publishedOn(canvas.id).map((entry) => `${entry.id}:${entry.rev}`),
     queued: propagation.pendingFrames(canvas.id),
@@ -274,7 +264,7 @@ function stored(canvas: Canvas) {
  *  row, which holds references, reads back at the current one: the two agree once the frame
  *  in memory is brought up to its components, which is what `wakingHtml` does to instances
  *  left behind (and nothing, to a frame that is up to date). */
-async function storedFrom(canvas: Canvas): Promise<ReturnType<typeof stored>> {
+function storedFrom(canvas: Canvas): ReturnType<typeof stored> {
   return {
     frames: sorted(
       canvas.frames.map((frame) => ({
@@ -287,7 +277,7 @@ async function storedFrom(canvas: Canvas): Promise<ReturnType<typeof stored>> {
     pages: JSON.stringify(canvas.pages ?? null),
     activity: [...(db.activity.get(canvas.id) ?? [])],
     published: sorted(publishedOn(canvas.id).map((entry) => `${entry.id}:${entry.rev}`)),
-    tasks: sorted((await actions.tasks(canvas.id)).map((task) => JSON.stringify(task))),
+    tasks: sorted(tasksNow(canvas.id).map((task) => JSON.stringify(task))),
     tokens: sorted((canvas.tokens ?? []).map((token) => JSON.stringify(token))),
   }
 }
@@ -373,8 +363,7 @@ async function behindItsLibrary({ page, library, badgeMain }: Made) {
 /** A version of the page to go back to: its design is replaced, which files the one before. */
 function replaced({ page }: Made) {
   actions.updateFrame(page.id, { html: doc('<h1>Another design altogether</h1>') }, actor, { replace: true })
-  const version = [...db.versions.values()].at(-1) as FrameVersion
-  return version.id
+  return [...db.versions.values()].at(-1)!
 }
 
 interface Case {
@@ -413,17 +402,15 @@ const OPERATIONS: Record<string, Case> = {
       ),
   },
   'a frame write, then the notes an agent is given about it': {
-    run: ({ page }) => {
-      const frame = actions.updateFrame(page.id, { html: framed(page.id).replace('One', 'Uno') }, actor)!
-      return componentWriteNotes(frame, { review: true })
-    },
+    run: ({ page }) =>
+      reviewWrittenFrame(actions.updateFrame(page.id, { html: framed(page.id).replace('One', 'Uno') }, actor)!),
   },
   'deleting the frame that holds a main': {
     run: ({ mainFrame }) => actions.deleteFrame(mainFrame.id, actor),
   },
   'restoring a frame version': {
     prepare: replaced,
-    run: ({ page }, versionId) => actions.restoreFrameVersion(page.id, versionId as string, actor),
+    run: ({ page }, version) => actions.restoreFrameVersion(page.id, version as FrameVersion, actor),
   },
   /* ---- streams ---- */
   'a stream chunk that uses a canvas component': {
@@ -654,7 +641,11 @@ const OPERATIONS: Record<string, Case> = {
     run: ({ canvas, mainFrame }) =>
       resident(
         'set_frame_html',
-        { frame_id: mainFrame.id, html: framed(mainFrame.id).replace('class="btn"', 'class="btn big"') },
+        {
+          frame_id: mainFrame.id,
+          html: framed(mainFrame.id).replace('class="btn"', 'class="btn big"'),
+          version: String(store.getFrame(mainFrame.id)!.updatedAt),
+        },
         canvas,
       ),
   },
@@ -720,7 +711,7 @@ async function attempt(name: string, at: number) {
   const before = await Promise.all(
     canvases.map(async (canvas) => ({
       canvas,
-      memory: await memory(canvas),
+      memory: memory(canvas),
       stored: stored(canvas),
       view: viewing(canvas),
     })),
@@ -744,7 +735,7 @@ async function attempt(name: string, at: number) {
 /** Whatever happened, the three copies of a canvas agree: memory, the database, a viewer. */
 async function expectConsistent(before: Awaited<ReturnType<typeof attempt>>['before'], label: string) {
   for (const { canvas, view } of before) {
-    expect(stored(canvas), `the database, ${label}`).toEqual(await storedFrom(canvas))
+    expect(stored(canvas), `the database, ${label}`).toEqual(storedFrom(canvas))
     const viewer = replay(view, told.get(canvas.id) ?? [])
     const server = viewing(canvas)
     /* a frame mid-stream or mid-reveal is shown as far as it has got, healed */
@@ -783,7 +774,7 @@ describe('an operation that runs out of budget at any parse', () => {
           continue
         }
         for (const { canvas, memory: was, stored: rows } of before) {
-          expect(await memory(canvas), `memory, ${label}`).toEqual(was)
+          expect(memory(canvas), `memory, ${label}`).toEqual(was)
           expect(stored(canvas), `the database, ${label}`).toEqual(rows)
           /* and nobody watching was told anything at all */
           expect(told.get(canvas.id) ?? [], `the room, ${label}`).toEqual([])
@@ -842,7 +833,7 @@ describe('a refusal while a main is being updated', () => {
   it('saves no props, name or revision when the template cannot be read within budget', async () => {
     const { canvas, def } = await setup()
     stubEnv('DOOP_WORK_BUDGET_PARSE_MB', '1')
-    const before = await memory(canvas)
+    const before = memory(canvas)
     /* all but a few bytes of the budget are gone before the update begins */
     const filler = `<p>${'x'.repeat(1024 * 1024 - 20)}</p>`.slice(0, 1024 * 1024 - 4)
     expect(() =>
@@ -856,7 +847,7 @@ describe('a refusal while a main is being updated', () => {
         )
       }),
     ).toThrow(WorkBudgetError)
-    expect(await memory(canvas)).toEqual(before)
+    expect(memory(canvas)).toEqual(before)
   })
 })
 

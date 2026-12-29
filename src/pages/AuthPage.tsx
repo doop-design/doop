@@ -7,6 +7,7 @@ import { beginBrowserSignIn, supportsBrowserSignIn } from '../lib/desktop'
 import type { DesktopSignInProvider, ProviderRedirects } from '../lib/desktopAuth'
 import { safeRelativeTarget } from '../lib/safeTarget'
 import { CODEX_SETUP_PATH } from '../lib/codexConnection'
+import { VIBE_SETUP_PATH } from '../lib/vibeConnection'
 import { EDITOR_CONNECT_PATH } from '../../shared/editorConnect'
 import { CLI_CONNECT_PATH, CLI_DEVICE_PATH } from '../../shared/cliConnect'
 import { signupLanding } from '../../shared/firstCanvas'
@@ -21,7 +22,8 @@ import { Field } from '../components/ui/field'
 import { Callout } from '../components/ui/callout'
 import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { emailChangeAwaitsSignIn, landingMessage, readEmailChangeLanding } from '../lib/emailChange'
-import type { LoginPolicy } from '../../shared/instanceSettings'
+import type { RouteAnswer } from '../../shared/api'
+import { call } from '../lib/api'
 import { authorizeResumePath, SIGN_IN_PATH, withoutSignInError } from '../../shared/signInPath'
 
 /* If login interrupted an MCP OAuth authorize redirect, send the browser
@@ -36,15 +38,9 @@ const NETWORK_ERROR = 'auth.networkError' satisfies PlainMessageKey
 
 async function accountExists(email: string): Promise<boolean> {
   try {
-    const res = await fetch('/api/account-exists', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    })
-    if (!res.ok) return true // unknown — fall back to the generic error
-    return (await res.json()).exists
+    return (await call('POST /api/account-exists', { body: { email } })).exists
   } catch {
-    return true
+    return true // unknown — fall back to the generic error
   }
 }
 
@@ -52,6 +48,7 @@ function interruptedTarget(): string | null {
   if (
     location.pathname === '/oauth/consent' ||
     location.pathname === CODEX_SETUP_PATH ||
+    location.pathname === VIBE_SETUP_PATH ||
     location.pathname === EDITOR_CONNECT_PATH ||
     location.pathname === CLI_CONNECT_PATH ||
     location.pathname === CLI_DEVICE_PATH
@@ -115,7 +112,7 @@ function GoogleMark() {
    falls back to a generic message. account_not_linked is the one an
    operator is most likely to actually hit: an existing local account whose
    email the IdP claims, but that better-auth's own gate refused to link
-   (see linkVerifiedProviderEmail in server/auth.ts for why that should now be
+   (see linkVerifiedProviderEmail in server/accounts/auth.ts for why that should now be
    rare, not why it can still happen — a provider that never sends
    email_verified, for instance). */
 const SSO_ERROR_MESSAGES: Record<string, PlainMessageKey> = {
@@ -133,7 +130,7 @@ const SSO_ERROR_MESSAGES: Record<string, PlainMessageKey> = {
    catches failures of the *initiating* request (e.g. unknown providerId). */
 /* better-auth's OAuth callback relays an error thrown by our own user-create
    hook (SIGNUP_EMAIL_DOMAINS, see assertSignupDomainAllowed in
-   server/auth.ts) as ?error=<its code>&error_description=<its message>, and
+   server/accounts/auth.ts) as ?error=<its code>&error_description=<its message>, and
    the message is what is shown. */
 
 /** What to show for a provider failure: the server's own words when it sent
@@ -170,17 +167,7 @@ function ssoRedirects(provider: DesktopSignInProvider): ProviderRedirects {
   }
 }
 
-/** Matches GET /api/oidc-config: server/auth.ts loginProvidersConfig plus
- *  the instance's sign-in policy (shared/instanceSettings.ts loginPolicy). */
-interface OidcClientConfig extends LoginPolicy {
-  enabled: boolean
-  displayName?: string
-  google: boolean
-  microsoft: boolean
-  github: boolean
-  /** the browser "Sign in with Apple" (the iOS app's native one is appleNative, not shown here) */
-  apple: boolean
-}
+type OidcClientConfig = RouteAnswer<'GET /api/oidc-config'>
 
 const UNCONFIGURED: OidcClientConfig = {
   enabled: false,
@@ -188,19 +175,19 @@ const UNCONFIGURED: OidcClientConfig = {
   microsoft: false,
   github: false,
   apple: false,
+  appleNative: false,
   emailPasswordSignup: true,
   ssoAutoRedirect: false,
 }
 
 /* The client bundle is static and shared across self-hosted deploys — it
    can't know at build time whether the operator configured SSO, so it asks
-   the server. See server/auth.ts loginProvidersConfig. */
+   the server. See server/accounts/auth.ts loginProvidersConfig. */
 function useOidcConfig(): OidcClientConfig {
   const [config, setConfig] = useState<OidcClientConfig>(UNCONFIGURED)
   useEffect(() => {
-    fetch('/api/oidc-config')
-      .then((res) => (res.ok ? res.json() : UNCONFIGURED))
-      .then((body: Partial<OidcClientConfig>) => setConfig({ ...UNCONFIGURED, ...body }))
+    call('GET /api/oidc-config')
+      .then((config) => setConfig({ ...UNCONFIGURED, ...config }))
       .catch(() => {}) // SSO button just doesn't appear — email/password still works
   }, [])
   return config
@@ -234,7 +221,7 @@ function shouldAutoRedirect(config: OidcClientConfig, cardWanted: boolean): bool
    gone before anyone read it. A page load (the sign-in landing) resets it. */
 let browserSignInNotice: string | null = null
 
-/* An email-change link opened signed out (server/emailChange.ts): the link
+/* An email-change link opened signed out (server/accounts/emailChange.ts): the link
    held until this sign-in, or, when it did not work, why. */
 function emailChangeLine(t: Translate): { text: string; failed: boolean } | null {
   const landing = readEmailChangeLanding(location.search)

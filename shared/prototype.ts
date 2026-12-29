@@ -6,7 +6,7 @@ import { DOOP_ATTR } from './doopAttrs.ts'
  * Clickable prototypes. Interactions live in the frame HTML as data
  * attributes on the element that triggers them, so they persist, sync and
  * version with the frame, and agents author them with the ordinary HTML
- * tools. Spec: .context/specs/prototyping.md.
+ * tools. See .context/reference/prototypes.md.
  *
  * One interaction (the canonical form the editor writes for one):
  *   data-doop-on="click" data-doop-action="navigate:<frameId>"
@@ -397,6 +397,25 @@ export function remapFrameTargets(html: string, ids: ReadonlyMap<string, string>
   )
 }
 
+/** A link to a frame wherever it is written: in an attribute `remapFrameTargets` reads, or in what
+ *  a stored reference keeps beside it (a prop's value, an override's or a slot's markup as JSON). */
+const A_TARGET = /\b(?:navigate|swap-overlay|overlay):([\w-]{1,64})(?![\w-])/g
+
+/** Is there a link to one of these frames anywhere in the text? */
+export function namesFrame(text: string, ids: { has(id: string): boolean }): boolean {
+  for (const match of text.matchAll(A_TARGET)) if (ids.has(match[1]!)) return true
+  return false
+}
+
+/** Does a component's own markup open one of these frames? An instance of it takes the link from
+ *  there, and its reference does not spell it out. */
+export function opensFrame(
+  { template, props }: { template: string; props: readonly unknown[] },
+  ids: { has(id: string): boolean },
+): boolean {
+  return namesFrame(template, ids) || namesFrame(JSON.stringify(props), ids)
+}
+
 /* ---- reading interactions out of HTML without a DOM (server, MCP) ---- */
 
 export interface ScannedInteractive {
@@ -435,7 +454,7 @@ function readAttributes(html: string, from: number): { attrs: Map<string, string
       continue
     }
     const name = (m[1] ?? '').toLowerCase()
-    if (name && !attrs.has(name)) attrs.set(name, decodeEntities(m[2] ?? m[3] ?? m[4] ?? ''))
+    if (name && !attrs.has(name)) attrs.set(name, m[2] ?? m[3] ?? m[4] ?? '')
     at = ATTR_RE.lastIndex
   }
   return { attrs, end: html.indexOf('>', at) }
@@ -450,11 +469,14 @@ function textAfter(html: string, from: number): string {
     .slice(0, 40)
 }
 
+const interactionMarker = new RegExp([DOOP_ATTR.on, DOOP_ATTR.interactions, DOOP_ATTR.action].join('|'), 'i')
+
 /** Every element in the HTML that carries interactions. Script and style
  *  bodies are skipped, in any letter case (HTML tag names are, and the `i`
  *  flag makes the `\1` close tag match case-blind too); elements a script
  *  creates at runtime are not seen. */
 export function scanInteractions(html: string): ScannedInteractive[] {
+  if (!interactionMarker.test(html)) return []
   const out: ScannedInteractive[] = []
   const tagRe = /<!--[\s\S]*?-->|<(script|style)(?=[\s/>])[\s\S]*?<\/\1\s*>|<([a-z][\w:-]*)/gi
   let m: RegExpExecArray | null
@@ -463,21 +485,29 @@ export function scanInteractions(html: string): ScannedInteractive[] {
     if (m[1]) {
       /* a script or style can carry the attributes on its own start tag */
       const own = readAttributes(html, m.index + m[1].length + 1)
-      collect(m[1].toLowerCase(), own.attrs, '')
+      collect(m[1], own.attrs, -1)
       continue
     }
     if (!tag) continue
     const { attrs, end } = readAttributes(html, m.index + tag.length + 1)
-    collect(tag.toLowerCase(), attrs, end === -1 ? '' : textAfter(html, end + 1))
+    collect(tag, attrs, end)
     if (end !== -1) tagRe.lastIndex = end + 1
   }
   return out
 
-  function collect(tag: string, attrs: Map<string, string>, text: string) {
+  function collect(rawTag: string, attrs: Map<string, string>, end: number) {
     if (!attrs.has(DOOP_ATTR.on) && !attrs.has(DOOP_ATTR.interactions) && !attrs.has(DOOP_ATTR.action)) return
-    const interactions = parseInteractions(readInteractionAttrs((name) => attrs.get(name)))
-    const id = attrs.get('id') || undefined
-    const cls = attrs.get('class')?.trim().split(/\s+/)[0]
+    // Only decode values used by an interactive element. Most text and attributes
+    // on a design (including long styles and SVG paths) never enter the report.
+    const get = (name: string) => {
+      const raw = attrs.get(name)
+      return raw?.includes('&') ? decodeEntities(raw) : raw
+    }
+    const tag = rawTag.toLowerCase()
+    const interactions = parseInteractions(readInteractionAttrs(get))
+    const id = get('id') || undefined
+    const text = id || end === -1 ? '' : textAfter(html, end + 1)
+    const cls = get('class')?.trim().split(/\s+/)[0]
     const label = id ? `#${id}` : text ? `"${text}"` : cls ? `.${cls}` : tag
     out.push({ tag, ...(id ? { id } : {}), label, interactions })
   }
@@ -504,11 +534,14 @@ export interface PrototypeLink {
 }
 
 /** Every interaction on the canvas, with targets checked against its frames. */
-export function prototypeLinks(canvas: Canvas): PrototypeLink[] {
+export function prototypeLinks(canvas: {
+  frames: (Pick<Frame, 'id' | 'html'> | { id: string; elements: ScannedInteractive[] })[]
+}): PrototypeLink[] {
   const ids = new Set(canvas.frames.map((f) => f.id))
   const links: PrototypeLink[] = []
   for (const frame of canvas.frames) {
-    for (const el of scanInteractions(frame.html)) {
+    const elements = 'elements' in frame ? frame.elements : scanInteractions(frame.html)
+    for (const el of elements) {
       for (const interaction of el.interactions) {
         const missing = targetsFrame(interaction) && !ids.has(interaction.target)
         links.push({

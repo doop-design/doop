@@ -1,69 +1,65 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Actor, Canvas, Frame, FrameVersion, ServerMessage } from '../shared/types.ts'
+import type { Actor, Canvas, Frame, ServerMessage } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { comparableMarkup } from '../shared/attrAngles.ts'
+import { filedVersions } from './support/persistStandIn.ts'
 
 /* The database, as far as this file needs one: a frame's row holds it at rest, as the real
-   persist layer writes it (server/frameRest.ts), and a read gives the row back. */
+   persist layer writes it (server/canvas/frames/frameRest.ts), and a read gives the row back. */
 const rows = vi.hoisted(() => ({
   frames: new Map<string, string>(),
   saved: [] as string[],
   refreshed: [] as string[],
-  versions: [] as string[],
   atRest: (_canvasId: string, html: string) => html,
 }))
 
-vi.mock('../server/db/persist.ts', () => {
+vi.mock('../server/db/persist.ts', async () => {
   const save = (f: Frame) => {
     rows.saved.push(f.id)
     rows.frames.set(f.id, rows.atRest(f.canvasId, f.html))
   }
-  return {
-    saveCanvas: () => {},
+  return (await import('./support/persistStandIn.ts')).persistStandIn({
     saveFrame: save,
-    saveFrameNow: async (f: Frame) => save(f),
-    deleteFrame: (id: string) => void rows.frames.delete(id),
-    saveFrameVersion: (version: FrameVersion) => void rows.versions.push(version.frameId),
-    readComponentRevisions: async () => new Map(),
-    loadFrameHtml: async (ids: readonly string[]) =>
-      new Map(ids.flatMap((id) => (rows.frames.has(id) ? [[id, rows.frames.get(id)!] as const] : []))),
-    loadOneFrameHtml: async (id: string) => rows.frames.get(id),
-    frameWritePending: () => false,
-    componentWritePending: () => false,
-    retryFrameWrite: () => {},
-    refreshAssetRefs: (f: Frame) => void rows.refreshed.push(f.id),
-    saveComponent: () => {},
-    deleteComponent: () => {},
-    saveActivity: () => {},
-    saveTask: () => {},
-    saveToken: () => {},
-    deleteToken: () => {},
-    saveComment: () => {},
-    saveFeedback: () => {},
-  }
+    saveFrameNow: async (f) => save(f),
+    deleteFrame: (id) => void rows.frames.delete(id),
+    refreshAssetRefs: (f) => void rows.refreshed.push(f.id),
+  })
 })
-vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
+vi.mock('../server/db/frameHtmlRows.ts', () => ({
+  loadFrameHtml: async (ids: readonly string[]) =>
+    new Map(ids.flatMap((id) => (rows.frames.has(id) ? [[id, rows.frames.get(id)!] as const] : []))),
+}))
+vi.mock('../server/assets/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const propagation = await import('../server/propagation.ts')
-const { prepareFrameHtml } = await import('../server/components.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const propagation = await import('../server/canvas/frames/propagation.ts')
+const { prepareFrameHtml } = await import('../server/canvas/components/components.ts')
 const { changeInstances, createComponentFromHtml, deleteComponent, detachAllInstances, updateComponent } =
-  await import('../server/componentActions.ts')
-const { sourceHtml, stampRender } = await import('../server/frameCompose.ts')
-const { forgetKeptReferences, restingHtml, storesCompactly, wakingHtml } = await import('../server/frameRest.ts')
-const { forgetKeptTemplates, lostUsePlaceholder, reviveLostUses } = await import('../server/componentEngine.ts')
-const { renderStamp, stampCurrent } = await import('../server/styleVersion.ts')
-const { transaction } = await import('../server/journal.ts')
-const { runOperation, usage } = await import('../server/workBudget.ts')
+  await import('../server/canvas/components/componentActions.ts')
+const { sourceHtml, stampRender } = await import('../server/canvas/frames/frameCompose.ts')
+const { forgetKeptReferences, restingHtml, wakingHtml } = await import('../server/canvas/frames/frameRest.ts')
+const { forgetKeptTemplates, lostUsePlaceholder, reviveLostUses } =
+  await import('../server/canvas/components/componentEngine.ts')
+const { renderStamp, stampCurrent } = await import('../server/canvas/frames/styleVersion.ts')
+const { transaction } = await import('../server/db/writes/journal.ts')
+const { runOperation, usage } = await import('../server/canvas/workBudget.ts')
+const { newElementId, withIdStream } = await import('../shared/elementId.ts')
+const { readStored } = await import('../shared/frameWake.ts')
 const { canvasPages } = await import('../shared/pages.ts')
+const { annotatedFields } = await import('../shared/frameFields.ts')
+const { frameFields } = await import('../server/canvas/frames/frameHtml.ts')
+
+/* the canvases stay in memory, as with someone in their room (their rows are not in this stand-in
+   database): only their pages leave when idle */
+store.setRoomOpen(() => true)
 type ComponentDef = import('../shared/components.ts').ComponentDef
 
 rows.atRest = (canvasId, html) => restingHtml(html, store.getComponents(canvasId))
 
 /**
- * Compact frame storage (server/frameRest.ts): what a frame is stored as, and what
+ * Compact frame storage (server/canvas/frames/frameRest.ts): what a frame is stored as, and what
  * reading it back gives. In memory a frame holds every instance written out; at rest
  * an instance is a `<doop-use>` reference, rendered from its component when read.
  */
@@ -126,7 +122,7 @@ afterEach(async () => {
   await propagation.whenIdle()
   sent.length = 0
   rows.saved.length = 0
-  rows.versions.length = 0
+  filedVersions.length = 0
 })
 
 describe('a frame at rest', () => {
@@ -213,6 +209,47 @@ describe('a frame at rest', () => {
     expect(stored).not.toContain(nestedId)
     expect(instanceIds(awake(canvas.id, stored), button.id)).toEqual([nestedId])
     expect(stored).toContain('<ul><li>one</li></ul>')
+  })
+
+  it('draws nothing from a command’s id stream when it renders a nested instance, or reads a frame', () => {
+    /* a canvas actor reads a frame from storage while a command runs, the server reads it from
+       memory: what a read mints must not move the command's stream along */
+    const { canvas, frame } = setup()
+    const page = frame('<doop-use component="Card" title="T"></doop-use>')
+    const stored = atRest(page.id)
+    const first = (read?: () => unknown) =>
+      withIdStream('seed', () => {
+        read?.()
+        return newElementId()
+      })
+    expect(first(() => awake(canvas.id, stored))).toBe(first())
+    expect(first(() => readStored(stored, defsOf(canvas.id), 'test'))).toBe(first())
+    /* working out the stored form neither */
+    expect(first(() => restingHtml(html(page.id), defsOf(canvas.id)))).toBe(first())
+    /* a restore's read of its version is the command's own: it may draw, on both hosts */
+    expect(readStored(stored, defsOf(canvas.id), 'test', { ownIds: true }).html).toBe(awake(canvas.id, stored))
+  })
+
+  it('derives a keyless nested instance’s id from where it sits, drawing nothing', () => {
+    /* a main saved before nested uses were keyed: its <doop-use> wears no part key */
+    const { canvas, frame } = setup()
+    const page = frame('<doop-use component="Card" title="T"></doop-use>')
+    const stored = atRest(page.id)
+    const keyless = defsOf(canvas.id).map((each) =>
+      each.name === 'Card'
+        ? { ...each, template: each.template.replace(/(<doop-use\b[^>]*?) data-doop-part="[a-z]{4}"/g, '$1') }
+        : each,
+    )
+    expect(keyless.find((each) => each.name === 'Card')!.template).toMatch(/<doop-use(?![^>]*data-doop-part)/)
+    const read = () =>
+      withIdStream('seed', () => {
+        const woken = wakingHtml(stored, keyless, 'test')
+        return { woken, next: newElementId() }
+      })
+    const once = read()
+    expect(once.next).toBe(withIdStream('seed', () => newElementId()))
+    expect(read().woken).toBe(once.woken)
+    expect(instanceIds(once.woken, def(canvas.id, 'Button').id)).toHaveLength(1)
   })
 
   it('leaves a reference alone that is text of an attribute: rewritten children holding a nested instance', () => {
@@ -321,18 +358,6 @@ describe('a frame at rest', () => {
       return usage().parsedBytes
     })
     expect(used).toBe(0)
-  })
-
-  it('stores instances written out again with DOOP_COMPACT_FRAME_STORAGE=false, and still reads references', () => {
-    const { canvas, frame } = setup()
-    const page = frame('<doop-use component="Button" label="A"></doop-use>')
-    const compact = atRest(page.id)
-    stubEnv('DOOP_COMPACT_FRAME_STORAGE', 'false')
-    expect(atRest(page.id)).toBe(html(page.id))
-    expect(storesCompactly(canvas)).toBe(false)
-    expect(awake(canvas.id, compact)).toBe(html(page.id))
-    unstubAllEnvs()
-    expect(storesCompactly(canvas)).toBe(true)
   })
 })
 
@@ -484,9 +509,6 @@ describe('a definition that is damaged or gone', () => {
       `<div data-doop-id="abc123" ${DOOP_ATTR.lostUse}=`,
     )
     expect(restingHtml(roundTripped, without(canvas, 'Button'))).toContain(reference)
-    stubEnv('DOOP_COMPACT_FRAME_STORAGE', 'false')
-    expect(awake(canvas.id, restingHtml(broken, without(canvas, 'Button')))).toBe(html(page.id))
-    unstubAllEnvs()
 
     /* the definition is back: a read renders it, and so does a write of the frame as it stands */
     expect(awake(canvas.id, stored)).toBe(html(page.id))
@@ -593,7 +615,7 @@ describe('what reading and storing cost', () => {
     await store.load(canvas.id)
     unstubAllEnvs()
     /* the page is read, the frame's reference kept as a placeholder, and nothing is stored for it */
-    expect(logged.mock.calls.join('\n')).toContain('reading it failed')
+    expect(logged.mock.calls.join('\n')).toContain('component_render_failed')
     expect(html(page.id)).toContain(DOOP_ATTR.lostUse)
     expect(rows.frames.get(page.id)).toBe(row)
     expect(restingHtml(html(page.id), defsOf(canvas.id))).toBe(row)
@@ -630,7 +652,7 @@ describe('a main that changes its markup', () => {
     const versions = { open: store.getFrame(open.id)!.updatedAt, closed: store.getFrame(closed.id)!.updatedAt }
     const rowsBefore = { open: rows.frames.get(open.id), closed: rows.frames.get(closed.id) }
     rows.saved.length = 0
-    rows.versions.length = 0
+    filedVersions.length = 0
     sent.length = 0
     const load = vi.spyOn(store, 'load')
 
@@ -639,7 +661,7 @@ describe('a main that changes its markup', () => {
 
     /* the main's own frame is the only row written, and the only version filed */
     expect(rows.saved.filter((id) => id !== main.id)).toEqual([])
-    expect(rows.versions.filter((id) => id !== main.id)).toEqual([])
+    expect(filedVersions.filter((version) => version.frameId !== main.id)).toEqual([])
     expect(rows.frames.get(open.id)).toBe(rowsBefore.open)
     expect(rows.frames.get(closed.id)).toBe(rowsBefore.closed)
     expect(load).not.toHaveBeenCalled()
@@ -682,7 +704,7 @@ describe('a main that changes its markup', () => {
     const page = frame('<doop-use component="Button" label="A"></doop-use>')
     /* without an element id the instance is not a reference at rest */
     const anonymous = html(page.id).replace(new RegExp(` ${DOOP_ATTR.id}="[^"]+"`), '')
-    store.updateFrame(page.id, { html: anonymous }, 'Kevin', { annotation: true })
+    store.keepFrame(page, annotatedFields(frameFields(page)), { html: anonymous, annotation: true })
     await propagation.whenIdle()
     const before = store.getFrame(page.id)!.updatedAt
     rows.saved.length = 0
@@ -692,25 +714,6 @@ describe('a main that changes its markup', () => {
     expect(html(page.id)).toContain('btn fresh')
     expect(store.getFrame(page.id)!.updatedAt).toBeGreaterThan(before)
     expect(rows.saved).toContain(page.id)
-  })
-
-  it('writes every frame with DOOP_COMPACT_FRAME_STORAGE=false, still only the ones in memory', async () => {
-    stubEnv('DOOP_COMPACT_FRAME_STORAGE', 'false')
-    const { canvas, open, closed, second, release } = await twoPages()
-    const before = store.getFrame(open.id)!.updatedAt
-    rows.saved.length = 0
-    const main = (await store.loadFrame(def(canvas.id, 'Button').mainFrameId!))!
-    actions.updateFrame(main.id, { html: main.html.replace('class="btn"', 'class="btn fresh"') }, human)
-    await propagation.whenIdle()
-    expect(rows.saved).toContain(open.id)
-    expect(rows.saved).not.toContain(closed.id)
-    expect(store.getFrame(open.id)!.updatedAt).toBeGreaterThan(before)
-    expect(rows.frames.get(open.id)).toContain(DOOP_ATTR.instance)
-    /* the frame that was not in memory was stored written out, at the old markup: read, it is current */
-    expect(rows.frames.get(closed.id)).not.toContain('btn fresh')
-    await store.loadPages(canvas.id, [second.id])
-    expect(html(closed.id)).toContain('btn fresh')
-    release()
   })
 
   it('still detaches every instance on every page, which writes real markup', async () => {
@@ -795,7 +798,7 @@ describe('what a review of compact storage found', () => {
   })
 
   it('counts a frame’s instances again once its page is read back rendering something else', async () => {
-    const { usageOf } = await import('../server/componentUsage.ts')
+    const { usageOf } = await import('../server/canvas/components/componentUsage.ts')
     const { canvas, frame } = setup('usage after reload')
     const page = frame('<doop-use component="Button" label="A"></doop-use>')
     const two = frame(

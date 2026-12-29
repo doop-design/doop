@@ -2,35 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* Page and frame writes persist and broadcast like any canvas change; these
    tests only care about the canvas the tools leave behind, so both are stubbed. */
-vi.mock('../server/db/persist.ts', () => ({
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveFrameNow: async () => {},
-  saveCanvas: () => {},
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-}))
-vi.mock('../server/screenshot.ts', async (importOriginal) =>
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/render/screenshot.ts', async (importOriginal) =>
   (await import('./measureGate.ts')).gatedScreenshot(await importOriginal()),
 )
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const { deliveredWork, execTool, newRunState } = await import('../server/resident.ts')
-const { findBrowserPath } = await import('../server/screenshot.ts')
+const actions = await import('../server/canvas/actions.ts')
+const persist = await import('../server/db/persist.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { deliveredWork, execTool, newRunState } = await import('../server/agents/resident.ts')
+const { findBrowserPath } = await import('../server/render/screenshot.ts')
 const { holdNextMeasure } = await import('./measureGate.ts')
 const { canvasPages, framePageId, MAX_CANVAS_NAME } = await import('../shared/pages.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 
 const actor = () => actions.resolveActor({ name: roleName(DEFAULT_ROLE_ID), kind: 'agent' })
-const run = () => newRunState()
 const call = (name: string, input: unknown) => ({ type: 'tool_use' as const, id: 't1', name, input })
 const html = '<!doctype html><html><body>hi</body></html>'
 
@@ -172,6 +158,52 @@ describe('the resident agent reorganizes pages', () => {
     expect(result.is_error).toBe(true)
     expect(String(result.content)).toContain('Home')
     expect(pages()).toHaveLength(2)
+  })
+})
+
+describe('large documents in the resident agent', () => {
+  const documentOfSize = (size: number) => {
+    const end = `Dashboard of ${size} characters</body></html>`
+    return '<html><body>'.padEnd(size - end.length, ' ') + end
+  }
+
+  it.each(['new', 'existing'])('recovers on the same frame after an oversized %s design', async (kind) => {
+    const state = newRunState()
+    const run = (name: string, input: unknown) => execTool(call(name, input), canvasId, actor(), state)
+    const create = (html: string) => run('create_frame', { name: 'Dashboard', width: 800, height: 600, html })
+    const large = documentOfSize(12_001)
+    const original = store.getFrame(frameId)!.html
+    const refused =
+      kind === 'new' ? await create(large) : await run('set_frame_html', { frame_id: frameId, html: large })
+    expect(refused.is_error).toBe(true)
+    expect(refused.content).toMatch(/12,?000.*begin_frame_rewrite.*append_frame_rewrite.*commit_frame_rewrite/)
+    expect(canvas().frames).toHaveLength(1)
+    expect(store.getFrame(frameId)!.html).toBe(original)
+
+    if (kind === 'new') {
+      expect(refused.content).toContain('No frame was created')
+      expect(refused.content).toMatch(/create_frame.*returned/)
+      expect((await create(documentOfSize(80))).is_error).toBeUndefined()
+    } else {
+      expect(refused.content).not.toContain('create_frame')
+    }
+    const target = kind === 'new' ? canvas().frames.find((f) => f.name === 'Dashboard')!.id : frameId
+    const before = store.getFrame(target)!.html
+    const rewrite = (name: string, chunk?: string) => run(name, { frame_id: target, chunk })
+    expect((await rewrite('begin_frame_rewrite')).is_error).toBeUndefined()
+    expect((await rewrite('append_frame_rewrite', large.slice(0, 12_000))).is_error).toBeUndefined()
+    expect((await rewrite('commit_frame_rewrite')).is_error).toBe(true)
+    expect(store.getFrame(target)!.html).toBe(before)
+    expect((await rewrite('append_frame_rewrite', large.slice(12_000))).is_error).toBeUndefined()
+    expect((await rewrite('commit_frame_rewrite')).is_error).toBeUndefined()
+    expect(store.getFrame(target)!.html).toContain('Dashboard of 12001 characters')
+    expect(canvas().frames).toHaveLength(kind === 'new' ? 2 : 1)
+  })
+
+  it('accepts exactly 12,000 characters in create_frame after trimming', async () => {
+    const input = { name: 'Dashboard', width: 800, height: 600, html: ` ${documentOfSize(12_000)} ` }
+    const result = await execTool(call('create_frame', input), canvasId, actor(), newRunState())
+    expect(result.is_error).toBeUndefined()
   })
 })
 
@@ -338,7 +370,7 @@ describe('the resident agent takes what an MCP agent takes', () => {
     expect(String(markdown.content)).not.toContain('--color-brand')
   })
 
-  it('clears a prototype start with null, and still with the empty string it used to take', async () => {
+  it('clears a prototype start and a thumbnail with null, and still with the empty string it used to take', async () => {
     const start = () => canvasPages(canvas())[0]!.startFrameId
     for (const cleared of [null, '']) {
       await execTool(call('set_prototype_start', { frame_id: frameId }), canvasId, actor(), newRunState())
@@ -351,8 +383,19 @@ describe('the resident agent takes what an MCP agent takes', () => {
       )
       expect(result.is_error, String(cleared)).toBeUndefined()
       expect(start()).toBeUndefined()
+
+      await execTool(call('set_canvas_thumbnail', { frame_id: frameId }), canvasId, actor(), newRunState())
+      expect(canvas().thumbnailFrameId).toBe(frameId)
+      const reset = await execTool(
+        call('set_canvas_thumbnail', { frame_id: cleared }),
+        canvasId,
+        actor(),
+        newRunState(),
+      )
+      expect(reset.is_error, String(cleared)).toBeUndefined()
+      expect(canvas().thumbnailFrameId ?? undefined).toBeUndefined()
     }
-    const refused = await execTool(call('set_prototype_start', { frame_id: 7 }), canvasId, actor(), newRunState())
+    const refused = await execTool(call('set_canvas_thumbnail', { frame_id: 7 }), canvasId, actor(), newRunState())
     expect(refused.is_error).toBe(true)
   })
 
@@ -375,7 +418,7 @@ describe("the resident agent's calls are checked against the parameters it was s
     const result = await run('set_status', { status: 'x'.repeat(141) })
     expect(result.is_error).toBe(true)
     expect(String(result.content)).toContain('status')
-    expect((await actions.tasks(canvasId)).some((task) => task.status?.startsWith('xxx'))).toBe(false)
+    expect((await persist.readTasks(canvasId)).some((task) => task.status?.startsWith('xxx'))).toBe(false)
   })
 
   it('refuses a wrong type and changes nothing', async () => {
@@ -444,18 +487,18 @@ describe.skipIf(!findBrowserPath())('fit_to_content', () => {
       call('update_frame', { frame_id: frameId, height: 10, fit_to_content: 'height' }),
       canvasId,
       actor(),
-      run(),
+      newRunState(),
     )
     expect(refused.is_error).toBe(true)
     const invalid = await execTool(
       call('update_frame', { frame_id: frameId, fit_to_content: true }),
       canvasId,
       actor(),
-      run(),
+      newRunState(),
     )
     expect(invalid.is_error).toBe(true)
     expect(String(invalid.content)).toContain("fit_to_content: Expected 'height' | 'width' | 'both'")
-    const runState = run()
+    const runState = newRunState()
     const result = await execTool(
       call('update_frame', { frame_id: frameId, fit_to_content: 'height' }),
       canvasId,
@@ -473,14 +516,14 @@ describe.skipIf(!findBrowserPath())('fit_to_content', () => {
       call('create_frame', { name: 'Fitted', width: 390, height: 844, html: tall, fit_to_content: 'height' }),
       canvasId,
       actor(),
-      run(),
+      newRunState(),
     )
     expect(String(created.content)).toMatch(/390x640/)
     const set = await execTool(
       call('set_frame_html', { frame_id: frameId, html: tall.replace('640px', '420px'), fit_to_content: 'height' }),
       canvasId,
       actor(),
-      run(),
+      newRunState(),
     )
     expect(set.is_error).toBeUndefined()
     expect(store.getFrame(frameId)!.height).toBe(420)
@@ -492,7 +535,7 @@ describe.skipIf(!findBrowserPath())('fit_to_content', () => {
       call('set_frame_html', { frame_id: frameId, html: tall, fit_to_content: 'height' }),
       canvasId,
       actor(),
-      run(),
+      newRunState(),
     )
     await measuring.reached
     actions.deleteFrame(frameId, actor())

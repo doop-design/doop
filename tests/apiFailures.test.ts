@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, req } from '../src/lib/api'
+import { ApiError, call, reportedFetch, req } from '../src/lib/api'
 import { onApiFailure, type ApiFailure } from '../src/lib/apiFailures'
 
 /* src/lib/apiFailures.ts: the request helper reports a call the server failed, and the caller
@@ -25,12 +25,21 @@ afterEach(() => {
 })
 
 describe('a failed API call', () => {
+  it('passes a binary upload and its raw response through the same failure reporter', async () => {
+    const upload = new Blob(['document'])
+    const request = answer(503)
+    const response = await reportedFetch('/api/canvases/example/assets', { method: 'POST', body: upload })
+    expect(request).toHaveBeenCalledWith('/api/canvases/example/assets', { method: 'POST', body: upload })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: 'no' })
+    expect(reported).toHaveLength(1)
+  })
+
   it('is reported once when the server failed, and thrown as the same ApiError', async () => {
     answer(500, { error: 'Could not duplicate the page. Please try again.' })
 
-    const failure = await req('/api/canvases/Ab3_xY-9kQ/pages/p1/duplicate?x=1', { method: 'post' }).catch(
-      (error: unknown) => error,
-    )
+    const page = { id: 'Ab3_xY-9kQ', pageId: 'p1' }
+    const failure = await call('POST /api/canvases/:id/pages/:pageId/duplicate', page).catch((error: unknown) => error)
 
     expect(failure).toBeInstanceOf(ApiError)
     expect(failure).toMatchObject({
@@ -40,6 +49,12 @@ describe('a failed API call', () => {
     expect(reported).toEqual([
       { method: 'POST', route: '/api/canvases/:id/pages/:id/duplicate', status: 500, kind: 'http' },
     ])
+  })
+
+  it('is named by the pattern of its URL when it is not a call by its route', async () => {
+    answer(500)
+    await req('/api/v1/frames/Ab3_xY-9kQ/html?x=1', { method: 'post' }).catch(() => {})
+    expect(reported).toEqual([{ method: 'POST', route: '/api/v1/frames/:id/html', status: 500, kind: 'http' }])
   })
 
   it('is a GET when the call names no method', async () => {
@@ -56,13 +71,13 @@ describe('a failed API call', () => {
 
   it('is not reported for a 503 that says when to come back', async () => {
     answer(503, { error: 'the renderer is busy' }, { 'Retry-After': '10' })
-    await expect(req('/api/frames/Ab3_xY-9kQ/screenshot.png')).rejects.toMatchObject({ status: 503 })
+    await expect(req('/api/frames/Ab3_xY-9kQ/screenshot.png')).rejects.toMatchObject({ status: 503, retryAfterS: 10 })
     expect(reported).toEqual([])
   })
 
   it('is reported for a 503 that says nothing more', async () => {
     answer(503)
-    await expect(req('/api/me')).rejects.toMatchObject({ status: 503 })
+    await expect(call('GET /api/me')).rejects.toMatchObject({ status: 503 })
     expect(reported).toEqual([{ method: 'GET', route: '/api/me', status: 503, kind: 'http' }])
   })
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { elementIdAt, hasElementId, stampElementId } from '../server/elementIds.ts'
+import { elementIdAt, hasElementId, stampElementId } from '../shared/elementIds.ts'
 import { elementIdOf, elementIdSelector, isElementId, newElementId } from '../shared/elementId.ts'
 
 /**
@@ -51,6 +51,21 @@ describe('stampElementId', () => {
     expect(twice.html).toBe(once.html)
     /* and finds it back by its own selector */
     expect(stampElementId(once.html, elementIdSelector('first0'))?.id).toBe('first0')
+  })
+
+  it('gives no element the id of another', () => {
+    const { html } = stampElementId(HTML, 'body > main > h1', { id: 'first0' })!
+    expect(stampElementId(html, 'body > main > p', { id: 'first0' })).toBeUndefined()
+  })
+
+  it('resolves a path through tags with a colon or a dot in their names', () => {
+    const html = '<o:p>One</o:p><x-a.b><p>Two</p></x-a.b>'
+    expect(stampElementId(html, 'body > o\\:p:nth-of-type(1)', { id: 'first0' })?.html).toBe(
+      html.replace('<o:p>', '<o:p data-doop-id="first0">'),
+    )
+    expect(stampElementId(html, 'body > x-a\\.b > p', { id: 'second' })?.html).toBe(
+      html.replace('<p>', '<p data-doop-id="second">'),
+    )
   })
 
   it('resolves paths from an escaped id and self-closing tags', () => {

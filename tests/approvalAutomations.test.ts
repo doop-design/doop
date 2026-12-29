@@ -1,6 +1,5 @@
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import type { drizzle as pgliteDrizzle } from 'drizzle-orm/pglite'
 import { db } from '../server/db/index.ts'
 import {
   automationApprovals,
@@ -19,13 +18,13 @@ import {
   runAutomation,
   tickWorkflows,
   updateAutomation,
-} from '../server/automations.ts'
-import { store } from '../server/store.ts'
-import * as actions from '../server/actions.ts'
+} from '../server/integrations/automations.ts'
+import { store } from '../server/canvas/store.ts'
+import * as actions from '../server/canvas/actions.ts'
 import * as persist from '../server/db/persist.ts'
-import { consumeResidentTask } from '../server/allowance.ts'
-import { onFeedback } from '../server/resident.ts'
-import { isBanned } from '../server/auth.ts'
+import { consumeResidentTask } from '../server/workspaces/allowance.ts'
+import { onFeedback } from '../server/agents/resident.ts'
+import { isBanned } from '../server/accounts/auth.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import type { Automation, Step } from '../shared/automations.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
@@ -33,11 +32,11 @@ import type { Canvas, Frame } from '../shared/types.ts'
 const sqlQueries = vi.hoisted(() => [] as string[])
 
 vi.mock('../server/db/index.ts', async () => {
-  const { PGlite } = await import('@electric-sql/pglite')
+  const { migratedPglite } = await import('./support/pgliteSnapshot.ts')
   const { drizzle } = await import('drizzle-orm/pglite')
   const schema = await import('../server/db/schema.ts')
   return {
-    db: drizzle(new PGlite(), {
+    db: drizzle(await migratedPglite(), {
       schema,
       logger: {
         logQuery: (query: string) => {
@@ -47,12 +46,12 @@ vi.mock('../server/db/index.ts', async () => {
     }),
   }
 })
-vi.mock('../server/resident.ts', () => ({ onFeedback: vi.fn() }))
-vi.mock('../server/auth.ts', () => ({
+vi.mock('../server/agents/resident.ts', () => ({ onFeedback: vi.fn() }))
+vi.mock('../server/accounts/auth.ts', () => ({
   getUserName: vi.fn().mockResolvedValue('Owner'),
   isBanned: vi.fn().mockResolvedValue(false),
 }))
-vi.mock('../server/allowance.ts', () => ({
+vi.mock('../server/workspaces/allowance.ts', () => ({
   consumeResidentTask: vi.fn().mockResolvedValue({ ok: true, byoModel: true }),
   refundResidentTask: vi.fn(),
 }))
@@ -61,11 +60,6 @@ let canvas: Canvas
 let source: Frame
 const owner = { id: 'owner', name: 'Owner' }
 const sent: { url: string; body: Record<string, unknown>; auth: string }[] = []
-
-beforeAll(async () => {
-  const { migrate } = await import('drizzle-orm/pglite/migrator')
-  await migrate(db as unknown as ReturnType<typeof pgliteDrizzle>, { migrationsFolder: 'server/db/migrations' })
-}, 30_000)
 
 beforeEach(async () => {
   vi.clearAllMocks()
@@ -142,14 +136,12 @@ function linear(): Step {
     description: 'Check the new sizes.',
   }
 }
-async function workflow(steps: Step[] = [slack()]): Promise<Automation> {
-  const result = await createAutomation(owner.id, {
+function workflow(steps: Step[] = [slack()]): Promise<Automation> {
+  return createAutomation(owner.id, {
     name: 'Approved campaign',
     trigger: { type: 'approval', canvasId: canvas.id },
     steps,
   })
-  expect(typeof result).not.toBe('string')
-  return result as Automation
 }
 function approve(frame = source) {
   return actions.setFrameApproval(frame.id, true, owner)!
@@ -229,7 +221,7 @@ it('stops downstream actions if an approved source changes during design work', 
     status: 'failed',
     error: expect.stringContaining('approved source changed'),
   })
-  expect((await actions.tasks(canvas.id)).find((t) => t.id === run.state?.taskId)?.failedAt).toBeTruthy()
+  expect((await persist.readTasks(canvas.id)).find((t) => t.id === run.state?.taskId)?.failedAt).toBeTruthy()
   expect(sent).toHaveLength(0)
   approve()
   await tickWorkflows()
@@ -254,9 +246,9 @@ it('does not replay older approvals on setup or re-enable; Run now can process e
 })
 
 it('enforces canvas access both at setup and at execution', async () => {
-  expect(
-    await createAutomation('stranger', { trigger: { type: 'approval', canvasId: canvas.id }, steps: [slack()] }),
-  ).toBe('the approval canvas is not yours')
+  await expect(
+    createAutomation('stranger', { trigger: { type: 'approval', canvasId: canvas.id }, steps: [slack()] }),
+  ).rejects.toThrow('the approval canvas is not yours')
   const a = await workflow([agent(), slack()])
   approve()
   await tickWorkflows()
@@ -265,6 +257,26 @@ it('enforces canvas access both at setup and at execution', async () => {
   await advanceRun((await rawRun(a.id)).id)
   expect((await runs(a.id))[0]!.status).toBe('failed')
   expect(sent).toHaveLength(0)
+})
+
+it('refuses to dispatch a saved run whose approved sources are outside the authorized step canvases', async () => {
+  const destination = store.createCanvas('Delivery', owner.id)
+  const a = await workflow([slack(), linear()])
+  approve()
+  await runAutomation(a.id)
+  const run = await rawRun(a.id)
+  expect(run.status).toBe('running')
+  expect(sent).toHaveLength(1)
+  // The editor and API reject this mismatch. The worker must also reject it when resuming persisted state.
+  const steps = run.state!.steps.map((step) => ({ ...step, canvasId: destination.id }))
+  await db
+    .update(automationRuns)
+    .set({ state: { ...run.state!, steps } })
+    .where(eq(automationRuns.id, run.id))
+  await db.update(canvases).set({ ownerId: 'someone-else' }).where(eq(canvases.id, canvas.id))
+  await advanceRun(run.id)
+  expect((await runs(a.id))[0]!.status).toBe('failed')
+  expect(sent).toHaveLength(1)
 })
 
 it('uses only the automation owner’s integrations and reports how to reconnect', async () => {
@@ -314,7 +326,7 @@ it('stops queued design work when its workflow is deleted', async () => {
   await tickWorkflows()
   const run = await rawRun(a.id)
   await deleteAutomation(owner.id, a.id)
-  expect((await actions.tasks(canvas.id)).find((t) => t.id === run.state?.taskId)?.failedAt).toBeTruthy()
+  expect((await persist.readTasks(canvas.id)).find((t) => t.id === run.state?.taskId)?.failedAt).toBeTruthy()
   expect(await db.select().from(automationApprovals)).toHaveLength(0)
   expect(sent).toHaveLength(0)
 })
@@ -326,15 +338,15 @@ it('stops queued design work when its workflow is deleted after its canvas was l
   const run = await rawRun(a.id)
   const taskId = run.state!.taskId!
   /* the card waits (no desktop to run it) while the canvas is opened, then left alone */
-  await actions.tasks(canvas.id)
+  await persist.readTasks(canvas.id)
   await persist.flush((id) => store.getFrame(id))
-  actions.tasksKeeper.evict(() => true)
+  actions.logsKeeper.evict(() => true)
   expect(actions.tasksInMemory()).toBe(0)
   /* nothing loads them by hand: a read from outside the module reads them back itself */
-  expect((await actions.tasks(canvas.id)).some((t) => t.id === taskId)).toBe(true)
-  actions.tasksKeeper.evict(() => true)
+  expect((await persist.readTasks(canvas.id)).some((t) => t.id === taskId)).toBe(true)
+  actions.logsKeeper.evict(() => true)
   await deleteAutomation(owner.id, a.id)
-  expect((await actions.tasks(canvas.id)).find((t) => t.id === taskId)?.failedAt).toBeTruthy()
+  expect((await persist.readTasks(canvas.id)).find((t) => t.id === taskId)?.failedAt).toBeTruthy()
   await persist.flush((id) => store.getFrame(id))
   const [row] = await db.select().from(tasks).where(eq(tasks.id, taskId))
   expect(row?.failureReason).toBe('The automation was deleted')

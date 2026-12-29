@@ -2,6 +2,7 @@ import { afterAll, beforeEach, expect } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import type { TextFormatCommand } from '../src/lib/richText'
 import { fixtureUrl, pagePerTest, type TestPages } from './browser'
+import { savedElement } from './savedElement'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
 import type { ImportedSvg } from '../src/lib/svgImport'
 
@@ -18,6 +19,10 @@ declare global {
       viewport: (viewport: { x: number; y: number; zoom: number }) => void
       camera: () => { x: number; y: number; zoom: number }
       peer: (cursor: { x: number; y: number }) => void
+      /** an agent starts writing into a frame, or stops */
+      stream: (frameId: string, active: boolean) => void
+      /** a frame as the room sends it after somebody's change; done as the canvas hears that the iframe shows it */
+      room: (frame: Frame) => Promise<void>
       page: (id: string) => void
       selectFrames: (ids: string[]) => void
       state: () => {
@@ -26,15 +31,17 @@ declare global {
         selectedIds: string[]
         selectedElement: { frameId: string; selector: string } | null
         selectedElements: string[]
-        snapGuides: unknown[]
         /** the notice on screen, as the person reads it */
         notice: string | null
+        snapGuides: unknown[]
       }
       undo: () => Promise<void>
       redo: () => Promise<void>
       pick: (el: { frameId: string; selector: string } | null) => void
       /** several Layers rows picked, the last the primary */
       pickMany: (frameId: string, selectors: string[]) => void
+      /** what ⌫ does on the canvas page */
+      deleteSelection: () => boolean
       formatText: (command: TextFormatCommand) => boolean
       /** an SVG file read the way a paste reads it, with the browser's computed styles */
       importSvg: (markup: string, name: string) => ImportedSvg | null
@@ -62,6 +69,8 @@ export let page: Page
 export let saved: Frame[] = []
 let nextId = 0
 export let patchRequests = 0
+/* what the answer to a frame's save waits for (see holdSaves) */
+let savesAnswered: Promise<void> | undefined
 /* the anchors sent by PATCH /api/comments/:id/anchor, in order */
 export let commentMoves: Record<string, unknown>[] = []
 const errors: string[] = []
@@ -108,11 +117,12 @@ async function openPage(pages: TestPages): Promise<Page> {
       }
       saved.push(frame)
       await req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(frame) })
-    } else if (path.startsWith('/api/frames/') && req.method() === 'PATCH') {
+    } else if (path.startsWith('/api/frames/') && (req.method() === 'PATCH' || req.method() === 'PUT')) {
       patchRequests++
-      const id = path.split('/').at(-1)
-      const frame = { ...saved.find((f) => f.id === id), ...JSON.parse(req.postData()!) }
+      const id = path.split('/')[3]
+      const frame = savedElement(saved, req) ?? { ...saved.find((f) => f.id === id), ...JSON.parse(req.postData()!) }
       saved = saved.map((f) => (f.id === id ? frame : f))
+      await savesAnswered
       await req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(frame) })
     } else if (path.endsWith('/comments') && req.method() === 'POST') {
       await req.respond({ status: 200, contentType: 'application/json', body: req.postData()! })
@@ -137,6 +147,7 @@ export function drawingPage(): void {
     saved = []
     nextId = 0
     patchRequests = 0
+    savesAnswered = undefined
     commentMoves = []
     await page.setViewport({ width: 1200, height: 800 })
     await page.goto(fixtureUrl('drawing.html'))
@@ -172,10 +183,19 @@ export async function drag(from: [number, number], to: [number, number]) {
 }
 /** From now on the app gets no `type` reply from a frame until
  *  `window.releaseReplies()` hands them over. */
-export async function holdReplies(type: `doop:${string}-result`) {
+export async function holdReplies(type: `doop:${string}-result` | 'doop:frame-ready') {
   await page.evaluate((type) => {
     window.heldReplies = { type, events: [], open: false, delivered: 0 }
   }, type)
+}
+
+/** From now on a frame's save is stored in `saved`, but answered only once the returned function is called. */
+export function holdSaves(): () => void {
+  let answer = () => {}
+  savesAnswered = new Promise((resolve) => {
+    answer = resolve
+  })
+  return answer
 }
 
 export async function waitForFrames(count: number) {

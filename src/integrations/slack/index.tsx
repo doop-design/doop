@@ -1,11 +1,12 @@
 import { connectIntegration } from '../../lib/integrationConnect'
 import { useState } from 'react'
 import type { ClientIntegration, SettingsCardProps } from '../index'
-import { ApiError, req, type IntegrationsStatus } from '../../lib/api'
+import type { IntegrationsStatus } from '../../../shared/api/integrations'
+import { ApiError, call } from '../../lib/api'
 import { Button } from '../../components/ui/button'
 import { Note } from '../../components/ui/note'
 import { DisconnectButton, IntegrationCard } from '../ui'
-import { BrandMark } from '@/components/ui/brand-mark'
+import { AppIcon } from '@/components/ui/brand-mark'
 import { useT } from '@/lib/i18n'
 
 interface SlackStatus {
@@ -20,7 +21,7 @@ function statusOf(status: IntegrationsStatus): SlackStatus {
 }
 
 function SlackTile({ size = 24, className }: { size?: number; className?: string }) {
-  return <BrandMark brand="slack" size={size} className={className} />
+  return <AppIcon brand="slack" size={size} flat className={className} />
 }
 
 function SlackSettingsCard({ status, busy, setBusy, requestDisconnect }: SettingsCardProps) {
@@ -46,7 +47,7 @@ function SlackSettingsCard({ status, busy, setBusy, requestDisconnect }: Setting
 
   return (
     <IntegrationCard
-      tile={<SlackTile size={36} />}
+      tile={<AppIcon brand="slack" size={36} />}
       name="Slack"
       detail={
         slack.connected
@@ -82,6 +83,6 @@ export const slackIntegration: ClientIntegration = {
   Tile: SlackTile,
   SettingsCard: SlackSettingsCard,
   isConnected: (status) => statusOf(status).connected,
-  disconnect: () => req<IntegrationsStatus>('/api/integrations/slack', { method: 'DELETE' }),
+  disconnect: () => call('DELETE /api/integrations/slack'),
   disconnectCopy: 'automations.slackDisconnectCopy',
 }

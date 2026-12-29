@@ -2,10 +2,14 @@ import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { settleFonts } from '../server/renderFonts.ts'
-import { findBrowserPath, openIsolatedPage, renderFrame } from '../server/screenshot.ts'
+import { settleFonts } from '../server/render/renderFonts.ts'
+import { findBrowserPath, openIsolatedPage, renderFrame } from '../server/render/screenshot.ts'
+import { store } from '../server/canvas/store.ts'
 import type { Frame } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
+
+/* the frames' canvas in memory, as the entry point that renders them opens it */
+store.init([{ id: 'fonts-canvas', name: 'Fonts', createdAt: 0, updatedAt: 0, frames: [] }])
 
 /**
  * A frame's fonts are in its screenshot. A face declared in a linked

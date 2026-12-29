@@ -3,25 +3,16 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
-vi.mock('../server/db/persist.ts', () => ({
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveActivity: () => {},
-  saveFrameVersion: () => {},
-  saveTask: () => {},
-  saveComponent: () => {},
-  deleteComponent: () => {},
-}))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-import { buildMcpServer } from '../server/mcp.ts'
-import { store } from '../server/store.ts'
-import * as actions from '../server/actions.ts'
-import * as propagation from '../server/propagation.ts'
-import { blankComponent } from '../server/components.ts'
-import { updateComponent } from '../server/componentActions.ts'
-import { parse, runOperation, usage, WorkBudgetError } from '../server/workBudget.ts'
+import { buildMcpServer } from '../server/agents/mcp.ts'
+import { store } from '../server/canvas/store.ts'
+import * as actions from '../server/canvas/actions.ts'
+import * as propagation from '../server/canvas/frames/propagation.ts'
+import { blankComponent } from '../server/canvas/components/components.ts'
+import { updateComponent } from '../server/canvas/components/componentActions.ts'
+import { parse, runOperation, usage, WorkBudgetError } from '../server/canvas/workBudget.ts'
 import type { Actor } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
@@ -101,7 +92,7 @@ describe('the work budget', () => {
     stubEnv('DOOP_WORK_BUDGET_PARSE_MB', '1')
     const before = snapshot(canvas.id)
     const saves = vi.spyOn(store, 'saveComponent')
-    const frameWrites = vi.spyOn(store, 'updateFrame')
+    const frameWrites = vi.spyOn(store, 'keepFrame')
     /* a changed main in a frame big enough that preparing it parses more than the limit */
     const html = framed(mainFrame.id)
       .replace('class="btn"', 'class="btn big"')
@@ -127,6 +118,40 @@ describe('the work budget', () => {
     expect(snapshot(canvas.id)).toEqual(before)
     expect(store.getComponents(canvas.id).find((d) => d.id === def.id)).toBe(before.components[0])
     expect(propagation.pendingFrames(canvas.id)).toBe(0)
+  })
+
+  it('refuses a token rename whose restyle runs past its limit, and changes nothing', () => {
+    const { canvas, frames } = setup(3)
+    runOperation('mcp create_tokens', canvas.id, () =>
+      actions.createTokens(canvas.id, [{ name: '--ink', type: 'color', value: '#111' }], actor),
+    )
+    for (const frame of frames)
+      actions.updateFrame(
+        frame.id,
+        { html: framed(frame.id).replace('<body>', '<body style="color:var(--ink)">') },
+        actor,
+      )
+    const before = snapshot(canvas.id)
+    stubEnv('DOOP_WORK_BUDGET_RESTYLE_MS', '15')
+    /* a clock on which every frame's restyle takes at least 10 ms: the pass goes over */
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10))
+
+    let refusal: unknown
+    try {
+      runOperation('mcp set_tokens', canvas.id, () =>
+        actions.setTokens(canvas.id, [{ name: '--ink', newName: '--text' }], actor),
+      )
+    } catch (error) {
+      refusal = error
+    }
+    expect(refusal).toBeInstanceOf(WorkBudgetError)
+    const error = refusal as WorkBudgetError
+    expect(error.reason).toBe('restyle')
+    expect(error.message).toContain('Nothing was changed')
+    expect(error.message).toContain('fewer tokens at a time')
+    expect(snapshot(canvas.id)).toEqual(before)
+    expect(store.getTokens(canvas.id).map((token) => token.name)).toEqual(['--ink'])
   })
 
   it('puts a component back when its update ran out part of the way', () => {
@@ -182,7 +207,12 @@ describe('the work budget', () => {
 
     const response = (await client.callTool({
       name: 'set_frame_html',
-      arguments: { frame_id: mainFrame.id, html, agent_name: 'Tester' },
+      arguments: {
+        frame_id: mainFrame.id,
+        html,
+        version: String(store.getFrame(mainFrame.id)!.updatedAt),
+        agent_name: 'Tester',
+      },
     })) as { content: { text?: string }[]; isError?: boolean }
     expect(response.isError).toBe(true)
     const text = response.content.map((block) => block.text ?? '').join('\n')
