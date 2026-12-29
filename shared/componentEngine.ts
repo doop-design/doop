@@ -38,7 +38,7 @@ import {
   type PartOverride,
 } from './components.ts'
 import { isElementId, newElementId, randomId, randomBytes } from './elementId.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { DOOP_ATTR, DOOP_ATTR_PREFIX } from './doopAttrs.ts'
 import { withoutSlotKeys } from './slotKeys.ts'
 import { pushAll } from './pushAll.ts'
 
@@ -622,16 +622,25 @@ function nestedIdOf(options: RenderOptions, outerKey: string | undefined): strin
   return nestedInstanceId(options.ownerId, `#${keyless.count++}`)
 }
 
-function markRoot(root: Element, def: Revision, instanceId: string, overrides: InstanceOverrides) {
-  setAttr(root, DOOP_ATTR.instance, def.id)
-  /* where its markup last changed: a revision of the component's rules alone leaves it */
-  setAttr(root, DOOP_ATTR.rev, String(renderRevOf(def)))
-  setAttr(root, DOOP_ATTR.id, instanceId)
+function writeRootVariants(
+  root: Element,
+  def: Revision,
+  overrides: InstanceOverrides,
+  setAttr: (root: Element, name: string, value: string) => void,
+) {
   for (const prop of def.props) {
     if (prop.type !== 'enum') continue
     const value = propValue(def, overrides, prop.name)
     if (value !== undefined) setAttr(root, `data-${prop.name}`, value)
   }
+}
+
+function markRoot(root: Element, def: Revision, instanceId: string, overrides: InstanceOverrides) {
+  setAttr(root, DOOP_ATTR.instance, def.id)
+  /* where its markup last changed: a revision of the component's rules alone leaves it */
+  setAttr(root, DOOP_ATTR.rev, String(renderRevOf(def)))
+  setAttr(root, DOOP_ATTR.id, instanceId)
+  writeRootVariants(root, def, overrides, setAttr)
   const props = overrides.props ?? {}
   setAttr(root, DOOP_ATTR.props, Object.keys(props).length ? stableJson(props) : null)
   const persisted = persistedParts(overrides.parts)
@@ -2186,12 +2195,27 @@ export function stampParts(root: Element): boolean {
   return changed
 }
 
-/** The main's markup as a template: no main marker, no element ids (each instance
- *  gets its own), nested instances compact. */
-export function templateFromMain(main: Element, ctx: EngineContext): string {
+/** A main that is itself an instance keeps that instance's variants. */
+export function syncMainDefaults(main: Element, def: Revision, mode: 'apply' | 'strip'): boolean {
+  if (!def.props.length || main.tagName === USE_TAG || attrOf(main, DOOP_ATTR.instance) !== undefined) return false
+  let changed = false
+  writeRootVariants(main, def, {}, (root, name, fallback) => {
+    if (name.startsWith(DOOP_ATTR_PREFIX)) return
+    const value = mode === 'apply' ? fallback : undefined
+    if (attrOf(root, name) === value) return
+    setAttr(root, name, value ?? null)
+    changed = true
+  })
+  return changed
+}
+
+/** The main's markup as a template: no main marker, root defaults or element ids
+ *  (each instance gets its own), nested instances compact. */
+export function templateFromMain(main: Element, ctx: EngineContext, def: Revision): string {
   const clone = elementKids(rootFragment(serializeOuter(main)))[0]
   if (!clone) return ''
   setAttr(clone, DOOP_ATTR.component, null)
+  syncMainDefaults(clone, def, 'strip')
   const walk = (node: Element) => {
     setAttr(node, DOOP_ATTR.id, null)
     compactKeepingParts(node, ctx)
