@@ -87,7 +87,7 @@ export function MultiSelectBar({ hidden = false }: { hidden?: boolean }) {
       data-multi-select-bar=""
       aria-label={t('stage.multiSelectToolbar')}
       className={cn(
-        'absolute bottom-[calc(98px+env(safe-area-inset-bottom))] left-1/2 z-[35] max-w-[calc(100vw-16px)] -translate-x-1/2 overflow-x-auto desktop:bottom-3.5',
+        'absolute bottom-[calc(98px+env(safe-area-inset-bottom))] left-1/2 z-[35] max-w-[calc(100vw-16px)] -translate-x-1/2 overflow-x-auto transition-[left,max-width] duration-150 ease-[ease] desktop:top-[calc(var(--chrome-top,52px)+10px)] desktop:bottom-auto desktop:left-[calc((100%+var(--chrome-left,12px)-var(--chrome-right,12px))/2)] desktop:max-w-[calc(100%-var(--chrome-left,12px)-var(--chrome-right,12px)-16px)]',
       )}
     >
       <span className="shrink-0 px-2 text-caption font-medium whitespace-nowrap text-ink-soft">
@@ -95,22 +95,32 @@ export function MultiSelectBar({ hidden = false }: { hidden?: boolean }) {
       </span>
       <ToolbarDivider className="mx-0.5 shrink-0" />
 
-      <ToolbarControl label={t('stage.alignLeft')} side="top" disabled={!canAlign} onClick={() => align('left')}>
+      <ToolbarControl label={t('stage.alignLeft')} side="bottom" disabled={!canAlign} onClick={() => align('left')}>
         <AlignStartVerticalIcon />
       </ToolbarControl>
-      <ToolbarControl label={t('stage.alignCenter')} side="top" disabled={!canAlign} onClick={() => align('hcenter')}>
+      <ToolbarControl
+        label={t('stage.alignCenter')}
+        side="bottom"
+        disabled={!canAlign}
+        onClick={() => align('hcenter')}
+      >
         <AlignCenterVerticalIcon />
       </ToolbarControl>
-      <ToolbarControl label={t('stage.alignRight')} side="top" disabled={!canAlign} onClick={() => align('right')}>
+      <ToolbarControl label={t('stage.alignRight')} side="bottom" disabled={!canAlign} onClick={() => align('right')}>
         <AlignEndVerticalIcon />
       </ToolbarControl>
-      <ToolbarControl label={t('stage.alignTop')} side="top" disabled={!canAlign} onClick={() => align('top')}>
+      <ToolbarControl label={t('stage.alignTop')} side="bottom" disabled={!canAlign} onClick={() => align('top')}>
         <AlignStartHorizontalIcon />
       </ToolbarControl>
-      <ToolbarControl label={t('stage.alignMiddle')} side="top" disabled={!canAlign} onClick={() => align('vcenter')}>
+      <ToolbarControl
+        label={t('stage.alignMiddle')}
+        side="bottom"
+        disabled={!canAlign}
+        onClick={() => align('vcenter')}
+      >
         <AlignCenterHorizontalIcon />
       </ToolbarControl>
-      <ToolbarControl label={t('stage.alignBottom')} side="top" disabled={!canAlign} onClick={() => align('bottom')}>
+      <ToolbarControl label={t('stage.alignBottom')} side="bottom" disabled={!canAlign} onClick={() => align('bottom')}>
         <AlignEndHorizontalIcon />
       </ToolbarControl>
 
@@ -118,7 +128,7 @@ export function MultiSelectBar({ hidden = false }: { hidden?: boolean }) {
 
       <ToolbarControl
         label={distributeTip(t('stage.distributeHorizontal'))}
-        side="top"
+        side="bottom"
         disabled={!canDistribute}
         onClick={() => distributeSpacingOf('x')}
       >
@@ -126,19 +136,19 @@ export function MultiSelectBar({ hidden = false }: { hidden?: boolean }) {
       </ToolbarControl>
       <ToolbarControl
         label={distributeTip(t('stage.distributeVertical'))}
-        side="top"
+        side="bottom"
         disabled={!canDistribute}
         onClick={() => distributeSpacingOf('y')}
       >
         <AlignVerticalDistributeCenter strokeWidth={ICON_STROKE} aria-hidden />
       </ToolbarControl>
-      <ToolbarControl label={t('stage.tidyGrid')} side="top" disabled={!canAlign} onClick={() => tidy()}>
+      <ToolbarControl label={t('stage.tidyGrid')} side="bottom" disabled={!canAlign} onClick={() => tidy()}>
         <Grid2x2Icon />
       </ToolbarControl>
 
       <ToolbarDivider className="mx-0.5 shrink-0" />
 
-      <Tooltip label={t('stage.wrapInSection')} side="top">
+      <Tooltip label={t('stage.wrapInSection')} side="bottom">
         <span className="inline-flex shrink-0">
           <ToolbarButton
             aria-label={t('stage.wrapInSection')}
