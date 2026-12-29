@@ -202,9 +202,9 @@ export const stage = {
   wrapInSection: 'Wrap in section',
   sectionName: 'Section',
   sectionCreateFailed: 'Couldn’t create the section. Please try again.',
-  quickThemeToggle: 'Switch frame theme ({next})',
+  quickThemeToggle: 'Switch selected frame theme ({next})',
   quickThemeDefault: 'default',
   quickThemeDark: 'dark',
   quickThemeLight: 'light',
-  quickThemeNoFrames: 'Add a frame to switch themes',
+  quickThemeNoFrames: 'Select a frame to switch its theme',
 } as const

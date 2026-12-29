@@ -202,9 +202,9 @@ export const stage: Catalog['stage'] = {
   wrapInSection: 'Agrupar em seção',
   sectionName: 'Seção',
   sectionCreateFailed: 'Não foi possível criar a seção. Tente novamente.',
-  quickThemeToggle: 'Alternar tema dos frames ({next})',
+  quickThemeToggle: 'Alternar tema do frame selecionado ({next})',
   quickThemeDefault: 'padrão',
   quickThemeDark: 'escuro',
   quickThemeLight: 'claro',
-  quickThemeNoFrames: 'Adicione um frame para alternar o tema',
+  quickThemeNoFrames: 'Selecione um frame para alternar o tema',
 }

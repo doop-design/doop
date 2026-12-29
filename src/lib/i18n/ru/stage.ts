@@ -201,9 +201,9 @@ export const stage: Catalog['stage'] = {
   wrapInSection: 'Обернуть в секцию',
   sectionName: 'Секция',
   sectionCreateFailed: 'Не удалось создать секцию. Попробуйте снова.',
-  quickThemeToggle: 'Переключить тему фреймов ({next})',
+  quickThemeToggle: 'Переключить тему выбранного фрейма ({next})',
   quickThemeDefault: 'по умолчанию',
   quickThemeDark: 'тёмная',
   quickThemeLight: 'светлая',
-  quickThemeNoFrames: 'Добавьте фрейм, чтобы переключить тему',
+  quickThemeNoFrames: 'Выберите фрейм, чтобы переключить тему',
 }

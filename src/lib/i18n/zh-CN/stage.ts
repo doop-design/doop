@@ -199,9 +199,9 @@ export const stage: Catalog['stage'] = {
   wrapInSection: '包裹为分区',
   sectionName: '分区',
   sectionCreateFailed: '无法创建分区，请重试。',
-  quickThemeToggle: '切换画框主题（{next}）',
+  quickThemeToggle: '切换所选画框主题（{next}）',
   quickThemeDefault: '默认',
   quickThemeDark: '深色',
   quickThemeLight: '浅色',
-  quickThemeNoFrames: '添加画框以切换主题',
+  quickThemeNoFrames: '选择画框以切换主题',
 }

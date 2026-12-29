@@ -20,7 +20,7 @@ export { resolveNextTheme, toggleFramesTheme, type FrameThemeChange, type Toggle
 const NO_THEMES: readonly string[] = []
 const NO_FRAMES: readonly Frame[] = []
 
-/** One-click button in the canvas TopBar that flips `data-doop-theme` on selected (or page) frames. */
+/** One-click button in the canvas TopBar that flips `data-doop-theme` on selected unlocked frames. */
 export function QuickThemeToggle({ docked = false, className }: { docked?: boolean; className?: string }) {
   const t = useT()
   const canvasId = useStore((s) => s.canvas?.id)
@@ -29,12 +29,12 @@ export function QuickThemeToggle({ docked = false, className }: { docked?: boole
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   const pageFrames = usePageCanvas()?.frames ?? NO_FRAMES
 
-  const preview = useMemo(
-    () => toggleFramesTheme(pageFrames, selectedIds, themes, { fallbackToAll: true }),
-    [pageFrames, selectedIds, themes],
-  )
+  const preview = useMemo(() => toggleFramesTheme(pageFrames, selectedIds, themes), [pageFrames, selectedIds, themes])
 
-  if (!canvasId || readOnly) return null
+  const hasTargets =
+    selectedIds.length > 0 && pageFrames.some((frame) => !frame.locked && selectedIds.includes(frame.id))
+
+  if (!canvasId || readOnly || !hasTargets) return null
 
   const labelOf = (theme: string | null) => {
     if (theme === null) return t('stage.quickThemeDefault')
@@ -43,11 +43,8 @@ export function QuickThemeToggle({ docked = false, className }: { docked?: boole
     return theme
   }
 
-  const hasTargets = pageFrames.some(
-    (frame) => !frame.locked && (!selectedIds.length || selectedIds.includes(frame.id)),
-  )
   const nextLabel = labelOf(preview.nextTheme)
-  const tooltip = hasTargets ? t('stage.quickThemeToggle', { next: nextLabel }) : t('stage.quickThemeNoFrames')
+  const tooltip = t('stage.quickThemeToggle', { next: nextLabel })
   const Icon =
     preview.nextTheme === 'dark'
       ? MoonIcon
@@ -56,7 +53,7 @@ export function QuickThemeToggle({ docked = false, className }: { docked?: boole
         : PaletteIcon
 
   function onToggle() {
-    if (!hasTargets || !preview.changes.length) return
+    if (!preview.changes.length) return
     commitFrameBatch(preview.changes)
   }
 
@@ -73,7 +70,6 @@ export function QuickThemeToggle({ docked = false, className }: { docked?: boole
             className,
           )}
           aria-label={tooltip}
-          disabled={!hasTargets}
           onClick={onToggle}
         >
           <Icon className="size-3.5" />

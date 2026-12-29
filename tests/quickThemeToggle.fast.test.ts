@@ -77,15 +77,23 @@ describe('toggleFramesTheme', () => {
     expect(result.changes.map((c) => c.frameId)).toEqual(['f1'])
   })
 
-  it('returns no changes when nothing is selected unless fallbackToAll is set', () => {
+  it('leaves mixed light/dark page frames untouched when nothing is selected and changes only the selected frame', () => {
     const frames = [
-      { id: 'f1', html: baseDoc() },
-      { id: 'f2', html: baseDoc() },
+      { id: 'light-frame', html: baseDoc() },
+      { id: 'dark-frame', html: baseDoc(' data-doop-theme="dark"') },
     ]
     expect(toggleFramesTheme(frames, [], ['dark']).changes).toEqual([])
+    expect(frameTheme(frames[0]!.html)).toBeNull()
+    expect(frameTheme(frames[1]!.html)).toBe('dark')
+
+    const onlyLight = toggleFramesTheme(frames, ['light-frame'], ['dark'])
+    expect(onlyLight.changes.map((c) => c.frameId)).toEqual(['light-frame'])
+    expect(frameTheme(onlyLight.changes[0]!.after.html)).toBe('dark')
+    expect(frameTheme(frames[1]!.html)).toBe('dark')
+
     const fallback = toggleFramesTheme(frames, [], ['dark'], { fallbackToAll: true })
     expect(fallback.nextTheme).toBe('dark')
-    expect(fallback.changes.map((c) => c.frameId)).toEqual(['f1', 'f2'])
+    expect(fallback.changes.map((c) => c.frameId)).toEqual(['light-frame'])
   })
 
   it('returns empty when every selected frame is locked and supports body root fallback', () => {
