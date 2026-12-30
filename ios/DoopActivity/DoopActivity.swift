@@ -23,10 +23,13 @@ struct AgentLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    BrandRow(agentName: context.state.agentName)
+                    HStack(spacing: 6) {
+                        BrandRow(agentName: context.state.agentName)
+                        AgentCount(count: context.state.activeCount)
+                    }.padding(.leading, 6)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    ElapsedTime(state: context.state, stale: context.isStale)
+                    ElapsedTime(state: context.state, stale: context.isStale).padding(.trailing, 6)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     AgentStatusBody(state: context.state, stale: context.isStale)
@@ -51,9 +54,10 @@ private struct AgentStatusCard: View {
     let stale: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 6) {
                 BrandRow(agentName: state.agentName)
                 Spacer()
+                AgentCount(count: state.activeCount)
                 ElapsedTime(state: state, stale: stale)
             }
             AgentStatusBody(state: state, stale: stale)
@@ -119,17 +123,28 @@ private struct BrandRow: View {
     }
 }
 
+private struct AgentCount: View {
+    let count: Int
+    var body: some View {
+        if count > 1 {
+            let label = Text("\(count) agents")
+            ViewThatFits(in: .horizontal) {
+                label
+                Text("\(count)").accessibilityLabel(label)
+            }.font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+        }
+    }
+}
+
 private struct ElapsedTime: View {
     let state: AgentActivityState
     let stale: Bool
     var body: some View {
-        HStack(spacing: 6) {
-            if state.activeCount > 1 { Text("\(state.activeCount) agents") }
-            if state.isActive && !stale {
-                Text(Date(timeIntervalSince1970: state.startedAt), style: .timer).monospacedDigit()
-                    .multilineTextAlignment(.trailing).frame(maxWidth: 64, alignment: .trailing)
-            }
-        }.font(.caption).foregroundStyle(.white.opacity(0.6))
+        if state.isActive && !stale {
+            Text(Date(timeIntervalSince1970: state.startedAt), style: .timer).monospacedDigit()
+                .font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                .multilineTextAlignment(.trailing).frame(maxWidth: 64, alignment: .trailing)
+        }
     }
 }
 
@@ -137,11 +152,15 @@ private struct StepLog: View {
     let previous: String?
     let current: String
     var body: some View {
-        let status = HStack(alignment: .top, spacing: 9) {
+        let status = HStack(spacing: 9) {
             Circle().fill(.white).frame(width: 6, height: 6)
                 .frame(width: 16, height: 16).background(brand, in: Circle())
                 .background(brand.opacity(0.25), in: Circle().inset(by: -3))
             Text(current).fontWeight(.medium).lineLimit(2)
+                .alignmentGuide(VerticalAlignment.center) { text in
+                    let wrappedHeight = text[.lastTextBaseline] - text[.firstTextBaseline]
+                    return (text.height - wrappedHeight) / 2
+                }
         }
         ViewThatFits {
             if let previous {
