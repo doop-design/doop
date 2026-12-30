@@ -3,6 +3,7 @@ import { AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter } from '
 import type { Frame } from '../../shared/types'
 import { align, distributeSpacingOf, tidy } from '../lib/actions/edits'
 import { api, errorMessage } from '../lib/api'
+import { editorSession } from '../lib/editorSession'
 import { recordCreate } from '../lib/history'
 import { useT } from '../lib/i18n'
 import { usePageCanvas } from '../lib/pages'
@@ -53,17 +54,17 @@ export function MultiSelectBar({ hidden = false }: { hidden?: boolean }) {
 
   async function onWrapInSection() {
     if (!canvasId || wrapping || selectedFrames.length < 2) return
-    const wrapped = wrapSelectionInSection(
-      pageFrames,
-      selectedFrames.map((frame) => frame.id),
-      { title: t('stage.sectionName') },
-    )
+    const session = editorSession()
+    const targetCanvasId = canvasId
+    const targetPageId = activePageId
+    const initialSelection = selectedFrames.map((frame) => frame.id)
+    const wrapped = wrapSelectionInSection(pageFrames, initialSelection, { title: t('stage.sectionName') })
     if (!wrapped) return
     setWrapping(true)
     try {
-      const created = await api.createFrame(canvasId, {
+      const created = await api.createFrame(targetCanvasId, {
         name: wrapped.name,
-        ...(activePageId ? { pageId: activePageId } : {}),
+        ...(targetPageId ? { pageId: targetPageId } : {}),
         x: wrapped.x,
         y: wrapped.y,
         width: wrapped.width,
@@ -71,10 +72,21 @@ export function MultiSelectBar({ hidden = false }: { hidden?: boolean }) {
         z: wrapped.z,
         html: wrapped.html,
       })
-      useStore.getState().upsertFrame(created)
+      const state = useStore.getState()
+      if (session.disposed || state.canvas?.id !== targetCanvasId) return
+      state.upsertFrame(created)
       recordCreate(created)
-      useStore.getState().select(created.id)
+      const initialSet = new Set(initialSelection)
+      const selectionUnchanged =
+        state.activePageId === targetPageId &&
+        state.selectedIds.length === initialSelection.length &&
+        new Set(state.selectedIds).size === initialSet.size &&
+        state.selectedIds.every((id) => initialSet.has(id))
+      if (selectionUnchanged) {
+        state.select(created.id)
+      }
     } catch (error) {
+      if (session.disposed || useStore.getState().canvas?.id !== targetCanvasId) return
       useStore.getState().pushNotice(errorMessage(error, t('stage.sectionCreateFailed')))
     } finally {
       setWrapping(false)

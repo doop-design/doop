@@ -493,6 +493,33 @@ export function moveSectionDelta(
   ]
 }
 
+/** Expand a drag selection with unlocked frames contained inside any unlocked selected section. */
+export function expandDragSelectionWithSections(
+  frames: readonly SectionFrameLike[],
+  selectedIds: readonly string[],
+): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  const add = (id: string) => {
+    if (seen.has(id)) return
+    seen.add(id)
+    result.push(id)
+  }
+
+  for (const id of selectedIds) add(id)
+
+  const byId = new Map(frames.map((frame) => [frame.id, frame]))
+  for (const id of [...result]) {
+    const frame = byId.get(id)
+    if (!frame || frame.locked || !isSectionFrame(frame)) continue
+    for (const child of framesInsideSection(frame, frames)) {
+      if (!child.locked) add(child.id)
+    }
+  }
+
+  return result
+}
+
 export interface FrameThemeChange {
   frameId: string
   before: { html: string }

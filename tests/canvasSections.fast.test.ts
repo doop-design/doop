@@ -8,6 +8,7 @@ import {
   SECTION_COLOR_PRESETS,
   SECTION_STATUS_STYLES,
   createSectionHtml,
+  expandDragSelectionWithSections,
   framesInsideSection,
   isSectionFrame,
   moveSectionDelta,
@@ -279,5 +280,59 @@ describe('moveSectionDelta', () => {
     const child = makeFrame('c', 50, 50, 100, 100)
     expect(moveSectionDelta(section, [section, child], 0, 0)).toEqual([])
     expect(moveSectionDelta({ ...section, locked: true }, [section, child], 40, 40)).toEqual([])
+  })
+})
+
+describe('expandDragSelectionWithSections', () => {
+  it('includes unlocked children of an unlocked selected section while excluding locked children and outside frames', () => {
+    const section = makeSection('sec', 0, 0, 600, 500, {}, { z: 1 })
+    const childA = makeFrame('a', 50, 50, 120, 100, { z: 2 })
+    const lockedChild = makeFrame('locked', 220, 50, 120, 100, { z: 2, locked: true })
+    const childB = makeFrame('b', 50, 220, 120, 100, { z: 2 })
+    const outside = makeFrame('outside', 900, 50, 120, 100, { z: 2 })
+    const all = [section, childA, lockedChild, childB, outside]
+
+    expect(expandDragSelectionWithSections(all, ['sec'])).toEqual(['sec', 'a', 'b'])
+  })
+
+  it('does not expand a locked selected section', () => {
+    const lockedSection = makeSection('sec', 0, 0, 600, 500, {}, { z: 1, locked: true })
+    const child = makeFrame('child', 50, 50, 120, 100, { z: 2 })
+    expect(expandDragSelectionWithSections([lockedSection, child], ['sec'])).toEqual(['sec'])
+  })
+
+  it('expands nested sections transitively and skips locked nested children', () => {
+    const outer = makeSection('outer', 0, 0, 1000, 800, {}, { z: 1 })
+    const inner = makeSection('inner', 600, 100, 600, 400, {}, { z: 2 }) // center (900, 300) -> inside outer
+    const deep = makeFrame('deep', 1050, 150, 120, 120, { z: 3 }) // center (1110, 210) -> outside outer, inside inner
+    const deepLocked = makeFrame('deep-locked', 1050, 300, 120, 120, { z: 3, locked: true })
+    const outerSibling = makeFrame('outer-child', 100, 150, 120, 120, { z: 2 })
+    const outside = makeFrame('outside', 1400, 100, 100, 100, { z: 2 })
+    const all = [outer, inner, deep, deepLocked, outerSibling, outside]
+
+    expect(expandDragSelectionWithSections(all, ['outer'])).toEqual(['outer', 'inner', 'outer-child', 'deep'])
+  })
+
+  it('leaves non-section selections untouched and preserves unknown IDs', () => {
+    const a = makeFrame('a', 0, 0, 200, 200, { z: 1 })
+    const b = makeFrame('b', 40, 40, 80, 80, { z: 2 })
+    expect(expandDragSelectionWithSections([a, b], ['a', 'missing'])).toEqual(['a', 'missing'])
+    expect(expandDragSelectionWithSections([a, b], [])).toEqual([])
+  })
+
+  it('deduplicates selected IDs and already-selected children while preserving order', () => {
+    const section = makeSection('sec', 0, 0, 600, 500, {}, { z: 1 })
+    const childA = makeFrame('a', 50, 50, 120, 100, { z: 2 })
+    const childB = makeFrame('b', 250, 50, 120, 100, { z: 2 })
+    const solo = makeFrame('solo', 800, 50, 120, 100, { z: 2 })
+    const all = [section, childA, childB, solo]
+
+    expect(expandDragSelectionWithSections(all, ['child-missing', 'b', 'sec', 'b', 'sec', 'solo'])).toEqual([
+      'child-missing',
+      'b',
+      'sec',
+      'solo',
+      'a',
+    ])
   })
 })
