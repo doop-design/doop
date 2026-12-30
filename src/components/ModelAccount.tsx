@@ -6,7 +6,7 @@ import { useLocalAgent } from '../lib/localAgent'
 import { posthog } from '../lib/posthog'
 import { isDesktopShell } from '../lib/shell'
 import { CliAgentRow, useCliAgentConnected } from './CliAgentRow'
-import { AvailableRow, ConnectionSection } from './ConnectionTable'
+import { AvailableRow, ConnectionRow, ConnectionSection } from './ConnectionTable'
 import { CustomProviderForm } from './CustomProviderForm'
 import { LocalClaudeRow } from './LocalClaude'
 import { ChatgptRow } from './models/ChatgptRow'
@@ -113,6 +113,36 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       const node = <CustomProviderRow key={kind} page={page} account={account} custom={custom} onEdit={onEdit} />
       return [{ connected: true, node }]
     }),
+    ...(view.antigravityCloud
+      ? [
+          {
+            connected: true,
+            node: (
+              <ConnectionRow
+                key="antigravity-cloud"
+                mark={<AppIcon brand="gemini" />}
+                name="Antigravity"
+                sub={
+                  view.antigravityCloud.tier
+                    ? `${t('models.antigravityCloudShort')} · ${view.antigravityCloud.tier}`
+                    : t('models.antigravityCloudShort')
+                }
+                state="on"
+                isDefault={page.isDefault('antigravity-cloud')}
+                busy={page.busy}
+                model={
+                  view.antigravityCloud.defaultModel ? (
+                    <span className="block truncate text-right text-label text-ink-faint max-md:text-left">
+                      {view.antigravityCloud.defaultModel}
+                    </span>
+                  ) : null
+                }
+                onMakeDefault={() => void page.makeDefault('antigravity-cloud')}
+              />
+            ),
+          },
+        ]
+      : []),
   ]
   /* A connected custom provider must leave room to add another. */
   if (view.customProviders !== false) {

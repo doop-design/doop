@@ -24,6 +24,7 @@ export const models: Catalog['models'] = {
   openaiKeyShort: 'Pague por token',
   openrouterKeyShort: 'Kimi, Qwen, GLM, DeepSeek e mais',
   geminiKeyShort: 'Gemini, mais imagens com Nano Banana',
+  antigravityCloudShort: 'Worker Antigravity na nuvem — assinatura Google e imagens Nano Banana',
   deepseekKeyShort: 'DeepSeek V4, com a sua própria chave',
   kimiKeyShort: 'Kimi K3, com a sua própria chave',
   kimiCodeShort: 'Sua assinatura do Kimi, com uma chave do Kimi Code',

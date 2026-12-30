@@ -46,6 +46,8 @@ export interface ModelAccounts {
   menus: Partial<Record<ModelAccountKind, ModelOption[]>>
   /** false when the server has switched custom providers off */
   customProviders?: boolean
+  /** operator-configured Antigravity ACP sidecar for this account */
+  antigravityCloud?: { tier?: string; defaultModel?: string }
 }
 
 /** The connected provider's live model list, or the curated menu when the

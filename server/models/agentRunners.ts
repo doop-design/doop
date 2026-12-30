@@ -188,9 +188,21 @@ export async function listRunners(userId: string): Promise<AgentRunners> {
 /** The view every account route answers with. */
 export async function accountsView(userId: string): Promise<ModelAccounts> {
   const { connections, subMenu } = await connectionsWithMenu(userId)
+  const agyWorker = antigravityCloudWorkerFor(userId)
+  let antigravityCloud: ModelAccounts['antigravityCloud']
+  if (agyWorker) {
+    const catalog = await antigravityCloudRuns.fetchModels(agyWorker)
+    const defaultId = catalog.defaultModel ?? catalog.models[0]?.id
+    const defaultModel = catalog.models.find((m) => m.id === defaultId)?.name ?? defaultId
+    antigravityCloud = {
+      ...(catalog.tier ? { tier: catalog.tier } : {}),
+      ...(defaultModel ? { defaultModel } : {}),
+    }
+  }
   return {
     accounts: connections.accounts.map(statusOf),
     ...(connections.default ? { default: connections.default } : {}),
+    ...(antigravityCloud ? { antigravityCloud } : {}),
     chatgptEnabled: chatgptConnectEnabled(),
     mistralSubEnabled: mistralSubConnectEnabled(),
     menus: {

@@ -52,7 +52,7 @@ const IMAGE_CLI_RESULT_SCHEMA = z.object({
   response: z.string().optional(),
 })
 
-type RunResult = { success: boolean; text: string }
+type RunResult = { success: boolean; text: string; limitReached?: boolean }
 type ImageResult = { ok: true; mime: string; data: string } | { ok: false; status: number; error: string }
 type CommandSpec = { executable: string; args: string[] }
 
@@ -164,6 +164,9 @@ export async function runAntigravityAcp(
       let sessionId: string | undefined
       let buffer = ''
       let text = ''
+      let turns = 1
+      let anonToolSeq = 0
+      const pendingTools = new Set<string>()
       const toolMeta = new Map<string, { name?: string; args?: unknown }>()
 
       const finish = (result: RunResult) => {
@@ -249,6 +252,7 @@ export async function runAntigravityAcp(
           } else if (kind === 'tool_call') {
             text = ''
             const id = typeof update.toolCallId === 'string' ? update.toolCallId : undefined
+            pendingTools.add(id ?? `anon-${++anonToolSeq}`)
             if (id) {
               toolMeta.set(id, {
                 name: typeof update.name === 'string' ? update.name : undefined,
@@ -267,6 +271,27 @@ export async function runAntigravityAcp(
                 success: false,
                 text: 'Antigravity attempted a disallowed tool outside Doop MCP.',
               })
+              return
+            }
+            if (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled') {
+              if (id && pendingTools.has(id)) {
+                pendingTools.delete(id)
+              } else if (pendingTools.size > 0) {
+                const first = pendingTools.values().next().value
+                if (first !== undefined) pendingTools.delete(first)
+              }
+              if (pendingTools.size === 0) {
+                if (turns >= job.maxTurns) {
+                  if (sessionId) send({ method: 'session/cancel', params: { sessionId } })
+                  finish({
+                    success: false,
+                    limitReached: true,
+                    text: text.trim() || 'Antigravity reached its turn limit.',
+                  })
+                  return
+                }
+                turns += 1
+              }
             }
           }
           return
@@ -327,7 +352,32 @@ export async function runAntigravityAcp(
         } else if (msg.id === 3) {
           sendPrompt()
         } else if (msg.id === 4) {
-          finish({ success: true, text: text.trim() || 'Done.' })
+          const stopReason = typeof result.stopReason === 'string' ? result.stopReason : undefined
+          if (stopReason === 'end_turn') {
+            finish({ success: true, text: text.trim() || 'Done.' })
+          } else if (stopReason === 'max_turn_requests') {
+            finish({
+              success: false,
+              limitReached: true,
+              text: text.trim() || 'Antigravity reached its turn limit.',
+            })
+          } else if (stopReason === 'max_tokens') {
+            finish({
+              success: false,
+              text: text.trim() || 'Antigravity stopped at the response token limit.',
+            })
+          } else if (stopReason === 'refusal') {
+            finish({
+              success: false,
+              text: text.trim() || 'Antigravity refused to complete this request.',
+            })
+          } else {
+            finish({
+              success: false,
+              text:
+                text.trim() || `Antigravity stopped before completing the turn${stopReason ? ` (${stopReason})` : ''}.`,
+            })
+          }
         }
       }
 

@@ -21,6 +21,7 @@ vi.mock('../server/models/modelAccounts.ts', async (importOriginal) => ({
 }))
 vi.mock('../server/models/localAgentRuns.ts', () => ({ localAgentRuns: { online: mocks.online, start: vi.fn() } }))
 import { accountsView, cliAgentModels, listRunners } from '../server/models/agentRunners.ts'
+import { antigravityCloudRuns } from '../server/models/antigravityCloudRuns.ts'
 import { accountWithPick, type ModelAccount } from '../server/models/modelAccounts.ts'
 import { resolveDefault } from '../server/models/agentDefaults.ts'
 
@@ -145,6 +146,27 @@ describe('accountsView', () => {
       ['gemini-key', false],
     ])
     expect(JSON.stringify(view)).not.toContain('AIza')
+    expect(view.antigravityCloud).toBeUndefined()
+  })
+
+  it('includes antigravityCloud metadata when an Antigravity worker is configured', async () => {
+    mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
+    mocks.accounts.mockResolvedValue([chatgpt])
+    stubEnv(
+      'DOOP_ANTIGRAVITY_WORKERS',
+      JSON.stringify({ alice: { url: 'http://agy-worker:4402', token: 'a'.repeat(32) } }),
+    )
+    const spy = vi.spyOn(antigravityCloudRuns, 'fetchModels').mockResolvedValue({
+      models: [{ id: 'gemini-4-neon', name: 'Gemini Neon', blurb: '', efforts: ['low', 'high'] }],
+      defaultModel: 'gemini-4-neon',
+      tier: 'Google AI Ultra',
+    })
+    try {
+      const view = await accountsView('alice')
+      expect(view.antigravityCloud).toEqual({ tier: 'Google AI Ultra', defaultModel: 'Gemini Neon' })
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 

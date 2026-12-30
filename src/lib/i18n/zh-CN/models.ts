@@ -24,6 +24,7 @@ export const models: Catalog['models'] = {
   openaiKeyShort: '按 Token 计费',
   openrouterKeyShort: 'Kimi、Qwen、GLM、DeepSeek 等模型',
   geminiKeyShort: 'Gemini 及 Nano Banana 图像生成',
+  antigravityCloudShort: 'Antigravity 云端工作器 — Google 订阅及 Nano Banana 图像生成',
   deepseekKeyShort: 'DeepSeek V4，使用你自己的密钥',
   kimiKeyShort: 'Kimi K3，使用你自己的密钥',
   mistralKeyShort: 'Mistral Large 4，使用你自己的密钥',

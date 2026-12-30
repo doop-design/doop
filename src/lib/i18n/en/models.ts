@@ -24,6 +24,7 @@ export const models = {
   openaiKeyShort: 'Pay per token',
   openrouterKeyShort: 'Kimi, Qwen, GLM, DeepSeek and more',
   geminiKeyShort: 'Gemini, plus Nano Banana images',
+  antigravityCloudShort: 'Antigravity cloud worker — Google subscription + Nano Banana images',
   deepseekKeyShort: 'DeepSeek V4, with your own key',
   kimiKeyShort: 'Kimi K3, with your own key',
   mistralKeyShort: 'Mistral Large 4, with your own key',

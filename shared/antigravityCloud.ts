@@ -37,6 +37,7 @@ export type AntigravityCloudJob = z.infer<typeof antigravityCloudJobSchema>
 export const antigravityCloudResultSchema = z.object({
   success: z.boolean(),
   text: z.string().max(100_000),
+  limitReached: z.boolean().optional(),
 })
 
 export const antigravityModelOptionSchema = z.object({
