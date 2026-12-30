@@ -1643,7 +1643,15 @@ describe('an agent’s write into a frame another agent streams into', () => {
       await writes(frame)
       expect(actions.isFrameMidStream(frame.id)).toBe(false)
       const html = frame.html.replace(/ data-doop-(?:id|part)="[^"]*"/g, '')
-      return { html, issues: actions.peekComponentIssues(frame.id) }
+      /* each call makes a frame of its own: keep its id out of the comparison */
+      const issues = actions
+        .peekComponentIssues(frame.id)
+        .map((issue) =>
+          issue.code === 'instance_removed'
+            ? { ...issue, message: issue.message.replace(`(${frame.id})`, '(frame)') }
+            : issue,
+        )
+      return { html, issues }
     }
     const settled = await outcome(() => settleIdleStreams())
     expect(settled.html).toMatch(writes === place ? /<p>Rest<\/p>.*class="card"/s : '<h1>Edited</h1>')

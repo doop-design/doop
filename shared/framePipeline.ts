@@ -7,6 +7,7 @@ import {
   derivePropsAndSlots,
   expandUses,
   findMarked,
+  placedInstances,
   prepareInstances,
   renderInstance,
   reviveLostUses,
@@ -323,6 +324,7 @@ export function prepareFrameHtml(
   priorHtml = '',
   { refuseUnclosed = false }: PrepareOptions = {},
 ): PreparedHtml {
+  const rerender = incoming === priorHtml
   /* a reference kept as a placeholder (its component could not render when the frame was
      read, shared/frameWake.ts) is a reference again once that component can */
   incoming = reviveLostUses(incoming, (ref, use) => {
@@ -348,7 +350,7 @@ export function prepareFrameHtml(
     const html = syncComponentHead(instances, closureOf(usedComponentIds(instances), store))
     return {
       html,
-      issues: dedupeIssues([...ctx.issues, ...removedInstances(priorHtml, html)]),
+      issues: dedupeIssues([...ctx.issues, ...(rerender ? [] : removedInstances(priorHtml, html))]),
       changed: mains.changed,
       moved: mains.moved,
       adopted: adoption.added,
@@ -377,8 +379,11 @@ const INSTANCE_ID = new RegExp(`\\s${DOOP_ATTR.instance}="[^"]+"`, 'g')
  *  after, or as much of it as differs. */
 export function removedInstances(prior: string, next: string): ComponentIssue[] {
   if (!prior.includes(DOOP_ATTR.instance)) return []
-  const before = prior.match(INSTANCE_ID)?.length ?? 0
-  const after = next.match(INSTANCE_ID)?.length ?? 0
+  const beforeAll = prior.match(INSTANCE_ID)?.length ?? 0
+  const afterAll = next.match(INSTANCE_ID)?.length ?? 0
+  if (afterAll >= beforeAll) return []
+  const before = placedInstances(prior)
+  const after = placedInstances(next)
   if (after >= before) return []
   const gone = before - after
   return [

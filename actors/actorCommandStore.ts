@@ -30,7 +30,7 @@ import {
   type StreamStore,
 } from '../shared/streamCommands.ts'
 import type { FrameApproval } from '../shared/types.ts'
-import type { ComponentDef, ComponentIssue } from '../shared/components.ts'
+import { withIssueOrigin, type ComponentDef, type ComponentIssue } from '../shared/components.ts'
 import {
   dedupeIssues,
   prepareFrameDocument,
@@ -227,7 +227,12 @@ export class ActorCommandStore
     const supplies = this.supplies()
     const finish = (composed: string) => withCanvasSupplies(composed, supplies)
     const prepared = prepareFrameDocument(this, frameId, html, by, prior, finish, options)
-    return { ...prepared, issues: dedupeIssues([...carried, ...prepared.issues]) }
+    const issues = withIssueOrigin(
+      dedupeIssues([...carried, ...prepared.issues]),
+      this.frame(frameId) ?? { id: frameId },
+      prepared.changed,
+    )
+    return { ...prepared, issues }
   }
 
   insertFrame(frame: FrameFields, html: WrittenHtml): void {

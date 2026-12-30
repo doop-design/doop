@@ -4,6 +4,7 @@ vi.mock('../server/db/persist.ts', async () => (await import('./support/persistS
 
 import { store } from '../server/canvas/store.ts'
 import * as actions from '../server/canvas/actions.ts'
+import { recordPrepared } from '../server/canvas/actions/components.ts'
 import * as propagation from '../server/canvas/frames/propagation.ts'
 import { blankComponent, contextFor } from '../server/canvas/components/components.ts'
 import { compactDocument } from '../server/canvas/components/componentEngine.ts'
@@ -12,6 +13,7 @@ import { findComponentCandidates } from '../server/canvas/components/componentCa
 import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { removedInstances } from '../shared/framePipeline.ts'
 import { streamChunk } from './support/streamChunk.ts'
 import { changeInstances } from '../server/canvas/frames/frameInstances.ts'
 
@@ -418,6 +420,27 @@ describe('losing things', () => {
     actions.updateFrame(page.id, { html: doc(`<doop-use component="Button"></doop-use>`) }, actor)
     actions.updateFrame(page.id, { html: doc('<button>flat</button>') }, actor)
     expect(actions.takeComponentIssues(page.id).some((i) => i.code === 'instance_removed')).toBe(true)
+  })
+
+  it('does not count nested or main-expanded instances as removed', () => {
+    const outer = `<div ${DOOP_ATTR.instance}="one"><span ${DOOP_ATTR.instance}="two">a</span><span ${DOOP_ATTR.instance}="three">b</span></div>`
+    const fewer = `<div ${DOOP_ATTR.instance}="one"></div>`
+    expect(removedInstances(outer, fewer)).toEqual([])
+    expect(removedInstances(outer, '<div>plain</div>')).toHaveLength(1)
+    const main = `<div ${DOOP_ATTR.component}="c1"><span ${DOOP_ATTR.instance}="a"></span><span ${DOOP_ATTR.instance}="b"></span></div>`
+    expect(removedInstances(main, `<div ${DOOP_ATTR.component}="c1"></div>`)).toEqual([])
+  })
+
+  it('names the frame and the component a removed-instance note came from', () => {
+    const { canvas, def, mainFrame } = setup()
+    recordPrepared(canvas.id, mainFrame.id, actor.name, {
+      issues: [{ code: 'instance_removed', message: '2 component instances are gone from this frame.' }],
+      changed: [current(canvas.id, def.id)],
+      moved: [],
+      adopted: [],
+    })
+    const [issue] = actions.takeComponentIssues(mainFrame.id)
+    expect(issue?.message).toContain(`in frame “Main” (${mainFrame.id}) after updating “Button”`)
   })
 })
 

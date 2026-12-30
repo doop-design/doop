@@ -1931,6 +1931,24 @@ export interface Located {
 }
 
 /** Outermost elements with a marker, by source range. Nothing below a found one is visited. */
+/** Instances a frame places itself: outermost ones outside any component's main. Re-expanding a
+ *  main can change how many nested instances it holds without anything being removed. */
+export function placedInstances(html: string): number {
+  const fragment = parseFragment(html)
+  let count = 0
+  const stack: Tree.ChildNode[] = [...fragment.childNodes]
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isElement(node)) continue
+    if (attrOf(node, DOOP_ATTR.instance) !== undefined) {
+      count++
+      continue
+    }
+    if (attrOf(node, DOOP_ATTR.component) !== undefined) continue
+    for (const child of node.childNodes) stack.push(child)
+  }
+  return count
+}
+
 export function findMarked(html: string | Tree.Document, attribute: string): Located[] {
   const doc = typeof html === 'string' ? parse(html, { sourceCodeLocationInfo: true }) : html
   const found: Located[] = []

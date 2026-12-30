@@ -323,6 +323,21 @@ export interface ComponentIssue {
   inOverride?: boolean
 }
 
+/** Name the frame (and component update, when one drove the write) a removed-instance note
+ *  is about, so a reader knows where to look. Every other issue is left as it is. */
+export function withIssueOrigin(
+  issues: ComponentIssue[],
+  frame: { id: string; name?: string },
+  changed: readonly Pick<ComponentDef, 'name'>[] = [],
+): ComponentIssue[] {
+  if (!issues.some((issue) => issue.code === 'instance_removed')) return issues
+  const where = frame.name ? `in frame “${frame.name}” (${frame.id})` : `in frame ${frame.id}`
+  const updating = changed.length ? ` after updating ${changed.map((def) => `“${def.name}”`).join(', ')}` : ''
+  return issues.map((issue) =>
+    issue.code === 'instance_removed' ? { ...issue, message: `${where}${updating}: ${issue.message}` } : issue,
+  )
+}
+
 /** Names passed through from the containing template in an expanded instance. */
 export function inheritedNames(raw: string): string[] | undefined {
   try {

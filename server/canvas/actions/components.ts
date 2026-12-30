@@ -1,6 +1,6 @@
 import { inTransaction, postCommit } from '../../db/writes/journal.ts'
 import { dedupeIssues, prepareFrameDocument, type PreparedHtml } from '../components/components.ts'
-import type { ComponentDef, ComponentIssue } from '../../../shared/components.ts'
+import { withIssueOrigin, type ComponentDef, type ComponentIssue } from '../../../shared/components.ts'
 import { store } from '../store.ts'
 import type { PrepareOptions } from '../../../shared/framePipeline.ts'
 import { withCanvasFaces } from '../frames/canvasFaces.ts'
@@ -76,7 +76,11 @@ export function recordPrepared<Prepared extends Omit<PreparedHtml, 'html'>>(
   prepared: Prepared,
   carried: readonly ComponentIssue[] = [],
 ) {
-  const issues = dedupeIssues([...carried, ...prepared.issues])
+  const issues = withIssueOrigin(
+    dedupeIssues([...carried, ...prepared.issues]),
+    store.getFrame(frameId) ?? { id: frameId },
+    prepared.changed,
+  )
   if (issues.length) setKey(componentIssues, frameId, issues)
   else dropKey(componentIssues, frameId)
   /* no new revision, so no propagation either: only "Go to main" needs to hear of it */
