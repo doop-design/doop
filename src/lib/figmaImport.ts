@@ -139,6 +139,7 @@ export interface FigmaNode {
   readonly paddingLeft?: number
   readonly layoutSizingHorizontal?: 'FIXED' | 'HUG' | 'FILL'
   readonly layoutSizingVertical?: 'FIXED' | 'HUG' | 'FILL'
+  readonly layoutPositioning?: 'AUTO' | 'ABSOLUTE'
   readonly layoutGrow?: number
   readonly layoutAlign?: 'MIN' | 'CENTER' | 'MAX' | 'STRETCH' | 'INHERIT'
   // Paints & borders
@@ -285,19 +286,22 @@ function firstSolidColor(paints: readonly FigmaPaint[] | undefined): string | nu
 function applyFills(styles: Map<string, string>, fills: readonly FigmaPaint[]) {
   if (!fills.length) return
   // Figma draws later fills on top of earlier ones; CSS background lists front-most layer first.
-  const ordered = [...fills].reverse()
-  const layers = ordered.map(paintToCssLayer).filter((layer): layer is string => layer !== null)
+  const layers: { css: string; type: FigmaPaint['type'] }[] = []
+  for (let i = fills.length - 1; i >= 0; i--) {
+    const paint = fills[i]!
+    const css = paintToCssLayer(paint)
+    if (css !== null) layers.push({ css, type: paint.type })
+  }
   if (layers.length === 0) return
 
-  if (layers.length === 1 && ordered[0]?.type === 'SOLID') {
-    styles.set('background-color', layers[0]!)
+  if (layers.length === 1 && layers[0]!.type === 'SOLID') {
+    styles.set('background-color', layers[0]!.css)
     return
   }
 
-  const cssLayers = layers.map((layer, index) => {
-    const paint = ordered[index]
-    return paint?.type === 'SOLID' ? `linear-gradient(${layer}, ${layer})` : layer
-  })
+  const cssLayers = layers.map((layer) =>
+    layer.type === 'SOLID' ? `linear-gradient(${layer.css}, ${layer.css})` : layer.css,
+  )
   styles.set('background', cssLayers.join(', '))
 }
 
@@ -356,6 +360,25 @@ function applyEffects(styles: Map<string, string>, node: FigmaNode, isText: bool
   }
   if (shadows.length > 0) {
     styles.set(isText ? 'text-shadow' : 'box-shadow', shadows.join(', '))
+  }
+}
+
+function applySvgEffects(styles: Map<string, string>, node: FigmaNode) {
+  const filters: string[] = []
+  for (const effect of node.effects ?? []) {
+    if (effect.visible === false) continue
+    if (effect.type === 'DROP_SHADOW') {
+      const color = effect.color ? formatColor(effect.color) : 'rgba(0, 0, 0, 0.25)'
+      const ox = formatPx(effect.offset?.x ?? 0)
+      const oy = formatPx(effect.offset?.y ?? 0)
+      const blur = formatPx(effect.radius ?? 0)
+      filters.push(`drop-shadow(${ox} ${oy} ${blur} ${color})`)
+    } else if (effect.type === 'LAYER_BLUR' && effect.radius) {
+      filters.push(`blur(${formatPx(effect.radius)})`)
+    }
+  }
+  if (filters.length > 0) {
+    styles.set('filter', filters.join(' '))
   }
 }
 
@@ -424,6 +447,8 @@ function applySizing(styles: Map<string, string>, node: FigmaNode, parentLayout:
   const bounds = nodeBounds(node)
   const hMode = node.layoutSizingHorizontal
   const vMode = node.layoutSizingVertical
+  let hasFixedWidth = false
+  let hasFixedHeight = false
 
   if (hMode === 'FILL') {
     if (parentLayout === 'HORIZONTAL') styles.set('flex', '1 1 0%')
@@ -433,12 +458,17 @@ function applySizing(styles: Map<string, string>, node: FigmaNode, parentLayout:
     }
   } else if (hMode === 'HUG') {
     styles.set('width', 'fit-content')
-  } else if (
-    bounds &&
-    bounds.width >= 0 &&
-    !(node.type === 'TEXT' && (node.textAutoResize ?? node.style?.textAutoResize) === 'WIDTH_AND_HEIGHT')
-  ) {
-    styles.set('width', formatPx(bounds.width))
+  } else {
+    if (
+      bounds &&
+      bounds.width >= 0 &&
+      !(node.type === 'TEXT' && (node.textAutoResize ?? node.style?.textAutoResize) === 'WIDTH_AND_HEIGHT')
+    ) {
+      styles.set('width', formatPx(bounds.width))
+      hasFixedWidth = hMode === 'FIXED' || (!hMode && node.layoutGrow !== 1)
+    } else if (hMode === 'FIXED') {
+      hasFixedWidth = true
+    }
   }
 
   if (vMode === 'FILL') {
@@ -449,15 +479,24 @@ function applySizing(styles: Map<string, string>, node: FigmaNode, parentLayout:
     }
   } else if (vMode === 'HUG') {
     styles.set('height', 'fit-content')
-  } else if (
-    bounds &&
-    bounds.height >= 0 &&
-    !(
-      node.type === 'TEXT' &&
-      ['HEIGHT', 'WIDTH_AND_HEIGHT'].includes(node.textAutoResize ?? node.style?.textAutoResize ?? '')
-    )
-  ) {
-    styles.set('height', formatPx(bounds.height))
+  } else {
+    if (
+      bounds &&
+      bounds.height >= 0 &&
+      !(
+        node.type === 'TEXT' &&
+        ['HEIGHT', 'WIDTH_AND_HEIGHT'].includes(node.textAutoResize ?? node.style?.textAutoResize ?? '')
+      )
+    ) {
+      styles.set('height', formatPx(bounds.height))
+      hasFixedHeight = vMode === 'FIXED' || (!vMode && node.layoutGrow !== 1)
+    } else if (vMode === 'FIXED') {
+      hasFixedHeight = true
+    }
+  }
+
+  if ((parentLayout === 'HORIZONTAL' && hasFixedWidth) || (parentLayout === 'VERTICAL' && hasFixedHeight)) {
+    styles.set('flex-shrink', '0')
   }
 
   if (!hMode && !vMode) {
@@ -524,25 +563,103 @@ function collectVectorPaths(node: FigmaNode): {
   return { fills, strokes }
 }
 
+interface ImportContext {
+  nextGradientId: number
+}
+
+function renderGradientStops(paint: FigmaGradientPaint): string {
+  const paintOpacity = paint.opacity ?? 1
+  return paint.gradientStops
+    .map((stop) => {
+      const stopColor = formatColor({ r: stop.color.r, g: stop.color.g, b: stop.color.b, a: 1 })
+      const stopOpacity = clamp01((stop.color.a ?? 1) * paintOpacity)
+      const opacityAttr = stopOpacity < 0.999 ? ` stop-opacity="${round(stopOpacity)}"` : ''
+      return `<stop offset="${round(clamp01(stop.position) * 100)}%" stop-color="${escapeHtml(stopColor)}"${opacityAttr} />`
+    })
+    .join('')
+}
+
+function svgPaintFill(
+  paints: readonly FigmaPaint[] | undefined,
+  context: ImportContext,
+): { fill: string; def: string | null } {
+  for (let i = (paints?.length ?? 0) - 1; i >= 0; i--) {
+    const paint = paints![i]!
+    if (paint.visible === false) continue
+    if (paint.type === 'SOLID' && 'color' in paint) {
+      return { fill: formatColor(paint.color, paint.opacity ?? 1), def: null }
+    }
+    if (paint.type === 'GRADIENT_LINEAR' && 'gradientStops' in paint && paint.gradientStops.length > 0) {
+      const id = `figma-grad-${++context.nextGradientId}`
+      let x1 = 0.5
+      let y1 = 0
+      let x2 = 0.5
+      let y2 = 1
+      if (paint.gradientHandlePositions && paint.gradientHandlePositions.length >= 2) {
+        const start = paint.gradientHandlePositions[0]!
+        const end = paint.gradientHandlePositions[1]!
+        x1 = round(start.x)
+        y1 = round(start.y)
+        x2 = round(end.x)
+        y2 = round(end.y)
+      } else if (paint.gradientTransform) {
+        const rad = ((linearGradientAngleDeg(paint) - 90) * Math.PI) / 180
+        const dx = Math.cos(rad) * 0.5
+        const dy = Math.sin(rad) * 0.5
+        x1 = round(0.5 - dx)
+        y1 = round(0.5 - dy)
+        x2 = round(0.5 + dx)
+        y2 = round(0.5 + dy)
+      }
+      return {
+        fill: `url(#${id})`,
+        def: `<linearGradient id="${id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${renderGradientStops(paint)}</linearGradient>`,
+      }
+    }
+    if (paint.type === 'GRADIENT_RADIAL' && 'gradientStops' in paint && paint.gradientStops.length > 0) {
+      const id = `figma-grad-${++context.nextGradientId}`
+      let cx = 0.5
+      let cy = 0.5
+      let r = 0.5
+      if (paint.gradientHandlePositions && paint.gradientHandlePositions.length >= 2) {
+        const center = paint.gradientHandlePositions[0]!
+        const edge = paint.gradientHandlePositions[1]!
+        cx = round(center.x)
+        cy = round(center.y)
+        r = round(Math.hypot(edge.x - center.x, edge.y - center.y) || 0.5)
+      }
+      return {
+        fill: `url(#${id})`,
+        def: `<radialGradient id="${id}" cx="${cx}" cy="${cy}" r="${r}">${renderGradientStops(paint)}</radialGradient>`,
+      }
+    }
+  }
+  return { fill: 'none', def: null }
+}
+
 function renderVectorSvg(
   node: FigmaNode,
   styles: Map<string, string>,
   options: Required<Pick<FigmaImportOptions, 'includeLayerNames'>>,
+  context: ImportContext,
 ): string {
   const bounds = nodeBounds(node)
   const w = Math.max(1, round(bounds?.width ?? 24))
   const minLineHeight = node.type === 'LINE' ? Math.max(1, node.strokeWeight ?? 1) : 1
   const h = Math.max(minLineHeight, round(bounds?.height ?? (node.type === 'LINE' ? minLineHeight : 24)))
   if (node.type === 'LINE') styles.set('height', formatPx(h))
-  const fillColor = firstSolidColor(node.fills) ?? 'none'
+  const fillPaint = svgPaintFill(node.fills, context)
+  const fillColor = fillPaint.fill
   const strokeColor = firstSolidColor(node.strokes) ?? (node.type === 'LINE' ? '#111111' : 'none')
   const strokeWeight = node.strokeWeight ?? (node.type === 'LINE' ? 1 : 0)
 
   const geometry = collectVectorPaths(node)
   const elements: string[] = []
+  let usesFillPaint = false
 
   if (geometry.fills.length > 0 || geometry.strokes.length > 0) {
     for (const path of geometry.fills) {
+      usesFillPaint = true
       const ruleAttr = path.rule ? ` fill-rule="${path.rule}"` : ''
       const strokeAttrs =
         geometry.strokes.length === 0 && strokeColor !== 'none' && strokeWeight > 0
@@ -551,8 +668,10 @@ function renderVectorSvg(
       elements.push(`<path d="${escapeHtml(path.d)}" fill="${escapeHtml(fillColor)}"${ruleAttr}${strokeAttrs} />`)
     }
     for (const path of geometry.strokes) {
+      const strokeFill = strokeColor === 'none' ? fillColor : strokeColor
+      if (strokeColor === 'none') usesFillPaint = true
       elements.push(
-        `<path d="${escapeHtml(path.d)}" fill="${escapeHtml(strokeColor === 'none' ? fillColor : strokeColor)}"${path.rule ? ` fill-rule="${path.rule}"` : ''} />`,
+        `<path d="${escapeHtml(path.d)}" fill="${escapeHtml(strokeFill)}"${path.rule ? ` fill-rule="${path.rule}"` : ''} />`,
       )
     }
   } else if (node.type === 'LINE') {
@@ -561,6 +680,7 @@ function renderVectorSvg(
       `<line x1="0" y1="${y}" x2="${w}" y2="${y}" stroke="${escapeHtml(strokeColor)}" stroke-width="${round(Math.max(1, strokeWeight))}" />`,
     )
   } else if (node.type === 'ELLIPSE') {
+    usesFillPaint = true
     const strokeAttrs =
       strokeColor !== 'none' && strokeWeight > 0
         ? ` stroke="${escapeHtml(strokeColor)}" stroke-width="${round(strokeWeight)}"`
@@ -570,7 +690,8 @@ function renderVectorSvg(
     )
   }
 
-  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" fill="none" xmlns="http://www.w3.org/2000/svg"${attrsFor(node, styles, options)}>${elements.join('')}</svg>`
+  const defs = usesFillPaint && fillPaint.def ? `<defs>${fillPaint.def}</defs>` : ''
+  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" fill="none" xmlns="http://www.w3.org/2000/svg"${attrsFor(node, styles, options)}>${defs}${elements.join('')}</svg>`
 }
 
 function renderTextNode(
@@ -641,16 +762,18 @@ function renderNode(
   parentBounds: FigmaRect | null,
   parentLayout: FigmaNode['layoutMode'],
   options: Required<Pick<FigmaImportOptions, 'includeLayerNames'>>,
+  context: ImportContext,
 ): string {
   if (node.visible === false) return ''
 
   const styles = new Map<string, string>()
   const bounds = nodeBounds(node)
-  const isChildOfAbsoluteParent = parentBounds !== null && (!parentLayout || parentLayout === 'NONE')
+  const parentIsAutoLayout = parentLayout === 'HORIZONTAL' || parentLayout === 'VERTICAL' || parentLayout === 'GRID'
+  const isAbsoluteChild = parentIsAutoLayout ? node.layoutPositioning === 'ABSOLUTE' : parentBounds !== null
 
-  if (isChildOfAbsoluteParent && bounds) {
-    const dx = node.absoluteBoundingBox ? bounds.x - parentBounds.x : (node.x ?? bounds.x)
-    const dy = node.absoluteBoundingBox ? bounds.y - parentBounds.y : (node.y ?? bounds.y)
+  if (isAbsoluteChild && bounds) {
+    const dx = node.absoluteBoundingBox && parentBounds ? bounds.x - parentBounds.x : (node.x ?? bounds.x)
+    const dy = node.absoluteBoundingBox && parentBounds ? bounds.y - parentBounds.y : (node.y ?? bounds.y)
     styles.set('position', 'absolute')
     styles.set('left', formatPx(dx))
     styles.set('top', formatPx(dy))
@@ -660,7 +783,7 @@ function renderNode(
     styles.set('opacity', String(round(clamp01(node.opacity))))
   }
 
-  applySizing(styles, node, parentLayout)
+  applySizing(styles, node, isAbsoluteChild ? 'NONE' : parentLayout)
 
   if (node.type === 'TEXT') {
     return renderTextNode(node, styles, options)
@@ -669,7 +792,8 @@ function renderNode(
   const geometry = collectVectorPaths(node)
   const hasVectorGeometry = geometry.fills.length > 0 || geometry.strokes.length > 0
   if (node.type === 'VECTOR' || node.type === 'LINE' || (node.type === 'ELLIPSE' && hasVectorGeometry)) {
-    return renderVectorSvg(node, styles, options)
+    applySvgEffects(styles, node)
+    return renderVectorSvg(node, styles, options, context)
   }
 
   applyFills(styles, visibleFills(node))
@@ -694,12 +818,13 @@ function renderNode(
 
   const children = (node.children ?? []).filter((child) => child.visible !== false)
   const isAutoLayout = node.layoutMode === 'HORIZONTAL' || node.layoutMode === 'VERTICAL' || node.layoutMode === 'GRID'
-  if (children.length > 0 && !isAutoLayout && !styles.has('position')) {
+  const hasAbsoluteChild = children.some((child) => child.layoutPositioning === 'ABSOLUTE')
+  if (children.length > 0 && (!isAutoLayout || hasAbsoluteChild) && !styles.has('position')) {
     styles.set('position', 'relative')
   }
 
   const childHtml = children
-    .map((child) => renderNode(child, bounds, node.layoutMode, options))
+    .map((child) => renderNode(child, bounds, node.layoutMode, options, context))
     .filter(Boolean)
     .join('\n')
 
@@ -716,7 +841,7 @@ function renderNode(
 export function importFigmaJson(root: FigmaNode, options: FigmaImportOptions = {}): string {
   const fullDocument = options.fullDocument ?? true
   const includeLayerNames = options.includeLayerNames ?? true
-  const body = renderNode(root, null, undefined, { includeLayerNames })
+  const body = renderNode(root, null, undefined, { includeLayerNames }, { nextGradientId: 0 })
 
   if (!fullDocument) return body
   const title = escapeHtml(options.title ?? root.name ?? 'Figma Import')

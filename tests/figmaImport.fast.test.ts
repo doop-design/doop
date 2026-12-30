@@ -211,4 +211,195 @@ describe('importFigmaJson', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
     expect(html).toContain('&lt;img src=x onerror=&quot;alert(2)&quot;&gt; &amp; &quot;quoted&quot;')
   })
+
+  it('keeps fill layer types paired after skipping unsupported paints in mixed fills', () => {
+    const node: FigmaNode = {
+      type: 'RECTANGLE',
+      name: 'Banner',
+      width: 300,
+      height: 100,
+      fills: [
+        { type: 'SOLID', color: { r: 1, g: 0, b: 0 } },
+        {
+          type: 'GRADIENT_LINEAR',
+          gradientHandlePositions: [
+            { x: 0, y: 0 },
+            { x: 1, y: 0 },
+          ],
+          gradientStops: [
+            { position: 0, color: { r: 0, g: 0, b: 1 } },
+            { position: 1, color: { r: 0, g: 1, b: 0 } },
+          ],
+        },
+        { type: 'IMAGE' },
+      ],
+    }
+
+    const html = importFigmaJson(node, { fullDocument: false })
+    expect(html).toContain(
+      'background: linear-gradient(90deg, #0000ff 0%, #00ff00 100%), linear-gradient(#ff0000, #ff0000)',
+    )
+    expect(html).not.toContain('linear-gradient(linear-gradient(')
+
+    const imageOverSolid: FigmaNode = {
+      type: 'RECTANGLE',
+      width: 100,
+      height: 100,
+      fills: [{ type: 'SOLID', color: { r: 0, g: 0.5, b: 1 } }, { type: 'IMAGE' }],
+    }
+    expect(importFigmaJson(imageOverSolid, { fullDocument: false })).toContain('background-color: #0080ff')
+  })
+
+  it('emits flex-shrink: 0 for fixed children along the flex parent main axis', () => {
+    const row: FigmaNode = {
+      type: 'FRAME',
+      name: 'Row',
+      layoutMode: 'HORIZONTAL',
+      children: [
+        { type: 'RECTANGLE', name: 'FixedIcon', width: 24, height: 24, layoutSizingHorizontal: 'FIXED' },
+        { type: 'RECTANGLE', name: 'FillBox', width: 100, height: 24, layoutSizingHorizontal: 'FILL' },
+      ],
+    }
+    const rowHtml = importFigmaJson(row, { fullDocument: false })
+    expect(rowHtml).toMatch(/data-doop-name="FixedIcon"[^>]*flex-shrink: 0/)
+    expect(rowHtml).not.toMatch(/data-doop-name="FillBox"[^>]*flex-shrink: 0/)
+
+    const col: FigmaNode = {
+      type: 'FRAME',
+      name: 'Col',
+      layoutMode: 'VERTICAL',
+      children: [
+        { type: 'RECTANGLE', name: 'Header', width: 200, height: 48, layoutSizingVertical: 'FIXED' },
+        { type: 'RECTANGLE', name: 'Body', width: 200, height: 100, layoutSizingVertical: 'FILL' },
+      ],
+    }
+    const colHtml = importFigmaJson(col, { fullDocument: false })
+    expect(colHtml).toMatch(/data-doop-name="Header"[^>]*flex-shrink: 0/)
+    expect(colHtml).not.toMatch(/data-doop-name="Body"[^>]*flex-shrink: 0/)
+  })
+
+  it('honors layoutPositioning ABSOLUTE inside auto-layout frames', () => {
+    const card: FigmaNode = {
+      type: 'FRAME',
+      name: 'Card',
+      layoutMode: 'VERTICAL',
+      absoluteBoundingBox: { x: 100, y: 200, width: 320, height: 180 },
+      children: [
+        {
+          type: 'TEXT',
+          name: 'Title',
+          characters: 'Hello',
+          absoluteBoundingBox: { x: 116, y: 216, width: 100, height: 24 },
+        },
+        {
+          type: 'RECTANGLE',
+          name: 'Badge',
+          layoutPositioning: 'ABSOLUTE',
+          layoutSizingHorizontal: 'FIXED',
+          absoluteBoundingBox: { x: 380, y: 208, width: 32, height: 16 },
+          fills: [{ type: 'SOLID', color: { r: 1, g: 0.2, b: 0.2 } }],
+        },
+      ],
+    }
+
+    const html = importFigmaJson(card, { fullDocument: false })
+    expect(html).toMatch(/data-doop-name="Card"[^>]*position: relative/)
+    expect(html).toMatch(/data-doop-name="Badge"[^>]*position: absolute; left: 280px; top: 8px/)
+    expect(html).not.toMatch(/data-doop-name="Title"[^>]*position: absolute/)
+  })
+
+  it('emits unique SVG gradient defs for GRADIENT_LINEAR and GRADIENT_RADIAL vector fills', () => {
+    const group: FigmaNode = {
+      type: 'FRAME',
+      name: 'Icons',
+      layoutMode: 'HORIZONTAL',
+      children: [
+        {
+          type: 'VECTOR',
+          name: 'LinearIcon',
+          width: 24,
+          height: 24,
+          vectorPaths: [{ data: 'M0 0 L24 24' }],
+          fills: [
+            {
+              type: 'GRADIENT_LINEAR',
+              gradientHandlePositions: [
+                { x: 0, y: 0 },
+                { x: 1, y: 1 },
+              ],
+              gradientStops: [
+                { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+                { position: 1, color: { r: 0, g: 0, b: 1, a: 0.5 } },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'ELLIPSE',
+          name: 'RadialIcon',
+          width: 24,
+          height: 24,
+          fillGeometry: [{ path: 'M12 0 A12 12 0 1 0 12 24' }],
+          fills: [
+            {
+              type: 'GRADIENT_RADIAL',
+              gradientHandlePositions: [
+                { x: 0.5, y: 0.5 },
+                { x: 1, y: 0.5 },
+              ],
+              gradientStops: [
+                { position: 0, color: { r: 1, g: 1, b: 1 } },
+                { position: 1, color: { r: 0, g: 0, b: 0 } },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+
+    const html = importFigmaJson(group, { fullDocument: false })
+    expect(html).toContain('<defs><linearGradient id="figma-grad-1" x1="0" y1="0" x2="1" y2="1">')
+    expect(html).toContain('<stop offset="0%" stop-color="#ff0000" />')
+    expect(html).toContain('<stop offset="100%" stop-color="#0000ff" stop-opacity="0.5" />')
+    expect(html).toContain('fill="url(#figma-grad-1)"')
+    expect(html).toContain('<defs><radialGradient id="figma-grad-2" cx="0.5" cy="0.5" r="0.5">')
+    expect(html).toContain('fill="url(#figma-grad-2)"')
+  })
+
+  it('applies DROP_SHADOW and LAYER_BLUR effects to VECTOR, LINE, and geometry ELLIPSE SVGs', () => {
+    const effects = [
+      {
+        type: 'DROP_SHADOW' as const,
+        color: { r: 0, g: 0, b: 0, a: 0.25 },
+        offset: { x: 0, y: 4 },
+        radius: 8,
+      },
+      { type: 'LAYER_BLUR' as const, radius: 2 },
+    ]
+    const frame: FigmaNode = {
+      type: 'FRAME',
+      layoutMode: 'HORIZONTAL',
+      children: [
+        { type: 'VECTOR', name: 'Vec', width: 20, height: 20, vectorPaths: [{ data: 'M0 0 L20 20' }], effects },
+        { type: 'LINE', name: 'Ln', width: 20, height: 0, strokeWeight: 2, effects },
+        {
+          type: 'ELLIPSE',
+          name: 'Ell',
+          width: 20,
+          height: 20,
+          fillGeometry: [{ path: 'M10 0 A10 10 0 1 0 10 20' }],
+          effects,
+        },
+      ],
+    }
+
+    const html = importFigmaJson(frame, { fullDocument: false })
+    for (const name of ['Vec', 'Ln', 'Ell']) {
+      expect(html).toMatch(
+        new RegExp(
+          `data-doop-name="${name}"[^>]*filter: drop-shadow\\(0 4px 8px rgba\\(0, 0, 0, 0\\.25\\)\\) blur\\(2px\\)`,
+        ),
+      )
+    }
+  })
 })

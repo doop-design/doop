@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DevComponentRef } from '../src/lib/devCodegen'
 import {
   auditTokenUsage,
+  extractElementStyles,
   extractRootStyles,
   generateDevCode,
   inspectBoxModel,
@@ -26,6 +27,10 @@ const sampleComponents: readonly DevComponentRef[] = [
     id: 'comp-icon-btn',
     name: 'IconButton',
     code: { path: '@/components/ui/button', name: 'IconButton' },
+    props: [
+      { name: 'icon-name', type: 'text' },
+      { name: 'active', type: 'boolean' },
+    ],
   },
 ]
 
@@ -149,7 +154,7 @@ describe('generateDevCode', () => {
     expect(out.reactTsx).toContain("import { PricingCard } from './components/PricingCard'")
     expect(out.reactTsx).toContain('export function HeroSection() {')
     expect(out.reactTsx).toContain('className="actions"')
-    expect(out.reactTsx).toContain("style={{ display: 'flex', gap: '8px', '--local': '4px' }}")
+    expect(out.reactTsx).toContain("style={{ display: 'flex', gap: '8px', '--local': '4px' } as React.CSSProperties}")
     expect(out.reactTsx).not.toContain('data-doop-id')
     expect(out.reactTsx).toContain('<Button label="Buy" disabled aria-label="Buy now" />')
     expect(out.reactTsx).toContain('<IconButton iconName="plus" active={false} />')
@@ -188,6 +193,185 @@ describe('generateDevCode', () => {
       height: '480px',
     })
   })
+
+  it('extractElementStyles cascades stylesheet rules with specificity, layers, and inline precedence', () => {
+    const html = `
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            @layer base {
+              .card { padding: 32px; color: #333333; background-color: #fafafa; }
+            }
+            .card { padding: 24px; border: 1px solid #dddddd; }
+            .card:hover { color: red; }
+            .card::before { content: ''; width: 4px; }
+            div { padding: 8px; }
+            #cta { background-color: #0177d3; color: #ffffff; }
+            .btn { background-color: #999999; padding: 10px 16px; }
+            @media (prefers-color-scheme: dark) {
+              .card { background-color: #111111; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="card" style="padding: 12px; color: #111111 !important;">
+            <button id="cta" class="btn" style="padding: 6px 12px;">Go</button>
+          </div>
+        </body>
+      </html>
+    `
+    const rootResolved = extractElementStyles(html, undefined, { width: 800, height: 600 })
+    expect(rootResolved).toEqual({
+      padding: '12px',
+      color: '#111111',
+      'background-color': '#fafafa',
+      border: '1px solid #dddddd',
+      width: '800px',
+      height: '600px',
+    })
+
+    const btnResolved = extractElementStyles(html, '#cta', { width: 800, height: 600 })
+    expect(btnResolved).toEqual({
+      'background-color': '#0177d3',
+      color: '#ffffff',
+      padding: '6px 12px',
+    })
+
+    const fallbackResolved = extractElementStyles(html, '.missing-selector', { width: 400, height: 300 })
+    expect(fallbackResolved.padding).toBe('12px')
+    expect(fallbackResolved.width).toBe('400px')
+  })
+
+  it('preserves !important, nested rules, and at-rules in CSS and CSS Modules output', () => {
+    const css = `
+      @layer components {
+        .card {
+          color: #111111 !important;
+          &:hover {
+            color: #0177d3;
+          }
+          @media (min-width: 768px) {
+            padding: 24px;
+          }
+        }
+      }
+      @supports (display: grid) {
+        .grid-wrap {
+          display: grid;
+        }
+      }
+      @keyframes pulse {
+        from { opacity: 0.5; }
+        to { opacity: 1; }
+      }
+    `
+    const out = generateDevCode({ html: '<div class="card"></div>', css })
+    expect(out.css).toContain('@layer components {')
+    expect(out.css).toContain('color: #111111 !important;')
+    expect(out.css).toContain('&:hover {')
+    expect(out.css).toContain('@media (min-width: 768px) {')
+    expect(out.css).toContain('@supports (display: grid) {')
+    expect(out.css).toContain('@keyframes pulse {')
+
+    expect(out.cssModules.css).toContain('color: #111111 !important;')
+    expect(out.cssModules.css).toContain('&:hover {')
+    expect(out.cssModules.css).toContain('.gridWrap {')
+    expect(out.cssModules.css).toContain('@keyframes pulse {')
+  })
+
+  it('disambiguates colliding camelCase class names in CSS Modules', () => {
+    const css = `
+      .hero-card { color: red; }
+      .heroCard { color: blue; }
+      .heroCard2 { color: green; }
+    `
+    const out = generateDevCode({ html: '<div class="hero-card heroCard heroCard2"></div>', css })
+    expect(out.cssModules.classNames).toEqual({
+      'hero-card': 'heroCard',
+      heroCard: 'heroCard2',
+      heroCard2: 'heroCard22',
+    })
+    expect(out.cssModules.css).toContain('.heroCard {')
+    expect(out.cssModules.css).toContain('.heroCard2 {')
+    expect(out.cssModules.css).toContain('.heroCard22 {')
+  })
+
+  it('aliases imported components when their name collides with the generated function name', () => {
+    const out = generateDevCode({
+      html: '<doop-use component="Button" label="Save"></doop-use>',
+      components: sampleComponents,
+      componentName: 'Button',
+    })
+    expect(out.reactTsx).toContain("import { Button as ButtonComponent } from '@/components/ui/button'")
+    expect(out.reactTsx).toContain('export function Button() {')
+    expect(out.reactTsx).toContain('<ButtonComponent label="Save" />')
+  })
+
+  it('converts reserved frame names into safe PascalCase identifiers with Frame suffix', () => {
+    expect(generateDevCode({ html: '<div />', componentName: 'default' }).reactTsx).toContain(
+      'export function DefaultFrame() {',
+    )
+    expect(generateDevCode({ html: '<div />', componentName: 'class' }).reactTsx).toContain(
+      'export function ClassFrame() {',
+    )
+    expect(generateDevCode({ html: '<div />', componentName: 'return' }).reactTsx).toContain(
+      'export function ReturnFrame() {',
+    )
+    expect(generateDevCode({ html: '<div />', componentName: 'await' }).reactTsx).toContain(
+      'export function AwaitFrame() {',
+    )
+  })
+
+  it('emits boolean JSX props only for known HTML boolean attributes and declared boolean component props', () => {
+    const html = `
+      <div>
+        <input disabled readonly="" title="true" aria-hidden="false" value="" />
+        <img src="/a.png" alt="" />
+        <doop-use component="Button" label="false" disabled="true" undeclared="true"></doop-use>
+        <doop-use component="Pricing Card" active="false"></doop-use>
+      </div>
+    `
+    const out = generateDevCode({ html, components: sampleComponents, componentName: 'FormCard' })
+    expect(out.reactTsx).toContain('<input disabled readOnly title="true" aria-hidden="false" value="" />')
+    expect(out.reactTsx).toContain('<img src="/a.png" alt="" />')
+    expect(out.reactTsx).toContain('<Button label="false" disabled undeclared="true" />')
+    expect(out.reactTsx).toContain('<PricingCard active="false" />')
+  })
+
+  it('omits React.CSSProperties cast when inline style has no CSS custom properties', () => {
+    const out = generateDevCode({ html: '<div style="display: flex; color: red;">Hi</div>' })
+    expect(out.reactTsx).toContain("style={{ display: 'flex', color: 'red' }}")
+    expect(out.reactTsx).not.toContain('as React.CSSProperties')
+  })
+
+  it('preserves meaningful spaces next to inline siblings, NBSP, and raw pre/code/textarea whitespace', () => {
+    const html = `
+      <div>
+        <p>Hello <strong>world</strong>!</p>
+        <p><span>One</span> <span>Two</span></p>
+        <p>10\u00a0kg</p>
+        <pre>line 1\n  line 2\tindented</pre>
+        <code>a  b</code>
+        <textarea>first\nsecond</textarea>
+      </div>
+    `
+    const out = generateDevCode({ html, componentName: 'TextCard' })
+    expect(out.reactTsx).toContain("Hello{' '}")
+    expect(out.reactTsx).toContain("<span>One</span>\n        {' '}\n        <span>Two</span>")
+    expect(out.reactTsx).toContain("10{'\\u00a0'}kg")
+    expect(out.reactTsx).toContain('<pre>{"line 1\\n  line 2\\tindented"}</pre>')
+    expect(out.reactTsx).toContain('<code>{"a  b"}</code>')
+    expect(out.reactTsx).toContain('<textarea>{"first\\nsecond"}</textarea>')
+  })
+
+  it('splits padding and margin shorthands without breaking calc() expressions', () => {
+    const classes = stylesToTailwind({
+      padding: 'calc(100% - 24px) 16px',
+      margin: '0 calc(50% - 10px) 8px',
+    })
+    expect(classes.split(' ')).toEqual(['py-[calc(100%_-_24px)]', 'px-4', 'mt-0', 'mx-[calc(50%_-_10px)]', 'mb-2'])
+  })
 })
 
 describe('inspectBoxModel', () => {
@@ -213,6 +397,33 @@ describe('inspectBoxModel', () => {
     expect(box.margin).toMatchObject({ top: 0, right: 0, bottom: 0, left: 0, rightLabel: 'auto', leftLabel: 'auto' })
     expect(box.padding).toMatchObject({ top: 0, right: 0, bottom: 0, left: 0 })
     expect(box.border).toMatchObject({ top: 0, right: 0, bottom: 0, left: 0 })
+  })
+
+  it('subtracts padding and border from numeric content size when box-sizing is border-box and clamps to 0', () => {
+    const box = inspectBoxModel({
+      'box-sizing': 'border-box',
+      width: '200px',
+      height: '100px',
+      padding: '10px 20px',
+      border: '2px solid #000',
+    })
+    expect(box.content).toEqual({ width: 156, height: 76, widthLabel: '156px', heightLabel: '76px' })
+
+    const clamped = inspectBoxModel({
+      boxSizing: 'border-box',
+      width: '20px',
+      height: '10px',
+      padding: '16px',
+      borderWidth: '4px',
+    })
+    expect(clamped.content).toEqual({ width: 0, height: 0, widthLabel: '0px', heightLabel: '0px' })
+
+    const autoWidth = inspectBoxModel({
+      boxSizing: 'border-box',
+      width: 'auto',
+      padding: '16px',
+    })
+    expect(autoWidth.content).toEqual({ width: 0, height: 0, widthLabel: 'auto', heightLabel: '0' })
   })
 })
 

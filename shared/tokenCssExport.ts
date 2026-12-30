@@ -57,6 +57,11 @@ const DEFAULT_DARK_SELECTOR = '[data-theme="dark"]'
 const DARK_MEDIA_RE = /prefers-color-scheme\s*:\s*dark/i
 const THEME_ATTR_RE = /\[data-(?:doop-)?theme\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s\]"']+))\]/i
 const CUSTOM_PROP_RE = /^--[a-zA-Z0-9_-]+$/
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function isUnsafeKey(key: string): boolean {
+  return UNSAFE_KEYS.has(key)
+}
 
 function isRootSelector(selector: string): boolean {
   return selector
@@ -71,7 +76,7 @@ function themeFromSelector(selector: string): string | null {
     const match = THEME_ATTR_RE.exec(part)
     if (match) {
       const name = match[1] ?? match[2] ?? match[3]
-      if (name) return name
+      if (name && !isUnsafeKey(name)) return name
     }
     if (part === '.dark' || part === ':root.dark') return 'dark'
   }
@@ -190,6 +195,40 @@ export function exportTokensAsLightDarkCss(
 
   const blocks: string[] = [`:root {\n${rootLines.join('\n')}\n}`]
 
+  if (options.includeThemeInline) {
+    const renamed = tailwindNames(sorted)
+    const staticInlineLines: string[] = []
+    const runtimeThemeLines: string[] = []
+
+    for (const { token, light, dark } of entries) {
+      const twName = renamed.get(token.name) ?? token.name
+      if (twName !== token.name) {
+        staticInlineLines.push(`${indent}${twName}: var(${token.name});`)
+        continue
+      }
+      const rewrittenLight = rewriteTokenRefs(light, renamed)
+      const isRuntimeThemed = dark !== undefined || (mode !== 'light-dark' && token.type === 'color')
+      if (isRuntimeThemed) {
+        if (mode === 'light-dark' && dark !== undefined && token.type === 'color') {
+          runtimeThemeLines.push(
+            `${indent}${twName}: light-dark(${rewrittenLight}, ${rewriteTokenRefs(dark, renamed)});`,
+          )
+        } else {
+          runtimeThemeLines.push(`${indent}${twName}: ${rewrittenLight};`)
+        }
+      } else {
+        staticInlineLines.push(`${indent}${twName}: ${rewrittenLight};`)
+      }
+    }
+
+    if (runtimeThemeLines.length > 0) {
+      blocks.push(`@theme {\n${runtimeThemeLines.join('\n')}\n}`)
+    }
+    if (staticInlineLines.length > 0) {
+      blocks.push(`@theme inline {\n${staticInlineLines.join('\n')}\n}`)
+    }
+  }
+
   if (fallbackDarkLines.length > 0) {
     if (mode === 'media') {
       const inner = fallbackDarkLines.map((line) => `${indent}${line}`).join('\n')
@@ -197,20 +236,6 @@ export function exportTokensAsLightDarkCss(
     } else {
       blocks.push(`${darkSelector} {\n${fallbackDarkLines.join('\n')}\n}`)
     }
-  }
-
-  if (options.includeThemeInline) {
-    const renamed = tailwindNames(sorted)
-    const themeLines = entries.map(({ token, light, dark }) => {
-      const twName = renamed.get(token.name) ?? token.name
-      if (twName !== token.name) return `${indent}${twName}: var(${token.name});`
-      const rewrittenLight = rewriteTokenRefs(light, renamed)
-      if (mode === 'light-dark' && dark !== undefined && token.type === 'color') {
-        return `${indent}${twName}: light-dark(${rewrittenLight}, ${rewriteTokenRefs(dark, renamed)});`
-      }
-      return `${indent}${twName}: ${rewrittenLight};`
-    })
-    blocks.push(`@theme inline {\n${themeLines.join('\n')}\n}`)
   }
 
   return blocks.join('\n\n')
@@ -223,9 +248,10 @@ function recordThemeValue(
   name: string,
   value: string,
 ) {
-  let bucket = themes[theme]
+  if (isUnsafeKey(theme) || isUnsafeKey(name)) return
+  let bucket = Object.hasOwn(themes, theme) ? themes[theme] : undefined
   if (!bucket) {
-    bucket = {}
+    bucket = Object.create(null) as Record<string, string>
     themes[theme] = bucket
   }
   bucket[name] = value
@@ -235,12 +261,14 @@ function recordThemeValue(
 /**
  * Parses CSS custom property declarations from `:root`, `[data-theme="..."]`,
  * `[data-doop-theme="..."]`, `.dark`, `@media (prefers-color-scheme: dark)`,
- * `@theme` / `@theme inline`, and `light-dark(light, dark)` values. Comments are ignored.
+ * `@layer`, `@theme` / `@theme inline`, and `light-dark(light, dark)` values. Comments are ignored.
  */
 export function parseCssTokens(css: string): ParsedCssTokens {
-  const light: Record<string, string> = {}
-  const dark: Record<string, string> = {}
-  const themes: Record<string, Record<string, string>> = {}
+  const light = Object.create(null) as Record<string, string>
+  const dark = Object.create(null) as Record<string, string>
+  const themes = Object.create(null) as Record<string, Record<string, string>>
+  const lightDarkDerived = new Set<string>()
+  const explicitDark = new Set<string>()
   const order: string[] = []
   const seen = new Set<string>()
 
@@ -255,7 +283,7 @@ export function parseCssTokens(css: string): ParsedCssTokens {
 
   const handleDecl = (decl: Declaration, scope: 'light' | { theme: string }) => {
     const name = decl.prop.trim()
-    if (!CUSTOM_PROP_RE.test(name)) return
+    if (!CUSTOM_PROP_RE.test(name) || isUnsafeKey(name)) return
     const value = decl.value.trim()
     if (!value) return
     track(name)
@@ -264,14 +292,31 @@ export function parseCssTokens(css: string): ParsedCssTokens {
       const pair = splitLightDark(value)
       if (pair) {
         light[name] = pair[0]
-        recordThemeValue(themes, dark, 'dark', name, pair[1])
+        if (!explicitDark.has(name)) {
+          recordThemeValue(themes, dark, 'dark', name, pair[1])
+          lightDarkDerived.add(name)
+        }
       } else {
         light[name] = value
+        if (lightDarkDerived.has(name) && !explicitDark.has(name)) {
+          const darkBucket = Object.hasOwn(themes, 'dark') ? themes.dark : undefined
+          if (darkBucket) {
+            delete darkBucket[name]
+            if (Object.keys(darkBucket).length === 0) delete themes.dark
+          }
+          delete dark[name]
+          lightDarkDerived.delete(name)
+        }
       }
       return
     }
 
+    if (isUnsafeKey(scope.theme)) return
     recordThemeValue(themes, dark, scope.theme, name, value)
+    if (scope.theme === 'dark') {
+      lightDarkDerived.delete(name)
+      explicitDark.add(name)
+    }
   }
 
   const walkRule = (rule: Rule, mediaDark: boolean) => {
@@ -291,18 +336,26 @@ export function parseCssTokens(css: string): ParsedCssTokens {
     }
   }
 
-  const walkAtRule = (atRule: AtRule) => {
+  const walkAtRule = (atRule: AtRule, mediaDark: boolean) => {
     const name = atRule.name.toLowerCase()
     if (name === 'theme') {
       atRule.each((child) => {
-        if (child.type === 'decl') handleDecl(child, 'light')
+        if (child.type === 'decl') handleDecl(child, mediaDark ? { theme: 'dark' } : 'light')
       })
       return
     }
-    if (name === 'media' && DARK_MEDIA_RE.test(atRule.params)) {
-      atRule.each((child) => {
+    if (name === 'layer' && atRule.nodes) {
+      for (const child of atRule.nodes) {
+        if (child.type === 'rule') walkRule(child, mediaDark)
+        else if (child.type === 'atrule') walkAtRule(child, mediaDark)
+      }
+      return
+    }
+    if (name === 'media' && DARK_MEDIA_RE.test(atRule.params) && atRule.nodes) {
+      for (const child of atRule.nodes) {
         if (child.type === 'rule') walkRule(child, true)
-      })
+        else if (child.type === 'atrule') walkAtRule(child, true)
+      }
     }
   }
 
@@ -310,13 +363,14 @@ export function parseCssTokens(css: string): ParsedCssTokens {
   const nodes = root.nodes ?? postcss.root().nodes
   for (const node of nodes) {
     if (node.type === 'rule') walkRule(node, false)
-    else if (node.type === 'atrule') walkAtRule(node)
+    else if (node.type === 'atrule') walkAtRule(node, false)
   }
 
   const tokens: ParsedCssToken[] = order.map((name) => {
-    const tokenThemes: Record<string, string> = {}
+    const tokenThemes = Object.create(null) as Record<string, string>
     for (const [themeName, bucket] of Object.entries(themes)) {
-      const value = bucket[name]
+      if (isUnsafeKey(themeName)) continue
+      const value = Object.hasOwn(bucket, name) ? bucket[name] : undefined
       if (value !== undefined) tokenThemes[themeName] = value
     }
     const baseValue = light[name] ?? dark[name] ?? Object.values(tokenThemes)[0] ?? ''
@@ -356,8 +410,8 @@ export function diffCssTokens(currentTokens: readonly DesignToken[], targetCss: 
 
     const themeNames = new Set([...Object.keys(current.themes ?? {}), ...Object.keys(target.themes ?? {})])
     for (const themeName of [...themeNames].sort()) {
-      const fromVal = current.themes?.[themeName]
-      const toVal = target.themes?.[themeName]
+      const fromVal = current.themes && Object.hasOwn(current.themes, themeName) ? current.themes[themeName] : undefined
+      const toVal = target.themes && Object.hasOwn(target.themes, themeName) ? target.themes[themeName] : undefined
       if (fromVal === undefined && toVal === undefined) continue
       if (fromVal === undefined || toVal === undefined || normalizeValue(fromVal) !== normalizeValue(toVal)) {
         fields.push(`theme:${themeName}`)

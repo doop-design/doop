@@ -1,8 +1,10 @@
 import { parse, parseFragment, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import type { AtRule, ChildNode as CssChildNode, Root as CssRoot, Rule } from 'postcss'
 import safeParse from 'postcss-safe-parser'
-import selectorParser from 'postcss-selector-parser'
+import selectorParser, { type Node as SelectorNode, type Selector } from 'postcss-selector-parser'
 import { findComponent, parseStyle, USE_TAG, type ComponentDef } from '../../shared/components.ts'
 import { DOOP_ATTR_PREFIX } from '../../shared/doopAttrs.ts'
+import { elementIs } from '../../shared/parse5Select.ts'
 
 export type StyleMap = Readonly<Record<string, string | number>>
 
@@ -300,6 +302,172 @@ const VALID_JS_IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const COLOR_LITERAL_RE =
   /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b|(?:rgba?|hsla?|oklch|oklab|lab|lch)\([^)]*\)/gi
 const VAR_REF_RE = /var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,[^()]*(?:\([^()]*\)[^()]*)*)?\)/g
+const IMPORTANT_SUFFIX_RE = /\s*!important\s*$/i
+const RESERVED_IDENTIFIERS = new Set([
+  'default',
+  'class',
+  'function',
+  'return',
+  'import',
+  'export',
+  'switch',
+  'case',
+  'break',
+  'continue',
+  'const',
+  'let',
+  'var',
+  'new',
+  'delete',
+  'typeof',
+  'void',
+  'in',
+  'instanceof',
+  'this',
+  'super',
+  'extends',
+  'implements',
+  'interface',
+  'enum',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'static',
+  'yield',
+  'await',
+  'async',
+  'try',
+  'catch',
+  'finally',
+  'throw',
+  'if',
+  'else',
+  'for',
+  'while',
+  'do',
+  'with',
+  'debugger',
+  'true',
+  'false',
+  'null',
+])
+const HTML_BOOLEAN_ATTRS = new Set([
+  'allowfullscreen',
+  'async',
+  'autofocus',
+  'autoplay',
+  'checked',
+  'controls',
+  'default',
+  'defer',
+  'disabled',
+  'formnovalidate',
+  'hidden',
+  'inert',
+  'ismap',
+  'itemscope',
+  'loop',
+  'multiple',
+  'muted',
+  'nomodule',
+  'novalidate',
+  'open',
+  'playsinline',
+  'readonly',
+  'required',
+  'reversed',
+  'scoped',
+  'selected',
+])
+const STATIC_PSEUDO_CLASSES = new Set([
+  'empty',
+  'first-child',
+  'first-of-type',
+  'has',
+  'is',
+  'last-child',
+  'last-of-type',
+  'not',
+  'nth-child',
+  'nth-last-child',
+  'nth-last-of-type',
+  'nth-of-type',
+  'only-child',
+  'only-of-type',
+  'root',
+  'where',
+])
+const LEGACY_PSEUDO_ELEMENTS = new Set([':before', ':after', ':first-line', ':first-letter'])
+const SKIPPED_STYLE_AT_RULES = new Set([
+  'container',
+  'counter-style',
+  'font-face',
+  'keyframes',
+  '-webkit-keyframes',
+  'media',
+  'page',
+  'property',
+  'supports',
+])
+const RAW_WHITESPACE_TAGS = new Set(['pre', 'code', 'textarea'])
+const INLINE_ELEMENTS = new Set([
+  'a',
+  'abbr',
+  'b',
+  'bdi',
+  'bdo',
+  'br',
+  'button',
+  'cite',
+  'code',
+  'data',
+  'del',
+  'dfn',
+  'em',
+  'i',
+  'img',
+  'input',
+  'ins',
+  'kbd',
+  'label',
+  'mark',
+  'output',
+  'q',
+  'ruby',
+  's',
+  'samp',
+  'select',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'svg',
+  'textarea',
+  'time',
+  'u',
+  'var',
+  'wbr',
+])
+const SHORTHAND_LONGHANDS: Readonly<Record<string, readonly string[]>> = {
+  padding: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+  margin: ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'],
+  'border-width': ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'],
+  border: [
+    'border-top',
+    'border-right',
+    'border-bottom',
+    'border-left',
+    'border-width',
+    'border-top-width',
+    'border-right-width',
+    'border-bottom-width',
+    'border-left-width',
+    'border-style',
+    'border-color',
+  ],
+}
 
 function isElement(node: Tree.Node): node is Tree.Element {
   return 'tagName' in node
@@ -328,6 +496,11 @@ function toPascalCase(text: string): string {
     .join('')
   if (!cleaned) return 'Component'
   return /^[0-9]/.test(cleaned) ? `C${cleaned}` : cleaned
+}
+
+function toSafeComponentName(raw: string): string {
+  const pascal = toPascalCase(raw)
+  return RESERVED_IDENTIFIERS.has(pascal.toLowerCase()) ? `${pascal}Frame` : pascal
 }
 
 function normalizeStyleMap(styles: StyleMap | undefined): Record<string, string> {
@@ -423,7 +596,7 @@ function spacingUtility(prefix: string, raw: string): string {
 }
 
 function boxShorthandUtilities(base: 'p' | 'm', raw: string): string[] {
-  const parts = raw.trim().split(/\s+/).filter(Boolean)
+  const parts = splitValueTokens(raw.trim())
   if (parts.length === 1) return [spacingUtility(base, parts[0]!)]
   if (parts.length === 2) {
     return [spacingUtility(`${base}y`, parts[0]!), spacingUtility(`${base}x`, parts[1]!)]
@@ -637,9 +810,13 @@ export function stylesToTailwind(styles: StyleMap, tokenNames?: readonly string[
   return classes.join(' ')
 }
 
-function extractBodyNodes(html: string): { nodes: Tree.ChildNode[]; styles: string[] } {
+function extractBodyNodes(html: string): {
+  nodes: Tree.ChildNode[]
+  styles: string[]
+  documentElements: Tree.Element[]
+} {
   const trimmed = html.trim()
-  if (!trimmed) return { nodes: [], styles: [] }
+  if (!trimmed) return { nodes: [], styles: [], documentElements: [] }
   const isFullDoc = /<!doctype\s+html|<html\b|<body\b/i.test(trimmed)
   const styles: string[] = []
 
@@ -661,12 +838,129 @@ function extractBodyNodes(html: string): { nodes: Tree.ChildNode[]; styles: stri
     collectStyles(doc)
     const htmlEl = doc.childNodes.find((n): n is Tree.Element => isElement(n) && n.tagName === 'html')
     const bodyEl = htmlEl?.childNodes.find((n): n is Tree.Element => isElement(n) && n.tagName === 'body')
-    return { nodes: bodyEl?.childNodes ?? [], styles }
+    const documentElements: Tree.Element[] = []
+    if (bodyEl) documentElements.push(bodyEl)
+    if (htmlEl) documentElements.push(htmlEl)
+    return { nodes: bodyEl?.childNodes ?? [], styles, documentElements }
   }
 
   const fragment = parseFragment(trimmed)
   collectStyles(fragment)
-  return { nodes: fragment.childNodes, styles }
+  return { nodes: fragment.childNodes, styles, documentElements: [] }
+}
+
+function collectElements(nodes: readonly Tree.ChildNode[]): Tree.Element[] {
+  const out: Tree.Element[] = []
+  const visit = (node: Tree.Node) => {
+    if (!isElement(node) || node.tagName === 'style' || node.tagName === 'script' || node.tagName === 'template') return
+    out.push(node)
+    for (const child of node.childNodes) visit(child)
+  }
+  for (const node of nodes) visit(node)
+  return out
+}
+
+type Specificity = readonly [number, number, number]
+type CascadePriority = readonly [number, number, number, number, number, number, number]
+
+function maxSpecificity(a: Specificity, b: Specificity): Specificity {
+  for (let i = 0; i < 3; i++) {
+    if (a[i]! !== b[i]!) return a[i]! > b[i]! ? a : b
+  }
+  return a
+}
+
+function comparePriority(a: CascadePriority, b: CascadePriority): number {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]! !== b[i]!) return a[i]! - b[i]!
+  }
+  return 0
+}
+
+function isStaticSelector(selector: Selector): boolean {
+  let valid = true
+  selector.walkPseudos((pseudo) => {
+    if (!valid) return
+    const raw = pseudo.value.toLowerCase()
+    if (raw.startsWith('::') || LEGACY_PSEUDO_ELEMENTS.has(raw)) {
+      valid = false
+      return
+    }
+    const name = raw.slice(1)
+    if (!STATIC_PSEUDO_CLASSES.has(name)) {
+      valid = false
+    }
+  })
+  return valid
+}
+
+function selectorSpecificity(nodes: readonly SelectorNode[]): Specificity {
+  let ids = 0
+  let classes = 0
+  let types = 0
+  for (const node of nodes) {
+    if (node.type === 'id') ids++
+    else if (node.type === 'class' || node.type === 'attribute') classes++
+    else if (node.type === 'tag' && node.value !== '*') types++
+    else if (node.type === 'pseudo') {
+      const name = node.value.toLowerCase()
+      if (name === ':where') {
+        continue
+      }
+      if (name === ':is' || name === ':not' || name === ':has') {
+        let best: Specificity = [0, 0, 0]
+        for (const inner of node.nodes ?? []) {
+          if (inner.type === 'selector') best = maxSpecificity(best, selectorSpecificity(inner.nodes))
+        }
+        ids += best[0]
+        classes += best[1]
+        types += best[2]
+      } else {
+        classes++
+      }
+    }
+  }
+  return [ids, classes, types]
+}
+
+function parseSelectorList(selectorText: string): Selector[] {
+  try {
+    const ast = selectorParser().astSync(selectorText)
+    return ast.nodes
+  } catch {
+    return []
+  }
+}
+
+function resolveNestedSelector(parentSelector: string, childSelector: string): string {
+  const trimmedChild = childSelector.trim()
+  if (trimmedChild.includes('&')) {
+    return trimmedChild.replaceAll('&', `:is(${parentSelector})`)
+  }
+  return `${parentSelector} ${trimmedChild}`
+}
+
+function matchedRuleSpecificity(target: Tree.Element, selectorList: string): Specificity | null {
+  let best: Specificity | null = null
+  for (const sel of parseSelectorList(selectorList)) {
+    const raw = sel.toString().trim()
+    if (!raw || !isStaticSelector(sel)) continue
+    if (!elementIs(target, raw)) continue
+    const spec = selectorSpecificity(sel.nodes)
+    best = best ? maxSpecificity(best, spec) : spec
+  }
+  return best
+}
+
+function expandSelectorList(parentSelector: string | null, rawSelector: string): string {
+  if (!parentSelector) return rawSelector.trim()
+  const parents = parseSelectorList(parentSelector)
+    .map((sel) => sel.toString().trim())
+    .filter(Boolean)
+  const parentExpr = parents.length === 1 ? parents[0]! : parents.join(', ')
+  return parseSelectorList(rawSelector)
+    .map((sel) => resolveNestedSelector(parentExpr, sel.toString()))
+    .join(', ')
 }
 
 /** Extracts inline declarations (plus `width`/`height` fallbacks) from the first element node. */
@@ -688,9 +982,168 @@ export function extractRootStyles(
   return out
 }
 
+/**
+ * Resolves cascaded declarations from `<style>` blocks matching `selector` (or the primary element
+ * inside `<body>` when omitted or unmatched) merged with its inline `style` attribute.
+ */
+export function extractElementStyles(
+  html: string,
+  selector?: string,
+  fallbackSize?: { width?: number; height?: number },
+): Record<string, string> {
+  const { nodes, styles, documentElements } = extractBodyNodes(html)
+  const elements = collectElements(nodes)
+  const primary = elements[0]
+  const trimmedSelector = selector?.trim()
+
+  let target: Tree.Element | undefined
+  if (trimmedSelector) {
+    target =
+      elements.find((el) => elementIs(el, trimmedSelector)) ??
+      documentElements.find((el) => elementIs(el, trimmedSelector))
+  }
+  target ??= primary
+  if (!target) {
+    const out: Record<string, string> = {}
+    if (fallbackSize?.width) out.width = `${fallbackSize.width}px`
+    if (fallbackSize?.height) out.height = `${fallbackSize.height}px`
+    return out
+  }
+
+  const winners = new Map<string, { value: string; priority: CascadePriority }>()
+  const layerOrder = new Map<string, number>()
+  let nextLayerRank = 0
+  let anonLayerCount = 0
+  let order = 0
+
+  const ensureLayer = (name: string): number => {
+    const existing = layerOrder.get(name)
+    if (existing !== undefined) return existing
+    const rank = nextLayerRank++
+    layerOrder.set(name, rank)
+    return rank
+  }
+
+  const applyDecl = (propRaw: string, valueRaw: string, priority: CascadePriority) => {
+    const prop = propRaw.trim().startsWith('--') ? propRaw.trim() : toKebabCase(propRaw.trim()).toLowerCase()
+    const value = valueRaw.trim()
+    if (!prop || !value) return
+    const current = winners.get(prop)
+    if (!current || comparePriority(priority, current.priority) >= 0) {
+      winners.set(prop, { value, priority })
+      const longhands = SHORTHAND_LONGHANDS[prop]
+      if (longhands) {
+        for (const longhand of longhands) {
+          const prevLonghand = winners.get(longhand)
+          if (prevLonghand && comparePriority(priority, prevLonghand.priority) >= 0) {
+            winners.delete(longhand)
+          }
+        }
+      }
+    }
+  }
+
+  const applyRule = (rule: Rule, parentSelector: string | null, layerRank: number | null) => {
+    const fullSelector = expandSelectorList(parentSelector, rule.selector)
+    const spec = matchedRuleSpecificity(target, fullSelector)
+    for (const child of rule.nodes ?? []) {
+      if (child.type === 'decl') {
+        if (!spec) continue
+        const effectiveLayer = layerRank ?? 1e9
+        const priority: CascadePriority = child.important
+          ? [1, 0, -effectiveLayer, spec[0], spec[1], spec[2], order++]
+          : [0, 0, effectiveLayer, spec[0], spec[1], spec[2], order++]
+        applyDecl(child.prop, child.value, priority)
+      } else if (child.type === 'rule') {
+        applyRule(child, fullSelector, layerRank)
+      } else if (child.type === 'atrule') {
+        applyAtRule(child, fullSelector, layerRank)
+      }
+    }
+  }
+
+  const applyAtRule = (atRule: AtRule, parentSelector: string | null, layerRank: number | null) => {
+    const name = atRule.name.toLowerCase()
+    if (SKIPPED_STYLE_AT_RULES.has(name)) return
+    if (name === 'layer') {
+      const params = atRule.params.trim()
+      if (!atRule.nodes) {
+        if (params) {
+          for (const part of params.split(',')) {
+            const layerName = part.trim()
+            if (layerName) ensureLayer(layerName)
+          }
+        }
+        return
+      }
+      const nextLayer = params ? ensureLayer(params) : ensureLayer(`__anon_${anonLayerCount++}`)
+      for (const child of atRule.nodes) {
+        if (child.type === 'rule') applyRule(child, parentSelector, layerRank ?? nextLayer)
+        else if (child.type === 'atrule') applyAtRule(child, parentSelector, layerRank ?? nextLayer)
+      }
+    }
+  }
+
+  for (const sheet of styles) {
+    const root = safeParse(sheet)
+    for (const node of root.nodes ?? []) {
+      if (node.type === 'rule') applyRule(node, null, null)
+      else if (node.type === 'atrule') applyAtRule(node, null, null)
+    }
+  }
+
+  const inlineStyle = target.attrs.find((attr) => attr.name === 'style')?.value
+  for (const [prop, rawVal] of parseStyle(inlineStyle)) {
+    const important = IMPORTANT_SUFFIX_RE.test(rawVal)
+    const value = rawVal.replace(IMPORTANT_SUFFIX_RE, '').trim()
+    const priority: CascadePriority = important ? [1, 1, 0, 0, 0, 0, order++] : [0, 1, 0, 0, 0, 0, order++]
+    applyDecl(prop, value, priority)
+  }
+
+  const out: Record<string, string> = {}
+  for (const [prop, entry] of winners) {
+    out[prop] = entry.value
+  }
+
+  if (target === primary && fallbackSize) {
+    if (!out.width && fallbackSize.width) out.width = `${fallbackSize.width}px`
+    if (!out.height && fallbackSize.height) out.height = `${fallbackSize.height}px`
+  }
+
+  return out
+}
+
 function formatCssRule(selector: string, declarations: readonly (readonly [string, string])[]): string {
   const body = declarations.map(([prop, val]) => `  ${prop}: ${val};`).join('\n')
   return `${selector} {\n${body}\n}`
+}
+
+function serializeCssNode(node: CssChildNode | CssRoot, depth = 0): string | null {
+  const pad = '  '.repeat(depth)
+  if (node.type === 'decl') {
+    const prop = node.prop.trim()
+    const value = node.value.trim()
+    if (!prop || !value) return null
+    return `${pad}${prop}: ${value}${node.important ? ' !important' : ''};`
+  }
+  if (node.type === 'rule') {
+    const lines = (node.nodes ?? [])
+      .map((child) => serializeCssNode(child, depth + 1))
+      .filter((line): line is string => line !== null)
+    if (lines.length === 0) return null
+    return `${pad}${node.selector.trim()} {\n${lines.join('\n')}\n${pad}}`
+  }
+  if (node.type === 'atrule') {
+    const params = node.params.trim()
+    const header = params ? `@${node.name} ${params}` : `@${node.name}`
+    if (!node.nodes) return `${pad}${header};`
+    const lines = node.nodes
+      .map((child) => serializeCssNode(child, depth + 1))
+      .filter((line): line is string => line !== null)
+    if (lines.length === 0) return `${pad}${header} {}`
+    return `${pad}${header} {\n${lines.join('\n')}\n${pad}}`
+  }
+  return null
 }
 
 function buildFormattedCss(input: DevCodegenInput, extractedStyles: readonly string[]): string {
@@ -700,15 +1153,8 @@ function buildFormattedCss(input: DevCodegenInput, extractedStyles: readonly str
   for (const source of rawSources) {
     const root = safeParse(source)
     for (const node of root.nodes ?? []) {
-      if (node.type === 'rule') {
-        const decls: [string, string][] = []
-        node.each((child) => {
-          if (child.type === 'decl') decls.push([child.prop.trim(), child.value.trim()])
-        })
-        if (decls.length > 0) chunks.push(formatCssRule(node.selector.trim(), decls))
-      } else if (node.type === 'atrule') {
-        chunks.push(node.toString().trim())
-      }
+      const serialized = serializeCssNode(node, 0)
+      if (serialized) chunks.push(serialized)
     }
   }
 
@@ -728,16 +1174,30 @@ function buildFormattedCss(input: DevCodegenInput, extractedStyles: readonly str
 }
 
 function toCssModules(css: string): CssModulesOutput {
-  const classNames: Record<string, string> = {}
+  const classNames: Record<string, string> = Object.create(null) as Record<string, string>
   if (!css.trim()) return { css: '', classNames }
+
+  const allocated = new Map<string, string>()
+  const used = new Set<string>()
+  const allocateClass = (original: string): string => {
+    const existing = allocated.get(original)
+    if (existing !== undefined) return existing
+    const base = toCamelCase(original)
+    let candidate = base
+    let suffix = 2
+    while (used.has(candidate)) {
+      candidate = `${base}${suffix++}`
+    }
+    used.add(candidate)
+    allocated.set(original, candidate)
+    classNames[original] = candidate
+    return candidate
+  }
 
   const root = safeParse(css)
   const processor = selectorParser((selectors) => {
     selectors.walkClasses((node) => {
-      const original = node.value
-      const camel = toCamelCase(original)
-      classNames[original] = camel
-      node.value = camel
+      node.value = allocateClass(node.value)
     })
   })
 
@@ -745,7 +1205,12 @@ function toCssModules(css: string): CssModulesOutput {
     rule.selector = processor.processSync(rule.selector)
   })
 
-  return { css: root.toString().trim(), classNames }
+  const serialized = (root.nodes ?? [])
+    .map((node) => serializeCssNode(node, 0))
+    .filter((chunk): chunk is string => chunk !== null)
+    .join('\n\n')
+
+  return { css: serialized, classNames }
 }
 
 const JSX_TEXT_ESCAPE: Readonly<Record<string, string>> = {
@@ -767,19 +1232,24 @@ function escapeJsxAttr(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-function styleAttrToJsxObject(styleAttr: string): string {
+function styleAttrToJsxObject(styleAttr: string): string | null {
   const entries: string[] = []
+  let hasCustomProperty = false
   for (const [prop, val] of parseStyle(styleAttr)) {
+    if (prop.startsWith('--')) hasCustomProperty = true
     const key = prop.startsWith('--') ? `'${escapeJsString(prop)}'` : toCamelCase(prop)
     entries.push(`${key}: '${escapeJsString(val)}'`)
   }
-  return `{{ ${entries.join(', ')} }}`
+  if (entries.length === 0) return null
+  const obj = `{ ${entries.join(', ')} }`
+  return hasCustomProperty ? `{${obj} as React.CSSProperties}` : `{${obj}}`
 }
 
 interface ImportTracker {
   /** importPath -> Map<exportName, localName> */
   byPath: Map<string, Map<string, string>>
   usedLocals: Set<string>
+  componentName: string
 }
 
 function registerImport(tracker: ImportTracker, importPath: string, exportName: string): string {
@@ -792,6 +1262,9 @@ function registerImport(tracker: ImportTracker, importPath: string, exportName: 
   if (existing) return existing
 
   let local = exportName
+  if (tracker.usedLocals.has(local) && local === tracker.componentName) {
+    local = `${exportName}Component`
+  }
   let suffix = 2
   while (tracker.usedLocals.has(local)) {
     local = `${exportName}${suffix++}`
@@ -820,6 +1293,7 @@ function renderJsxAttrs(el: Tree.Element, isComponent: boolean, booleanProps: Re
   const parts: string[] = []
   for (const attr of el.attrs) {
     const rawName = attr.name
+    const rawLower = rawName.toLowerCase()
     if (isInternalAttr(rawName)) continue
     if (isComponent && (rawName === 'component' || rawName === 'overrides')) continue
 
@@ -827,23 +1301,24 @@ function renderJsxAttrs(el: Tree.Element, isComponent: boolean, booleanProps: Re
       ? rawName.startsWith('aria-') || rawName.startsWith('data-')
         ? rawName
         : toCamelCase(rawName)
-      : (JSX_ATTR_MAP[rawName.toLowerCase()] ?? rawName)
+      : (JSX_ATTR_MAP[rawLower] ?? rawName)
 
     if (rawName === 'style') {
       const styleExpr = styleAttrToJsxObject(attr.value)
-      if (styleExpr !== '{{  }}') parts.push(`style=${styleExpr}`)
+      if (styleExpr) parts.push(`style=${styleExpr}`)
       continue
     }
 
-    if (attr.value === '') {
-      parts.push(name)
-      continue
-    }
+    const isKnownBoolean = isComponent ? booleanProps.has(rawName) : HTML_BOOLEAN_ATTRS.has(rawLower)
 
-    if (isComponent && (booleanProps.has(rawName) || attr.value === 'true' || attr.value === 'false')) {
-      if (attr.value === 'true') parts.push(name)
-      else if (attr.value === 'false') parts.push(`${name}={false}`)
-      else parts.push(`${name}="${escapeJsxAttr(attr.value)}"`)
+    if (isKnownBoolean) {
+      if (attr.value === '' || attr.value === 'true' || (!isComponent && attr.value.toLowerCase() === rawLower)) {
+        parts.push(name)
+      } else if (attr.value === 'false') {
+        parts.push(`${name}={false}`)
+      } else {
+        parts.push(`${name}="${escapeJsxAttr(attr.value)}"`)
+      }
       continue
     }
 
@@ -852,18 +1327,77 @@ function renderJsxAttrs(el: Tree.Element, isComponent: boolean, booleanProps: Re
   return parts.length > 0 ? ` ${parts.join(' ')}` : ''
 }
 
+function isMeaningfulText(value: string): boolean {
+  return value.replace(/[ \t\n\r\f]+/g, '').length > 0
+}
+
+function isInlineSibling(node: Tree.ChildNode | undefined, allowUseTag: boolean): boolean {
+  if (!node) return false
+  if (isTextNode(node)) return isMeaningfulText(node.value)
+  if (!isElement(node)) return false
+  if (node.tagName === USE_TAG) return allowUseTag
+  return INLINE_ELEMENTS.has(node.tagName)
+}
+
+function formatJsxText(raw: string, hasPrevInline: boolean, hasNextInline: boolean): string | null {
+  if (!raw) return null
+  if (!isMeaningfulText(raw)) {
+    return hasPrevInline && hasNextInline ? "{' '}" : null
+  }
+  const hasLeadingWs = /^[ \t\n\r\f]+/.test(raw)
+  const hasTrailingWs = /[ \t\n\r\f]+$/.test(raw)
+  const collapsed = raw.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, '').replace(/[ \t\n\r\f]+/g, ' ')
+  const escaped = escapeJsxText(collapsed).replaceAll('\u00a0', "{'\\u00a0'}")
+  return `${hasLeadingWs && hasPrevInline ? "{' '}" : ''}${escaped}${hasTrailingWs && hasNextInline ? "{' '}" : ''}`
+}
+
+function renderJsxChildren(
+  children: readonly Tree.ChildNode[],
+  depth: number,
+  components: readonly DevComponentRef[],
+  tracker: ImportTracker,
+  preserveWhitespace: boolean,
+): string[] {
+  const pad = '  '.repeat(depth)
+  const rendered: string[] = []
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i]!
+    const prev = children[i - 1]
+    const next = children[i + 1]
+    const pureWsNoNewline = isTextNode(child) && !isMeaningfulText(child.value) && !/[\r\n]/.test(child.value)
+    const allowUseTag = !isTextNode(child) || isMeaningfulText(child.value) || pureWsNoNewline
+    const line = renderJsxNode(
+      child,
+      depth,
+      components,
+      tracker,
+      preserveWhitespace,
+      isInlineSibling(prev, allowUseTag),
+      isInlineSibling(next, allowUseTag),
+    )
+    if (line !== null) rendered.push(line.startsWith(pad) ? line : `${pad}${line}`)
+  }
+  return rendered
+}
+
 function renderJsxNode(
   node: Tree.ChildNode,
   depth: number,
   components: readonly DevComponentRef[],
   tracker: ImportTracker,
+  preserveWhitespace = false,
+  hasPrevInline = false,
+  hasNextInline = false,
 ): string | null {
   const pad = '  '.repeat(depth)
 
   if (isTextNode(node)) {
-    const trimmed = node.value.replace(/\s+/g, ' ').trim()
-    if (!trimmed) return null
-    return `${pad}${escapeJsxText(trimmed)}`
+    if (preserveWhitespace) {
+      if (!node.value) return null
+      return `${pad}{${JSON.stringify(node.value)}}`
+    }
+    const formatted = formatJsxText(node.value, hasPrevInline, hasNextInline)
+    return formatted ? `${pad}${formatted}` : null
   }
 
   if (!isElement(node)) return null
@@ -871,9 +1405,7 @@ function renderJsxNode(
 
   if (node.tagName === 'template' && 'content' in node) {
     const template = node as Tree.Template
-    const inner = template.content.childNodes
-      .map((child) => renderJsxNode(child, depth, components, tracker))
-      .filter((line): line is string => line !== null)
+    const inner = renderJsxChildren(template.content.childNodes, depth, components, tracker, preserveWhitespace)
     return inner.length > 0 ? inner.join('\n') : null
   }
 
@@ -887,9 +1419,7 @@ function renderJsxNode(
     const localName = registerImport(tracker, importPath, exportName)
     const boolProps = new Set((def?.props ?? []).filter((prop) => prop.type === 'boolean').map((prop) => prop.name))
     const attrs = renderJsxAttrs(node, true, boolProps)
-    const children = node.childNodes
-      .map((child) => renderJsxNode(child, depth + 1, components, tracker))
-      .filter((line): line is string => line !== null)
+    const children = renderJsxChildren(node.childNodes, depth + 1, components, tracker, preserveWhitespace)
     if (children.length === 0) return `${pad}<${localName}${attrs} />`
     return `${pad}<${localName}${attrs}>\n${children.join('\n')}\n${pad}</${localName}>`
   }
@@ -898,9 +1428,8 @@ function renderJsxNode(
   const attrs = renderJsxAttrs(node, false, new Set())
   if (VOID_ELEMENTS.has(tag)) return `${pad}<${tag}${attrs} />`
 
-  const children = node.childNodes
-    .map((child) => renderJsxNode(child, depth + 1, components, tracker))
-    .filter((line): line is string => line !== null)
+  const nextPreserve = preserveWhitespace || RAW_WHITESPACE_TAGS.has(tag)
+  const children = renderJsxChildren(node.childNodes, depth + 1, components, tracker, nextPreserve)
 
   if (children.length === 0) return `${pad}<${tag}${attrs} />`
   if (
@@ -919,12 +1448,12 @@ function buildReactTsx(
   componentName: string,
   components: readonly DevComponentRef[],
 ): string {
-  const safeName = VALID_JS_IDENT_RE.test(componentName) ? componentName : toPascalCase(componentName)
-  const tracker: ImportTracker = { byPath: new Map(), usedLocals: new Set() }
+  const safeName = toSafeComponentName(componentName)
+  const tracker: ImportTracker = { byPath: new Map(), usedLocals: new Set([safeName]), componentName: safeName }
   const visible = nodes.filter(
     (node) =>
       (isElement(node) && node.tagName !== 'style' && node.tagName !== 'script') ||
-      (isTextNode(node) && node.value.trim().length > 0),
+      (isTextNode(node) && isMeaningfulText(node.value)),
   )
 
   const bodyLines =
@@ -932,13 +1461,7 @@ function buildReactTsx(
       ? ['    null']
       : visible.length === 1
         ? [renderJsxNode(visible[0]!, 2, components, tracker) ?? '    null']
-        : [
-            '    <>',
-            ...visible
-              .map((child) => renderJsxNode(child, 3, components, tracker))
-              .filter((line): line is string => line !== null),
-            '    </>',
-          ]
+        : ['    <>', ...renderJsxChildren(visible, 3, components, tracker, false), '    </>']
 
   const imports = formatImports(tracker)
   const fnBlock = `export function ${safeName}() {\n  return (\n${bodyLines.join('\n')}\n  )\n}`
@@ -1018,6 +1541,15 @@ function extractBorderWidth(raw: string | undefined): string | undefined {
   return match?.[1]
 }
 
+function isNumericLength(raw: string | undefined): boolean {
+  return raw !== undefined && /^-?\d+(?:\.\d+)?(?:px|rem|em)?$/i.test(raw.trim())
+}
+
+function formatPxNumber(value: number): string {
+  const rounded = Math.round(value * 1000) / 1000
+  return `${rounded}px`
+}
+
 /** Extracts numeric and label box model sides (`margin`, `border`, `padding`, `content`) from a style map. */
 export function inspectBoxModel(styles: StyleMap): BoxModel {
   const map = normalizeStyleMap(styles)
@@ -1046,16 +1578,26 @@ export function inspectBoxModel(styles: StyleMap): BoxModel {
   )
   const width = parseLengthPx(map.width)
   const height = parseLengthPx(map.height)
+  const isBorderBox = map['box-sizing']?.toLowerCase() === 'border-box'
+
+  const contentWidth =
+    isBorderBox && isNumericLength(map.width)
+      ? Math.max(0, width.num - (padding.left + padding.right + border.left + border.right))
+      : width.num
+  const contentHeight =
+    isBorderBox && isNumericLength(map.height)
+      ? Math.max(0, height.num - (padding.top + padding.bottom + border.top + border.bottom))
+      : height.num
 
   return {
     margin,
     border,
     padding,
     content: {
-      width: width.num,
-      height: height.num,
-      widthLabel: width.label,
-      heightLabel: height.label,
+      width: contentWidth,
+      height: contentHeight,
+      widthLabel: isBorderBox && isNumericLength(map.width) ? formatPxNumber(contentWidth) : width.label,
+      heightLabel: isBorderBox && isNumericLength(map.height) ? formatPxNumber(contentHeight) : height.label,
     },
   }
 }

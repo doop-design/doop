@@ -5,7 +5,7 @@ import { exportTokensAsLightDarkCss } from '../../shared/tokenCssExport'
 import type { Frame } from '../../shared/types'
 import {
   auditTokenUsage,
-  extractRootStyles,
+  extractElementStyles,
   generateDevCode,
   inspectBoxModel,
   type BoxModel,
@@ -133,31 +133,33 @@ export function DevModePanel({ frame, html }: { frame: Frame; html: string }) {
   const t = useT()
   const tokens = useStore((s) => s.canvas?.tokens ?? NO_TOKENS)
   const components = useStore((s) => s.canvas?.components ?? NO_COMPONENTS)
+  const selectedElement = useStore((s) => s.selectedElement)
   const [format, setFormat] = useState<CodeFormat>('css')
   const [showTokensCss, setShowTokensCss] = useState(false)
   const codeCopy = useCopyState()
   const tokenCopy = useCopyState()
 
-  const tokenNames = useMemo(() => (tokens.length > 0 ? tokens.map((token) => token.name) : undefined), [tokens])
+  const tokenNames = useMemo(() => tokens.map((token) => token.name), [tokens])
+  const selectedSelector = selectedElement?.frameId === frame.id ? selectedElement.selector : undefined
 
-  const rootStyles = useMemo(
-    () => extractRootStyles(html, { width: frame.width, height: frame.height }),
-    [html, frame.width, frame.height],
+  const elementStyles = useMemo(
+    () => extractElementStyles(html, selectedSelector, { width: frame.width, height: frame.height }),
+    [html, selectedSelector, frame.width, frame.height],
   )
 
-  const boxModel = useMemo(() => inspectBoxModel(rootStyles), [rootStyles])
+  const boxModel = useMemo(() => inspectBoxModel(elementStyles), [elementStyles])
 
   const codegen = useMemo(
     () =>
       generateDevCode({
         html,
-        styles: rootStyles,
+        styles: elementStyles,
         components,
         componentName: frame.name || 'FrameComponent',
         className: 'frame',
         tokenNames,
       }),
-    [html, rootStyles, components, frame.name, tokenNames],
+    [html, elementStyles, components, frame.name, tokenNames],
   )
 
   const activeCode = useMemo(() => {
