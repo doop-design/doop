@@ -24,6 +24,12 @@ export function textWithNudge(data: unknown, nudge: string) {
 export const REVIEW_NUDGE =
   'You have not seen this design yet. Call get_frame_screenshot on it now, judge it against the review checkpoints (fit, spacing, hierarchy, contrast, alignment, realism), and fix any issues before moving on.'
 
+/** A text-only edit cannot have changed what the frame looks like, so it is
+ *  not asked for a screenshot; the guide's "significant edit" wording still
+ *  covers the ones that can (#648). */
+export const TEXT_EDIT_NOTE =
+  'Text-only edit: nothing visible changed, so no screenshot is needed. If the new text is longer, check it still fits before moving on.'
+
 export type ToolContent = { content: { type: 'text' | 'image'; [k: string]: unknown }[] }
 
 /** Reaches agents whose session predates set_status (or who skipped the guide). */

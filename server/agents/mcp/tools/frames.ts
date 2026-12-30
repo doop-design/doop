@@ -8,6 +8,7 @@ import { runCanvasWrite } from '../../../canvas/canvasWrites.ts'
 import { FIT_NEEDS_HTML, updateFrameMetaWithFit } from '../../frameFit.ts'
 import { imagesForFrames } from '../../../assets/assets.ts'
 import { COMPOSE_CHECK } from '../../guide.ts'
+import { editReach } from '../../../../shared/frameEditReach.ts'
 import { frameEditProblem, unbalancedProblem } from '../../../canvas/components/componentActions.ts'
 import { frameSummary } from '../../canvasOverview.ts'
 import { createDocument, saveDocument } from '../../agentDocuments.ts'
@@ -20,6 +21,7 @@ import {
   text,
   textWithNudge,
   REVIEW_NUDGE,
+  TEXT_EDIT_NOTE,
   withEscapeNote,
   withComponentNotes,
   withFitNote,
@@ -295,10 +297,13 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         return err('inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame'))
       }
       const frame = edited.frame
+      /* a rename, a price, a slug: the frame looks the same, so do not spend the
+         agent's attention on a screenshot it does not need (#648) */
+      const note = editReach(old_str, new_str, frame.html) === 'text' ? TEXT_EDIT_NOTE : REVIEW_NUDGE
       return withPreview(
         await withStatusNudge(
           await withFeedback(
-            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame),
+            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, note), frame),
             frame.canvasId,
             actorFrom(agent_name),
           ),

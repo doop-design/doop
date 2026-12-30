@@ -1,4 +1,4 @@
-import { MAX_CANVAS_NAME } from '../../../../shared/pages.ts'
+import { canvasPages, MAX_CANVAS_NAME } from '../../../../shared/pages.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../../canvas/store.ts'
@@ -10,6 +10,7 @@ import { isWorkspaceMember, workspaceRolesOf } from '../../../workspaces/workspa
 import * as folders from '../../../workspaces/folders.ts'
 import * as persist from '../../../db/persist.ts'
 import { canvasOverview, isCompactCanvasView } from '../../canvasOverview.ts'
+import { searchAnswer, searchCanvas } from '../../canvasSearch.ts'
 import { text, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
@@ -194,7 +195,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
       title: 'Get a canvas and its frames',
       _meta: previewMeta('Reading the canvas…', 'Canvas loaded'),
       description:
-        'For large canvases, use view="pages" for page IDs and counts or view="layout" for frame positions and sizes. Add query to find frames by name. The default full overview includes the design system, canvas name, pages (id, name, prototype start frame), the frame statuses its workspace uses (frameStatuses: id, name, category) and its frames with pageId, position, size, status (the status\'s name), statusCategory and who set it (not the HTML — use get_frame for that). Categories: draft, review, approved (signed off, OK to build) and done (implemented); only approved and done are sign-off. Pass page_id to see one page\'s frames only; filter status to a status name or a category (approved finds screens approved for implementation). Use this to see the current layout before adding or editing frames. Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).',
+        'For large canvases, use view="pages" for page IDs and counts or view="layout" for frame positions and sizes. Add query to find frames by name. The default full overview includes the design system, canvas name, pages (id, name, prototype start frame), the frame statuses its workspace uses (frameStatuses: id, name, category) and its frames with pageId, position, size, status (the status\'s name), statusCategory and who set it (not the HTML — use get_frame for that). Categories: draft, review, approved (signed off, OK to build) and done (implemented); only approved and done are sign-off. Pass page_id to see one page\'s frames only (component entries then carry names and instance counts, not their props — list_components and get_component have those); filter status to a status name or a category (approved finds screens approved for implementation). Use this to see the current layout before adding or editing frames. Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -216,6 +217,32 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
         agent_name ? actorFrom(agent_name) : undefined,
       )
       return compact ? result : withPreview(result, canvas_id, overview.shown)
+    },
+  )
+
+  server.registerTool(
+    'search_canvas',
+    {
+      title: 'Search a canvas',
+      description:
+        "Find where a string appears anywhere on a canvas, without reading every frame. Searches the text people read, attribute values (an input's value or placeholder, an image's alt, a link's href), an instance's own props and part overrides (stored as JSON, so a search for an initials value with quotes finds what the JSON holds), and component templates and prop defaults. Each match names the frame or component, the page, the element's data-doop-id and the field, so the edit is a call away. Use it before a rename or a copy sweep across screens; it is read-only. Replacing many matches is still edit_frame_html or update_component, per frame and per component.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        ...TOOL_SHAPES.search_canvas,
+        agent_name: agentName.optional(),
+      },
+    },
+    async ({ canvas_id, query, match_case, page_id, limit, agent_name }) => {
+      const c = await canvasFor(canvas_id, 'view')
+      if (!c) return noCanvas(canvas_id)
+      if (page_id && !canvasPages(c).some((page) => page.id === page_id))
+        return err(`No page ${page_id} on this canvas. Its pages are listed by get_canvas.`)
+      const canvas = await store.load(c.id)
+      if (!canvas) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name)
+      const found = searchCanvas(canvas, { query, matchCase: match_case, pageId: page_id, limit: limit ?? 50 })
+      return withFeedbackNotice(text(searchAnswer(found)), canvas_id, agent_name ? actorFrom(agent_name) : undefined)
     },
   )
 }

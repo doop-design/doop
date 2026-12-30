@@ -15,6 +15,8 @@ import { extensions } from '../../../extensions.ts'
 import { text, err } from '../responses.ts'
 import { searches } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
+import { feedbackDestination } from '../../../../shared/agentFeedbackReply.ts'
+import { env } from '../../../env.ts'
 
 /** What this server's integrations add to the main guide. */
 function extensionGuideLines(): string[] {
@@ -39,7 +41,7 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
       },
     },
     async ({ topic }) => {
-      const guide = guideFor(topic, extensionGuideLines())
+      const guide = guideFor(topic, extensionGuideLines(), feedbackDestination(env.BETTER_AUTH_URL))
       if (topic !== 'export') return text(guide)
       const downloads = extensions.flatMap(({ publicFrameExport: file }) =>
         file ? [`format "${file.format}": ${file.description}`] : [],

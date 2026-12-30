@@ -243,6 +243,16 @@ page: [INDEX.md](INDEX.md).
   `server/canvas/pageTools.ts`, the resident discovers frames by name or page through paginated `list_frames` and reads page details with `get_canvas`. A
   run whose only work was arranging counts as delivered (`arrangeWrites`). Tests: the page and
   `update_canvas` cases in `mcpTools.test.ts`, `residentPageTools.chrome.test.ts`.
+- Searching a canvas (`search_canvas` in `server/agents/canvasSearch.ts` and the resident agent): one call answers
+  "where does this string appear?" over text nodes, readable attribute values, an instance's decoded
+  `data-doop-props`/`data-doop-overrides` JSON, and each component's template and prop defaults, without
+  `get_frame` over every frame. A component's main element is skipped inside its frame so a match is reported
+  once; only that subtree, never the whole frame. `limit` caps the list while `total` stays exact, and a
+  document whose raw source cannot hold the query is not parsed (every spelling of a space is modelled, so an
+  encoded form is never missed). `SEARCH_BUDGET_MS` (8 s) bounds frames and templates together: past it the
+  answer is `complete: false` with `skipped` counts, never a hang. A compact `list_components` lists names, ids
+  and counts (with caps and totals) and a one-page `get_canvas` leaves component props to `list_components`
+  (#616).
 - Fitting a frame to its content (`server/agents/frameFit.ts`, `measureContent` in
   `server/render/screenshot.ts`): `fit_to_content` (`FIT_AXES`: `"height"`, `"width"`, `"both"`) on
   `update_frame`, `create_frame` and `set_frame_html`, for MCP agents and the resident alike

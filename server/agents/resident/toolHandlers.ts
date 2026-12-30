@@ -60,6 +60,8 @@ import { listedFrameVersions, sharedToolHandler } from '../sharedToolHandlers.ts
 import { runCanvasWrite } from '../../canvas/canvasWrites.ts'
 import { websiteAccessErrorMessage } from '../../imports/websiteAccess.ts'
 import { recordAgentFeedback } from '../agentFeedback.ts'
+import { searchAnswer, searchCanvas } from '../canvasSearch.ts'
+import { feedbackDestination, feedbackReply } from '../../../shared/agentFeedbackReply.ts'
 import { pageInsights, topPages } from '../../integrations/posthog/insights.ts'
 import { withPostHog } from '../../integrations/posthog/extension.ts'
 import {
@@ -205,6 +207,20 @@ export async function runResidentTool(
             approval: f.approval ?? null,
           }),
         )
+      }
+      case 'search_canvas': {
+        const raw = block.input as { query?: unknown; match_case?: unknown; page_id?: unknown; limit?: unknown }
+        /* the query is literal: trimming it would search different text than MCP does for the same call */
+        const query = typeof raw.query === 'string' ? raw.query : ''
+        if (!query.trim()) return fail('search_canvas needs a query')
+        const canvas = await store.load(canvasId)
+        if (!canvas) return fail('canvas not found')
+        const pageId = typeof raw.page_id === 'string' && raw.page_id.trim() ? raw.page_id.trim() : undefined
+        if (pageId && !canvasPages(canvas).some((page) => page.id === pageId))
+          return fail(`No page ${pageId} on this canvas. Its pages are listed by get_canvas.`)
+        const limit = Math.max(1, Math.min(Number(raw.limit) || 50, 200))
+        const found = searchCanvas(canvas, { query, matchCase: raw.match_case === true, pageId, limit })
+        return ok(JSON.stringify(searchAnswer(found)))
       }
       case 'get_frame_html': {
         const f = readableFrame(input.frame_id)
@@ -708,7 +724,7 @@ export async function runResidentTool(
           canvasId,
           userId: runState.payerId ?? store.getCanvas(canvasId)?.ownerId,
         })
-        return saved.ok ? ok('sent to the Doop team — carry on with the task') : fail(saved.error)
+        return saved.ok ? ok(feedbackReply(feedbackDestination(env.BETTER_AUTH_URL))) : fail(saved.error)
       }
       case 'list_posthog_pages':
       case 'get_page_insights': {

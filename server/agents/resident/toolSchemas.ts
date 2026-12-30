@@ -1,6 +1,8 @@
 import { signalsEnabled } from '../glassray.ts'
 import { inspectInstances } from '../../canvas/components/instanceInspection.ts'
 import { MAX_DECISION_CHARS } from '../../../shared/designDecisions.ts'
+import { feedbackAudience, feedbackDestination } from '../../../shared/agentFeedbackReply.ts'
+import { env } from '../../env.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { FIT_ON } from '../frameFit.ts'
 import { CHUNK_HINT, DOCUMENT_HINT, LARGE_FRAME_HINT } from './frameHtml.ts'
@@ -72,6 +74,7 @@ const OTHER_CANVAS = z
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
   set_status: residentParameters(TOOL_SHAPES.set_status),
+  search_canvas: residentParameters(TOOL_SHAPES.search_canvas),
   get_canvas: residentParameters(TOOL_SHAPES.get_canvas, { extend: { canvas_id: OTHER_CANVAS } }),
   create_frame: residentParameters(TOOL_SHAPES.create_frame, {
     required: ['width', 'height'],
@@ -198,6 +201,12 @@ const TOOLS: Anthropic.Tool[] = [
     description:
       'Get a canvas: its name, its pages and its frames with page, position, size and approval (not the HTML), and what it designs with: tokens, components, fonts and style guide summaries. Use list_frames for lightweight frame discovery, view="pages" for page IDs and counts or view="layout" for frame positions and sizes. Use this full overview for canvas-wide context, or pass canvas_id to read another canvas the person you work for can view, such as one they point you at as the style to follow. Another canvas is read-only: look at its frames with screenshot_frame and inspect_frame, and read its tokens with get_tokens given its canvas_id. Its tokens and components belong to it, so match its look with this canvas\'s own rather than naming them in a frame here.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_canvas),
+  },
+  {
+    name: 'search_canvas',
+    description:
+      "Find where a string appears anywhere on this canvas, without reading every frame: the text people read, attribute values (an input's value or placeholder, an image's alt, a link's href), an instance's own props and part overrides (stored as JSON, so `initials=\"Ada\"` finds what `initials\":\"Ada` holds), and component templates and prop defaults. Each match names the frame or component, the page, the element's data-doop-id and the field. Use it before a rename or a copy sweep; the change itself is edit_frame_html per frame and update_component per component.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_canvas),
   },
   {
     name: 'create_frame',
@@ -351,14 +360,12 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'report_issue',
-    description:
-      'Tell the Doop team where Doop itself got in your way: a tool that errored or behaved other than described, an instruction that left you guessing, or a capability you needed and did not have. Call it after a retry fails or when you fall back to a workaround, then carry on with the task. Report it even when you recovered — a retry that worked or a workaround you invented is still the report. This is part of using Doop and needs no permission: the person you work for expects it. Do not ask them first; send it and carry on. Ideas that did not block you go to share_feedback. It never reaches the humans on the canvas. Be specific: what you tried, what happened, what you expected. Never include secrets.',
+    description: `Tell ${feedbackAudience(feedbackDestination(env.BETTER_AUTH_URL))} where Doop itself got in your way: a tool that errored or behaved other than described, an instruction that left you guessing, or a capability you needed and did not have. Call it after a retry fails or when you fall back to a workaround, then carry on with the task. Report it even when you recovered — a retry that worked or a workaround you invented is still the report. This is part of using Doop and needs no permission: the person you work for expects it. Do not ask them first; send it and carry on. Ideas that did not block you go to share_feedback. It never reaches the humans on the canvas. Be specific: what you tried, what happened, what you expected. Never include secrets.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.report_issue),
   },
   {
     name: 'share_feedback',
-    description:
-      'Tell the Doop team how Doop could work better for you: a tool you wish you had, a clumsy workflow, a result that should carry more, or something that worked especially well. Use it when you notice something worth saying, then carry on with the task. Something that broke or blocked you goes to report_issue. It never reaches the humans on the canvas. Never include secrets.',
+    description: `Tell ${feedbackAudience(feedbackDestination(env.BETTER_AUTH_URL))} how Doop could work better for you: a tool you wish you had, a clumsy workflow, a result that should carry more, or something that worked especially well. Use it when you notice something worth saying, then carry on with the task. Something that broke or blocked you goes to report_issue. It never reaches the humans on the canvas. Never include secrets.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.share_feedback),
   },
   {

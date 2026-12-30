@@ -18,6 +18,7 @@ const BEFORE_ANSWER = new Set([
   'report_issue',
   'share_feedback',
   'list_frames',
+  'search_canvas',
   'get_canvas',
   'get_frame_images',
   'inspect_frame',

@@ -9,6 +9,7 @@
 import { AGENT_ROLES } from '../../shared/agents.ts'
 import { FREE_UPLOAD_BYTES, PRO_UPLOAD_BYTES } from '../../shared/billing.ts'
 import { MAX_DECISION_CHARS } from '../../shared/designDecisions.ts'
+import type { FeedbackDestination } from '../../shared/agentFeedbackReply.ts'
 
 export const IMAGE_UPLOAD_LIMITS = `max ${FREE_UPLOAD_BYTES / 1024 / 1024} MB on Free, ${PRO_UPLOAD_BYTES / 1024 / 1024} MB on Pro`
 
@@ -480,6 +481,10 @@ Viewers watch designs assemble live. Stream with append_frame_html:
 - For small tweaks (copy, a color, one element's spacing) use edit_frame_html — an exact
   find/replace that morphs into the rendered frame in place, with no re-render. Resending
   a whole document via set_frame_html is for genuine redesigns.
+- Changing the same words across several screens: search_canvas first, so you know every
+  frame and component that holds them instead of reading each one. It reports the text,
+  attribute values and instance props/overrides, with the frame, page and element id of each
+  match; the edit itself is still edit_frame_html per frame and update_component per component.
 - Replacing the whole design of a frame others have worked on (set_frame_html, or
   append_frame_html with start=true) takes the \`version\` get_frame or inspect_frame gave you.
   If the design changed since, nothing is written and you are told what changed: keep it in
@@ -956,8 +961,19 @@ A design for print is a frame at its paper size plus the bleed, CMYK colors, and
 }
 
 /** One topic's text; the main guide takes the integrations this server has as a closing section. */
-export function guideFor(topic: GuideTopic, integrationLines: readonly string[] = []): string {
+export function guideFor(
+  topic: GuideTopic,
+  integrationLines: readonly string[] = [],
+  reportDestination: FeedbackDestination = 'doop-team',
+): string {
   if (topic !== 'doop-instructions') return TOPIC_TEXT[topic]
-  if (!integrationLines.length) return DOOP_GUIDE
-  return `${DOOP_GUIDE}\n## Integrations on this server\n\n${integrationLines.join('\n')}\n`
+  const body =
+    reportDestination === 'doop-team'
+      ? DOOP_GUIDE
+      : DOOP_GUIDE.replace(
+          'Two tools reach the Doop team, never the humans on the canvas, and change no canvas:',
+          "Two tools record a report for this server's admins (Admin → Agent feedback), never the humans on the canvas, and change no canvas. They do not reach the Doop team's own queue — tell the user that, and raise a Doop problem with whoever runs this server:",
+        )
+  if (!integrationLines.length) return body
+  return `${body}\n## Integrations on this server\n\n${integrationLines.join('\n')}\n`
 }
