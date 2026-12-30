@@ -318,6 +318,35 @@ describe('an agent working with components', () => {
     expect(html).toContain(/data-doop-id="[a-z0-9]{6}"/.exec(full)![0])
   })
 
+  it('edits a <doop-use> tag the agent wrote before Doop rewrote it', async () => {
+    const canvas = newCanvas()
+    const created = await call('create_component', {
+      canvas_id: canvas.id,
+      name: 'Button',
+      description: 'The action button',
+      html: BUTTON,
+      css: CSS,
+      props: [
+        { name: 'label', type: 'text' },
+        { name: 'tone', type: 'enum', options: ['solid', 'ghost'], default: 'solid' },
+      ],
+    })
+    expect(created.isError).toBe(false)
+    const written = '<doop-use tone="solid" label="Pair" component="Button"></doop-use>'
+    const frameId = await framed(canvas.id, written)
+    const read = await call('get_frame', { frame_id: frameId })
+    expect(read.data.html).not.toContain(written)
+    const edit = await call('edit_frame_html', {
+      frame_id: frameId,
+      old_str: '<doop-use tone="solid" label="Pair" component="Button">',
+      new_str: '<doop-use tone="ghost" label="Paired" component="Button">',
+    })
+    expect(edit.isError).toBe(false)
+    const html = store.getFrame(frameId)!.html
+    expect(html).toContain('Paired')
+    expect(html).toContain('data-tone="ghost"')
+  })
+
   it('edits text copied from the full form, also where it runs into what Doop supplied', async () => {
     const canvas = newCanvas()
     await button(canvas.id)

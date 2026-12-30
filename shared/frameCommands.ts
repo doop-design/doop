@@ -1,11 +1,25 @@
 import { findInComparable } from './attrAngles.ts'
-import { compactDocument, hostParsers, type EngineContext } from './componentEngine.ts'
-import type { ComponentDef, ComponentIssue } from './components.ts'
+import {
+  compactDocument,
+  contextOfDefs,
+  escapeAttr,
+  hostParsers,
+  kidsOf,
+  parseHtmlFragment,
+  stateFromUseAttrs,
+  useMarkup,
+  setAttr,
+  attrOf,
+  type EngineContext,
+} from './componentEngine.ts'
+import { USE_TAG, type ComponentDef, type ComponentIssue } from './components.ts'
 import { withTokenBlock, type DesignToken } from './designTokens.ts'
 import { editElement, type ElementChange, type ElementLeft } from './elementEdit.ts'
 import { isElementId } from './elementId.ts'
 import { decodeEscapedHtml, looksEscapedHtml } from './escapedHtml.ts'
 import { withFontFaces, type CustomFont } from './fonts.ts'
+import { htmlTokens } from './htmlTokens.ts'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { hostIconLinks } from './hostedIcons.ts'
 import { componentsUsedBy, composeFrameHtml, sourceOf, syncComponentHead } from './frameCompose.ts'
 import { contextFor, type FrameWriteStore, type PreparedHtml, type PrepareOptions } from './framePipeline.ts'
@@ -93,7 +107,134 @@ function editInForms(forms: FrameForms, find: string, replace: string, component
     const lost = form === composed && sourceOf(html, components) === sourceOf(form, components)
     return lost && find !== replace ? { problem: 'supplied' } : { html }
   }
+  /* an agent's own `<doop-use>` text: Doop adds an id, sorts its props and may leave out a
+     default, so the exact tag it wrote is no longer a substring of the rewritten one */
+  for (const form of all) {
+    const edit = editUseTag(form, form === composed, find, replace, components)
+    if (edit) return edit
+  }
   return { problem: 'not_found' }
+}
+
+type UseTagSpan = { start: number; end: number; openEnd: number; closeStart: number }
+
+function useTagSpans(html: string): UseTagSpan[] {
+  const spans: UseTagSpan[] = []
+  const open: { start: number; openEnd: number }[] = []
+  for (const token of htmlTokens(html)) {
+    if (token.kind !== 'tag' || token.name !== USE_TAG) continue
+    if (!token.closing) {
+      if (html[token.end - 2] === '/') {
+        spans.push({ start: token.start, end: token.end, openEnd: token.end, closeStart: token.end })
+      } else {
+        open.push({ start: token.start, openEnd: token.end })
+      }
+      continue
+    }
+    const started = open.pop()
+    if (started) spans.push({ ...started, end: token.end, closeStart: token.start })
+  }
+  return spans
+}
+
+type Element = Tree.Element
+
+function useElement(markup: string): Element | undefined {
+  const first = kidsOf(parseHtmlFragment(markup))[0]
+  return first && first.tagName === USE_TAG ? first : undefined
+}
+
+function useId(el: Element): string | undefined {
+  return attrOf(el, 'id') ?? attrOf(el, 'data-doop-id')
+}
+
+/** The `<doop-use>` with an id where it has none, to keep the matched instance's id. */
+function withUseId(markup: string, value: string): string {
+  const first = [...htmlTokens(markup)][0]
+  if (!first || first.kind !== 'tag' || first.closing || first.name !== USE_TAG || first.start !== 0) return markup
+  const el = useElement(markup.slice(0, first.end))
+  if (!el || useId(el) !== undefined) return markup
+  const open = markup.slice(0, first.end)
+  const body = open.slice(0, -1)
+  const selfClosing = /\/\s*$/.test(body)
+  const base = (selfClosing ? body.replace(/\/\s*$/, '') : body).replace(/\s*$/, '')
+  return `${base} id="${escapeAttr(value)}"${selfClosing ? ' /' : ''}>` + markup.slice(first.end)
+}
+
+/** The instance's canonical `<doop-use>`: the engine's own read of the tag, with props at their
+ *  default left out, so two tags for the same instance compare equal. */
+function canonicalUse(
+  el: Element,
+  id: string,
+  components: readonly ComponentDef[],
+): { component: string; markup: string } | undefined {
+  const ctx = contextOfDefs(() => components)
+  const ref = attrOf(el, 'component')
+  const def = ref ? ctx.find(ref) : undefined
+  if (!def) return undefined
+  setAttr(el, 'id', id)
+  const state = stateFromUseAttrs(el, def, ctx)
+  if (ctx.issues.length) return undefined
+  const props = state.overrides.props
+  if (props) {
+    const kept = Object.fromEntries(
+      Object.entries(props).filter(([name, value]) => {
+        const prop = def.props.find((candidate) => candidate.name === name)
+        return !(prop && prop.default !== undefined && prop.default === value)
+      }),
+    )
+    state.overrides = { ...state.overrides, ...(Object.keys(kept).length ? { props: kept } : { props: undefined }) }
+  }
+  return { component: def.id, markup: useMarkup(def.id, state, def, undefined, true) }
+}
+
+function sameUseTag(find: string, candidate: string, components: readonly ComponentDef[]): boolean {
+  const oldEl = useElement(find)
+  const candidateEl = useElement(candidate)
+  if (!oldEl || !candidateEl) return false
+  const oldId = useId(oldEl)
+  const candidateId = useId(candidateEl)
+  if (oldId !== undefined && oldId !== candidateId) return false
+  const id = [oldId, candidateId].find((value) => value !== undefined && isElementId(value)) ?? 'aaaaaa'
+  const old = canonicalUse(oldEl, id, components)
+  const next = canonicalUse(candidateEl, id, components)
+  return !!old && !!next && old.component === next.component && old.markup === next.markup
+}
+
+function balancedUse(markup: string): string {
+  return /\/\s*>$/.test(markup) ? markup : `${markup}</${USE_TAG}>`
+}
+
+function editUseTag(
+  form: string,
+  fromComposed: boolean,
+  find: string,
+  replace: string,
+  components: readonly ComponentDef[],
+): FrameEdit | undefined {
+  const first = [...htmlTokens(find)][0]
+  if (!first || first.kind !== 'tag' || first.closing || first.name !== USE_TAG || first.start !== 0) return undefined
+  const openEnd = first.end
+  const whole = useTagSpans(find).find((candidate) => candidate.start === 0 && candidate.end === find.length)
+  if (!whole && find.length !== openEnd) return undefined
+  const findMarkup = whole ? find : balancedUse(find)
+  const matches = useTagSpans(form).filter((candidate) => {
+    const candidateMarkup = whole
+      ? form.slice(candidate.start, candidate.end)
+      : balancedUse(form.slice(candidate.start, candidate.openEnd))
+    return sameUseTag(findMarkup, candidateMarkup, components)
+  })
+  if (!matches.length) return undefined
+  if (matches.length > 1) return { problem: 'ambiguous', count: matches.length }
+  const at = matches[0]!
+  const candidateEl = useElement(form.slice(at.start, at.openEnd))
+  const id = candidateEl ? useId(candidateEl) : undefined
+  const replacement = id ? withUseId(replace, id) : replace
+  const html = whole
+    ? form.slice(0, at.start) + replacement + form.slice(at.end)
+    : form.slice(0, at.start) + replacement + form.slice(at.openEnd)
+  const lost = fromComposed && sourceOf(html, components) === sourceOf(form, components)
+  return lost && find !== replacement ? { problem: 'supplied' } : { html }
 }
 
 export type { FrameFields } from './frameFields.ts'
