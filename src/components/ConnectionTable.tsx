@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { fallbackModelName } from '../../shared/modelMenu'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Badge } from './ui/badge'
@@ -248,7 +249,8 @@ export function ModelSelect({
 }) {
   const t = useT()
   const current = models.find((m) => m.id === model)
-  const label = current?.name ?? model ?? t('models.pickModel')
+  const fallback = model ? fallbackModelName(model) : undefined
+  const label = current?.name ?? fallback ?? t('models.pickModel')
   /* the CLI's own setting is no pick, so the closed dropdown names none */
   const effortName = effort === 'default' ? undefined : efforts?.find((e) => e.id === effort)?.name
   return (
@@ -276,7 +278,7 @@ export function ModelSelect({
             </DropdownMenuRadioItem>
           ))}
           {/* a pinned id or server override outside the menu still has to show */}
-          {model && !current && <DropdownMenuRadioItem value={model}>{model}</DropdownMenuRadioItem>}
+          {model && !current && <DropdownMenuRadioItem value={model}>{fallback}</DropdownMenuRadioItem>}
         </DropdownMenuRadioGroup>
         {efforts && efforts.length > 0 && onEffort && (
           <>

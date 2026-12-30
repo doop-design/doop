@@ -63,7 +63,7 @@ const settle = () => act(async () => {})
 beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
-  useRunnerPick.setState({ stored: null, runners: null })
+  useRunnerPick.setState({ stored: null, runners: null, liveCatalogs: {} })
   mocks.runners.mockResolvedValue(both)
   mocks.models.mockResolvedValue({ models: [], live: false })
   container = document.createElement('div')
@@ -253,4 +253,67 @@ it('ignores a previous sign-in’s pending catalog after reconnection', async ()
   await act(async () => finishOld({ live: true, models: [{ id: 'old-account', name: 'Old model', blurb: '' }] }))
   expect(useRunnerPick.getState().runners?.runners[0]?.models.map((m) => m.id)).toEqual(['new-account'])
   expect(radio('Old model')).toBeUndefined()
+})
+
+it('formats a live-catalog model id on initial mount before the dropdown opens', async () => {
+  mocks.runners.mockResolvedValue({
+    default: 'chatgpt',
+    runners: [
+      {
+        provider: 'chatgpt',
+        name: 'ChatGPT',
+        model: 'gpt-6.3-astra',
+        effort: 'medium',
+        models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', blurb: 'the workhorse' }],
+        efforts: [{ id: 'medium', name: 'Medium', blurb: '' }],
+      },
+    ],
+  })
+  await act(async () => root.render(<ModelPicker />))
+  await settle()
+  expect(mocks.models).not.toHaveBeenCalled()
+  expect(trigger().textContent).toBe('GPT-6.3 AstraMedium')
+  expect(trigger().getAttribute('aria-label')).toBe('Model: GPT-6.3 Astra')
+})
+
+it('keeps learned live catalog display names after the composer remounts', async () => {
+  const builtIn: AgentRunners = {
+    default: 'chatgpt',
+    runners: [
+      {
+        provider: 'chatgpt',
+        name: 'ChatGPT',
+        model: 'gpt-6.2-sol',
+        effort: 'medium',
+        models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', blurb: 'the workhorse' }],
+        efforts: [{ id: 'medium', name: 'Medium', blurb: '' }],
+      },
+    ],
+  }
+  mocks.runners.mockResolvedValue(builtIn)
+  mocks.models.mockResolvedValue({
+    live: true,
+    models: [
+      { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', blurb: '' },
+      { id: 'gpt-6.3-special', name: 'GPT-6.3 Studio', blurb: 'provider label' },
+    ],
+  })
+
+  await act(async () => root.render(<ModelPicker />))
+  await settle()
+  await open()
+  await settle()
+  await pickItem('GPT-6.3 Studio')
+  expect(trigger().textContent).toBe('GPT-6.3 StudioMedium')
+
+  act(() => root.unmount())
+  mocks.models.mockClear()
+  root = createRoot(container)
+  await act(async () => root.render(<ModelPicker />))
+  await settle()
+
+  expect(mocks.models).not.toHaveBeenCalled()
+  expect(mocks.runners).toHaveBeenCalledTimes(2)
+  expect(trigger().textContent).toBe('GPT-6.3 StudioMedium')
+  expect(trigger().getAttribute('aria-label')).toBe('Model: GPT-6.3 Studio')
 })
