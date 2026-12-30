@@ -524,17 +524,18 @@ function DrawingPreview({
           <defs>
             <marker
               id={arrowMarkerId}
-              markerWidth={12}
-              markerHeight={12}
+              viewBox="0 0 12 12"
+              markerWidth={6}
+              markerHeight={6}
               refX={10}
               refY={6}
               orient="auto"
-              markerUnits="userSpaceOnUse"
+              markerUnits="strokeWidth"
             >
               <path
                 d={ARROW_MARKER_PATH}
                 fill="none"
-                stroke={ink}
+                stroke="context-stroke"
                 strokeWidth={2}
                 strokeLinecap="round"
                 strokeLinejoin="round"

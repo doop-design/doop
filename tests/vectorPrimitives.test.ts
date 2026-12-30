@@ -15,6 +15,7 @@ import {
   starPoints,
 } from '../src/lib/drawing'
 import { TOOLS, isDrawingTool, resolvePointerAction, toolForKey, toolForKeyEvent } from '../src/lib/tools'
+import { vectorShapes } from '../src/lib/vectorShapes'
 
 const parseHtml = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 
@@ -88,6 +89,7 @@ describe('line & arrow primitives', () => {
     const svg = parseHtml(drawingDocument(grid, DRAWING_INK_ON_DARK)).querySelector('svg')!
     expect(svg.namespaceURI).toBe('http://www.w3.org/2000/svg')
     expect(svg.getAttribute('data-doop-drawing')).toBe('line')
+    expect(svg.getAttribute('preserveAspectRatio')).toBe('none')
     const line = svg.querySelector('line')!
     expect(line).not.toBeNull()
     expect(line.getAttribute('stroke')).toBe(DRAWING_INK_ON_DARK)
@@ -99,13 +101,26 @@ describe('line & arrow primitives', () => {
     const arrow = lineDrawing('arrow', { x: 20, y: 30 }, { x: 140, y: 90 })
     const svg = parseHtml(drawingDocument(arrow)).querySelector('svg')!
     expect(svg.getAttribute('data-doop-drawing')).toBe('arrow')
+    expect(svg.getAttribute('preserveAspectRatio')).toBe('none')
     const marker = svg.querySelector('defs marker')!
     expect(marker).not.toBeNull()
+    expect(marker.getAttribute('markerUnits')).toBe('strokeWidth')
+    expect(marker.getAttribute('viewBox')).toBe('0 0 12 12')
+    expect(marker.getAttribute('markerWidth')).toBe('6')
+    expect(marker.getAttribute('markerHeight')).toBe('6')
+    expect(marker.getAttribute('refX')).toBe('10')
+    expect(marker.getAttribute('refY')).toBe('6')
     const markerId = marker.getAttribute('id')
     expect(markerId).toBeTruthy()
     const line = svg.querySelector('line')!
     expect(line.getAttribute('marker-end')).toBe(`url(#${markerId})`)
-    expect(marker.querySelector('path')?.getAttribute('d')).toBeTruthy()
+    const head = marker.querySelector('path')!
+    expect(head.getAttribute('d')).toBeTruthy()
+    expect(head.getAttribute('fill')).toBe('none')
+    expect(head.getAttribute('stroke')).toBe('context-stroke')
+    expect(head.getAttribute('stroke-width')).toBe('2')
+    /* Marker definitions stay excluded from paint targets. */
+    expect(vectorShapes(svg)).toEqual([line])
 
     /* Default click placement creates a 120px horizontal arrow. */
     const clicked = defaultDrawing('arrow', { x: 50, y: 50 })

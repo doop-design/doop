@@ -16,6 +16,7 @@ import {
   type Box,
   type Matrix,
   type Subpath,
+  type Viewport,
 } from './svgPath'
 import { isVectorShapeTag, isVectorSkipTag } from './vectorShapes'
 
@@ -82,11 +83,12 @@ const AREA_EPS = 1e-6
 const FLATNESS_TOLERANCE = 0.25
 const MAX_FLATTEN_DEPTH = 8
 const KAPPA = 0.5522847498
+const DEFAULT_VIEWPORT: Viewport = { width: 100, height: 100 }
 const NUMBER_RE = /[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/g
 const ATTR_RE = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
 
-function roundOut(value: number): number {
-  const rounded = Math.round(value * 1000) / 1000
+function roundOut(value: number, precision = 1000): number {
+  const rounded = Math.round(value * precision) / precision
   return rounded === 0 ? 0 : rounded
 }
 
@@ -103,10 +105,64 @@ function parseAttributes(raw: string): Record<string, string> {
   return attrs
 }
 
-function numAttr(attrs: Record<string, string>, name: string, fallback = 0): number {
+function parseViewBox(raw: string | undefined): [number, number, number, number] | null {
+  if (!raw) return null
+  const nums = raw.match(NUMBER_RE)?.map(Number)
+  if (!nums || nums.length !== 4 || !nums.every(Number.isFinite) || nums[2]! <= 0 || nums[3]! <= 0) {
+    return null
+  }
+  return nums as [number, number, number, number]
+}
+
+function resolveViewport(attrs: Record<string, string>, parent: Viewport): Viewport {
+  const vb = parseViewBox(attrs.viewbox)
+  if (vb) return { width: vb[2], height: vb[3] }
+  const width = parseLength(attrs.width, parent.width)
+  const height = parseLength(attrs.height, parent.height)
+  return {
+    width: width !== null && width > 0 ? width : parent.width,
+    height: height !== null && height > 0 ? height : parent.height,
+  }
+}
+
+function viewportReference(name: string, viewport: Viewport): number {
+  if (/^(x\d?|cx|width|rx)$/.test(name)) return viewport.width
+  if (/^(y\d?|cy|height|ry)$/.test(name)) return viewport.height
+  return Math.hypot(viewport.width, viewport.height) / Math.SQRT2
+}
+
+function numAttr(attrs: Record<string, string>, name: string, viewport: Viewport, fallback = 0): number {
   const raw = attrs[name]
   if (raw === undefined || raw.trim() === '') return fallback
-  return parseLength(raw) ?? fallback
+  return parseLength(raw, viewportReference(name, viewport)) ?? fallback
+}
+
+function parseStyleDeclaration(style: string | undefined, property: string): string | undefined {
+  if (!style) return undefined
+  let value: string | undefined
+  const target = property.toLowerCase()
+  for (const part of style.split(';')) {
+    const colon = part.indexOf(':')
+    if (colon === -1) continue
+    const key = part.slice(0, colon).trim().toLowerCase()
+    if (key !== target) continue
+    const rawVal = part
+      .slice(colon + 1)
+      .trim()
+      .toLowerCase()
+      .replace(/\s*!important\s*$/, '')
+    if (rawVal === 'evenodd' || rawVal === 'nonzero' || rawVal === 'inherit') value = rawVal
+  }
+  return value
+}
+
+function resolveFillRule(attrs: Record<string, string>, inherited: FillRule): FillRule {
+  const fromStyle = parseStyleDeclaration(attrs.style, 'fill-rule')
+  if (fromStyle === 'inherit') return inherited
+  if (fromStyle === 'evenodd' || fromStyle === 'nonzero') return fromStyle
+  const fromAttr = attrs['fill-rule']?.trim().toLowerCase()
+  if (fromAttr === 'evenodd' || fromAttr === 'nonzero') return fromAttr
+  return inherited
 }
 
 function parsePointsList(raw: string | Point[]): Point[] {
@@ -179,10 +235,16 @@ function applyOptionalTransform(subpaths: Subpath[], transform?: string): Subpat
   return matrix ? transformSubpaths(subpaths, matrix) : subpaths
 }
 
-function parseElementAttributes(tag: string, attrs: Record<string, string>, parentMatrix: Matrix): ParsedShape | null {
+function parseElementAttributes(
+  tag: string,
+  attrs: Record<string, string>,
+  parentMatrix: Matrix,
+  inheritedFillRule: FillRule,
+  viewport: Viewport,
+): ParsedShape | null {
   const local = parseTransform(attrs.transform) ?? IDENTITY
   const matrix = multiply(parentMatrix, local)
-  const fillRule: FillRule = attrs['fill-rule'] === 'evenodd' ? 'evenodd' : 'nonzero'
+  const fillRule = resolveFillRule(attrs, inheritedFillRule)
   let subpaths: Subpath[] | null = null
 
   switch (tag) {
@@ -192,13 +254,13 @@ function parseElementAttributes(tag: string, attrs: Record<string, string>, pare
     case 'rect': {
       const hasRx = attrs.rx !== undefined && attrs.rx.trim() !== ''
       const hasRy = attrs.ry !== undefined && attrs.ry.trim() !== ''
-      const rx = hasRx ? numAttr(attrs, 'rx') : hasRy ? numAttr(attrs, 'ry') : 0
-      const ry = hasRy ? numAttr(attrs, 'ry') : hasRx ? numAttr(attrs, 'rx') : 0
+      const rx = hasRx ? numAttr(attrs, 'rx', viewport) : hasRy ? numAttr(attrs, 'ry', viewport) : 0
+      const ry = hasRy ? numAttr(attrs, 'ry', viewport) : hasRx ? numAttr(attrs, 'rx', viewport) : 0
       const sp = rectSubpath(
-        numAttr(attrs, 'x'),
-        numAttr(attrs, 'y'),
-        numAttr(attrs, 'width'),
-        numAttr(attrs, 'height'),
+        numAttr(attrs, 'x', viewport),
+        numAttr(attrs, 'y', viewport),
+        numAttr(attrs, 'width', viewport),
+        numAttr(attrs, 'height', viewport),
         rx,
         ry,
       )
@@ -206,14 +268,17 @@ function parseElementAttributes(tag: string, attrs: Record<string, string>, pare
       break
     }
     case 'circle': {
-      const r = numAttr(attrs, 'r')
-      subpaths = r > 0 ? [ellipseSubpath(numAttr(attrs, 'cx'), numAttr(attrs, 'cy'), r, r)] : null
+      const r = numAttr(attrs, 'r', viewport)
+      subpaths = r > 0 ? [ellipseSubpath(numAttr(attrs, 'cx', viewport), numAttr(attrs, 'cy', viewport), r, r)] : null
       break
     }
     case 'ellipse': {
-      const rx = numAttr(attrs, 'rx')
-      const ry = numAttr(attrs, 'ry')
-      subpaths = rx > 0 && ry > 0 ? [ellipseSubpath(numAttr(attrs, 'cx'), numAttr(attrs, 'cy'), rx, ry)] : null
+      const rx = numAttr(attrs, 'rx', viewport)
+      const ry = numAttr(attrs, 'ry', viewport)
+      subpaths =
+        rx > 0 && ry > 0
+          ? [ellipseSubpath(numAttr(attrs, 'cx', viewport), numAttr(attrs, 'cy', viewport), rx, ry)]
+          : null
       break
     }
     case 'polygon':
@@ -226,8 +291,8 @@ function parseElementAttributes(tag: string, attrs: Record<string, string>, pare
       subpaths = [
         {
           points: [
-            { x: numAttr(attrs, 'x1'), y: numAttr(attrs, 'y1') },
-            { x: numAttr(attrs, 'x2'), y: numAttr(attrs, 'y2') },
+            { x: numAttr(attrs, 'x1', viewport), y: numAttr(attrs, 'y1', viewport) },
+            { x: numAttr(attrs, 'x2', viewport), y: numAttr(attrs, 'y2', viewport) },
           ],
           closed: false,
         },
@@ -245,6 +310,8 @@ function parseSvgMarkup(svg: string): ParsedShape[] {
   const shapes: ParsedShape[] = []
   const tagRe = /<!--[\s\S]*?-->|<\/?([a-zA-Z][\w:.-]*)((?:"[^"]*"|'[^']*'|[^'">])*?)(\/?)>/g
   const transformStack: Matrix[] = [IDENTITY]
+  const fillRuleStack: FillRule[] = ['nonzero']
+  const viewportStack: Viewport[] = [DEFAULT_VIEWPORT]
   const skipStack: string[] = []
   const groupTags: string[] = []
 
@@ -263,6 +330,8 @@ function parseSvgMarkup(svg: string): ParsedShape[] {
       } else if (groupTags.length > 0 && groupTags.at(-1) === tag) {
         groupTags.pop()
         transformStack.pop()
+        fillRuleStack.pop()
+        viewportStack.pop()
       }
       continue
     }
@@ -279,11 +348,19 @@ function parseSvgMarkup(svg: string): ParsedShape[] {
 
     const attrs = parseAttributes(attrText)
     if (isVectorShapeTag(tag)) {
-      const parsed = parseElementAttributes(tag, attrs, transformStack.at(-1)!)
+      const parsed = parseElementAttributes(
+        tag,
+        attrs,
+        transformStack.at(-1)!,
+        fillRuleStack.at(-1)!,
+        viewportStack.at(-1)!,
+      )
       if (parsed) shapes.push(parsed)
     } else if (!selfClosing && (tag === 'g' || tag === 'svg' || tag === 'a')) {
       const local = parseTransform(attrs.transform) ?? IDENTITY
       transformStack.push(multiply(transformStack.at(-1)!, local))
+      fillRuleStack.push(resolveFillRule(attrs, fillRuleStack.at(-1)!))
+      viewportStack.push(tag === 'svg' ? resolveViewport(attrs, viewportStack.at(-1)!) : viewportStack.at(-1)!)
       groupTags.push(tag)
     }
   }
@@ -376,6 +453,25 @@ function flattenCubic(p0: Point, c1: Point, c2: Point, p3: Point, out: Point[], 
   flattenCubic(p0123, p123, p23, p3, out, depth + 1)
 }
 
+function isNonDegenerateRing(ring: Point[]): boolean {
+  if (ring.length < 3) return false
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let perimeter = 0
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!
+    const b = ring[(i + 1) % ring.length]!
+    if (a.x < minX) minX = a.x
+    if (a.y < minY) minY = a.y
+    if (a.x > maxX) maxX = a.x
+    if (a.y > maxY) maxY = a.y
+    perimeter += pointDist(a, b)
+  }
+  return perimeter > MERGE_EPS && maxX - minX > MERGE_EPS && maxY - minY > MERGE_EPS
+}
+
 function subpathToRing(subpath: Subpath): Point[] | null {
   if (!subpath.closed || subpath.points.length < 2) return null
   const pts: Point[] = []
@@ -407,7 +503,9 @@ function subpathToRing(subpath: Subpath): Point[] | null {
     }
   }
 
-  /* Fallback: ensure at least 3 distinct vertices even for tiny curves. */
+  /* Fallback: ensure at least 3 distinct vertices even for tiny curves. Do not
+     filter by total signed area here: self-crossing shapes (e.g. bowties) sum
+     to zero before subdivision splits their lobes. */
   const cleaned = dedupeAndSimplifyRing(pts)
   if (cleaned.length < 3) {
     const sampled: Point[] = []
@@ -420,9 +518,9 @@ function subpathToRing(subpath: Subpath): Point[] | null {
       }
     }
     const retry = dedupeAndSimplifyRing(sampled)
-    return retry.length >= 3 && Math.abs(signedArea(retry)) > AREA_EPS ? retry : null
+    return isNonDegenerateRing(retry) ? retry : null
   }
-  return Math.abs(signedArea(cleaned)) > AREA_EPS ? cleaned : null
+  return isNonDegenerateRing(cleaned) ? cleaned : null
 }
 
 function dedupeAndSimplifyRing(raw: Point[], collinearEps = 1e-7): Point[] {
@@ -869,14 +967,52 @@ export function flattenShapes(shapes: VectorPrimitiveInput[]): string {
 
 /* ---- Clip masking ---- */
 
+function svgWrapperTransform(attrs: Record<string, string>): string {
+  const parts: string[] = []
+  const outer = attrs.transform?.trim()
+  if (outer && outer !== 'none') parts.push(outer)
+
+  const vb = parseViewBox(attrs.viewbox)
+  if (vb) {
+    const [minX, minY, vbW, vbH] = vb
+    const rawW = attrs.width !== undefined ? parseLength(attrs.width) : null
+    const rawH = attrs.height !== undefined ? parseLength(attrs.height) : null
+    const hasW = rawW !== null && rawW > 0
+    const hasH = rawH !== null && rawH > 0
+    let sx = 1
+    let sy = 1
+    if (hasW && hasH) {
+      sx = rawW / vbW
+      sy = rawH / vbH
+    } else if (hasW) {
+      sx = rawW / vbW
+      sy = sx
+    } else if (hasH) {
+      sy = rawH / vbH
+      sx = sy
+    }
+    if (Math.abs(sx - 1) > COORD_EPS || Math.abs(sy - 1) > COORD_EPS) {
+      parts.push(`scale(${roundOut(sx, 1e6)} ${roundOut(sy, 1e6)})`)
+    }
+    if (Math.abs(minX) > COORD_EPS || Math.abs(minY) > COORD_EPS) {
+      parts.push(`translate(${roundOut(-minX)} ${roundOut(-minY)})`)
+    }
+  }
+  return parts.join(' ')
+}
+
 function primitiveToClipMarkup(maskShape: VectorPrimitiveInput): string {
   if (typeof maskShape === 'string') {
     const trimmed = maskShape.trim()
     if (!trimmed) return ''
     if (trimmed.startsWith('<')) {
-      /* Strip an outer <svg> wrapper if provided, keeping inner shape markup. */
-      const inner = /^<svg\b[^>]*>([\s\S]*)<\/svg>$/i.exec(trimmed)
-      return (inner ? inner[1]! : trimmed).trim()
+      /* Strip an outer <svg> wrapper while preserving its transform and viewBox mapping. */
+      const match = /^<svg\b((?:"[^"]*"|'[^']*'|[^'">])*?)>([\s\S]*)<\/svg>$/i.exec(trimmed)
+      if (!match) return /^<svg\b(?:"[^"]*"|'[^']*'|[^'">])*?\/>$/i.test(trimmed) ? '' : trimmed
+      const inner = match[2]!.trim()
+      if (!inner) return ''
+      const wrapperTransform = svgWrapperTransform(parseAttributes(match[1]!))
+      return wrapperTransform ? `<g transform="${escapeXmlAttr(wrapperTransform)}">${inner}</g>` : inner
     }
     return `<path d="${escapeXmlAttr(trimmed)}"/>`
   }
@@ -911,12 +1047,63 @@ function primitiveToClipMarkup(maskShape: VectorPrimitiveInput): string {
 
 function collectExistingIds(svg: string): Set<string> {
   const ids = new Set<string>()
-  const re = /\bid\s*=\s*(?:"([^"]*)"|'([^']*)')/g
-  for (let match = re.exec(svg); match; match = re.exec(svg)) {
-    const id = match[1] ?? match[2]
-    if (id) ids.add(id)
+  const tagRe = /<!--[\s\S]*?-->|<[a-zA-Z][\w:.-]*((?:"[^"]*"|'[^']*'|[^'">])*?)>/g
+  for (let match = tagRe.exec(svg); match; match = tagRe.exec(svg)) {
+    if (match[0].startsWith('<!--')) continue
+    const attrs = parseAttributes(match[1] ?? '')
+    if (attrs.id) ids.add(attrs.id)
   }
   return ids
+}
+
+function rewriteUrlRefs(value: string, renames: Map<string, string>): string {
+  return value.replace(/url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/gi, (full, quote: string, refId: string) => {
+    const next = renames.get(refId)
+    return next ? `url(${quote}#${next}${quote})` : full
+  })
+}
+
+function rewriteTagIds(tag: string, renames: Map<string, string>): string {
+  return tag.replace(
+    /(\s)([a-zA-Z_:][\w:.-]*)(\s*=\s*)(?:"([^"]*)"|'([^']*)')/g,
+    (full, ws: string, name: string, eq: string, dq: string | undefined, sq: string | undefined) => {
+      const quote = dq !== undefined ? '"' : "'"
+      const value = dq ?? sq ?? ''
+      const lower = name.toLowerCase()
+      if (lower === 'id') {
+        const next = renames.get(value)
+        return next ? `${ws}${name}${eq}${quote}${next}${quote}` : full
+      }
+      if (lower === 'href' || lower === 'xlink:href') {
+        const match = /^(\s*)#([^\s]+)(\s*)$/.exec(value)
+        if (!match) return full
+        const next = renames.get(match[2]!)
+        return next ? `${ws}${name}${eq}${quote}${match[1]}#${next}${match[3]}${quote}` : full
+      }
+      const replaced = rewriteUrlRefs(value, renames)
+      return replaced === value ? full : `${ws}${name}${eq}${quote}${replaced}${quote}`
+    },
+  )
+}
+
+function rewriteMaskIds(markup: string, renames: Map<string, string>): string {
+  if (!renames.size) return markup
+  let inStyle = false
+  return markup.replace(
+    /<!--[\s\S]*?-->|<\/?[a-zA-Z][\w:.-]*(?:"[^"]*"|'[^']*'|[^'">])*?>|url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/gi,
+    (token, quote: string | undefined, refId: string | undefined) => {
+      if (token.startsWith('<!--')) return token
+      if (token.startsWith('<')) {
+        if (/^<style\b/i.test(token) && !token.endsWith('/>')) inStyle = true
+        else if (/^<\/style\b/i.test(token)) inStyle = false
+        if (token.startsWith('</')) return token
+        return rewriteTagIds(token, renames)
+      }
+      if (!inStyle || !refId) return token
+      const next = renames.get(refId)
+      return next ? `url(${quote ?? ''}#${next}${quote ?? ''})` : token
+    },
+  )
 }
 
 function uniqueId(requested: string | undefined, existing: Set<string>): string {
@@ -972,10 +1159,22 @@ function findTopLevelDefs(inner: string): { start: number; end: number; selfClos
 /** Wrap `targetSvg` content in `<g clip-path="url(#id)">` backed by a `<clipPath>` in `<defs>`,
  *  preserving existing `<defs>` entries and avoiding ID collisions. */
 export function createClipMask(maskShape: string | VectorPrimitiveInput, targetSvg: string, maskId?: string): string {
-  const clipMarkup = primitiveToClipMarkup(maskShape)
-  if (!clipMarkup) return targetSvg
+  const rawClipMarkup = primitiveToClipMarkup(maskShape)
+  if (!rawClipMarkup) return targetSvg
 
-  const id = uniqueId(maskId, collectExistingIds(targetSvg))
+  const targetIds = collectExistingIds(targetSvg)
+  const maskIds = collectExistingIds(rawClipMarkup)
+  const reserved = new Set<string>([...targetIds, ...maskIds])
+  const renames = new Map<string, string>()
+  for (const existingMaskId of maskIds) {
+    if (!targetIds.has(existingMaskId)) continue
+    const renamed = uniqueId(existingMaskId, reserved)
+    reserved.add(renamed)
+    renames.set(existingMaskId, renamed)
+  }
+
+  const clipMarkup = rewriteMaskIds(rawClipMarkup, renames)
+  const id = uniqueId(maskId, reserved)
   const clipDef = `<clipPath id="${id}">${clipMarkup}</clipPath>`
   const trimmed = targetSvg.trim()
 

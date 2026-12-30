@@ -211,6 +211,81 @@ describe('booleanOp edge cases', () => {
     const res = booleanOp('subtract', ['M 0 0 L 100 0 L 100 100 L 0 100 Z', 'M 50 0 H 150 V 100 H 50 Z'])
     expect(pathArea(res.d)).toBeCloseTo(5000, 1)
   })
+
+  it('preserves self-crossing shapes whose signed area cancels to zero', () => {
+    const bowtie = 'M0 0 L100 100 L0 100 L100 0 Z'
+    for (const fillRule of ['nonzero', 'evenodd'] as const) {
+      const res = booleanOp('union', [{ type: 'path', d: bowtie, fillRule }])
+      expect(subpathCount(res.d)).toBe(2)
+      expect(res.bounds).toEqual({ x: 0, y: 0, width: 100, height: 100 })
+      expect(pathArea(res.d)).toBeCloseTo(5000, 1)
+    }
+    const topHalf = booleanOp('intersect', [bowtie, { type: 'rect', x: 0, y: 0, width: 100, height: 50 }])
+    expect(subpathCount(topHalf.d)).toBe(1)
+    expect(pathArea(topHalf.d)).toBeCloseTo(2500, 1)
+    /* Zero-extent collinear rings remain dropped. */
+    expect(booleanOp('union', ['M 0 0 L 100 0 L 50 0 Z']).d).toBe('')
+  })
+
+  it('inherits fill-rule across svg/g and prioritizes inline style over presentation attributes', () => {
+    const concentric = 'M0 0 H100 V100 H0 Z M25 25 H75 V75 H25 Z'
+
+    const fromGroup = booleanOp('union', [`<svg><g fill-rule="evenodd"><path d="${concentric}"/></g></svg>`])
+    expect(subpathCount(fromGroup.d)).toBe(2)
+    expect(pathArea(fromGroup.d)).toBeCloseTo(7500, 1)
+
+    const fromSvgStyle = booleanOp('union', [`<svg style="fill-rule: evenodd"><g><path d="${concentric}"/></g></svg>`])
+    expect(subpathCount(fromSvgStyle.d)).toBe(2)
+    expect(pathArea(fromSvgStyle.d)).toBeCloseTo(7500, 1)
+
+    const styleBeatsAttr = booleanOp('union', [
+      `<svg><path fill-rule="nonzero" style="fill:#000; fill-rule: evenodd" d="${concentric}"/></svg>`,
+    ])
+    expect(subpathCount(styleBeatsAttr.d)).toBe(2)
+    expect(pathArea(styleBeatsAttr.d)).toBeCloseTo(7500, 1)
+
+    const attrOverridesParent = booleanOp('union', [
+      `<svg fill-rule="evenodd"><path fill-rule="nonzero" d="${concentric}"/></svg>`,
+    ])
+    expect(subpathCount(attrOverridesParent.d)).toBe(1)
+    expect(pathArea(attrOverridesParent.d)).toBeCloseTo(10000, 1)
+
+    const styleOverridesAll = booleanOp('union', [
+      `<svg fill-rule="evenodd"><path fill-rule="evenodd" style="fill-rule: nonzero" d="${concentric}"/></svg>`,
+    ])
+    expect(subpathCount(styleOverridesAll.d)).toBe(1)
+    expect(pathArea(styleOverridesAll.d)).toBeCloseTo(10000, 1)
+
+    /* Sibling outside <g fill-rule="evenodd"> reverts to nonzero. */
+    const scoped = booleanOp('union', [
+      `<svg><g fill-rule="evenodd"><path d="${concentric}"/></g><path d="M200 0 H300 V100 H200 Z M225 25 H275 V75 H225 Z"/></svg>`,
+    ])
+    expect(subpathCount(scoped.d)).toBe(3)
+    expect(pathArea(scoped.d)).toBeCloseTo(17500, 1)
+  })
+
+  it('resolves percentage dimensions against viewBox, numeric width/height, or 100x100 default', () => {
+    const fromViewBox = booleanOp('union', ['<svg viewBox="0 0 200 100"><rect width="50%" height="50%"/></svg>'])
+    expect(fromViewBox.bounds).toEqual({ x: 0, y: 0, width: 100, height: 50 })
+    expect(pathArea(fromViewBox.d)).toBeCloseTo(5000, 1)
+
+    const fromSize = booleanOp('union', [
+      '<svg width="240" height="120"><rect x="25%" y="25%" width="50%" height="50%"/></svg>',
+    ])
+    expect(fromSize.bounds).toEqual({ x: 60, y: 30, width: 120, height: 60 })
+    expect(pathArea(fromSize.d)).toBeCloseTo(7200, 1)
+
+    const fromDefault = booleanOp('union', ['<svg><rect width="50%" height="50%"/></svg>'])
+    expect(fromDefault.bounds).toEqual({ x: 0, y: 0, width: 50, height: 50 })
+    expect(pathArea(fromDefault.d)).toBeCloseTo(2500, 1)
+
+    const circle = booleanOp('union', ['<svg viewBox="0 0 200 100"><circle cx="50%" cy="50%" r="25%"/></svg>'])
+    const expectedRadius = (0.25 * Math.hypot(200, 100)) / Math.SQRT2
+    expect(circle.bounds.x).toBeCloseTo(100 - expectedRadius, 1)
+    expect(circle.bounds.y).toBeCloseTo(50 - expectedRadius, 1)
+    expect(circle.bounds.width).toBeCloseTo(expectedRadius * 2, 1)
+    expect(circle.bounds.height).toBeCloseTo(expectedRadius * 2, 1)
+  })
 })
 
 describe('flattenShapes', () => {
@@ -285,5 +360,70 @@ describe('createClipMask', () => {
   it('returns target unchanged when mask is empty', () => {
     const target = '<svg><rect width="10" height="10"/></svg>'
     expect(createClipMask('   ', target, 'x')).toBe(target)
+  })
+
+  it('preserves wrapper transform and maps viewBox to width/height for svg mask strings', () => {
+    const target = '<svg viewBox="0 0 200 100"><rect width="200" height="100"/></svg>'
+
+    const translated = createClipMask(
+      '<svg transform="translate(20,0)"><rect width="50" height="50"/></svg>',
+      target,
+      't',
+    )
+    expect(translated).toContain(
+      '<clipPath id="t"><g transform="translate(20,0)"><rect width="50" height="50"/></g></clipPath>',
+    )
+
+    const scaled = createClipMask(
+      '<svg viewBox="10 20 100 50" width="200" height="100"><rect x="10" y="20" width="100" height="50"/></svg>',
+      target,
+      's',
+    )
+    expect(scaled).toContain(
+      '<clipPath id="s"><g transform="scale(2 2) translate(-10 -20)"><rect x="10" y="20" width="100" height="50"/></g></clipPath>',
+    )
+
+    const combined = createClipMask(
+      '<svg transform="translate(20,0)" viewBox="10 0 50 50" width="100" height="100"><rect x="10" y="0" width="50" height="50"/></svg>',
+      target,
+      'c',
+    )
+    expect(combined).toContain(
+      '<clipPath id="c"><g transform="translate(20,0) scale(2 2) translate(-10 0)"><rect x="10" y="0" width="50" height="50"/></g></clipPath>',
+    )
+
+    const shiftedOnly = createClipMask(
+      '<svg viewBox="10 20 100 100"><rect x="10" y="20" width="50" height="50"/></svg>',
+      target,
+      'o',
+    )
+    expect(shiftedOnly).toContain(
+      '<clipPath id="o"><g transform="translate(-10 -20)"><rect x="10" y="20" width="50" height="50"/></g></clipPath>',
+    )
+  })
+
+  it('renames colliding mask IDs and rewrites only mask references while reserving all IDs', () => {
+    const target =
+      '<svg viewBox="0 0 100 100"><defs><path id="shape" d="M0 0 H10 V10 H0 Z"/></defs><use href="#shape" fill="url(#shape)"/></svg>'
+    const mask =
+      '<svg><!-- id="shape" --><style>.x{fill:url(#shape)}</style><path id="shape" data-id="shape" d="M0 0 H50 V50 H0 Z"/><use href="#shape"/><use xlink:href="#shape"/><rect id="mask-only" width="10" height="10" fill="url(#shape)"/></svg>'
+
+    const out = createClipMask(mask, target, 'shape')
+    /* Target markup and references stay unchanged. */
+    expect(out).toContain('<path id="shape" d="M0 0 H10 V10 H0 Z"/>')
+    expect(out).toContain('<g clip-path="url(#shape-2)"><use href="#shape" fill="url(#shape)"/></g>')
+    /* Colliding mask ID and all its references inside the mask are renamed to shape-1. */
+    expect(out).toContain('<clipPath id="shape-2">')
+    expect(out).toContain('<!-- id="shape" -->')
+    expect(out).toContain('<style>.x{fill:url(#shape-1)}</style>')
+    expect(out).toContain('<path id="shape-1" data-id="shape" d="M0 0 H50 V50 H0 Z"/>')
+    expect(out).toContain('<use href="#shape-1"/>')
+    expect(out).toContain('<use xlink:href="#shape-1"/>')
+    expect(out).toContain('<rect id="mask-only" width="10" height="10" fill="url(#shape-1)"/>')
+
+    /* Requesting a non-colliding ID that already exists in the mask also avoids collision. */
+    const out2 = createClipMask(mask, target, 'mask-only')
+    expect(out2).toContain('<clipPath id="mask-only-1">')
+    expect(out2).toContain('<g clip-path="url(#mask-only-1)">')
   })
 })
