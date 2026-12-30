@@ -16,6 +16,7 @@ const { composedHtml, sourceHtml, stampRender } = await import('../server/canvas
 const { renderStamp, stampCurrent } = await import('../server/canvas/frames/styleVersion.ts')
 const { transaction } = await import('../server/db/writes/journal.ts')
 const { printShell } = await import('../server/render/pdfExport.ts')
+const { env } = await import('../server/env.ts')
 
 /**
  * What a frame stores, and what a change to the canvas's shared styles writes.
@@ -238,6 +239,19 @@ describe.each([
     expect(shell).toContain(`<style ${DOOP_ATTR.tokens}>`)
     expect(shell).toContain('--ink:#111')
     expect(shell).toMatch(new RegExp(`<style ${DOOP_ATTR.componentCss}=&quot;[^&]+&quot;>`))
+  })
+
+  it('addresses the SDK at the app origin even when the frame brings its own <base>', () => {
+    const { canvasId } = start()
+    const sdk = actions.createFrame(
+      canvasId,
+      { name: 'SDK', html: doc('<base href="https://imported.example/"><ui-switch></ui-switch>') },
+      human,
+    )!
+    const origin = new URL(env.BETTER_AUTH_URL).origin
+    const composed = composedHtml(canvasId, html(sdk.id))
+    expect(composed).toContain(`href="${origin}/ui-sdk/web.css?`)
+    expect(composed).toContain(`import '${origin}/ui-sdk/web/switch.js?`)
   })
 })
 

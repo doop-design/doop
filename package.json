@@ -82,6 +82,7 @@
     "@radix-ui/react-tabs": "^1.2.6",
     "@radix-ui/react-toggle-group": "^1.2.6",
     "@radix-ui/react-tooltip": "^1.5.1",
+    "@ui-sdk/web": "0.1.0-beta.24",
     "ag-psd": "34.2.8",
     "better-auth": "1.7.31",
     "better-call": "1.4.6",

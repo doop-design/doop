@@ -34,7 +34,9 @@ export function readFrame({ canvasId, document, resources, rendered, instances }
     const ctx = readContext(components)
     const whole = documentOf(canvasId, document)
     return {
-      html: rendered ? composeFrameHtml(whole, resources) : agentDocument(whole, ctx, components),
+      html: rendered
+        ? composeFrameHtml(whole, resources, { origin: new URL(env.BETTER_AUTH_URL).origin })
+        : agentDocument(whole, ctx, components),
       instances: instances ? describeInstances(whole, ctx) : undefined,
       prior: writtenOut(document, whole),
     }

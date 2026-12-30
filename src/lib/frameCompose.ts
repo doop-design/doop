@@ -34,9 +34,17 @@ function resourcesOf(canvas: Shared | null | undefined): FrameResources {
   }
 }
 
+/** The origin a rendered document loads its SDK blocks from: the page's own, unless the
+ *  shell is on a scheme that cannot resolve an absolute http(s) origin. */
+function pageOrigin(): string | undefined {
+  return typeof location !== 'undefined' && /^https?:/.test(location.origin) ? location.origin : undefined
+}
+
 /** The self-contained document for HTML of the open canvas. */
 export function composeFrame(html: string, options?: ComposeOptions): string {
-  return html ? composeFrameHtml(html, resourcesOf(useStore.getState().canvas), options) : html
+  return html
+    ? composeFrameHtml(html, resourcesOf(useStore.getState().canvas), { origin: pageOrigin(), ...options })
+    : html
 }
 
 /** The source of a document of the open canvas: what the store and the server keep. */
@@ -56,9 +64,9 @@ export function useComposedFrame(html: string, options?: ComposeOptions): Compos
   return useMemo(
     () =>
       html
-        ? compose(html, { tokens, themes, components }, { partial })
+        ? compose(html, { tokens, themes, components }, { partial, origin: options?.origin ?? pageOrigin() })
         : { html: html as ComposedFrame['html'], shared: '' },
-    [html, tokens, themes, components, partial],
+    [html, tokens, themes, components, partial, options?.origin],
   )
 }
 

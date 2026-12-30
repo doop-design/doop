@@ -283,7 +283,7 @@ async function loadFrameInto(
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
   await guardPublicPageRequests(page, {
     allowUrl: (url) =>
-      (url.origin === assetOrigin && /^\/(?:a|icons|photos)\//.test(url.pathname)) ||
+      (url.origin === assetOrigin && /^\/(?:a|icons|photos|ui-sdk)\//.test(url.pathname)) ||
       /* where /a/ redirects to with ASSET_REDIRECTS: the same uploads, so no stranger's size limits */
       isSignedLinkUrl(url) ||
       /* webfonts referenced by imported frames */

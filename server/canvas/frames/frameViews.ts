@@ -9,6 +9,7 @@ import { composeFrameHtml } from '../../../shared/frameCompose.ts'
 import { browserSourceAtHand, mappedBrowserSource } from './browserSource.ts'
 import type { CanvasResources } from './frameCompose.ts'
 import { htmlLoaded, loadedHtmlLength, residentSource, residentDigest } from './frameHtml.ts'
+import { env } from '../../env.ts'
 
 const maxPageBytes = 2 * 1024 * 1024
 
@@ -71,7 +72,8 @@ export function frameView(
   // Explicit browser readers can also edit ordinary or mixed documents.
   // A worker mismatch requests this exact server expansion, never a new source.
   if (editable && renderer) return { ...stamp, kind: 'expanded', html: expanded }
-  const html = composeFrameHtml(expanded, resources, { partial: streaming })
+  const origin = new URL(env.BETTER_AUTH_URL).origin
+  const html = composeFrameHtml(expanded, resources, { partial: streaming, origin })
   return mode === 'composed' && !streaming
     ? { ...stamp, kind: 'composed', html }
     : { ...stamp, kind: 'fallback', html, readOnly: true, ...(streaming ? { streaming: true as const } : {}) }

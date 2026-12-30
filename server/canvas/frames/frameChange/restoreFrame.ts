@@ -1,4 +1,5 @@
 import type { ComponentDef } from '../../../../shared/components.ts'
+import { env } from '../../../env.ts'
 import { composeFrameHtml, type FrameResources } from '../../../../shared/frameCompose.ts'
 import { wakeFrame } from '../frameRest.ts'
 import type { FrameDocument } from '../frameSnapshot.ts'
@@ -41,6 +42,8 @@ export interface ShowVersionInput {
 /** An earlier version as a document of its own, with the components and styles of the canvas as they are now. */
 export function showVersion({ canvasId, frameId, version, resources }: ShowVersionInput) {
   return workerOperation('show frame version', canvasId, () =>
-    composeFrameHtml(wakeFrame(canvasId, frameId, version, resources.components), resources),
+    composeFrameHtml(wakeFrame(canvasId, frameId, version, resources.components), resources, {
+      origin: new URL(env.BETTER_AUTH_URL).origin,
+    }),
   )
 }

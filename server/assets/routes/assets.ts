@@ -1,8 +1,9 @@
 import { extensions } from '../../extensions.ts'
 import { rateLimiter } from '../../http/rateLimit.ts'
 import { env } from '../../env.ts'
+import path from 'node:path'
 import { refuse, routesOn } from '../../http/apiRoute.ts'
-import type express from 'express'
+import express from 'express'
 import { fromNodeHeaders } from 'better-auth/node'
 import { NO_PAGES, store } from '../../canvas/store.ts'
 import { cachedCapture, getImage } from '../../render/previews.ts'
@@ -152,6 +153,20 @@ export function mountFrameImageRoutes(app: express.Express): void {
 }
 
 export function mountPublicAssetRoutes(app: express.Express): void {
+  /* The UI SDK's stylesheet and element modules (shared/uiSdk.ts). A frame runs on an
+     opaque origin — its iframe is `srcdoc` with `sandbox="allow-scripts"` — so its
+     module imports of these files are cross-origin and the browser requires CORS
+     (measured: without it every import fails, and with it the tags upgrade). Public
+     and pinned by package.json, so caching is safe. */
+  app.use(
+    '/ui-sdk',
+    express.static(path.join(process.cwd(), 'node_modules/@ui-sdk/web/browser'), {
+      immutable: true,
+      maxAge: '30d',
+      setHeaders: (res) => res.setHeader('Access-Control-Allow-Origin', '*'),
+    }),
+  )
+
   /* ------------------------------------------------------------------ */
   /* Uploaded assets: /a/<assetId>.<ext> — written once by the upload_asset */
   /* MCP tool, immutable thereafter, so far-future caching is safe. Public  */

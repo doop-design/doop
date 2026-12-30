@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
+import { UI_SDK_BRIDGE_NAMES, uiSdkTagsUsed } from '../../../shared/uiSdk.ts'
 import { composeFrame, type ComposeOptions, type FrameResources } from '../../../shared/frameCompose.ts'
 import type { Actor } from '../../../shared/types.ts'
 import { readBatchChars, type FrameDocument } from './frameSnapshot.ts'
@@ -20,6 +21,8 @@ export interface LegacyChanges {
 interface Snapshot {
   resources: FrameResources
   changes: LegacyChanges
+  /** the app origin the composed document's SDK blocks are absolute against */
+  origin?: string
 }
 
 type Batch =
@@ -29,7 +32,7 @@ type Batch =
 /** A token can be used directly or through a component's stylesheet. Check the
  * stylesheets once per revision. Attribute a merged update to the most recent
  * edit that reaches that frame, even when another person edited elsewhere. */
-function prepare({ resources, changes }: Snapshot) {
+function prepare({ resources, changes, origin }: Snapshot) {
   const markers = [...changes.tokens]
   const components = new Map(changes.components)
   if (markers.length) {
@@ -39,7 +42,7 @@ function prepare({ resources, changes }: Snapshot) {
   }
   for (const [id, edit] of components) markers.push([` ${DOOP_ATTR.instance}="${id}"`, edit])
   markers.sort((a, b) => b[1].order - a[1].order)
-  return { resources, markers }
+  return { resources, markers, origin }
 }
 
 // Interleaved rooms each keep only their current revision, until their drain ends.
@@ -54,15 +57,24 @@ export default function restyle(batch: Batch) {
   if (batch.snapshot) active.set(jobId, prepare(batch.snapshot))
   const state = active.get(jobId)
   if (!state) return null // Piscina replaced the worker. Ask for this revision again.
-  const { resources, markers } = state
+  const { resources, markers, origin } = state
   // Styles and tokens can make the reply much larger than the input.
   // Return the prefix that fits this turn, always finishing at least one.
   const results = []
   let size = 0
   for (const document of batch.documents) {
     const source = documentOf(batch.canvasId, document)
-    const match = markers.find(([marker]) => source.includes(marker))
-    const result = match && { ...composeLegacy(source, resources), actor: match[1].actor }
+    /* an SDK frame is restyled by tokens its source never names (shared/uiSdk.ts), so any
+       token change the bridge could read, and a theme change, reaches it; over-inclusive,
+       and composing is the cheap part */
+    const sdk = uiSdkTagsUsed(source).length > 0
+    const match = markers.find(
+      ([marker]) => source.includes(marker) || (sdk && (marker === 'var(' || UI_SDK_BRIDGE_NAMES.has(marker))),
+    )
+    const result = match && {
+      ...composeLegacy(source, resources, origin ? { origin } : undefined),
+      actor: match[1].actor,
+    }
     results.push(result)
     /* writing a frame out is work too, whether or not the change reaches it */
     size += Math.max(source.length, result?.html.length ?? 0)

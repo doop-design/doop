@@ -96,6 +96,24 @@ describe('legacy restyles', () => {
     expect(await restyled({ tokens: true })).toEqual([])
   })
 
+  it('sends an SDK frame again when a token its bridge reads changes, though its source names none', async () => {
+    /* the frame's HTML has no var(): only the bridge reads --brand, as --ui-primary */
+    canvas.frames = [frame('sdk', '<ui-switch default-checked></ui-switch>')]
+    rememberTokens(canvas)
+    sendAll()
+    setToken('--brand', 'green')
+    expect(await restyled({ tokens: true })).toEqual([['sdk', 2]])
+    expect(await restyled({ tokens: true })).toEqual([])
+  })
+
+  it('sends an SDK frame again when the theme list changes', async () => {
+    canvas.frames = [frame('sdk', '<ui-switch default-checked></ui-switch>')]
+    rememberTokens(canvas)
+    sendAll()
+    canvas.tokenThemes = ['dark']
+    expect(await restyled({ tokens: true })).toEqual([['sdk', 2]])
+  })
+
   it('reaches a frame through the rules of a component it uses', async () => {
     setToken('--brand', 'green')
     expect(await restyled({ tokens: true })).toEqual([['instance', 2]])

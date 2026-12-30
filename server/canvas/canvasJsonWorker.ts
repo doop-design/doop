@@ -1,4 +1,5 @@
 import { composeFrameHtml, type FrameResources } from '../../shared/frameCompose.ts'
+import { env } from '../env.ts'
 import type { WireCanvas, WireFrame } from '../../shared/types.ts'
 import { readBatchChars, type FrameDocument } from './frames/frameSnapshot.ts'
 import { documentOf } from './frames/workerDocument.ts'
@@ -31,7 +32,12 @@ export default function encode(task: Task) {
   let length = 0
   for (const { meta, document, partial } of task.rows) {
     const source = documentOf(task.canvasId, document)
-    const html = resources ? composeFrameHtml(source, resources, { partial }) : source
+    const html = resources
+      ? composeFrameHtml(source, resources, {
+          partial,
+          origin: new URL(env.BETTER_AUTH_URL).origin,
+        })
+      : source
     const json = JSON.stringify({ ...meta, html })
     parts.push(json)
     length += json.length

@@ -38,6 +38,7 @@ export const OTHER_ROUTES: readonly string[] = [
   '/i/:id',
   '/a/:id',
   '/bg/:id',
+  '/ui-sdk/:file',
   '/c/:id',
   '/c/:id/proto',
 ]

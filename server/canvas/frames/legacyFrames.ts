@@ -9,6 +9,7 @@ import { frameThread } from './frameThread.ts'
 import { detached } from '../../db/writes/journal.ts'
 import type restyle from './legacyRestyleWorker.ts'
 import { composeLegacy, type LegacyChanges } from './legacyRestyleWorker.ts'
+import { env } from '../../env.ts'
 
 /**
  * Frames for connections that cannot compose or page views (older native apps, a tab on an older
@@ -36,7 +37,8 @@ export function legacyFrame<F extends WireFrame>(
 ): LegacyFrame<F> {
   if (!canvas || !carriesHtml(frame)) return { frame, key: '' }
   const source = frame.html as string
-  const composed = composeLegacy(source, resourcesOf(canvas), options)
+  const origin = new URL(env.BETTER_AUTH_URL).origin
+  const composed = composeLegacy(source, resourcesOf(canvas), { origin, ...options })
   return {
     frame: composed.html === source ? frame : (withHtml(frame as unknown as Frame, composed.html) as unknown as F),
     key: composed.key,
@@ -144,6 +146,7 @@ function workerSnapshot(canvas: Canvas, changes: LegacyChanges) {
   const resources = resourcesOf(canvas)
   return {
     changes,
+    origin: new URL(env.BETTER_AUTH_URL).origin,
     // Only the fields composeFrame reads. In particular, leave revision history behind.
     resources: {
       ...resources,

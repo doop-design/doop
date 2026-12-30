@@ -374,7 +374,9 @@ async function printFrame(frame: Frame, options: PrintOptions): Promise<PrintedF
   const canvas = store.getCanvas(frame.canvasId)
   const resources = canvas ? resourcesOf(canvas) : { tokens: [], themes: [], components: [] }
   const mapped = printColorMap([...(canvas?.printColors ?? []), ...(options.printColors ?? [])])
-  const document = atPrintSize(composeFrameHtml(frame.html ?? '', resources))
+  const document = atPrintSize(
+    composeFrameHtml(frame.html ?? '', resources, { origin: new URL(env.BETTER_AUTH_URL).origin }),
+  )
   const printed = await printFramePage(frame, { document, probe: lowResolutionImages })
   const used = new Set<string>()
   const pdf = await recolorPdf(printed.pdf, mapped, options.pureBlack, used)
