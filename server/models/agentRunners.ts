@@ -6,6 +6,7 @@
  * off, through `accountsView`.
  */
 import { AGENT_MODELS, effortFor } from './openaiAgent.ts'
+import { antigravityCloudRuns, antigravityCloudWorkerFor } from './antigravityCloudRuns.ts'
 import { localAgentRuns } from './localAgentRuns.ts'
 import { readConnections } from './agentDefaults.ts'
 import {
@@ -156,6 +157,29 @@ export async function listRunners(userId: string): Promise<AgentRunners> {
       ...(effort ? { effort } : {}),
       models: models.map(({ id, name, blurb, efforts }) => ({ id, name, blurb, ...(efforts ? { efforts } : {}) })),
       ...(efforts ? { efforts } : {}),
+    })
+  }
+  const agyWorker = antigravityCloudWorkerFor(userId)
+  if (agyWorker) {
+    const catalog = await antigravityCloudRuns.fetchModels(agyWorker)
+    const defaultModel = catalog.defaultModel ?? catalog.models[0]?.id ?? 'gemini-4-neon'
+    const defaultEfforts = catalog.models.find((m) => m.id === defaultModel)?.efforts
+    const defaultEffort = defaultEfforts?.includes('high') ? 'high' : defaultEfforts?.[0]
+    runners.push({
+      provider: 'antigravity-cloud',
+      name: RUNNER_NAMES['antigravity-cloud'],
+      online: true,
+      model: defaultModel,
+      ...(defaultEffort ? { effort: defaultEffort } : {}),
+      models: catalog.models.map(({ id, name, blurb, efforts }) => ({
+        id,
+        name,
+        blurb,
+        ...(efforts ? { efforts } : {}),
+      })),
+      ...(defaultEffort && defaultEfforts?.length
+        ? { efforts: reasoningEffortOptions(defaultEffort, defaultEfforts) }
+        : {}),
     })
   }
   return { runners, ...(connections.default ? { default: connections.default } : {}) }

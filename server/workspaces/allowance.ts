@@ -1,5 +1,6 @@
 import { env } from '../env.ts'
 import { readConnections, usableAccount, type Connections } from '../models/agentDefaults.ts'
+import { antigravityCloudWorkerFor } from '../models/antigravityCloudRuns.ts'
 import { desc, eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import { residentUsage } from '../db/schema.ts'
@@ -43,6 +44,7 @@ async function usedCount(userId: string): Promise<number> {
 }
 
 export async function getAllowance(userId: string): Promise<Allowance> {
+  const antigravityCloud = Boolean(antigravityCloudWorkerFor(userId))
   const [connected, used, connections] = await Promise.all([
     hasOwnAgent(userId),
     usedCount(userId),
@@ -54,7 +56,7 @@ export async function getAllowance(userId: string): Promise<Allowance> {
   ])
   /* any connection that is on carries the agent, so the free tier stops
      counting; the meter names the default, which is what unpicked work runs on */
-  const own = connections.default !== undefined
+  const own = antigravityCloud || connections.default !== undefined
   const defaultAccount = usableAccount(connections, connections.default)
   const email = defaultAccount?.email
   const customName = defaultAccount?.custom?.name
@@ -63,7 +65,11 @@ export async function getAllowance(userId: string): Promise<Allowance> {
     limit: RESIDENT_TASK_LIMIT,
     connected,
     byoModel: own,
-    ...(connections.default ? { byoKind: connections.default } : {}),
+    ...(connections.default
+      ? { byoKind: connections.default }
+      : antigravityCloud
+        ? { byoKind: 'antigravity-cloud' as const }
+        : {}),
     ...(email ? { byoEmail: email } : {}),
     ...(customName ? { byoName: customName } : {}),
     onOwnAccount: own,

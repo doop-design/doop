@@ -208,6 +208,7 @@ const schema = {
   DOOP_AGENT_KIMI_MODEL: str({ default: DEFAULT_KIMI_MODEL }),
   DOOP_AGENT_KIMI_CODE_MODEL: str({ default: DEFAULT_KIMI_CODE_MODEL }),
   DOOP_AGENT_MISTRAL_MODEL: str({ default: DEFAULT_MISTRAL_MODEL }),
+  DOOP_ANTIGRAVITY_WORKERS: str({ default: undefined }),
   CHATGPT_CONNECT_DISABLED: bool({ default: false }),
   CHATGPT_OAUTH_ISSUER: origin({ default: 'https://auth.openai.com' }),
   CHATGPT_OAUTH_CLIENT_ID: str({ default: 'app_EMoamEEZ73f0CkXaXp7hrann' }),

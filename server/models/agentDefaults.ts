@@ -13,6 +13,7 @@ import { agentDefaults } from '../db/schema.ts'
 import { getAccounts, runsAgent, type ModelAccount } from './modelAccounts.ts'
 import { getLocalAgentPreference } from './localAgentPreferences.ts'
 import { getCliAgentPreferences, NO_CLI_AGENTS, type CliAgentPreferences } from './cliAgentPreferences.ts'
+import { antigravityCloudWorkerFor } from './antigravityCloudRuns.ts'
 import { isRunnerProvider, type RunnerProvider } from '../../shared/agentRunner.ts'
 import {
   CLI_AGENTS,
@@ -42,14 +43,16 @@ export function resolveDefault(
   planOn: boolean,
   accounts: readonly ModelAccount[],
   cliOn: readonly CliAgentProvider[] = [],
+  antigravityCloud = false,
 ): RunnerProvider | undefined {
   /* an image-only provider is a connection, but never the agent's */
   const on = accounts.filter((account) => account.enabled && runsAgent(account))
   if (stored === 'claude-local' && planOn) return stored
+  if (stored === 'antigravity-cloud' && antigravityCloud) return stored
   if (stored && cliOn.some((provider) => provider === stored)) return stored
   if (stored && on.some((account) => account.kind === stored)) return stored
   if (planOn) return 'claude-local'
-  return on[0]?.kind ?? cliOn[0]
+  return on[0]?.kind ?? (antigravityCloud ? 'antigravity-cloud' : undefined) ?? cliOn[0]
 }
 
 /** The CLI agents that are switched on, as the connections they are. */
@@ -77,7 +80,18 @@ export async function readConnections(userId: string): Promise<Connections> {
       return undefined
     }),
   ])
-  return { plan, cli, accounts, default: resolveDefault(stored, plan.enabled, accounts, cliAgentsOn(cli)) }
+  return {
+    plan,
+    cli,
+    accounts,
+    default: resolveDefault(
+      stored,
+      plan.enabled,
+      accounts,
+      cliAgentsOn(cli),
+      Boolean(antigravityCloudWorkerFor(userId)),
+    ),
+  }
 }
 
 /** Whether a connection the desktop carries out (the Plan, a CLI agent) is switched on. */

@@ -4,6 +4,11 @@ import { randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { getAccounts, withFreshToken } from '../models/modelAccounts.ts'
 import type { ModelAccount } from '../models/modelAccounts.ts'
+import {
+  antigravityCloudRuns,
+  antigravityCloudWorkerFor,
+  type AntigravityCloudWorker,
+} from '../models/antigravityCloudRuns.ts'
 import { getImagePref } from './imagePrefs.ts'
 import { customProviderFetch, reachableUrl } from '../models/customProviderFetch.ts'
 import { ACCOUNT_KIND_LABELS, IMAGE_MODELS } from '../../shared/modelMenu.ts'
@@ -399,6 +404,8 @@ interface PayerAccounts {
   on: readonly ModelAccount[]
   /** Disabled chat accounts still count. Switching them off must not shift charges to the server. */
   own: boolean
+  /** per-user Antigravity ACP sidecar worker, if configured by the operator */
+  antigravityWorker?: AntigravityCloudWorker
 }
 const NO_ACCOUNTS: PayerAccounts = { all: [], on: [], own: false }
 
@@ -511,9 +518,22 @@ function unavailableReason(option: ImageModelOption): string {
   }
 }
 
+function antigravityImageGenerator(worker: AntigravityCloudWorker): Generator {
+  return {
+    ok: true,
+    label: 'Antigravity',
+    via: 'Antigravity',
+    run: (req) => antigravityCloudRuns.generateImage(worker, req),
+  }
+}
+
+/** Prefer the payer's account, then their Antigravity sidecar, custom provider, or server key. */
 function imageGenerator(option: ImageModelOption, accounts: PayerAccounts): Generator | undefined {
   const native = nativeGenerator(option, accounts.on)
   if (native) return native
+  if (option.provider === 'gemini' && accounts.antigravityWorker) {
+    return antigravityImageGenerator(accounts.antigravityWorker)
+  }
   const route = customImageRoute(option, accounts.on)
   if (route) return customImageGenerator(route, option)
   return serverGenerator(option, accounts.own)
@@ -545,8 +565,14 @@ let warnedDefault = false
 
 async function payerAccounts(payerId: string): Promise<PayerAccounts> {
   const all = await getAccounts(payerId)
-  const own = all.some((account) => !account.custom || !drawsOnly(account.custom))
-  return { all, on: all.filter((account) => account.enabled), own }
+  const antigravityWorker = antigravityCloudWorkerFor(payerId)
+  const own = Boolean(antigravityWorker) || all.some((account) => !account.custom || !drawsOnly(account.custom))
+  return {
+    all,
+    on: all.filter((account) => account.enabled),
+    own,
+    ...(antigravityWorker ? { antigravityWorker } : {}),
+  }
 }
 
 async function chosenImageModel(

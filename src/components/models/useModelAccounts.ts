@@ -111,7 +111,7 @@ export function useModelAccounts(onChange?: () => void) {
       ),
     makeDefault: (provider: RunnerProvider) =>
       act(
-        isLocalProvider(provider) ? null : provider,
+        isLocalProvider(provider) || provider === 'antigravity-cloud' ? null : provider,
         () => api.setDefaultRunner(provider),
         () => posthog.capture('agent_default_changed', { provider }),
       ),
