@@ -4,6 +4,8 @@ import { isJobWorker } from '../../../shared/agents.ts'
 import { atCommitOn, storeRow, unattended } from '../../db/writes/journal.ts'
 import { NotSaved } from '../../db/writes/notSaved.ts'
 import * as persist from '../../db/persist.ts'
+import { notifyUsers, subscribedUserIds } from '../../http/userEvents.ts'
+import { durableHolders } from '../../workspaces/access.ts'
 import type { Actor, AgentTask, Frame } from '../../../shared/types.ts'
 import { agentTouch, broadcast, logActivity, resolveActor, storeNow } from './effects.ts'
 
@@ -15,6 +17,32 @@ type Agent = Pick<Actor, 'name' | 'agentKey'>
 
 const tell = (canvasId: string, tasks: AgentTask[]) => {
   for (const task of tasks) broadcast(canvasId, { type: 'task', task })
+}
+
+const pendingListNotices = new Set<string>()
+
+/** Push a dashboard refresh ping to subscribed viewers of a canvas whose tasks changed. */
+export function notifyTaskListChanged(canvasId: string): void {
+  if (!subscribedUserIds().length || pendingListNotices.has(canvasId)) return
+  pendingListNotices.add(canvasId)
+  queueMicrotask(() => {
+    pendingListNotices.delete(canvasId)
+    void notifyCanvasesTaskChange([canvasId])
+  })
+}
+
+/** Notify subscribed viewers of any of `canvasIds` (plus `alwaysUserIds`) that task history changed. */
+export async function notifyCanvasesTaskChange(
+  canvasIds: readonly string[],
+  alwaysUserIds: readonly string[] = [],
+): Promise<void> {
+  const recipients = new Set(alwaysUserIds)
+  const live = subscribedUserIds().filter((id) => !recipients.has(id))
+  if (live.length && canvasIds.length) {
+    const sets = await Promise.all(canvasIds.map((canvasId) => durableHolders(live, { id: canvasId }, 'view')))
+    for (const holders of sets) for (const id of holders) recipients.add(id)
+  }
+  if (recipients.size) notifyUsers(recipients, { type: 'canvases' })
 }
 
 /** Change tasks at once, and tell the room how they are now. Answers what was stored. */
@@ -31,6 +59,7 @@ export async function changeWork(
     return changed.now.map((task) => ({ canvasId, task }))
   }
   await storeNow('tasks', write, ({ task }) => ({ type: 'task', task }))
+  if (stored.length > 0) notifyTaskListChanged(canvasId)
   return stored
 }
 
@@ -56,6 +85,7 @@ function changeWorkWithCommit(
   atCommitOn(canvasId, () => () => {
     then(changed.stored)
     tell(canvasId, changed.now)
+    if (changed.now.length > 0) notifyTaskListChanged(canvasId)
   })
 }
 

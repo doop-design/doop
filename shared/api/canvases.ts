@@ -18,7 +18,7 @@ import { json, type RouteTable } from './route.ts'
    beside this. */
 
 /** A canvas on the dashboard. */
-type ListedCanvas = CanvasMeta & {
+export type ListedCanvas = CanvasMeta & {
   /** what its agents are doing now, for the phone apps */
   activeTasks: ReturnType<typeof activeAgentTasks>
 }

@@ -70,6 +70,7 @@ export {
   readOpenCards,
   taskCanvasId,
   readAgentWork,
+  clearAgentHistory,
   canvasesWithOpenTasks,
   canvasesWithWaitingCards,
 } from './persist/tasks.ts'

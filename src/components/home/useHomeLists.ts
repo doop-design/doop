@@ -14,6 +14,14 @@ export function useHomeLists(workspaceId: string | undefined) {
     enabled: !!workspaceId,
   })
 
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void client.invalidateQueries()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [client])
+
   /* something was shared with this account, or taken from it, elsewhere */
   useUserEvents((event) => {
     if (event.type === 'canvases') void readAgain()

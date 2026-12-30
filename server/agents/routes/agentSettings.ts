@@ -3,6 +3,9 @@ import { wake as wakeUserWork } from '../../models/routes/localAgent.ts'
 import { refuse, routesOn, signedIn } from '../../http/apiRoute.ts'
 import * as agentKeys from '../../accounts/agentKeys.ts'
 import * as mcpConnections from '../../accounts/mcpConnections.ts'
+import * as persist from '../../db/persist.ts'
+import { canvasesHeld, listedCanvasesFor } from '../../workspaces/access.ts'
+import { notifyCanvasesTaskChange } from '../../canvas/actions/tasks.ts'
 import * as allowance from '../../workspaces/allowance.ts'
 import * as modelAccounts from '../../models/modelAccounts.ts'
 import { getLocalAgentPreference } from '../../models/localAgentPreferences.ts'
@@ -84,6 +87,20 @@ export function mountAgentConnectionRoutes(app: express.Express): void {
   on('DELETE /api/agent-keys/:id', signedIn, async ({ user, params }) =>
     (await agentKeys.deleteAgentKey(user.id, params.id)) ? { ok: true } : refuse(404, 'agent key not found'),
   )
+
+  on('DELETE /api/agent-history/:name', signedIn, async ({ user, params }) => {
+    const name = params.name.trim()
+    if (!name) return refuse(400, 'agent name is required')
+    const listed = await listedCanvasesFor(user.id)
+    const editable = await canvasesHeld(
+      user.id,
+      listed.map(({ meta }) => meta.id),
+      'edit',
+    )
+    const removed = await persist.clearAgentHistory([...editable], [name])
+    if (removed > 0) await notifyCanvasesTaskChange([...editable], [user.id])
+    return { ok: true, removed }
+  })
 
   /* ---- Connected agents: the MCP clients this person authorized over OAuth
      (server/accounts/mcpConnections.ts). Disconnect deletes the client's tokens and

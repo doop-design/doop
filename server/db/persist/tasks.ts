@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { agentKeyOf } from '../../../shared/agentIdentity.ts'
 import { storable } from '../../../shared/storableText.ts'
 import type { Actor, AgentTask } from '../../../shared/types.ts'
@@ -171,6 +171,22 @@ export async function readOpenCards(canvasId: string): Promise<AgentTask[]> {
 export async function taskCanvasId(taskId: string): Promise<string | undefined> {
   const [row] = await db.select({ canvasId: t.tasks.canvasId }).from(t.tasks).where(eq(t.tasks.id, taskId))
   return row?.canvasId
+}
+
+/** Delete finished or failed task rows for the given agents; active tasks stay untouched. */
+export async function clearAgentHistory(canvasIds: readonly string[], agentNames: readonly string[]): Promise<number> {
+  if (!canvasIds.length || !agentNames.length) return 0
+  const deleted = await db
+    .delete(t.tasks)
+    .where(
+      and(
+        inArray(t.tasks.canvasId, [...canvasIds]),
+        inArray(t.tasks.agentName, [...agentNames]),
+        or(isNotNull(t.tasks.endedAt), isNotNull(t.tasks.failedAt)),
+      ),
+    )
+    .returning({ id: t.tasks.id })
+  return deleted.length
 }
 
 /** An agent that worked on a canvas: the user whose token it connected under, and when it last

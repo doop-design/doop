@@ -52,6 +52,8 @@ const BY_CONTEXT = [
   'list_webhooks',
   'test_webhook',
   'delete_webhook',
+  /* tidying account-level agent history is for the person's own MCP agent, not comment-triggered resident runs */
+  'clear_agent_history',
 ]
 
 /** Real gaps: MCP agents can do these and resident agents cannot yet. */

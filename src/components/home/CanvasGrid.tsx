@@ -1,3 +1,4 @@
+import type { ListedCanvas } from '../../../shared/api/canvases'
 import type { CanvasMeta } from '../../../shared/types'
 import { useT } from '../../lib/i18n'
 import { timeAgo } from '../../lib/time'
@@ -20,7 +21,7 @@ export function CanvasGrid({
   onClaim,
   onCreate,
 }: {
-  canvases: CanvasMeta[]
+  canvases: ListedCanvas[]
   loading: boolean
   actionsOf: (canvas: CanvasMeta) => CanvasActions
   /** the workspace a tile names; none while that workspace is the one in view */
@@ -66,17 +67,28 @@ export function CanvasGrid({
   )
 }
 
-/** who has worked here, over the preview — the canvas's multiplayer at a glance */
-function AgentStack({ canvas }: { canvas: CanvasMeta }) {
-  const agents = (canvas.agents ?? []).slice(0, 3)
-  if (!agents.length) return null
+/** who is actively working here right now, over the preview — idle cards stay clean */
+function AgentStack({ canvas }: { canvas: ListedCanvas }) {
+  const seen = new Set<string>()
+  const active: ListedCanvas['activeTasks'] = []
+  for (const task of canvas.activeTasks ?? []) {
+    if (!task.agentName || seen.has(task.agentName)) continue
+    seen.add(task.agentName)
+    active.push(task)
+    if (active.length === 3) break
+  }
+  if (!active.length) return null
   return (
-    <span className="absolute left-2 top-2 flex gap-1">
-      {agents.map((a) => (
-        <i key={a.name} className="flex" title={a.name}>
-          <AgentTile name={a.name} size={20} />
+    <span className="absolute left-2 top-2 flex items-center gap-1 rounded-control bg-surface/90 p-1 pr-2 shadow-ring backdrop-blur-sm">
+      {active.map((task) => (
+        <i key={task.agentName} className="flex" title={`${task.agentName}: ${task.status}`}>
+          <AgentTile name={task.agentName} size={18} />
         </i>
       ))}
+      <span
+        aria-hidden
+        className="ml-0.5 size-1.5 flex-none animate-[status-pulse_1.6s_ease-in-out_infinite] rounded-full bg-success"
+      />
     </span>
   )
 }

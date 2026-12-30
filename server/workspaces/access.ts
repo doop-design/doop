@@ -168,7 +168,7 @@ export async function hasDurableCanvasAccess(
  *  one of the people, whatever their number. */
 export async function durableHolders(
   userIds: readonly string[],
-  canvas: Canvas,
+  canvas: Pick<Canvas, 'id'>,
   need: CanvasRole = 'edit',
 ): Promise<string[]> {
   const [people, access] = await Promise.all([readPeopleAccess(userIds), canvasAccess(canvas)])

@@ -342,6 +342,7 @@ export const api = {
   /* agent keys: bearer credentials for headless MCP clients */
   createAgentKey: (name: string) => call('POST /api/agent-keys', { body: { name } }),
   deleteAgentKey: (keyId: string) => call('DELETE /api/agent-keys/:id', { id: keyId }),
+  clearAgentHistory: (name: string) => call('DELETE /api/agent-history/:name', { name }),
   listMcpConnections: () => call('GET /api/mcp-connections'),
   disconnectMcpClient: (clientId: string) => call('DELETE /api/mcp-connections/:clientId', { clientId }),
   /* GitHub repos connected as import sources */
