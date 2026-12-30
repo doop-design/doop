@@ -103,8 +103,14 @@ describe('ACP model grouping and resolution', () => {
 describe('isAllowedDoopTool', () => {
   it('permits only Doop MCP calls and inert manage_task', () => {
     expect(isAllowedDoopTool('call_mcp_tool', { ServerName: 'doop', ToolName: 'create_frame' })).toBe(true)
+    expect(isAllowedDoopTool('list_resources', { ServerName: 'doop' })).toBe(true)
+    expect(isAllowedDoopTool('read_resource', { ServerName: 'doop', Uri: 'doop://canvas' })).toBe(true)
     expect(isAllowedDoopTool('manage_task', {})).toBe(true)
     expect(isAllowedDoopTool('call_mcp_tool', { ServerName: 'github', ToolName: 'push' })).toBe(false)
+    expect(isAllowedDoopTool('list_resources', { ServerName: 'github' })).toBe(false)
+    expect(isAllowedDoopTool('list_resources', {})).toBe(false)
+    expect(isAllowedDoopTool('read_resource', { ServerName: 'github' })).toBe(false)
+    expect(isAllowedDoopTool('read_resource', {})).toBe(false)
     expect(isAllowedDoopTool('run_command', { CommandLine: 'ls' })).toBe(false)
     expect(isAllowedDoopTool('read_file', { Path: '/etc/passwd' })).toBe(false)
     expect(isAllowedDoopTool('write_file', { Path: '/tmp/x' })).toBe(false)
@@ -235,6 +241,11 @@ rl.on('line', (line) => {
       send({ method: 'session/update', params: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'p-2', status: 'completed' } } });
       send({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { text: 'All done' } } } });
       send({ id: 4, result: { stopReason: 'end_turn' } });
+    } else if (cfg.mode === 'list_resources') {
+      send({ method: 'session/update', params: { update: { sessionUpdate: 'tool_call', toolCallId: 'r-1', name: 'list_resources', args: { ServerName: 'doop' } } } });
+      send({ method: 'session/update', params: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'r-1', status: 'completed' } } });
+      send({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { text: 'Checked resources' } } } });
+      send({ id: 4, result: { stopReason: 'end_turn' } });
     }
   }
 });
@@ -298,5 +309,10 @@ describe('runAntigravityAcp stopReason and maxTurns handling', () => {
   it('counts parallel tool calls within a single turn and allows end_turn on the next turn', async () => {
     const result = await runFake({ mode: 'parallel_then_end' }, 2)
     expect(result).toEqual({ success: true, text: 'All done' })
+  })
+
+  it('allows Doop-scoped list_resources calls to complete cleanly', async () => {
+    const result = await runFake({ mode: 'list_resources' }, 2)
+    expect(result).toEqual({ success: true, text: 'Checked resources' })
   })
 })

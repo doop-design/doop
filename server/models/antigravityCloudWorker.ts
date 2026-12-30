@@ -78,16 +78,17 @@ function workerEnv(): Record<string, string | undefined> {
   }
 }
 
+const DOOP_MCP_TOOLS = new Set(['call_mcp_tool', 'list_resources', 'read_resource'])
+
 /** Only allow Doop's scoped MCP tool calls (and agy's inert manage_task status tool). */
 export function isAllowedDoopTool(name: string | undefined, args: unknown): boolean {
-  if (name === 'manage_task') return true
-  if (name !== 'call_mcp_tool') return false
-  return typeof args === 'object' && args !== null && (args as Record<string, unknown>).ServerName === 'doop'
+  return name === 'manage_task' || isDoopMcpCall(name, args)
 }
 
 function isDoopMcpCall(name: string | undefined, args: unknown): boolean {
   return (
-    name === 'call_mcp_tool' &&
+    typeof name === 'string' &&
+    DOOP_MCP_TOOLS.has(name) &&
     typeof args === 'object' &&
     args !== null &&
     (args as Record<string, unknown>).ServerName === 'doop'
