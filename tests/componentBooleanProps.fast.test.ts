@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { conditionHolds, parseCondition, type ComponentDef } from '../shared/components.ts'
+import { conditionHolds, parseCondition, type ComponentDef, type ComponentIssue } from '../shared/components.ts'
+import { createFromHtml, idSource, updateComponentIn, type ComponentCommandStore } from '../shared/componentCommands.ts'
 import {
   attrOf,
   contextOfDefs,
@@ -10,6 +11,8 @@ import {
   reconcileInstance,
 } from '../shared/componentEngine.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { blankComponent, prepareFrameHtml } from '../shared/framePipeline.ts'
+import type { Frame } from '../shared/types.ts'
 
 function makeDef(overrides: Partial<ComponentDef>): ComponentDef {
   return {
@@ -38,6 +41,94 @@ function expandRoot(html: string, defs: ComponentDef[]) {
   const ctx = contextOfDefs(() => defs)
   const out = expandUses(html, ctx)
   return { html: out, root: parseTemplateRoot(out)!, issues: ctx.issues }
+}
+
+function makeCommandStore() {
+  const defs: ComponentDef[] = []
+  const frames = new Map<string, Frame>()
+  const issues = new Map<string, ComponentIssue[]>()
+  let nextComponent = 1
+  let nextFrame = 1
+
+  const store: ComponentCommandStore = {
+    canvasId: 'canvas',
+    by: 'Tester',
+    leanFrames: true,
+    compactFrames: true,
+    deferPropagation: false,
+    ids: idSource(undefined, {
+      component: () => `cmp${nextComponent++}`,
+      frame: () => `frm${nextFrame++}`,
+    }),
+    components: () => defs,
+    frameHtml: (frameId) => frames.get(frameId)?.html,
+    frameHoldsMain: (frameId, componentId) =>
+      (frames.get(frameId)?.html ?? '').includes(`${DOOP_ATTR.component}="${componentId}"`),
+    saveComponent(def) {
+      const at = defs.findIndex((each) => each.id === def.id)
+      if (at === -1) defs.push(def)
+      else defs[at] = def
+    },
+    frame: (frameId) => frames.get(frameId),
+    readHtml: (frameId) => frames.get(frameId)?.html,
+    frameIds: () => [...frames.keys()],
+    usage: () => ({ instances: 0, frames: [] }),
+    writeFrame(frameId, patch) {
+      const existing = frames.get(frameId)
+      if (!existing) return undefined
+      const prepared =
+        patch.html !== undefined ? prepareFrameHtml(store, frameId, patch.html, store.by, existing.html) : undefined
+      if (prepared) issues.set(frameId, [...prepared.issues])
+      const updated: Frame = {
+        ...existing,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(prepared ? { html: prepared.html } : {}),
+        updatedAt: 1,
+        updatedBy: store.by,
+      }
+      frames.set(frameId, updated)
+      return updated
+    },
+    createFrame(frameId, input) {
+      const frame: Frame = {
+        id: frameId,
+        canvasId: store.canvasId,
+        pageId: input.pageId,
+        name: input.name,
+        x: input.x ?? 0,
+        y: input.y ?? 0,
+        width: input.width ?? 480,
+        height: input.height ?? 240,
+        html: input.html ?? '',
+        createdAt: 1,
+        updatedAt: 1,
+        updatedBy: store.by,
+      }
+      frames.set(frameId, frame)
+      return frame
+    },
+    frameIdTaken: (frameId) => frames.has(frameId),
+    componentsPage: () => 'page-components',
+    issuesOf: (frameId) => issues.get(frameId) ?? [],
+    issue(frameId, issue) {
+      const list = issues.get(frameId) ?? []
+      list.push(issue)
+      issues.set(frameId, list)
+    },
+    storeAgain: () => {},
+    unit: (work) => work(),
+    checkpoint: () => undefined,
+    optional: (work) => work(),
+    now: () => 1,
+    queuePropagation: () => {},
+    propagationPending: () => false,
+    broadcast: () => {},
+    log: () => {},
+    announceAdopted: () => {},
+    carryLibraryTokens: () => {},
+  }
+
+  return store
 }
 
 describe('conditionHolds with empty and whitespace-only values', () => {
@@ -302,5 +393,71 @@ describe('boolean component props on instance root', () => {
     const upgraded = prepareInstances(legacyHtml, ctx)
     expect(attrOf(parseTemplateRoot(upgraded)!, 'data-active')).toBe('false')
     expect(upgraded).not.toContain(DOOP_ATTR.overrides)
+  })
+})
+
+describe('boolean component props in CSS extraction and unmatched checks', () => {
+  it('keeps [data-selected="true"] and [data-selected="false"] rules in prepareMains for an unbound boolean prop', () => {
+    const store = makeCommandStore()
+    store.saveComponent(
+      blankComponent(() => 'chip1', {
+        name: 'Chip',
+        props: [{ name: 'selected', type: 'boolean' }],
+        by: 'Tester',
+        now: 1,
+      }),
+    )
+    const html = `<!doctype html><html><head><style>
+[data-selected="true"] { color: green }
+[data-selected="false"] { color: gray }
+.nonexistent { color: red }
+</style></head><body><button class="chip" ${DOOP_ATTR.component}="chip1"><span data-doop-prop="label">Tag</span></button></body></html>`
+
+    prepareFrameHtml(store, 'chip-main', html, 'Tester')
+
+    const saved = store.components().find((def) => def.id === 'chip1')!
+    expect(saved.props.find((prop) => prop.name === 'selected')).toEqual({ name: 'selected', type: 'boolean' })
+    expect(saved.css).toContain('[data-selected="true"]')
+    expect(saved.css).toContain('[data-selected="false"]')
+    expect(saved.rawCss).toContain('[data-selected="true"]')
+    expect(saved.rawCss).toContain('[data-selected="false"]')
+    expect(saved.css).not.toContain('.nonexistent')
+    expect(saved.rawCss).not.toContain('.nonexistent')
+  })
+
+  it('reports no unmatched CSS issues for unbound boolean state selectors while still flagging .nonexistent', () => {
+    const store = makeCommandStore()
+    const created = createFromHtml(store, {
+      name: 'Chip',
+      html: '<button class="chip" data-doop-part="root"><span data-doop-part="lbl" data-doop-prop="label">Tag</span></button>',
+      css: '[data-selected="true"] { color: green }\n[data-selected="false"] { color: gray }',
+      props: [
+        { name: 'label', type: 'text' },
+        { name: 'selected', type: 'boolean' },
+      ],
+      autoProps: false,
+    })
+    const mainFrameId = created.component.mainFrameId!
+    expect(created.component.css).toContain('[data-selected="true"]')
+    expect(created.component.css).toContain('[data-selected="false"]')
+    expect(created.component.rawCss).toContain('[data-selected="true"]')
+    expect(created.component.rawCss).toContain('[data-selected="false"]')
+    expect(
+      store.issuesOf(mainFrameId).filter((issue) => issue.code === 'css_not_kept' || issue.code === 'css_unmatched'),
+    ).toEqual([])
+
+    const updated = updateComponentIn(store, created.component.id, {
+      css: '[data-selected="true"] { color: green }\n[data-selected="false"] { color: gray }\n.nonexistent { color: red }',
+    })
+    expect(updated.component.css).toContain('[data-selected="true"]')
+    expect(updated.component.css).toContain('[data-selected="false"]')
+    expect(updated.component.css).not.toContain('.nonexistent')
+    const cssIssues = store
+      .issuesOf(mainFrameId)
+      .filter((issue) => issue.code === 'css_not_kept' || issue.code === 'css_unmatched')
+    expect(cssIssues).toHaveLength(1)
+    expect(cssIssues[0]!.code).toBe('css_not_kept')
+    expect(cssIssues[0]!.message).toContain('.nonexistent')
+    expect(cssIssues[0]!.message).not.toContain('data-selected')
   })
 })
