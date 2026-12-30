@@ -347,3 +347,24 @@ it('keeps a failed reply for retry and preserves edits made during the retry', a
   act(() => useStore.getState().upsertComment({ ...note, resolvedAt: 2, resolvedBy: 'Ada' }))
   expect(useStore.getState().commentReplyDrafts[note.id]).toBeUndefined()
 })
+
+it('hides and shows the comment pins on the canvas from the panel', () => {
+  useStore.setState({
+    canvas: {
+      id: 'c3',
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: [{ id: 'f', pageId: 'p', name: 'Hero' }],
+    } as Canvas,
+    activePageId: 'p',
+    comments: [{ id: 'pin', canvasId: 'c3', frameId: 'f', from: 'Ada', text: 'Too loud', at: 1, snippet: '' }],
+    viewOptions: { pixelGrid: true, cursors: true, comments: true },
+  })
+  act(() => root.render(<CommentsPanel />))
+  const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label$="comments on the canvas"]')!
+  expect(toggle().getAttribute('aria-label')).toBe('Hide comments on the canvas')
+  act(() => toggle().click())
+  expect(useStore.getState().viewOptions.comments).toBe(false)
+  expect(toggle().getAttribute('aria-label')).toBe('Show comments on the canvas')
+  act(() => toggle().click())
+  expect(useStore.getState().viewOptions.comments).toBe(true)
+})
