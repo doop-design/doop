@@ -11,7 +11,7 @@ page: [INDEX.md](INDEX.md).
   a live save, a canvas or page copy, the frame rows of an actor canvas, the way back from an actor); a canvas
   actor's SQLite through `frameRowOf` (`actors/actor-db/rows.ts`, and `toRow` in `actors/actor.ts`). An unset field is
   null: `hidden`, `locked` and `demo` are `true` or null, a turn of 0 is null, and the sign-off is what the frame
-  carries (a copied canvas or page has none: `server/canvas/store.ts` clears it before the copy is written). Rows from
+  carries (a copied canvas or page has none: `server/canvas/canvasCopies.ts` clears it before the copy is written). Rows from
   before the rule may hold `false` or a turn of 0; the reads (`persist.hydrate`, the actor's `toFrame`) pass every
   row through `normalizeFrameFields`, which reads both as unset. A new frame column goes into `frameRowFields`,
   `normalizeFrameFields` and both schemas. Tests: `frameRows.test.ts`.
@@ -102,7 +102,7 @@ page: [INDEX.md](INDEX.md).
   refused in the server tests (`DOOP_WRITE_OUT_GUARD`). So is a single frame over 128K characters written out or
   parsed on the request thread by an operation that leaves those to a worker (`ON_WORKERS` there lists them).
   Tests: `writeOut.test.ts`, `largeCanvasOpen.server.test.ts`, `largeFrameSaves.server.test.ts`.
-- Copied frames (`server/canvas/frames/frameCopies.ts`; `store.duplicateCanvas`, `store.copyPage`): up to 128K characters of them are
+- Copied frames (`server/canvas/frames/frameCopies.ts`; `duplicateCanvas` and `copyPage` in `server/canvas/canvasCopies.ts`): up to 128K characters of them are
   copied written out, held in memory, and answered and broadcast whole, and go compact when next saved. More than that
   is copied from what is stored: a frame held as its references is stored as those, links between the copies remapped
   as text, and the copy's frames are out of memory from the start, read on a worker with their page. A frame is stored
@@ -338,13 +338,13 @@ page: [INDEX.md](INDEX.md).
   another canvas); the full view, `list_components` and `get_component` need what each frame uses (below). Every other tool,
   resident sweeps, automation pulls, ingest and the local and Gemini agent endpoints load the whole canvas.
   `/i/` renders read the one frame's HTML
-  (`store.renderableFrame`) instead of loading its page. Reading an unloaded frame's `html` throws
+  (`renderableFrame`, `server/canvas/frames/unloadedFrames.ts`) instead of loading its page. Reading an unloaded frame's `html` throws
   `FrameHtmlNotLoadedError` and starts loading that frame's page, so a missed entry point fails loudly rather
   than seeing an empty design; assigning it always works. `asset_refs` is kept per write only; there is no full
   rebuild (it read all frame HTML on every boot), and a ref a failed write left behind is put right by the
   frame's next save. Tests: `lazyFrameHtml.test.ts`,
   `lazyFrameHtml.server.test.ts` (a restart, then REST, the room, MCP and an idle drop), `pageLoading.server.test.ts`.
-- What a frame uses (`component_refs`, and `outline_at`, `html_length`, `colors`, `fonts`, `sync_marker` on `frames`;
+- What a frame uses (`component_refs`, and `outline_at`, `html_length`, `colors`, `fonts`, `sync_marker`, `imported_from` on `frames`;
   `server/canvas/frames/storedText.ts` works them out, `server/db/writes/frameOutline.ts` writes them): how many instances of each
   component a frame's stored text places, and what else a list says of a frame. Written in the statement that writes the
   frame's HTML (`writeOutlined`), in a guarded property edit's transaction and in a conversion's. What a component is
@@ -354,12 +354,18 @@ page: [INDEX.md](INDEX.md).
   the lists, and reads the HTML of the frames whose row does not say, and of no other. It writes nothing. An actor
   canvas's rows get them right after the frame's row, from its text as the actor stores it (`fileActorOutline`); a
   frame out of memory keeps them through a move, and has them worked out with its `asset_refs` after a change of its HTML
-  (`server/canvas/actor/actorRefs.ts`). Tests: `componentRefs.test.ts`, `lazyFrameHtml.test.ts`, `canvasActors.server.test.ts`.
-- Canvases in memory (`server/canvas/store.ts`, `server/db/persist.ts` `readCanvas`): `store.open(canvasId)` is how an
+  (`server/canvas/actor/actorRefs.ts`). `imported_from` is where an import brought the
+  frame in from, by the mark it leaves in the head (`server/canvas/frames/importMarker.ts`): `''` for a frame not imported, null until
+  its next save for one last saved before the column. `frameImportedFrom` answers from it, else from the stored text, and never
+  reads `html`, which would write out every large frame of components on a canvas; `loadImportedFrom` has it at hand. Tests: `componentRefs.test.ts`, `lazyFrameHtml.test.ts`, `canvasActors.server.test.ts`, `importMarkers.test.ts`.
+- Canvases in memory (`server/canvas/store.ts`, `server/db/persist/readCanvas.ts`; the store's parts are
+  `store.content`, components and tokens with those of other canvases (`contentLoads.ts`), `store.revisions`, their
+  earlier revisions (`components/revisionLoads.ts`), and `store.previews`, the frame a dashboard shows
+  (`canvasPreviews.ts`)): `store.open(canvasId)` is how an
   entry point reaches a canvas: it answers the canvas with its metadata, frames (without HTML), members, components,
   tokens and guidelines in memory, reading them from the database when they are not there (one read
   however many ask; undefined when there is no row), and every load (`loadPages`, `load`, `loadForFrames`,
-  `loadForPage`, `loadContent`, `withCanvas`, `withFrames`) opens first; `loadOthers`, the read of the other canvases a reader takes components from, reads a dropped one again the same way, and counts every one it is asked for as used; an open has those of the canvas in memory with it (its workspace's libraries, found by their rows when they left memory, and the canvases its linked components come from). An entry point that names a frame alone
+  `loadForPage`, `loadContent`, `withCanvas`) opens first; `store.content.loadOthers`, the read of the other canvases a reader takes components from, reads a dropped one again the same way, and counts every one it is asked for as used; an open has those of the canvas in memory with it (its workspace's libraries, found by their rows when they left memory, and the canvases its linked components come from). An entry point that names a frame alone
   uses `store.openFrame(frameId)`, which finds the frame's canvas in memory or by the frame's row; `getFrame` of a
   frame whose canvas is not in memory answers undefined (it cannot tell without a query), which is the accepted gap.
   Boot reads no canvas (`persist.hydrate`): each is read when something opens it, and whether this is a first run (no canvas: import a
@@ -413,13 +419,17 @@ page: [INDEX.md](INDEX.md).
   the editor's page and the pages of frames `showFrames` registers, a prototype's screens), which it asks
   for whenever they are not here, after a failed read too, and the room keeps in memory while they are up. `usePageCanvas` /
   `currentPageCanvas` leave a page's frames out until it is ready (`pageReady`). Until the room sends the canvas
-  and the active page is ready, the Stage and its tool rail are inert. After 200 ms the Stage shows a centred
-  "Loading canvas…" on open or "Loading page…" on a switch. An empty page is ready immediately. The Stage
-  fits the page once it is there (a fly-to a frame there glides to its box at once and keeps it). Work on
-  frames that may be elsewhere waits for their pages (`loadPages`; `loadFramePages` follows each frame to the
-  page it is on, and rejects if one is deleted or the canvas changes): a client-drawn export of a frame not on
-  screen (`frameRaster.ts`), undo and redo of an HTML or layer-name step (`history/frameCommands.ts`), undo of a page copy
-  answered without its frames' HTML (`unread` in `history/entries.ts`, so redo can make them again) and deleting a frame
+  and the active page is ready, the Stage and its tool rail are inert. The Stage then stays inert and covered in the
+  page's own color until every frame in view has painted its first document (`doop:painted`, which a design's head
+  scripts can hold back), so the designs appear together (`usePageCover`, `src/components/stage/usePageCover.ts`).
+  Frames out of view come in behind it. The page opens after 8 s with what it has. A rejoin of the page on screen
+  covers nothing; coming back to a page does. After 200 ms without the page the Stage shows a centred "Loading canvas…"
+  on open or "Loading page…" on a switch. An empty page opens immediately. The Stage fits the page once it is there (a
+  fly-to a frame there glides to its box at once and keeps it). Work on frames that may be elsewhere waits for their pages
+  (`loadPages`; `loadFramePages` follows each frame to the page it is on, and rejects if one is deleted or the canvas
+  changes): a client-drawn export of a frame not on screen (`frameRaster.ts`), undo and redo of an HTML or layer-name
+  step (`history/frameCommands.ts`), undo of a page copy answered without its frames' HTML (`unread` in
+  `history/entries.ts`, so redo can make them again) and deleting a frame
   (`history.ts`, so undo brings back the real design); `copyFrames` copies nothing while one's page is on its way, the Inspector's
   HTML field is read-only and empty until then, and `api.updateFrame` refuses HTML for a frame whose page is
   not ready, so a blank or stale copy is never saved.

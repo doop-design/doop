@@ -162,19 +162,20 @@ Events, payloads, signature check and private addresses are in [docs/webhooks.md
 - Where events come from: `server/canvas/events.ts` is an in-process bus for what happens after a change is stored. The
   canvas actions emit once per change when their operation commits, so REST and MCP both fire it, and the listeners
   (webhooks, [comment email](comments.md#comment-email), [image descriptions](fonts-and-assets.md#image-descriptions))
-  are connected in `server/wiring.ts`; one that throws is logged and skipped. Only board cards count as agent tasks here
-  (`completeCard`, `failCard`): status tasks opening and closing are narration, not outcomes.
-- Registry (table `webhooks`): read into memory at boot, and every settings change writes the row before memory changes.
-  Creates for one account run one at a time, so the cap holds under concurrent requests. The signing secret is sealed at
-  rest (`sealedText`) and leaves the server only on create and rotate.
+  are connected in `server/wiring.ts`; one that throws is logged and skipped. Only cards count as agent tasks here
+  (`advanceCard`, `failCard`): status tasks opening and closing are narration, not outcomes.
+- Hooks are rows of the table `webhooks`, read when a list, an event or a retry asks for them. A change Postgres refuses
+  answers 503 `not_saved`. Creates for one account wait for each other (an advisory lock), so the cap holds under
+  concurrent requests. The signing secret is sealed at rest (`sealedText`) and leaves the server only on create and
+  rotate.
 - Delivery: each enabled hook subscribed to the event, on its canvas or account-wide, whose owner has durable access
   gets one POST with a 10 s timeout; the answer's body is never read. Access and the hook's state are read again right
   before every attempt, so a revoked member's endpoint never gets a payload queued before the revoke. Retries
   (`RETRY_DELAYS_MS`: 10 s, 1 min, 5 min) live in memory and are then dropped. There is no durable queue by design:
   hooks are for real time, and a receiver that is down for hours is the receiver's to fix.
-- Health (`last_status`, `last_at`, `last_error`, `failures`) is kept on the row. Overlapping attempts count in the
-  order they started, so a late failure cannot overwrite a newer success. `DISABLE_AFTER_FAILURES` (100) failures in a
-  row pause the hook with the reason in `last_error`, and switching it back on resets the count.
+- Health (`last_status`, `last_at`, `last_error`, `failures`) is kept on the row. `last_at` is when the attempt started,
+  and an older attempt changes nothing, so a late failure cannot overwrite a newer success. `DISABLE_AFTER_FAILURES`
+  (100) failures in a row pause the hook with the reason in `last_error`, and switching it back on resets the count.
 - Addresses are screened by syntax and by DNS lookup, when saved and before every attempt, and redirects are not
   followed, so a public URL cannot bounce the request inward.
 - Routes: `/api/webhooks` (list, create), `/api/webhooks/:id` (`PATCH` with `url`, `events` or `enabled`, `DELETE`),
@@ -245,14 +246,33 @@ Events, payloads, signature check and private addresses are in [docs/webhooks.md
     the helper sends again itself), an aborted request or one made offline; the same method, route and status
     once a minute. The caller still gets the same `ApiError`. Render errors and uncaught errors are posthog-js's
     own `$exception` events (`captureCaughtError`, the exception autocapture).
+  - Edits that did not go through: `edit_failed`, every one, however often (`src/lib/editFailures.ts`; `posthog.ts` is
+    its sink). It covers what `api_request_failed` leaves out: a 4xx (`frame not found`, a conflict, a locked frame), an
+    edit the app refused before any request, and one nobody was told about. `what` could not be done, `reason` (the
+    server's words or the error's), `status` and `request` (`PATCH /api/frames/:id`) when the server refused it,
+    `canvas_id`, `frame_id`, `frame_here` (false for a save to a frame already deleted here) and `shown` (whether the
+    person was told). Names are quoted in `what` and `reason`, and everything from the first quote to the last is sent
+    as `“…”`; no frame HTML is sent. `what` is in the person's language, so group by `status`, `request` or `reason`.
+    An edit's failure is told with `tellEditFailed` (`src/lib/tellEditFailed.ts`: the notice and the report), never
+    `pushNotice`. An `error` comes with the `canvasId` the edit was made on, since another canvas can be open by then,
+    and for a person who has left pass `shown: false` rather than return before the report. `noteEditFailed` reports
+    what has no notice (a double-click on text in a frame with a script, a dropped undo step). `editFailures.test.ts`
+    fails for a `pushNotice` that shows a failed edit.
+  - Canvases that wait long for their live connection (`src/lib/connectionWait.ts`, followed by `src/lib/ws.ts`;
+    `posthog.ts` is its sink): `canvas_connection_stuck` once when the room has not answered 10 s after the canvas was
+    opened or its room was lost, and `canvas_connection_recovered` if it answers after that. A stuck one without a
+    recovered one was refused in the end, or the person left. Both carry `waited_ms`, `tries`, `tries_opened` (0:
+    nothing got through to the server, whose logs then show nothing either), `stage` (`connecting`, `joining`,
+    `between_tries`), `last_close_code`, `last_try_ms`, `guest`, `reconnect`, `visible` (a background tab runs its
+    timers late) and `canvas_id`. Nothing is sent while the browser knows it is offline.
   - `routePattern` (`shared/routePattern.ts`) reads a path against the routes `shared/api` defines and the list of
     the others in `shared/pathPattern.ts`, by position: a segment that is a fixed word at that place is kept,
     any other is `:id`, whatever it looks like (an agent or skill handle, a token or guideline name are ordinary
     words). A path that is on neither fails safe: only words the routes use are kept, so it reports its name as
     `:id`. A path without a definition, and a router mount, go in the list; `routePattern.fast.test.ts` reads the
     `/api/…` literals out of `src/` and the `.use('/…')` mounts out of `server/` and fails for one that is missing.
-  - Tests: `errorReports.test.ts`, `routePattern.fast.test.ts`, `apiFailures.test.ts`, the log and route cases in
-    `routeRejections.test.ts`.
+  - Tests: `errorReports.test.ts`, `routePattern.fast.test.ts`, `apiFailures.test.ts`, `editFailures.test.ts`,
+    `connectionWait.test.ts`, the log and route cases in `routeRejections.test.ts`.
 - Which client: web events carry posthog-js's `$os`; the desktop shell registers `desktop_app`,
   `desktop_app_platform` (`macos` / `windows` / `linux`) and `desktop_app_version` on every event
   (`src/lib/posthog.ts`); the iOS app sends its own through posthog-ios (`ios/Doop/Analytics.swift`,

@@ -106,7 +106,7 @@ page: [INDEX.md](INDEX.md).
   comment, `editorOpeningSearch` supplies the last page viewed on this canvas to both the room
   join and the store's `setCanvas`, so the first paint is already on that page. A rejoin
   keeps the page the person is on. `followPageInUrl` (`src/lib/pageUrl.ts`, mounted by
-  `CanvasPage`) then keeps the address bar on the open page with `history.replaceState`,
+  `useCanvasVisit`) then keeps the address bar on the open page with `history.replaceState`,
   so Back leaves the canvas rather than walking page
   switches: `pageSearch` drops `page` on the default page, leaves a frame link on the open page
   alone, drops a frame, element or comment link to another page, and keeps every other parameter.
@@ -149,6 +149,7 @@ page: [INDEX.md](INDEX.md).
   even out of process. The document keeps its design viewport. The drag preview uses the same
   density. k rounds up to a whole number from 1 to 16 so the iframe box stays on whole pixels.
   Newly mounted frames and standalone shapes start at the current density only on screen.
+  A page that opens gets its density while it is still covered (`usePageCover`), with no wait and no snapshot.
   If the camera zooms out during startup they drop the excess before showing the first document.
   This avoids a stage capture during the next press (`drawingShapes.browser.test.ts`,
   `drawingGeometry.browser.test.ts`, `parkedFrames.browser.test.ts`).
@@ -165,7 +166,8 @@ page: [INDEX.md](INDEX.md).
   On browsers with scoped view transitions, each affected frame answers `doop:zoom-ready` after
   two recent animation callbacks. This avoids starting a capture while Chrome is still drawing
   a large overview. A 64 ms snapshot of the clipped stage covers the density change in either
-  direction. Moving the camera cancels the wait or snapshot. Without scoped transitions or after
+  direction. Moving the camera cancels the wait or snapshot. While Chrome takes the snapshot it finds nothing inside the
+  stage, so a press then ends the swap and is passed on to what is under it. Without scoped transitions or after
   a 150 ms readiness timeout the editor changes density directly. Tests in `frameEdge.browser.test.ts`,
   `parkedFrames.browser.test.ts` and `drawingGeometry.browser.test.ts` cover these paths.
   Other engines lay the world out at CSS zoom k and transform it by `scale(zoom / k)`.
@@ -246,8 +248,11 @@ page: [INDEX.md](INDEX.md).
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read
-  by `code` (registry actions `pixel-grid`, `comments`, `cursors`). Hidden pins still show under
-  the Comment tool and for a thread that is open. Tests: `viewOptions.test.ts`, `zoomMenu.test.tsx`.
+  by `code` (registry actions `pixel-grid`, `comments`, `cursors`). Opening the
+  Comment tool, or comment mode in the prototype player, switches hidden pins back on (`showCommentPins`), and hiding
+  them puts the Comment tool away, so nobody posts a comment that does not show. A thread that is open shows either
+  way. ⇧C says which it did in a toast.
+  Tests: `viewOptions.test.ts`, `zoomMenu.test.tsx`, `hiddenCommentPins.browser.test.ts`.
 - The canvas's layout follows the window's width and the pointer (`readCanvasLayout` in `src/hooks/use-mobile.ts`;
   `phone:` and `desktop:` in CSS): `wide` past 900px, on a touch screen too; `narrow` from 640 to 900px with a mouse or
   trackpad, the desktop editor in a split pane; `phone` under 640px, or up to 900px on a touch screen, with the tool
@@ -267,7 +272,7 @@ page: [INDEX.md](INDEX.md).
   element panel and Agents flush columns (`Panel surface="docked"`), the bar a solid strip
   (`TopBar variant="docked"`), and the stage itself the gap between them (`Stage bounds`), so its
   rulers sit on its own edges and fits need no insets. Phones and ⌘. ignore it. `chromeLayout` in
-  `CanvasPage.tsx` holds both geometries; docked panels keep the stage at least 320px wide as far as their minimums allow, and ⌘V / image drops centre on the stage (`stageViewportSize`), not the window. Tests: `panelLayout.test.ts`, the docked case in
+  `src/components/canvas/` holds both geometries; docked panels keep the stage at least 320px wide as far as their minimums allow, and ⌘V / image drops centre on the stage (`stageViewportSize`), not the window. Tests: `panelLayout.test.ts`, the docked case in
   `fitSelection.browser.test.ts`.
 - The properties slot (the frame Inspector or the element panel) opens on a click on a frame's
   name or a pick of an element. An open Inspector follows frame titles and frame rows in Layers
@@ -322,7 +327,7 @@ page: [INDEX.md](INDEX.md).
   not got opens the frame's Inspector and says so. A chunk of a stream that was sent before the server had a change made
   here (the copy ⌘D made) does not take the pick away. Tests: `changedMeanwhile.browser.test.ts`,
   `frameHover.browser.test.ts`, `drawingMove.browser.test.ts`, `elementContextMenu.browser.test.ts`.
-- Each canvas visit owns an editor session (`src/lib/editorSession.ts`). `CanvasPage` opens it
+- Each canvas visit owns an editor session (`src/lib/editorSession.ts`). `useCanvasVisit` (`src/components/canvas/`) opens it
   before connecting and disposes it on exit, including when returning to the same canvas.
   Start an async command with `beginMutation` in `src/lib/editorMutation.ts`. Its `submit`
   guards callbacks by visit, reconciles rejected items and reports one failure per command.
@@ -402,7 +407,7 @@ page: [INDEX.md](INDEX.md).
   back (`drawingMove.browser.test.ts`, `canvasClipboard.browser.test.ts`, `elementContextMenu.browser.test.ts`).
   Frames and standalone shapes get Move to
   page (`MoveToPageMenu`). ⌘L copies a link and ⇧⌘C a PNG of the selection.
-  `CanvasPage` lends the registry its modals and panels as the `ActionHost`. Chords (`chords.ts`)
+  `useCanvasCommands` (`src/components/canvas/`) lends the registry the page's dialogs and panels as the `ActionHost`. Chords (`chords.ts`)
   are `mod` (⌘ on a Mac, Ctrl elsewhere), ⌥ chords by `code`, `macOnly` / `notMac` per platform (⌘Y
   is outlines on a Mac, redo elsewhere), `global` for the two that act from fields (⌘K palette, ⌘/
   agent; a bare `/` opens the agent outside fields). A chord whose command is disabled or finds

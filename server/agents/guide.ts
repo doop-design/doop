@@ -220,15 +220,9 @@ export const FRAME_STYLES = `- Style an element on the element itself: style="�
 - This is how to write new markup. A frame that already styles itself with classes keeps them: edit
   it in its own idiom, and do not convert it.`
 
-/** What must not ride inside frame HTML. A frame is stored whole, sent whole to
- *  every viewer on each edit and read whole by agents, so a file inlined into it
- *  costs every one of those round-trips. Base64 data: URIs are refused by the
- *  write tools (server/canvas/frames/inlineData.ts); the rest is guidance. Shared by the MCP
- *  guide and the resident agents' system prompt. */
-export const LEAN_FRAMES = `- Frames carry markup, never files. A frame is sent whole to every viewer and agent on each
-  edit, so anything pasted into it is paid for on every round-trip. A base64 data: URI of any
-  kind is refused and nothing is written, and so is a long block of base64 text in a script or
-  anywhere else (a packed bundle, a compressed data file). Put each heavy thing where it belongs:
+export const LEAN_FRAMES = `- Frames carry markup, never files. Embedded files increase the size of frame HTML and its saved
+  versions. Write tools refuse edits that add a base64 data: URI or a long block of base64 text
+  anywhere in the document, including inside a script. Put each heavy thing where it belongs:
   - Fonts: a family the canvas library or the hosted fonts already have is used by name alone.
     Any other font file goes into the library with upload_font, then is named in CSS: never an
     @font-face with the file inlined.
@@ -564,7 +558,7 @@ ${LEAN_FRAMES}
 
 Canvases can carry named style guides: markdown packs of brand and style rules
 (palettes, fonts, layout recipes, asset URLs) that every frame on the canvas must
-follow. Humans see them as pinned cards on the canvas itself. get_canvas lists them
+follow. People can read and edit them in the Memory panel. get_canvas lists them
 with one-line summaries; list_guidelines shows the same list on demand.
 
 - Before creating or restyling frames on a canvas that has style guides, call
@@ -836,7 +830,7 @@ commit to directions, then deliver a choice:
   'comments-and-agents': `# Comments and the Doop Agent
 
 Every canvas has a built-in Doop Agent: a set of roles that live in the server and pick
-work up on their own. Humans queue board cards addressed to them, and can route a card
+work up on their own. Humans queue prompts addressed to them, and can route a prompt
 through several in order — design, then copy, then brand, then accessibility:
 
 ${AGENT_ROLES.map((r) => `- **${r.name}** (@${r.id}) — ${r.blurb}`).join('\n')}
@@ -844,7 +838,7 @@ ${AGENT_ROLES.map((r) => `- **${r.name}** (@${r.id}) — ${r.blurb}`).join('\n')
 A canvas's team can have more specialists of its own (its workspace's, or its owner's):
 get_canvas lists them as \`customAgents\`, each with the @mention that reaches it.
 
-They only take work addressed to them: a board card at their stage, an element comment
+They only take work addressed to them: a prompt at their stage, an element comment
 that @mentions them, or feedback on a task they ran. Anything left unaddressed is open
 to you. If a human asks you for something one of these roles owns, just do it — the
 routing is for their benefit, not a lock on your work.
@@ -901,7 +895,7 @@ A person without a Doop Agent plan who imports a repo queues the import for you:
 results then carry a REPO IMPORT notice. take_repo_cards hands you the cards (a design
 system, then screens) with the repository tree; read_repo_files reads source through
 Doop's GitHub connection, so you need no checkout; finish_repo_card lands each screen
-as a placed, marked frame, or pins the design system as the canvas guideline. Review
+as a placed, marked frame, or saves the design system as a style guide in the Memory panel. Review
 every landed screen with get_frame_screenshot and fix it in place.
 
 ## Synced from a live app

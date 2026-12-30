@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
+import { addQueuedCard } from './support/cards.ts'
+import { streamChunk } from './support/streamChunk.ts'
 
 /* Tasks go to Postgres and to the room; this test only cares about the
    frames a task remembers, and when it ends. */
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 
 const actions = await import('../server/canvas/actions.ts')
 const persist = await import('../server/db/persist.ts')
@@ -27,9 +30,6 @@ beforeEach(() => {
     () => {},
     () => {},
   )
-  actions.hydrateLogs({
-    tasks: new Map(),
-  })
   canvasId = store.createCanvas('task frames', 'kevin').id
 })
 
@@ -53,11 +53,11 @@ describe('task frames', () => {
   it('infers one task for a whole stream, starting with the first chunk', async () => {
     const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent)!
     expect(await persist.readTasks(canvasId)).toHaveLength(0)
-    actions.appendFrameHtml(frame.id, '<p>Hi</p>', agent, { start: true })
+    await streamChunk(frame.id, '<p>Hi</p>', agent, { start: true })
     const [task] = await persist.readTasks(canvasId)
     expect(task).toMatchObject({ auto: true, status: 'Designing “Hero”', frameIds: [frame.id] })
     expect(task?.endedAt).toBeUndefined()
-    actions.appendFrameHtml(frame.id, '<p>Bye</p>', agent, { done: true })
+    await streamChunk(frame.id, '<p>Bye</p>', agent, { done: true })
     expect(await persist.readTasks(canvasId)).toMatchObject([{ id: task!.id, endedAt: expect.any(Number) }])
   })
 
@@ -91,7 +91,7 @@ describe('task frames', () => {
   it('a streamed frame lands on the open task too', async () => {
     await actions.setAgentStatus(canvasId, agent, 'Streaming')
     const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
-    actions.appendFrameHtml(frame.id, '<section>one</section>', agent, { start: true })
+    await streamChunk(frame.id, '<section>one</section>', agent, { start: true })
     expect((await persist.readTasks(canvasId))[0]?.frameIds).toEqual([frame.id])
   })
 
@@ -107,7 +107,7 @@ describe('a claimed card next to a status task', () => {
   it('records the frame on both open tasks, not just the newest', async () => {
     /* only the role at a card's stage can claim it — that is the resident agent */
     const resident: Actor = { ...agent, name: roleName(DEFAULT_ROLE_ID) }
-    await actions.addQueuedCard(canvasId, 'build the hero', 'kevin')
+    await addQueuedCard(canvasId, 'build the hero', 'kevin')
     const [card] = await actions.takeQueuedCardsFor(canvasId, resident.name)
     expect(card?.agentName).toBe(resident.name)
     await actions.setAgentStatus(canvasId, resident, 'Working on the hero')

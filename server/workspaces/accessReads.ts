@@ -1,5 +1,4 @@
 import { isWidePreview, preferredPreview } from '../../shared/canvasPreview.ts'
-import { nanoid } from 'nanoid'
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import { user } from '../db/authSchema.ts'
@@ -14,21 +13,13 @@ import {
   type FolderRole,
 } from '../../shared/folders.ts'
 import { isWorkspaceRole, type LinkSharingPolicy, type WorkspaceRole } from '../../shared/types.ts'
+import { revokeOnActorsIn } from '../db/writes/canvasRow.ts'
 import { keep } from '../db/writes/journal.ts'
 import { mustSave, NotSaved } from '../db/writes/notSaved.ts'
 
 /**
- * What an access decision (server/workspaces/access.ts) reads, from Postgres: a person's side (the
- * workspaces they are in, those workspaces' folders, and the folder grants that reach them,
- * their own or a group's) and a canvas's side (its owner, share link, workspace, folder and
- * invites, and its workspace's sharing policies). Nothing here is kept beyond a short cache of
- * the person's side, so a change made in the database applies without a restart.
- *
- * A change made through the app is stored before it answers: every access write (a canvas's owner,
- * share link, workspace, folder or invites, and the writes of `workspaces.ts` and `folders.ts`) goes
- * through `accessWrite`, which empties the cache once it lands and fails with `AccessNotSaved`
- * when it does not, before memory changes. Access changes are rare and deliberate, so they wait for
- * Postgres rather than saving in the background.
+ * Both person and canvas access can be cached. Invalidate after writes and prevent older in-flight reads from
+ * repopulating the cache.
  */
 
 export interface FolderNode {
@@ -63,13 +54,6 @@ export interface CanvasAccess {
   approvals: ApprovalPolicy
 }
 
-/* ---- access writes ---- */
-
-/** Written with the permission change. An older acknowledgement cannot clear a newer token. */
-export function pendingActorRevoke() {
-  return sql`case when ${t.canvases.frameStore} = 'actor' then ${nanoid()} end`
-}
-
 /** An access change that Postgres did not store: nothing changed, and the request says so. */
 export class AccessNotSaved extends NotSaved {
   override readonly code = 'access_not_saved'
@@ -90,11 +74,7 @@ export async function accessWrite<T>(write: PromiseLike<T>): Promise<T> {
   }
 }
 
-/* ---- the person's side, and what they last read of canvases ---- */
-
-/** How long a person's access, and their read of a canvas, is reused before it is read again:
- *  well inside the 30 s a change made in the database may take. A change through the app
- *  empties it at once. */
+/** Bound how long external database changes can go unnoticed. */
 const TTL_MS = 10_000
 /** people kept at most, the oldest read going first; and canvases kept per person */
 const MAX_PEOPLE = 500
@@ -252,8 +232,6 @@ export async function readWorkspaceFolders(workspaceId: string): Promise<Workspa
   return { folders, current: () => began === generation && fresh(at) }
 }
 
-/* ---- the canvas's side ---- */
-
 /** A canvas row's access columns and its workspace's policies (null when it has none or it is
  *  gone): what `accessOfRow` reads, with the invites. */
 const accessColumns = {
@@ -317,9 +295,6 @@ export interface ListedCanvas {
   previewFrameId: string | null
 }
 
-/** The canvases a person may have for good, by their rows, newest change first: those they own, are
- *  invited to, or that sit in one of their workspaces. A superset: the caller decides each one
- *  (server/workspaces/access.ts `listedCanvasesFor`). Ownerless canvases are never listed. */
 export async function readCanvasesReaching(person: PersonAccess): Promise<ListedCanvas[]> {
   const workspaceIds = [...person.workspaces.keys()]
   /* the canvases they are invited to as a list of ids, not a subquery: Postgres cannot join a
@@ -378,9 +353,6 @@ export async function readCanvasesReaching(person: PersonAccess): Promise<Listed
   }))
 }
 
-/** What a list shows of canvases that are not in memory, from their rows: how many frames each has,
- *  and the frame its preview shows as `store.previewFrameOf` picks it (the preview frame stored on the
- *  canvas's row, `''` being none; a canvas whose row has none yet, the frame changed last). Read dimensions in bulk so a list never needs to load every canvas. */
 export async function readListedFrames(
   canvases: readonly Pick<ListedCanvas, 'access' | 'previewFrameId'>[],
 ): Promise<
@@ -461,9 +433,7 @@ export async function readCanvasNames(canvasIds: readonly string[]): Promise<Map
   return new Map(rows.map((row) => [row.id, row.name]))
 }
 
-/** The canvases anyone signed in may be able to edit without being given them: an edit share link,
- *  or no owner (a legacy canvas). A superset: the caller decides each one (a workspace can close
- *  its links). */
+/** These are candidates only. Workspace policy can still deny access through a stored edit link. */
 export async function canvasIdsOpenToEdit(): Promise<string[]> {
   const rows = await db
     .select({ id: t.canvases.id })
@@ -500,11 +470,7 @@ export function revokeActorVisits(userId: string) {
   return db.transaction(async (tx) => {
     const held = t.actorTicketHolders
     const visits = tx.select({ id: held.canvasId }).from(held).where(eq(held.userId, userId))
-    const rows = await tx
-      .update(t.canvases)
-      .set({ pendingActorRevoke: pendingActorRevoke() })
-      .where(and(eq(t.canvases.frameStore, 'actor'), inArray(t.canvases.id, visits)))
-      .returning({ id: t.canvases.id, token: t.canvases.pendingActorRevoke })
+    const rows = await revokeOnActorsIn(tx, inArray(t.canvases.id, visits))
     await tx.delete(held).where(eq(held.userId, userId))
     return rows
   })
@@ -524,13 +490,6 @@ export async function readActorRevocations(scope: readonly string[] | 'all' | 'p
     .select({ id: t.canvases.id, token: t.canvases.pendingActorRevoke })
     .from(t.canvases)
     .where(and(eq(t.canvases.frameStore, 'actor'), where))
-}
-
-export async function confirmActorRevocation(id: string, token: string) {
-  await db
-    .update(t.canvases)
-    .set({ pendingActorRevoke: null })
-    .where(and(eq(t.canvases.id, id), eq(t.canvases.pendingActorRevoke, token)))
 }
 
 /** The invites as the query lists them (JSON, parsed by the driver or not): user -> role, null for edit. */

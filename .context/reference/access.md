@@ -86,7 +86,7 @@ Who can open a canvas and what they may do on it. Sign-in, accounts and plans ar
   the policy or the deletion, and find them there (`returning`). A listing waits for the policy
   (`persist.writeCanvasListing` reads it under a share lock) and no content save writes one, so none comes back. The
   server's copies follow: of every canvas in the workspace when sharing stops, a row made private by hand included
-  (`store.closePublicSharing`), and of the moved ones when it is deleted (`store.detachWorkspace`).
+  (`closePublicSharing`, `server/canvas/canvasSharing.ts`), and of the moved ones when it is deleted (`detachWorkspace`).
 - Tests: `workspaceLinkSharing.server.test.ts` (admins only, rooms closed, links and listings refused, a canvas moved
   in, switching back on).
 
@@ -104,11 +104,15 @@ Who can open a canvas and what they may do on it. Sign-in, accounts and plans ar
 - A private canvas and a missing one close the join with the same 4401, so a guest cannot tell them apart; turning the
   link off closes a guest with 4403. On either the client sets `signInRequired` and `App.tsx` shows the sign-in form at
   the same URL.
+- Only a page that opened signed out joins as a guest. One with an account open says so (`signedIn` on the join): when
+  its session is gone the room closes it with 4401, whatever the link allows, and the browser goes to the sign-in page
+  and back to the canvas after. A session that could not be read closes with 1011, and the browser tries again.
 - `App.tsx` renders `CanvasPage guest` for `/c/<id>` and `PrototypePage guest` for its prototype player. There is no
   Share, Import, Export, settings or side panel, and `AccessBanner` offers Sign in and Sign up (`MobileGuestSheet` on a
   phone). A signup started there lands back on the link (`signupLanding` in `shared/firstCanvas.ts`), not on the
   account's first canvas.
 - Tests: `guestCanvas.server.test.ts` (refusal, the view cap, what is withheld, silence, link off),
+  `sessionRenewal.server.test.ts` and `lostSession.test.ts` (a signed-in page whose session is gone),
   `mobileGuestSheet.browser.test.ts`, `signupLanding.fast.test.ts`.
 
 ## Where access is read
@@ -168,8 +172,13 @@ Who can open a canvas and what they may do on it. Sign-in, accounts and plans ar
   signup. One whose workspace has no live plan is kept, and honoured when the workspace gets one (`acceptInvites`,
   `acceptPendingInvitesFor`).
 - Removing a member deletes their folder grants and group memberships in the same transaction. The owner cannot leave or
-  hand the workspace over; they delete it. Deleting returns its canvases to their owners' personal spaces, cancels its
-  subscriptions and drops its fonts, agents, skills and folders.
+  hand the workspace over; they delete it. Deleting returns its canvases to their owners' personal spaces and cancels
+  its subscriptions.
+- Everything else a workspace has (members, invites, folders, groups, fonts, agents, skills) refers to its row by a
+  foreign key that deletes with it, so Postgres removes all of it or nothing, and refuses what is added to a workspace
+  that is gone. Its canvases refer to it and to their folder too, but outlive both: a key that is emptied, so a canvas is
+  never made in or moved to a workspace or folder that is gone. A transaction that writes more than one of these takes the workspace's row first (`holdWorkspaceRow` in
+  `server/db/writes/canvasRow.ts`), as deleting it does, so the two never wait on each other.
 - A workspace's name and settings are read from Postgres and stored before they answer
   (`server/workspaces/workspaces.ts`): a write Postgres refuses changes nothing and answers 503 `not_saved`
   (`access_not_saved` for link sharing and approvals).

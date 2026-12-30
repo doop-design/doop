@@ -67,6 +67,8 @@ export class ApiError extends Error {
   body: Record<string, unknown>
   /** seconds the server asked to wait before trying again (`Retry-After`), when it said */
   retryAfterS?: number
+  /** the request it answered, for a report: its method and its path, with `:id` for each value in it */
+  request?: string
   constructor(status: number, text: string, retryAfterS?: number) {
     super(`${status} ${text}`)
     this.status = status
@@ -86,10 +88,6 @@ export function paywalledWorkspace(err: unknown): string | null {
   return typeof err.body.workspaceId === 'string' ? err.body.workspaceId : null
 }
 
-/** A new canvas made from an open one: in that canvas's workspace, or in the
- *  account's own space when the workspace is not theirs to add to (a canvas
- *  shared from a team they are not in), as a duplicate lands. A workspace
- *  without a plan still answers with its paywall. */
 export async function createCanvasBeside(workspaceId: string | undefined): Promise<ClientCanvas> {
   if (!workspaceId) return api.createCanvas('Untitled canvas')
   try {
@@ -119,20 +117,21 @@ export async function req<T>(url: string, init?: RequestInit, route?: string): P
     ...init,
   }
   const res = await reportedFetch(url, asked, route)
-  if (!res.ok) throw new ApiError(res.status, await res.text(), retryAfterOf(res))
+  if (!res.ok) {
+    const error = new ApiError(res.status, await res.text(), retryAfterOf(res))
+    error.request = `${(asked.method ?? 'GET').toUpperCase()} ${route ?? routeOf(url)}`
+    throw error
+  }
   return res.status === 204 ? (undefined as T) : res.json()
 }
 
 type CallInput<Key extends ApiRouteKey> = RouteInput<Key> & Pick<RequestInit, 'signal'>
+/** What `call` takes after the key: nothing is needed for a route that asks for nothing. */
+export type CallArgs<Key extends ApiRouteKey> =
+  object extends CallInput<Key> ? [input?: CallInput<Key>] : [input: CallInput<Key>]
 type Sent = { body?: unknown; file?: Blob; signal?: AbortSignal }
 
-/** Call a route by its key in shared/api, which types the path's parameters, the body, the query
- *  and the answer. Only types are imported from there: the schemas are the server's to check, and
- *  would bring zod into the bundle. */
-export function call<Key extends ApiRouteKey>(
-  key: Key,
-  ...[input]: object extends CallInput<Key> ? [input?: CallInput<Key>] : [input: CallInput<Key>]
-): Promise<RouteAnswer<Key>> {
+export function call<Key extends ApiRouteKey>(key: Key, ...[input]: CallArgs<Key>): Promise<RouteAnswer<Key>> {
   const { body, file, signal } = (input ?? {}) as Sent
   const [method, path] = key.split(' ') as [string, string]
   const init = { method, signal, ...(file ? fileBody(file) : body !== undefined && { body: JSON.stringify(body) }) }
@@ -168,9 +167,7 @@ async function patchFrame(id: string, body: RouteBody<'PATCH /api/frames/:id'>):
   }
 }
 
-/** `fetch` for the app's own API: a call the server failed (5xx) or that got no answer is
- *  reported to analytics (src/lib/apiFailures.ts) on its way to the caller, who sees the
- *  response or the rejection exactly as `fetch` gave it. */
+/** Report failures at the API boundary, including network errors without a response. */
 export async function reportedFetch(url: string, init: RequestInit, route?: string): Promise<Response> {
   let res: Response
   try {
@@ -296,7 +293,6 @@ export const api = {
   listCanvases: () => call('GET /api/canvases'),
   getCanvas: (id: string) => call('GET /api/canvases/:id', { id }),
   deleteCanvas: (id: string) => call('DELETE /api/canvases/:id', { id }),
-  homeActivity: () => call('GET /api/home/activity'),
   canvasActivity: (id: string) => call('GET /api/canvases/:id/activity', { id }),
   createCanvas: (name: string, workspaceId?: string, folderId?: string) =>
     call('POST /api/canvases', { body: { name, workspaceId, folderId } }),
@@ -341,7 +337,6 @@ export const api = {
     call('DELETE /api/canvases/:id/sync-keys/:keyId', { id: canvasId, keyId }),
   syncFlow: (canvasId: string) => call('GET /api/canvases/:id/sync-flow', { id: canvasId }),
   /* agent keys: bearer credentials for headless MCP clients */
-  listAgentKeys: () => call('GET /api/agent-keys'),
   createAgentKey: (name: string) => call('POST /api/agent-keys', { body: { name } }),
   deleteAgentKey: (keyId: string) => call('DELETE /api/agent-keys/:id', { id: keyId }),
   listMcpConnections: () => call('GET /api/mcp-connections'),
@@ -448,9 +443,7 @@ export const api = {
     try {
       /* canvas-actors: on a canvas on an actor the edit goes straight there;
          if that fails, the app API below saves it the usual way */
-      /* `requestId`: an edit sent to the actor whose answer was lost; on a canvas the actor
-         writes, the server hands it to the actor under that id, which answers one it already
-         committed as committed rather than writing it twice */
+      /* Preserve the actor request ID on HTTP fallback. A lost reply can follow a successful commit. */
       const save = (fields: Partial<Frame>, against: number | undefined, requestId?: string) =>
         patchFrame(frameId, {
           ...fields,
@@ -475,9 +468,7 @@ export const api = {
           /* a frame moves or gets its name whatever others have changed in it since */
           sent.html === undefined ? () => expectedUpdatedAt : against,
         ).catch((error: unknown) => {
-          /* refused as the app API refuses a save the frame moved past: the same 409, with
-             the frame as it stands (left out when the actor could not read it whole), so every
-             caller handles it as it does that one */
+          /* Match HTTP conflict handling so callers can recover the same way. */
           if (error instanceof EditConflict) {
             const frame = error.frame?.html === undefined ? undefined : error.frame
             throw new ApiError(409, JSON.stringify({ error: error.message, ...(frame ? { frame } : {}) }))
@@ -489,9 +480,7 @@ export const api = {
         versions.push(edited.updatedAt)
         turn?.done('saved')
         if (edited.html !== undefined) return edited as Frame
-        /* the actor could not read the frame back: the HTML this browser sent, else the copy
-           it holds, else none (the frame stays unloaded); never an empty document. The room
-           brings the frame as stored */
+        /* The actor can commit a save without being able to read its HTML back. */
         const html = sent.html ?? useStore.getState().canvas?.frames.find((frame) => frame.id === frameId)?.html
         return (html === undefined ? edited : { ...edited, html }) as Frame
       }
@@ -573,8 +562,6 @@ export const api = {
     call('POST /api/canvases/:id/components/:componentId/restore', { id: canvasId, componentId, body: { rev } }),
   importComponent: (canvasId: string, sourceCanvasId: string, component: string) =>
     call('POST /api/canvases/:id/components/import', { id: canvasId, body: { sourceCanvasId, component } }),
-  componentRevisions: (canvasId: string, componentId: string) =>
-    call('GET /api/canvases/:id/components/:componentId/revisions', { id: canvasId, componentId }),
   syncComponent: (canvasId: string, componentId: string) =>
     call('POST /api/canvases/:id/components/:componentId/sync', { id: canvasId, componentId }),
   /** `stands`: is the target still where `target` says? */
@@ -612,8 +599,6 @@ export const api = {
     sendWhileBusy(() =>
       call('POST /api/frames/:id/versions/:versionId/restore', { id, versionId, body: { actor: actor() } }),
     ),
-  sendTaskFeedback: (taskId: string, text: string) =>
-    call('POST /api/tasks/:id/feedback', { id: taskId, body: { text } }),
   importPage: (canvasId: string, url: string) =>
     call('POST /api/canvases/:id/import', { id: canvasId, body: { url } }) as Promise<Frame>,
   discoverSitePages: (canvasId: string, url: string) =>
@@ -663,8 +648,6 @@ export const api = {
       id: canvasId,
       body: { title, agents, attachments, scope, runner, requestId: nanoid() },
     }),
-  completeCard: (canvasId: string, cardId: string) =>
-    call('POST /api/canvases/:canvasId/cards/:id/done', { canvasId, id: cardId }),
   retryCard: (canvasId: string, cardId: string) =>
     call('POST /api/canvases/:canvasId/cards/:id/retry', { canvasId, id: cardId, body: { requestId: nanoid() } }),
   stopCard: (canvasId: string, cardId: string) =>
@@ -689,7 +672,6 @@ export const api = {
   moveComment: (commentId: string, anchor: CommentAnchorInput, stands: () => boolean) =>
     sendWhileBusy(() => call('PATCH /api/comments/:id/anchor', { id: commentId, body: anchor }), stands),
   retryComment: (commentId: string) => call('POST /api/comments/:id/retry', { id: commentId }),
-  retryTaskFeedback: (feedbackId: string) => call('POST /api/feedback/:id/retry', { id: feedbackId }),
   /* automations: scheduled pulls and agent tasks */
   listAutomations: () => call('GET /api/automations'),
   getAutomation: (id: string) => call('GET /api/automations/:id', { id }),

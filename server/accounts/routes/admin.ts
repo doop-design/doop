@@ -51,7 +51,7 @@ on('GET /api/admin/canvases', signedIn, async () => {
             name: held.name,
             updatedAt: held.updatedAt,
             frameCount: held.frames.length,
-            previewFrameId: store.previewFrameOf(held),
+            previewFrameId: store.previews.frameOf(held),
           }
         : row
     })
@@ -114,7 +114,7 @@ on('GET /api/admin/agent-feedback', signedIn, async ({ query: { kind, q, before 
  *  up (read-only here), the workspaces a newcomer could be put in, and
  *  whether an admin has come in through SSO (the auto-redirect guard). */
 async function instanceSettingsView() {
-  const { defaultWorkspaceId, ...settings } = getInstanceSettings()
+  const { defaultWorkspaceId, ...settings } = await getInstanceSettings()
   const all = await workspaces.listAll()
   /* a default workspace deleted since is none */
   const kept = all.some((ws) => ws.id === defaultWorkspaceId) ? defaultWorkspaceId : null

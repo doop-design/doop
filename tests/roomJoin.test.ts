@@ -1,26 +1,34 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import * as actions from '../server/canvas/actions.ts'
+import { detachWorkspace } from '../server/canvas/canvasSharing.ts'
 import { store } from '../server/canvas/store.ts'
 import * as persist from '../server/db/persist.ts'
 import { transaction } from '../server/db/writes/journal.ts'
 import { startAccessChecks } from '../server/realtime/access.ts'
-import { broadcast } from '../server/realtime/broadcast.ts'
+import { broadcast, listeningCanvases } from '../server/realtime/broadcast.ts'
 import { joinRoom } from '../server/realtime/join.ts'
 import { connectionFor, leaveConnection } from '../server/realtime/rooms.ts'
+import * as shipped from '../server/workspaces/customAgents.ts'
+import { AGENT_ROLES } from '../shared/agents.ts'
 import type { ServerMessage } from '../shared/types.ts'
 
 vi.mock('../server/workspaces/access.ts', () => ({
   canvasRole: async () => 'view',
+  guestCanvasRole: async () => 'view',
   canvasAccessFor: async () => ({ role: 'view', approver: false }),
   connectionsAccess: async (people: unknown[]) => people.map(() => ({ role: 'view', approver: false })),
 }))
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 afterEach(() => vi.restoreAllMocks())
 
-function visitor() {
+function visitor(
+  user: { id: string; name: string } | null = { id: 'ada', name: 'Ada' },
+  session = Promise.resolve(user && { user, session: {} }) as Parameters<typeof joinRoom>[2],
+) {
   const { id: canvasId } = store.createCanvas('Joining')
   const messages: ServerMessage[] = []
   const socket = {
@@ -34,9 +42,12 @@ function visitor() {
     },
   }
   const ws = socket as unknown as WebSocket
-  const session = Promise.resolve({ user: { id: 'ada', name: 'Ada' }, session: {} }) as Parameters<typeof joinRoom>[2]
-  const join = () =>
-    joinRoom(ws, { type: 'join', canvasId, clientId: 'a', name: 'Ada', kind: 'user', composesFrames: true }, session)
+  const join = (asks: { signedIn?: boolean } = {}) =>
+    joinRoom(
+      ws,
+      { type: 'join', canvasId, clientId: 'a', name: 'Ada', kind: 'user', composesFrames: true, ...asks },
+      session,
+    )
   return { canvasId, ws, join, messages, closed: () => socket.closed }
 }
 
@@ -80,6 +91,28 @@ it('sends what the room hears of tasks, comments, feedback and decisions while t
   ws.close()
 })
 
+it('tells the first person on a canvas, a guest too, of a team that changes while they join', async () => {
+  const team = { type: 'team', team: AGENT_ROLES.slice(0, 1) } as const satisfies ServerMessage
+  const kept = { type: 'decision:deleted', id: 'd0' } as const satisfies ServerMessage
+  for (const [person, heard] of [
+    [{ id: 'ada', name: 'Ada' }, [team, kept]],
+    [null, [team]],
+  ] as const) {
+    const { canvasId, ws, join, messages } = visitor(person)
+    vi.spyOn(shipped, 'teamOfCanvas').mockImplementationOnce(async () => {
+      expect([...listeningCanvases()]).toEqual([canvasId])
+      broadcast(canvasId, team)
+      broadcast(canvasId, kept)
+      return AGENT_ROLES
+    })
+    await join()
+    expect(messages[0]).toMatchObject({ type: 'init' })
+    expect(messages.slice(1)).toEqual(heard)
+    ws.close()
+  }
+  expect([...listeningCanvases()]).toEqual([])
+})
+
 it('never registers a socket that closes while its tasks are loading', async () => {
   const { ws, join, messages } = visitor()
   let registered = false
@@ -103,6 +136,26 @@ it('closes a join whose canvas cannot be read, so the browser retries instead of
   expect(messages).toEqual([])
 })
 
+it('refuses a signed-in page whose session is gone, and lets a guest in to look', async () => {
+  const lost = visitor(null)
+  await lost.join({ signedIn: true })
+  expect(lost.closed()).toBe(4401)
+  expect(lost.messages).toEqual([])
+
+  const guest = visitor(null)
+  await guest.join({ signedIn: false })
+  expect(guest.messages[0]).toMatchObject({ type: 'init', canvas: { role: 'view' } })
+  guest.ws.close()
+})
+
+it('has the browser try again when its session cannot be read, never joining it as a guest', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { join, messages, closed } = visitor(undefined, Promise.reject(new Error('the database is away')))
+  await join()
+  expect(closed()).toBe(1011)
+  expect(messages).toEqual([])
+})
+
 it('tells a room its new team although the operation that stored the change fails later', async () => {
   const { canvasId, ws, join, messages } = visitor()
   const types = () => messages.map((message) => message.type)
@@ -110,7 +163,7 @@ it('tells a room its new team although the operation that stored the change fail
   startAccessChecks()
   await join()
   const operation = transaction(async () => {
-    store.detachWorkspace([canvasId])
+    detachWorkspace([canvasId])
     /* the room is decided again, and then hears its team, while the operation is still at work */
     await vi.waitFor(() => expect(types()).toContain('role'))
     await new Promise((resolve) => setTimeout(resolve, 20))

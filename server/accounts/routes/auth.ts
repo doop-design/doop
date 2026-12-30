@@ -5,9 +5,10 @@ import { analyticsConfig } from '../../ops/analytics.ts'
 import { anyone, redirect, routesOn } from '../../http/apiRoute.ts'
 import express from 'express'
 import { eq } from 'drizzle-orm'
-import { toNodeHandler, fromNodeHeaders } from 'better-auth/node'
+import { toNodeHandler } from 'better-auth/node'
 import { firstCanvasOf } from '../../canvas/canvasRows.ts'
 import { auth, loginProvidersConfig } from '../auth.ts'
+import { readSession } from '../sessions.ts'
 import { getInstanceSettings, loginPolicy } from '../instanceSettings.ts'
 import { legacyOAuthRequest, OAuthRequestError } from '../mcpOAuth.ts'
 import { db } from '../../db/index.ts'
@@ -49,14 +50,14 @@ export function mountAuthRoutes(app: express.Express): void {
     /* Admin → Sign-in turned email/password sign-up off: the form is hidden,
        and the call it would make is refused too. Sign-in, password resets and
        provider sign-ups go on as before. */
-    if (req.path === '/api/auth/sign-up/email' && !getInstanceSettings().emailPasswordSignup) {
+    if (req.path === '/api/auth/sign-up/email' && !(await getInstanceSettings()).emailPasswordSignup) {
       return res
         .status(403)
         .json({ code: 'SIGNUP_DISABLED', message: 'Sign-up with email and password is off on this instance.' })
     }
     const restricted = MCP_OAUTH_PATHS.test(req.path) || (req.method !== 'GET' && !VIEW_AS_ALLOWED.test(req.path))
     if (restricted) {
-      const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) }).catch(() => null)
+      const session = await readSession(req).catch(() => null)
       if (session && (session.session as { impersonatedBy?: string | null }).impersonatedBy) {
         return res.status(403).json({ error: 'viewing as another user — read only' })
       }
@@ -76,7 +77,7 @@ export function mountPublicAccountRoutes(app: express.Express): void {
      own any more, the dashboard will do. Ahead of the /api session guard:
      a browser arrives here, so a missing session is a redirect, not a 401. */
   on('GET /api/welcome', anyone, async ({ req, query: { connect, signup } }) => {
-    const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) }).catch(() => null)
+    const session = await readSession(req).catch(() => null)
     /* ?connect=1 rides along: the lifecycle emails link here with a static URL
        and the canvas page opens the Connect AI modal on it. Signed out (an
        email opened in a fresh browser), the sign-in page gets this URL as its
@@ -105,9 +106,9 @@ export function mountPublicAccountRoutes(app: express.Express): void {
 
   /* Is SSO configured, and what should the login button say? Static build
      shared across self-hosted deploys can't know this at build time. */
-  on('GET /api/oidc-config', anyone, () => {
+  on('GET /api/oidc-config', anyone, async () => {
     const providers = loginProvidersConfig()
-    return { ...providers, ...loginPolicy(providers.enabled) }
+    return { ...providers, ...(await loginPolicy(providers.enabled)) }
   })
 
   /* The interface language for visitors who have not picked one. The client
