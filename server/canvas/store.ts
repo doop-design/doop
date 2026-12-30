@@ -218,6 +218,9 @@ interface KeptPerCanvas {
 class Store {
   canvases = new Map<string, Canvas>()
   private frameIndex = new Map<string, string>() // frameId -> canvasId
+  /** frameId -> the frame object in its canvas's `frames`; kept in step with every list change,
+   *  so looking up a frame does not scan a canvas that may hold thousands of them */
+  private frameById = new Map<string, Frame>()
   /** the page copy in flight per canvas, so the next one waits for it */
   private pageCopies = new Map<string, Promise<unknown>>()
   /** canvases whose components and tokens did not come with their rows and are not in memory yet
@@ -405,6 +408,7 @@ class Store {
         else persist.saveFramePage(f.id, f.pageId)
       }
       this.frameIndex.set(f.id, c.id)
+      this.frameById.set(f.id, f)
     }
     if (backend.isOpen(c.id) && c.frames.length && c.frames.every(htmlLoaded))
       this.lifecycle.touchPages(
@@ -752,8 +756,15 @@ class Store {
 
   /** The canvas's frames are these, as its backend has them (`CanvasMemory.setFrames`). */
   private setFrames(canvas: Canvas, frames: readonly Frame[], unread: readonly Frame[]) {
-    for (const { id } of canvas.frames) if (this.frameIndex.get(id) === canvas.id) this.frameIndex.delete(id)
-    for (const { id } of frames) this.frameIndex.set(id, canvas.id)
+    for (const { id } of canvas.frames)
+      if (this.frameIndex.get(id) === canvas.id) {
+        this.frameIndex.delete(id)
+        this.frameById.delete(id)
+      }
+    for (const frame of frames) {
+      this.frameIndex.set(frame.id, canvas.id)
+      this.frameById.set(frame.id, frame)
+    }
     canvas.frames.splice(0, canvas.frames.length, ...frames)
     canvas.frames.sort(byStack)
     for (const frame of unread) noteRefsUnknown(frame)
@@ -934,7 +945,11 @@ class Store {
   private dropCanvas(canvas: Canvas) {
     const canvasId = canvas.id
     this.canvases.delete(canvasId)
-    for (const frame of canvas.frames) if (this.frameIndex.get(frame.id) === canvasId) this.frameIndex.delete(frame.id)
+    for (const frame of canvas.frames)
+      if (this.frameIndex.get(frame.id) === canvasId) {
+        this.frameIndex.delete(frame.id)
+        this.frameById.delete(frame.id)
+      }
     this.lifecycle.forgetCanvas(canvasId)
     this.revisionsUsed.delete(canvasId)
     this.previewWanted.delete(canvasId)
@@ -1197,7 +1212,10 @@ class Store {
     this.lifecycle.useCanvas(canvas.id, now)
     recordUndo(() => {
       if (this.canvases.get(canvas.id) !== canvas) return
-      for (const frame of canvas.frames) this.frameIndex.delete(frame.id)
+      for (const frame of canvas.frames) {
+        this.frameIndex.delete(frame.id)
+        this.frameById.delete(frame.id)
+      }
       this.canvases.delete(canvas.id)
       this.lifecycle.detachPages(canvas.id)
       this.lifecycle.forgetCanvas(canvas.id)
@@ -1310,7 +1328,10 @@ class Store {
     /* written whole, revisions and all (persist.saveCanvasCopy) */
     this.revisionsUsed.set(canvas.id, now)
     this.lifecycle.useCanvas(canvas.id, now)
-    for (const frame of frames) this.frameIndex.set(frame.id, canvas.id)
+    for (const frame of frames) {
+      this.frameIndex.set(frame.id, canvas.id)
+      this.frameById.set(frame.id, frame)
+    }
     return canvas
   }
 
@@ -1412,7 +1433,10 @@ class Store {
     const live = this.slotCopiedPage(canvas, source, page, guides)
     canvas.frames.push(...frames)
     canvas.frames.sort(byStack)
-    for (const frame of frames) this.frameIndex.set(frame.id, canvasId)
+    for (const frame of frames) {
+      this.frameIndex.set(frame.id, canvasId)
+      this.frameById.set(frame.id, frame)
+    }
     canvas.updatedAt = Math.max(canvas.updatedAt, now)
     /* always: a commit made during the copy stores the page list before it, after the copy's own
        write (server/db/writes/commitQueue.ts) */
@@ -1612,14 +1636,20 @@ class Store {
     requireBoundary('store.deleteCanvas')
     checkPropertyCommit(id)
     const restorePages = this.lifecycle.detachPages(id)
-    for (const f of c.frames) this.frameIndex.delete(f.id)
+    for (const f of c.frames) {
+      this.frameIndex.delete(f.id)
+      this.frameById.delete(f.id)
+    }
     this.canvases.delete(id)
     /* a lookup of it from now on answers "none" */
     this.lifecycle.noteDeleted(id)
     recordUndo(() => {
       if (this.canvases.has(id)) return
       this.canvases.set(id, c)
-      for (const f of c.frames) this.frameIndex.set(f.id, id)
+      for (const f of c.frames) {
+        this.frameIndex.set(f.id, id)
+        this.frameById.set(f.id, f)
+      }
       restorePages()
       this.lifecycle.restoreCanvas(id)
     })
@@ -2044,9 +2074,7 @@ class Store {
   }
 
   getFrame(frameId: string): Frame | undefined {
-    const canvasId = this.frameIndex.get(frameId)
-    if (!canvasId) return undefined
-    return this.canvases.get(canvasId)?.frames.find((f) => f.id === frameId)
+    return this.frameById.get(frameId)
   }
 
   createFrame(
@@ -2079,10 +2107,12 @@ class Store {
     c.frames.push(frame)
     c.frames.sort(byStack)
     this.frameIndex.set(id, canvasId)
+    this.frameById.set(id, frame)
     recordUndo(() => {
       const at = c.frames.indexOf(frame)
       if (at !== -1) c.frames.splice(at, 1)
       if (this.frameIndex.get(id) === canvasId) this.frameIndex.delete(id)
+      if (this.frameById.get(id) === frame) this.frameById.delete(id)
     })
     this.touchCanvas(c, updatedAt)
     this.saveFrameLater(frame, true)
@@ -2224,11 +2254,13 @@ class Store {
     requireFeeder(canvasId, 'store.deleteFrame')
     const [frame] = c.frames.splice(idx, 1)
     this.frameIndex.delete(frameId)
+    this.frameById.delete(frameId)
     recordUndo(() => {
       if (!frame || this.canvases.get(canvasId) !== c || this.frameIndex.has(frameId)) return
       c.frames.push(frame)
       c.frames.sort(byStack)
       this.frameIndex.set(frameId, canvasId)
+      this.frameById.set(frameId, frame)
     })
     this.touchCanvas(c, Date.now())
     atCommit(() => (this.frameIndex.has(frameId) ? undefined : () => persist.deleteFrame(frameId, canvasId)))
