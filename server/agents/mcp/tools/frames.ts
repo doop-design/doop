@@ -27,6 +27,7 @@ import {
   err,
   withGuidelinesNudge,
 } from '../responses.ts'
+import { editNeedsReview } from '../editReview.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
@@ -279,6 +280,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
       const f = await frameFor(frame_id, 'edit')
       if (!f) return noFrame(frame_id)
       if (!old_str) return err('old_str must be a non-empty exact HTML string')
+      const beforeHtml = f.html
       /* matched in whichever form the text was copied from, and checked for inline data the
          frame did not hold, where the frame's writes are run (server/canvas/canvasWrites.ts) */
       const edited = await runCanvasWrite(f.canvasId, {
@@ -295,10 +297,14 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         return err('inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame'))
       }
       const frame = edited.frame
+      const result = { ok: true, frame: frameSummary(frame) }
       return withPreview(
         await withStatusNudge(
           await withFeedback(
-            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame),
+            withComponentNotes(
+              editNeedsReview(beforeHtml, frame.html) ? textWithNudge(result, REVIEW_NUDGE) : text(result),
+              frame,
+            ),
             frame.canvasId,
             actorFrom(agent_name),
           ),

@@ -156,6 +156,36 @@ describe('over MCP', () => {
     expect(frame.html).toContain('Reworded')
   })
 
+  it('asks for a screenshot only when edit_frame_html changes structure or style, not copy', async () => {
+    const frame = adasFrame(doc('<h1>Launch</h1><p><a href="/old">Go</a></p>'))
+    const textEdit = await call('edit_frame_html', { frame_id: frame.id, old_str: 'Launch', new_str: 'Sale' })
+    expect(textEdit.refused).toBe(false)
+    expect(textEdit.text).not.toContain('You have not seen this design yet')
+    const attrEdit = await call('edit_frame_html', {
+      frame_id: frame.id,
+      old_str: 'href="/old"',
+      new_str: 'href="/new"',
+    })
+    expect(attrEdit.refused).toBe(false)
+    expect(attrEdit.text).not.toContain('You have not seen this design yet')
+    const styleEdit = await call('edit_frame_html', {
+      frame_id: frame.id,
+      old_str: '<h1>Sale</h1>',
+      new_str: '<h1 style="color:red">Sale</h1>',
+    })
+    expect(styleEdit.refused).toBe(false)
+    expect(styleEdit.text).toContain('You have not seen this design yet')
+
+    const cssFrame = adasFrame(doc('<style>.lead { color: red }</style><p class="lead">Hi</p>'))
+    const cssEdit = await call('edit_frame_html', {
+      frame_id: cssFrame.id,
+      old_str: '.lead { color: red }',
+      new_str: '.lead { color: blue }',
+    })
+    expect(cssEdit.refused).toBe(false)
+    expect(cssEdit.text).toContain('You have not seen this design yet')
+  })
+
   it('refuses a version that lacks another agent’s edit', async () => {
     const frame = adasFrame()
     const { version } = await read(frame)
