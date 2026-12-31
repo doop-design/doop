@@ -3,10 +3,12 @@ import type { Actor } from '../shared/types.ts'
 
 /* An agent that has not been heard from for a while leaves the room, and what it was working on ends. */
 const reportError = vi.hoisted(() => vi.fn())
+const broadcast = vi.hoisted(() => vi.fn())
 vi.mock('../server/ops/errorReports.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../server/ops/errorReports.ts')>()),
   reportError,
 }))
+vi.mock('../server/realtime/broadcast.ts', () => ({ broadcast }))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 const actions = await import('../server/canvas/actions.ts')
@@ -22,6 +24,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   vi.spyOn(console, 'error').mockImplementation(() => {})
   reportError.mockClear()
+  broadcast.mockClear()
   actions.wire(() => {}, agentTouch)
   canvasId = store.createCanvas('Shop').id
   await actions.setAgentStatus(canvasId, vega, 'Drawing the header')
@@ -44,6 +47,37 @@ it('ends its task once Postgres takes it, after an outage of minutes', async () 
   expect((await task()).endedAt).toBeUndefined()
   await vi.advanceTimersByTimeAsync(4 * 60_000)
   expect(await task()).toMatchObject({ endedAt: expect.any(Number) })
+})
+
+it('broadcasts agent:activity, model and explicit color on presence updates', () => {
+  const custom = { name: 'Studio', kind: 'agent' as const, color: '#E8432E', model: 'Doop (claude-opus-4-6)' }
+  agentTouch(canvasId, custom, 'f1', undefined, {
+    activity: { kind: 'inspecting', frameId: 'f1', selector: '#hero', at: Date.now() },
+  })
+  expect(broadcast).toHaveBeenCalledWith(
+    canvasId,
+    expect.objectContaining({
+      type: 'presence:join',
+      presence: expect.objectContaining({
+        name: 'Studio',
+        color: '#E8432E',
+        model: 'Doop (claude-opus-4-6)',
+        activeFrameId: 'f1',
+      }),
+    }),
+  )
+  agentTouch(canvasId, custom, 'f1', undefined, {
+    activity: { kind: 'editing', frameId: 'f1', selector: '#cta', at: Date.now() },
+    model: 'Doop (claude-sonnet-4-5)',
+  })
+  expect(broadcast).toHaveBeenCalledWith(
+    canvasId,
+    expect.objectContaining({
+      type: 'agent:activity',
+      model: 'Doop (claude-sonnet-4-5)',
+      activity: expect.objectContaining({ kind: 'editing', frameId: 'f1', selector: '#cta' }),
+    }),
+  )
 })
 
 it('gives up on a task that cannot be ended within the hour, and says so', async () => {

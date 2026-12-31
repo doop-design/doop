@@ -4,7 +4,8 @@ import { findBrowserPath } from '../server/render/screenshot.ts'
 import { fixtureUrl, pagePerTest } from './browser.ts'
 
 type Inspect = { classes: string[]; backgroundColor: string; padding: number[] } | null
-type Message = { type: string; reqId?: string; info?: Inspect }
+type Rect = { x: number; y: number; width: number; height: number }
+type Message = { type: string; reqId?: string; info?: Inspect; changedRect?: Rect | null }
 /* the replay fixture collects every frame message on window.messages; the
    cast is inlined because puppeteer serialises each callback's source */
 declare const window: typeof globalThis.window & { messages: Message[]; testReady: boolean }
@@ -84,5 +85,30 @@ describe.skipIf(!findBrowserPath())('frame runtime body attributes', () => {
       getComputedStyle(document.body).scrollbarWidth,
     ])
     expect(widths).toEqual(['none', 'none'])
+  })
+
+  it('reports changedRect for CSS-only edits targeting a section or root/body', async () => {
+    const htmlWith = (style: string, bodyClass = '') =>
+      `<!doctype html><html><head><style>${style}</style></head>` +
+      `<body${bodyClass ? ` class="${bodyClass}"` : ''} style="margin:0">` +
+      `<div style="height:200px">Header</div>` +
+      `<section id="pricing" style="height:120px">Price</section>` +
+      `</body></html>`
+
+    const base = htmlWith('#pricing{background:rgb(10, 20, 30)}')
+    await render(base)
+
+    const same = await render(base)
+    expect(same.changedRect).toBeUndefined()
+
+    const pricing = await render(htmlWith('#pricing{background:rgb(40, 50, 60)}'))
+    expect(pricing.changedRect).toBeTruthy()
+    expect(pricing.changedRect!.y).toBeCloseTo(200, 0)
+    expect(pricing.changedRect!.height).toBeCloseTo(120, 0)
+
+    const rootEdit = await render(htmlWith(':root{--bg:rgb(1,2,3)}#pricing{background:rgb(40, 50, 60)}'))
+    expect(rootEdit.changedRect).toBeTruthy()
+    expect(rootEdit.changedRect!.width).toBeGreaterThan(0)
+    expect(rootEdit.changedRect!.height).toBeGreaterThan(0)
   })
 })

@@ -3,6 +3,7 @@ import { useStore as useVanillaStore } from 'zustand'
 import { rotateVector } from '../../../shared/frameRotation'
 import type { Frame } from '../../../shared/types'
 import { unpark } from '../../hooks/use-parked-frames'
+import { noteFrameMutation } from '../../lib/agentMotion'
 import { useCamera } from '../../lib/camera'
 import { withUsedFonts } from '../../lib/customFonts'
 import { editorSession } from '../../lib/editorSession'
@@ -47,6 +48,7 @@ function frameHost(frameId: string): FrameHost {
     nameText: (text, shown) => (isTemporaryFrame(frameId) ? shown : nameText(frameId, text, shown)),
     saveText: (text, discrete) => (isTemporaryFrame(frameId) ? undefined : saveText(frameId, text, discrete)),
     shows: (source) => noteShown(frameId, source),
+    mutated: (rect) => noteFrameMutation(frameId, rect),
     activated(selector, was) {
       if (was === null || isPicked(was)) useStore.getState().pickElement({ frameId, selector })
     },

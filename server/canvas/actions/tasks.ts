@@ -230,7 +230,9 @@ export type FrameWork = 'Designing' | 'Redesigning' | 'Tweaking' | 'continue'
 export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork) {
   if (actor.kind !== 'agent') return
   const { canvasId, id: frameId } = frame
-  if (!resumeStatus(canvasId, actor, frameId)) agentTouch(canvasId, actor, frameId)
+  const kind = work === 'Designing' ? 'creating' : work === 'continue' ? 'streaming' : 'editing'
+  const meta = { activity: { kind, frameId, at: Date.now() }, model: actor.model } as const
+  if (!resumeStatus(canvasId, actor, frameId, meta)) agentTouch(canvasId, actor, frameId, undefined, meta)
   if (!work) return
 
   /* A claimed card and an announcement can be open side by side.
@@ -244,7 +246,12 @@ export function recordFrameWork(frame: Frame, actor: Actor, work?: FrameWork) {
 }
 
 /** Open the status again that this agent's timeout ended, if there is one. */
-function resumeStatus(canvasId: string, actor: Actor, frameId: string): boolean {
+function resumeStatus(
+  canvasId: string,
+  actor: Actor,
+  frameId: string,
+  meta?: Parameters<typeof agentTouch>[4],
+): boolean {
   const id = resumable(canvasId, actor)
   if (!id) return false
   changeWorkWithCommit(
@@ -257,7 +264,7 @@ function resumeStatus(canvasId: string, actor: Actor, frameId: string): boolean 
         : [],
     ([task]) => {
       resumeUntil.delete(resumeKey(canvasId, actor))
-      agentTouch(canvasId, actor, frameId, task?.status)
+      agentTouch(canvasId, actor, frameId, task?.status, meta)
     },
   )
   return true

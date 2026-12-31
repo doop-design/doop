@@ -44,8 +44,9 @@ export function buildMcpServer(
   ownerId?: string,
   clientName?: string,
   diagnostics?: McpDiagnostics,
+  modelName?: string,
 ): McpServer {
-  const ctx = createToolContext(owner, ownerId, clientName)
+  const ctx = createToolContext(owner, ownerId, clientName, modelName)
   const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
   loadToolTargets(server, diagnostics)
   registerFramePreview(server)

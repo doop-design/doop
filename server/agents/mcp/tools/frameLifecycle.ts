@@ -35,7 +35,7 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
           'only approvers may approve frames in this folder, and this account is not one: ask an approver to sign it off',
         )
       const actor = actorFrom(agent_name)
-      arrive(found.canvasId, agent_name)
+      arrive(found.canvasId, agent_name, { kind: 'editing', frameId: frame_id, at: Date.now() })
       const result = await runCanvasWrite(found.canvasId, {
         type: 'agent-approval',
         frameId: frame_id,
@@ -60,7 +60,7 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
     async ({ frame_id, agent_name }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
-      arrive(f.canvasId, agent_name)
+      arrive(f.canvasId, agent_name, { kind: 'reading', frameId: f.id, at: Date.now() })
       return text({ frame: frameSummary(f), versions: await listedFrameVersions(frame_id) })
     },
   )
@@ -77,6 +77,7 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
     async ({ frame_id, version_id, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
+      arrive(current.canvasId, agent_name, { kind: 'editing', frameId: current.id, at: Date.now() })
       const restored = await runCanvasWrite(current.canvasId, {
         type: 'restore-version',
         frameId: frame_id,
@@ -101,6 +102,7 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
     async ({ frame_id, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
+      arrive(current.canvasId, agent_name, { kind: 'editing', frameId: current.id, at: Date.now() })
       const frame = await runCanvasWrite(current.canvasId, {
         type: 'delete-frame',
         frameId: frame_id,

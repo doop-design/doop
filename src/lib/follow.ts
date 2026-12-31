@@ -1,7 +1,9 @@
+import { frameWorldPoint } from '../../shared/frameRotation'
 import type { Frame, PeerViewport, Presence } from '../../shared/types'
 import type { useStore } from './store'
 import type { Viewport } from './camera'
 import { locatePresence } from './locate'
+import { FIT_PAD, fitBox, type StageInsets } from './viewFit'
 
 const FOLLOW_MIN_ZOOM = 0.08
 /* the Stage's own limits: following never zooms past what the canvas allows */
@@ -64,11 +66,48 @@ export function agentFollowFrame(s: State): Frame | undefined {
 }
 
 /** What makes the camera move again while following an agent: another frame,
- *  or the same frame moved or made wider. Not taller: a design streaming in
- *  grows its frame chunk by chunk, and refitting each time would zoom out
- *  step by step until the section being written is too small to read. */
-export function agentFollowKey(frame: Frame | undefined): string {
-  return frame ? `${frame.id}:${frame.x},${frame.y},${frame.width}` : ''
+ *  or the same frame moved or widened. Whole-frame mode also tracks height;
+ *  focus mode omits it so streaming growth does not keep zooming out. */
+export function agentFollowKey(frame: Frame | undefined, mode: 'focus' | 'frame' = 'focus'): string {
+  if (!frame) return ''
+  return mode === 'frame'
+    ? `${frame.id}:${frame.x},${frame.y},${frame.width},${frame.height}`
+    : `${frame.id}:${frame.x},${frame.y},${frame.width}`
+}
+
+export function agentComfortViewport(
+  frame: Frame,
+  targetRect: { x: number; y: number; width: number; height: number } | null,
+  currentVp: Viewport,
+  stage: { width: number; height: number },
+  insets: StageInsets,
+  mode: 'focus' | 'frame',
+  sameFrame: boolean,
+): Viewport | null {
+  const whole = fitBox(frame, stage, insets, { min: FOLLOW_MIN_ZOOM, max: 1 })
+  if (mode === 'frame') return whole
+  const acrossLen = stage.width - insets.left - insets.right
+  const downLen = stage.height - insets.top - insets.bottom
+  const across = acrossLen > FIT_PAD * 2 ? { from: insets.left, length: acrossLen } : { from: 0, length: stage.width }
+  const down = downLen > FIT_PAD * 2 ? { from: insets.top, length: downLen } : { from: 0, length: stage.height }
+  const widthZoom = Math.min(1, Math.max(FOLLOW_MIN_ZOOM, (across.length - FIT_PAD * 2) / Math.max(1, frame.width)))
+  if (frame.height * widthZoom <= down.length * 1.25 || whole.zoom >= widthZoom * 0.78) return whole
+  const zoom = widthZoom
+  const targetX = across.from + (across.length - frame.width * zoom) / 2 - frame.x * zoom
+  const focusWorldY = targetRect
+    ? frameWorldPoint({ x: targetRect.x + targetRect.width / 2, y: targetRect.y + targetRect.height / 2 }, frame).y
+    : frame.y + Math.min(frame.height * 0.25, down.length / (2 * zoom))
+  if (sameFrame && Math.abs(currentVp.zoom - zoom) < 0.04 && Math.abs(currentVp.x - targetX) < 40) {
+    const screenY = focusWorldY * currentVp.zoom + currentVp.y
+    const dzTop = down.from + down.length * 0.19
+    const dzBot = down.from + down.length * 0.81
+    if (screenY >= dzTop && screenY <= dzBot) return null
+  }
+  const rawY = down.from + down.length * 0.46 - focusWorldY * zoom
+  const minY = down.from + down.length - FIT_PAD - (frame.y + frame.height) * zoom
+  const maxY = down.from + FIT_PAD - frame.y * zoom
+  const targetY = minY > maxY ? (minY + maxY) / 2 : Math.min(maxY, Math.max(minY, rawY))
+  return { x: targetX, y: targetY, zoom }
 }
 
 /** Whether locating the followed agent could have changed between two states:

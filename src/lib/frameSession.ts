@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla'
 import type { HitInfo } from '../frame-runtime/hit'
+import type { Rect } from '../frame-runtime/types'
 import type {
   DocumentStamp,
   EditorMessage,
@@ -57,6 +58,8 @@ export interface FrameHost {
   saveText: (text: TextMarkup, discrete: boolean) => TextChange | 'whole' | undefined
   /** the iframe shows this source of the canvas's */
   shows: (source: string) => void
+  /** the changed region inside the frame after a DOM morph */
+  mutated?: (rect: Rect) => void
   /** the caret is in the element at `selector`; `was` when that is only another address of the one it was in */
   activated: (selector: string, was: string | null) => void
   /** drop the pick of the element at `selector` */
@@ -550,10 +553,13 @@ export function createFrameSession(frameId: string, host: FrameHost) {
       case 'doop:frame-updated':
         return measure()
       case 'doop:html-result':
-        if (!message.outdated) return
-        /* the runtime has edited since, and kept its document: that edit is on its way */
-        coming = coming.filter(({ doc }) => doc !== message.reqId)
-        return update()
+        if (message.outdated) {
+          /* the runtime has edited since, and kept its document: that edit is on its way */
+          coming = coming.filter(({ doc }) => doc !== message.reqId)
+          return update()
+        }
+        if (message.changedRect) host.mutated?.(message.changedRect)
+        return
       case 'doop:bleed-want': {
         const px = Number(message.px)
         return state.setState({ bleed: Number.isFinite(px) ? Math.min(MAX_BLEED, Math.max(0, px)) : 0 })

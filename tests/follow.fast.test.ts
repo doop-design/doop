@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { agentFollowFrame, agentFollowKey, cameraOnCursor, cameraToFollow } from '../src/lib/follow'
+import {
+  agentComfortViewport,
+  agentFollowFrame,
+  agentFollowKey,
+  cameraOnCursor,
+  cameraToFollow,
+} from '../src/lib/follow'
+import { NO_INSETS } from '../src/lib/viewFit'
 import { useStore } from '../src/lib/store'
 import type { Canvas, Frame, Presence } from '../shared/types'
 
@@ -148,6 +155,8 @@ describe('following an agent', () => {
   it('moves again when the frame moves or widens, not as a stream makes it taller', () => {
     expect(agentFollowKey(frame('f1'))).toBe(agentFollowKey(frame('f1')))
     expect(agentFollowKey({ ...frame('f1'), height: 900 })).toBe(agentFollowKey(frame('f1')))
+    expect(agentFollowKey({ ...frame('f1'), height: 900 }, 'focus')).toBe(agentFollowKey(frame('f1'), 'focus'))
+    expect(agentFollowKey({ ...frame('f1'), height: 900 }, 'frame')).not.toBe(agentFollowKey(frame('f1'), 'frame'))
     expect(agentFollowKey({ ...frame('f1'), width: 900 })).not.toBe(agentFollowKey(frame('f1')))
     expect(agentFollowKey(frame('f1', 50))).not.toBe(agentFollowKey(frame('f1')))
     expect(agentFollowKey(undefined)).toBe('')
@@ -183,6 +192,84 @@ describe('following an agent', () => {
     s.setPresences([agent])
     s.setFollowing(agent.clientId)
     expect(agentFollowFrame(useStore.getState())).toBeUndefined()
+  })
+})
+
+describe('agentComfortViewport', () => {
+  const stage = { width: 1200, height: 800 }
+  const compact: Frame = { ...frame('c1'), width: 600, height: 400 }
+  const tall: Frame = { ...frame('t1'), width: 1000, height: 4000 }
+
+  it('fits compact frames whole', () => {
+    const vp = agentComfortViewport(compact, null, { x: 0, y: 0, zoom: 1 }, stage, NO_INSETS, 'focus', false)
+    expect(vp).not.toBeNull()
+    expect(vp!.zoom).toBe(1)
+  })
+
+  it('locks tall frames to readable width instead of shrinking to full height', () => {
+    const vp = agentComfortViewport(
+      tall,
+      { x: 100, y: 200, width: 800, height: 200 },
+      { x: 0, y: 0, zoom: 0.2 },
+      stage,
+      NO_INSETS,
+      'focus',
+      false,
+    )
+    expect(vp).not.toBeNull()
+    expect(vp!.zoom).toBeCloseTo(1)
+  })
+
+  it('keeps the camera still when work stays inside the middle 62% deadzone', () => {
+    const initial = agentComfortViewport(
+      tall,
+      { x: 100, y: 200, width: 800, height: 200 },
+      { x: 0, y: 0, zoom: 0.2 },
+      stage,
+      NO_INSETS,
+      'focus',
+      false,
+    )!
+    const inside = agentComfortViewport(
+      tall,
+      { x: 100, y: 350, width: 800, height: 120 },
+      initial,
+      stage,
+      NO_INSETS,
+      'focus',
+      true,
+    )
+    expect(inside).toBeNull()
+  })
+
+  it('scrolls smoothly at the same zoom when work moves below the deadzone', () => {
+    const initial = agentComfortViewport(
+      tall,
+      { x: 100, y: 200, width: 800, height: 200 },
+      { x: 0, y: 0, zoom: 0.2 },
+      stage,
+      NO_INSETS,
+      'focus',
+      false,
+    )!
+    const below = agentComfortViewport(
+      tall,
+      { x: 100, y: 2800, width: 800, height: 200 },
+      initial,
+      stage,
+      NO_INSETS,
+      'focus',
+      true,
+    )
+    expect(below).not.toBeNull()
+    expect(below!.zoom).toBeCloseTo(initial.zoom)
+    expect(below!.y).toBeLessThan(initial.y)
+  })
+
+  it('fits the entire tall frame when overview mode is selected', () => {
+    const vp = agentComfortViewport(tall, null, { x: 0, y: 0, zoom: 1 }, stage, NO_INSETS, 'frame', true)
+    expect(vp).not.toBeNull()
+    expect(vp!.zoom).toBeLessThan(0.2)
   })
 })
 

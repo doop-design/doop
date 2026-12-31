@@ -8,7 +8,7 @@ import * as actions from '../../canvas/actions.ts'
 import { canvasRole } from '../../workspaces/access.ts'
 import { roleAllows, type CanvasRole } from '../../../shared/canvasRole.ts'
 import { embedsPreview, previewToolMeta } from '../chatgptApp.ts'
-import type { Actor, Frame } from '../../../shared/types.ts'
+import type { Actor, AgentActivity, Frame } from '../../../shared/types.ts'
 import { text, type ToolContent, appendStatusNudge, err, attachPreview } from './responses.ts'
 
 export const agentName = z
@@ -34,13 +34,14 @@ export function mcpAgentKey(ownerId: string | undefined, name: string): string {
 
 export type ToolContext = ReturnType<typeof createToolContext>
 
-export function createToolContext(owner?: string, ownerId?: string, clientName?: string) {
+export function createToolContext(owner?: string, ownerId?: string, clientName?: string, modelName?: string) {
   const actorFrom = (agent_name?: string) => {
     const actor = actions.resolveActor({
       name: agent_name,
       kind: 'agent',
       owner,
       brand: resolveAgentBrand(clientName, agent_name),
+      ...(modelName ? { model: modelName } : {}),
     })
     return { ...actor, agentKey: mcpAgentKey(ownerId, actor.name) }
   }
@@ -96,8 +97,9 @@ export function createToolContext(owner?: string, ownerId?: string, clientName?:
   /* Reads count as arrival: presence (and with it every "your agent is
      connected" confirmation in the UI) must appear on an agent's FIRST
      canvas-scoped call, not only once it mutates something. */
-  const arrive = (canvasId: string, agent_name?: string) => {
-    if (agent_name) actions.heartbeatAgent(canvasId, actorFrom(agent_name))
+  const arrive = (canvasId: string, agent_name?: string, activity?: AgentActivity | null) => {
+    if (!agent_name) return
+    actions.heartbeatAgent(canvasId, actorFrom(agent_name), activity)
   }
 
   /** A tool's shared handler (server/agents/sharedToolHandlers.ts) behind what MCP does around any call: the account's

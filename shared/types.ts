@@ -286,6 +286,26 @@ export interface GuidelineDoc {
 
 export type ActorKind = 'user' | 'agent'
 
+export type AgentActivityKind =
+  | 'reading'
+  | 'inspecting'
+  | 'screenshotting'
+  | 'editing'
+  | 'streaming'
+  | 'creating'
+  | 'drafting'
+  | 'styling'
+  | 'generating'
+  | 'commenting'
+
+export interface AgentActivity {
+  kind: AgentActivityKind
+  frameId?: string | null
+  selector?: string | null
+  point?: { x: number; y: number }
+  at: number
+}
+
 export interface Actor {
   name: string
   kind: ActorKind
@@ -298,6 +318,7 @@ export interface Actor {
   brand?: AgentBrand
   /** Outside agents can share a name. Use the name as identity only when the key is absent. */
   agentKey?: string
+  model?: string
 }
 
 export interface Presence {
@@ -316,6 +337,8 @@ export interface Presence {
   brand?: AgentBrand
   /** Falls back to the agent's name. */
   agentKey?: string
+  model?: string
+  activity?: AgentActivity
 }
 
 /**
@@ -542,6 +565,7 @@ export type ServerMessage =
   | { type: 'viewport'; clientId: string; viewport: PeerViewport }
   | { type: 'editing'; clientId: string; frameId: string | null }
   | { type: 'status'; clientId: string; status: string | null }
+  | { type: 'agent:activity'; clientId: string; activity: AgentActivity | null; model?: string }
   | { type: 'task'; task: AgentTask }
   | { type: 'comment'; comment: ElementComment }
   | {

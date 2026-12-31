@@ -175,7 +175,7 @@ async function runAgent(
      can still reach this point without a payable account — queued before the
      account was disconnected, or before metering tightened — and it must
      fail visibly with a fix, not crash on a key that was never meant to pay. */
-  const actor = actions.resolveActor({ name: role.name, kind: 'agent' })
+  const actor = actions.resolveActor({ name: role.name, kind: 'agent', color: role.color, model: model.label })
   /* claim this agent's open work — the UI flips to "picked up" instantly.
      Claiming happens before the try so an agent with nothing to do never
      shows up in presence. Each claim is stored by itself. One that Postgres does not take is

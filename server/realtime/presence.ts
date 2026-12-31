@@ -1,5 +1,5 @@
 import * as actions from '../canvas/actions.ts'
-import { colorFor, type Actor, type Presence } from '../../shared/types.ts'
+import { colorFor, type Actor, type AgentActivity, type Presence } from '../../shared/types.ts'
 import { agentKeyOf } from '../../shared/agentIdentity.ts'
 import { swallow } from '../db/writes/lifecycle.ts'
 import { connections } from './rooms.ts'
@@ -16,6 +16,11 @@ export function refreshPresenceImage(userId: string, image: string | undefined):
   }
 }
 
+export interface AgentTouchMeta {
+  model?: string
+  activity?: AgentActivity | null
+}
+
 /* Agents show up in presence while they are actively calling tools. */
 interface AgentPresence extends Presence {
   lastSeen: number
@@ -24,9 +29,10 @@ const agentPresences = new Map<string, Map<string, AgentPresence>>() // canvasId
 
 export function agentTouch(
   canvasId: string,
-  agent: Pick<Actor, 'name' | 'owner' | 'brand' | 'agentKey'>,
+  agent: Pick<Actor, 'name' | 'owner' | 'brand' | 'agentKey'> & Partial<Pick<Actor, 'color' | 'model'>>,
   frameId?: string | null,
   status?: string | null,
+  meta?: AgentTouchMeta,
 ) {
   const owner = agent.owner
   /* one presence per agent identity (shared/agentIdentity.ts), not per name:
@@ -36,27 +42,40 @@ export function agentTouch(
   if (!byKey) agentPresences.set(canvasId, (byKey = new Map<string, AgentPresence>()))
   let p = byKey.get(key)
   const isNew = !p
+  const nextColor = agent.color || colorFor(agent.name)
+  const nextModel = meta?.model ?? agent.model
+  const nextFrame = frameId !== undefined ? frameId : meta?.activity?.frameId
   if (!p) {
     p = {
       clientId: `agent:${key}`,
       name: agent.name,
-      color: colorFor(agent.name),
+      color: nextColor,
       kind: 'agent',
       owner,
       brand: agent.brand,
       ...(agent.agentKey ? { agentKey: agent.agentKey } : {}),
+      ...(nextModel ? { model: nextModel } : {}),
+      ...(meta?.activity ? { activity: meta.activity } : {}),
       lastSeen: Date.now(),
-      activeFrameId: frameId ?? null,
+      activeFrameId: nextFrame ?? null,
     }
     byKey.set(key, p)
   }
   p.lastSeen = Date.now()
   if (owner && !p.owner) p.owner = owner
+  const learnedColor = !isNew && !!agent.color && p.color !== agent.color
+  if (learnedColor) p.color = agent.color!
   /* a presence first seen through a task update has no client to read; the
      next tool call brings one, and viewers get the presence again */
   const learnedBrand = !isNew && !!agent.brand && p.brand !== agent.brand
   if (learnedBrand) p.brand = agent.brand
-  if (frameId !== undefined) p.activeFrameId = frameId
+  if (nextFrame !== undefined) p.activeFrameId = nextFrame
+  let modelChanged = false
+  if (nextModel && p.model !== nextModel) {
+    p.model = nextModel
+    modelChanged = true
+  }
+  if (meta?.activity !== undefined) p.activity = meta.activity ?? undefined
   let statusChanged = false
   if (status !== undefined) {
     const next = status?.trim() || undefined
@@ -65,14 +84,22 @@ export function agentTouch(
       statusChanged = true
     }
   }
-  if (isNew || learnedBrand) {
+  if (isNew || learnedBrand || learnedColor) {
     broadcast(canvasId, { type: 'presence:join', presence: p })
   } else {
-    if (frameId !== undefined) {
+    if (nextFrame !== undefined) {
       broadcast(canvasId, { type: 'editing', clientId: p.clientId, frameId: p.activeFrameId ?? null })
     }
     if (statusChanged) {
       broadcast(canvasId, { type: 'status', clientId: p.clientId, status: p.status ?? null })
+    }
+    if (meta?.activity !== undefined || modelChanged) {
+      broadcast(canvasId, {
+        type: 'agent:activity',
+        clientId: p.clientId,
+        activity: p.activity ?? null,
+        ...(p.model ? { model: p.model } : {}),
+      })
     }
   }
 }

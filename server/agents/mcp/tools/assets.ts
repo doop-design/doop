@@ -9,6 +9,7 @@ import * as assets from '../../../assets/assets.ts'
 import { uploadCap } from '../../../workspaces/entitlements.ts'
 import { IMAGE_UPLOAD_LIMITS } from '../../guide.ts'
 import { keep } from '../../../db/writes/journal.ts'
+import { toolActivity } from '../../agentActivityMap.ts'
 import { text, err } from '../responses.ts'
 import {
   UploadLimitError,
@@ -35,7 +36,7 @@ async function readUpload(
 }
 
 export function registerAssetTools(server: McpServer, ctx: ToolContext): void {
-  const { owner, ownerId, canvasFor, noCanvas } = ctx
+  const { owner, ownerId, canvasFor, noCanvas, arrive } = ctx
 
   server.registerTool(
     'upload_asset',
@@ -74,6 +75,7 @@ export function registerAssetTools(server: McpServer, ctx: ToolContext): void {
           'provide exactly one of: source_url (remote file), local_file=true (local file — returns a curl command), or data (small base64)',
         )
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name, toolActivity('upload_asset', { canvas_id }))
       const key = ownerId ?? agent_name
       const limited = takeUploadSlots(key, count)
       if (limited) return err(limited)
@@ -140,6 +142,7 @@ export function registerAssetTools(server: McpServer, ctx: ToolContext): void {
           'provide exactly one of: source_url (a public font file), local_file=true (a file on your machine — returns a curl command), or data (small base64)',
         )
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name, toolActivity('upload_font', { canvas_id }))
       if (!ownerId) return err('fonts are added by a signed-in account; connect with your Doop account')
       try {
         if (local_file || family) await checkCanvasFont(canvas_id, ownerId, family)

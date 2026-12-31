@@ -15,6 +15,7 @@ import {
   colorFor,
   type Actor,
   type ActivityItem,
+  type AgentActivity,
   type DesignDecision,
   type Frame,
   type ServerMessage,
@@ -26,9 +27,10 @@ import { rememberFields } from '../ownChange.ts'
 type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string) => void
 type AgentTouch = (
   canvasId: string,
-  agent: Pick<Actor, 'name' | 'owner' | 'brand' | 'agentKey'>,
+  agent: Pick<Actor, 'name' | 'owner' | 'brand' | 'agentKey'> & Partial<Pick<Actor, 'color' | 'model'>>,
   frameId?: string | null,
   status?: string | null,
+  meta?: { model?: string; activity?: AgentActivity | null },
 ) => void
 
 let send: Broadcast = () => {}
@@ -170,7 +172,9 @@ export const logActivity = atomic(function logActivity(
 
 export function resolveActor(
   raw:
-    | (Partial<Pick<Actor, 'name' | 'clientId' | 'tab' | 'owner' | 'brand' | 'agentKey'>> & { kind?: string })
+    | (Partial<Pick<Actor, 'name' | 'clientId' | 'tab' | 'owner' | 'brand' | 'agentKey' | 'color' | 'model'>> & {
+        kind?: string
+      })
     | undefined,
 ): Actor {
   const kind = raw?.kind === 'agent' ? 'agent' : raw?.kind === 'user' ? 'user' : 'agent'
@@ -178,12 +182,13 @@ export function resolveActor(
   return {
     name,
     kind,
-    color: colorFor(name),
+    color: raw?.color || colorFor(name),
     clientId: raw?.clientId,
     ...(raw?.tab ? { tab: raw.tab } : {}),
     owner: raw?.owner,
     brand: raw?.brand,
     ...(kind === 'agent' && raw?.agentKey ? { agentKey: raw.agentKey } : {}),
+    ...(kind === 'agent' && raw?.model ? { model: raw.model } : {}),
   }
 }
 
@@ -191,12 +196,18 @@ export function touch(canvasId: string, actor: Actor, frameId?: string | null) {
   if (actor.kind === 'agent') agentTouch(canvasId, actor, frameId)
 }
 
+export function touchActivity(canvasId: string, actor: Actor, activity: AgentActivity | null) {
+  if (actor.kind !== 'agent') return
+  agentTouch(canvasId, actor, activity?.frameId, undefined, { activity, model: actor.model })
+}
+
 /** Refresh an agent's presence without changing its frame or status. A model
  *  turn can stay silent longer than the presence TTL, and expiry fails the
  *  run's claimed cards as "disconnected" — resident runs beat this on a timer
  *  for as long as they are actually alive. */
-export function heartbeatAgent(canvasId: string, actor: Actor) {
-  touch(canvasId, actor)
+export function heartbeatAgent(canvasId: string, actor: Actor, activity?: AgentActivity | null) {
+  if (activity !== undefined) touchActivity(canvasId, actor, activity)
+  else touch(canvasId, actor)
 }
 
 /** Surface an agent's closing summary in the activity feed. */

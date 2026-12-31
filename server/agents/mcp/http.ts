@@ -32,6 +32,7 @@ function isAnonymousDiscovery(body: unknown): boolean {
 const MAX_REMEMBERED_CLIENTS = 10_000
 
 const clientNamesByCredential = new Map<string, string>()
+const modelNamesByCredential = new Map<string, string>()
 
 const oauthClientNames = new Map<string, string | undefined>()
 
@@ -45,6 +46,17 @@ function rememberClientName(bearer: string, name: unknown) {
   if (clientNamesByCredential.size > MAX_REMEMBERED_CLIENTS) {
     const oldest = clientNamesByCredential.keys().next().value
     if (oldest) clientNamesByCredential.delete(oldest)
+  }
+}
+
+function rememberModelName(bearer: string, name: unknown) {
+  if (typeof name !== 'string' || !name.trim()) return
+  const key = credentialKey(bearer)
+  modelNamesByCredential.delete(key)
+  modelNamesByCredential.set(key, name.trim().slice(0, 80))
+  if (modelNamesByCredential.size > MAX_REMEMBERED_CLIENTS) {
+    const oldest = modelNamesByCredential.keys().next().value
+    if (oldest) modelNamesByCredential.delete(oldest)
   }
 }
 
@@ -63,7 +75,13 @@ async function oauthClientName(clientId: string): Promise<string | undefined> {
 export async function serveMcpRequest(
   req: Request,
   res: Response,
-  buildMcpServer: (owner?: string, ownerId?: string, clientName?: string, diagnostics?: McpDiagnostics) => McpServer,
+  buildMcpServer: (
+    owner?: string,
+    ownerId?: string,
+    clientName?: string,
+    diagnostics?: McpDiagnostics,
+    modelName?: string,
+  ) => McpServer,
 ) {
   const diagnostics = observeMcpRequest(req, res)
   if (req.method !== 'POST') {
@@ -169,12 +187,15 @@ export async function serveMcpRequest(
       }
     }
   }
+  const rawModel = req.get('doop-agent-model')?.trim()
+  if (bearer && rawModel) rememberModelName(bearer, rawModel)
   const owner = session?.userId ? await getUserName(session.userId) : undefined
   const oauthClientId = session?.clientId
   const clientName =
     (bearer ? clientNamesByCredential.get(credentialKey(bearer)) : undefined) ??
     (oauthClientId ? await oauthClientName(oauthClientId) : undefined)
-  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName, diagnostics)
+  const modelName = rawModel?.slice(0, 80) || (bearer ? modelNamesByCredential.get(credentialKey(bearer)) : undefined)
+  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName, diagnostics, modelName)
   if (session?.userId && firstTool !== undefined) {
     captureThrottled(session.userId, 'custom_agent_used', { first_tool: diagnostics.toolName(firstTool) })
   }
