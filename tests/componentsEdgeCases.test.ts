@@ -562,7 +562,7 @@ describe('components edge cases', () => {
   it('moves an element main to the Components page with its CSS and head tags, replacing the source element with an instance', async () => {
     const font = '<link rel="stylesheet" href="https://fonts.example/card.css">'
     const sourceId = makeFrame(
-      `<section class="hero"><article class="card" data-doop-id="abc123"><h3 class="title">Hello</h3></article></section>`,
+      `<section class="hero"><article class="card" data-doop-id="abc123"><h3 class="title" data-doop-id="hdr456">Hello</h3></article></section>`,
       '.hero { padding: 40px } :root { --ink: #222 } .hero .card { color: var(--ink) }',
       font,
     )
@@ -580,6 +580,8 @@ describe('components edge cases', () => {
     expect(main.pageId).toBe(componentsPage!.id)
     expect(main.html).toContain(`data-doop-component="${created.component.id}"`)
     expect(main.html).not.toContain('data-doop-id="abc123"')
+    expect(main.html).not.toContain('data-doop-id="hdr456"')
+    expect(created.component.template).not.toContain('hdr456')
     expect(main.html).toContain(font)
     expect(created.component.head).toEqual([font])
     expect(created.component.rawCss).toContain('--ink: #222')
@@ -588,9 +590,10 @@ describe('components edge cases', () => {
     expect(source.html).not.toContain('data-doop-component')
     expect(source.html).toContain(`data-doop-instance="${created.component.id}"`)
     expect(source.html).toContain('data-doop-id="abc123"')
+    expect(source.html).toContain('data-doop-id="hdr456"')
   })
 
-  it('preserves CSS when extracting from inside an existing main, rejects nested mains, and handles detached CSS and options', async () => {
+  it('rejects elements inside or wrapping another main, and handles detached CSS and options', async () => {
     const parent = await createComponentFromHtml(
       canvasId,
       {
@@ -600,16 +603,25 @@ describe('components edge cases', () => {
       },
       actor,
     )
-    const child = await createComponentFromElement(
+    await expect(
+      createComponentFromElement(
+        canvasId,
+        { name: 'Cta', frameId: parent.component.mainFrameId!, element: 'cta001' },
+        actor,
+      ),
+    ).rejects.toThrow('inside another component’s main')
+
+    const child = await createComponentFromHtml(
       canvasId,
-      { name: 'Cta', frameId: parent.component.mainFrameId!, element: 'cta001' },
+      {
+        name: 'Cta',
+        html: '<button class="cta">Buy</button>',
+        css: '.cta { background: #111; color: #fff }',
+      },
       actor,
     )
-    expect(child.component.rawCss).toContain('.cta')
-    expect(child.component.rawCss).toContain('background: #111')
     const componentsPage = store.getCanvas(canvasId)!.pages!.find((p) => p.name === 'Components')!
     expect(store.getFrame(child.component.mainFrameId!)!.pageId).toBe(componentsPage.id)
-    expect(store.getFrame(parent.component.mainFrameId!)!.html).toContain(`data-doop-instance="${child.component.id}"`)
 
     const childMain = store.getFrame(child.component.mainFrameId!)!
     actions.updateFrame(

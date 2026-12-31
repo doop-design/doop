@@ -3,7 +3,6 @@ import { DependencyIndex } from './dependencyIndex.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { refuseUnclosedTemplate, refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
 import {
-  componentSourceCss,
   detachedComponentCss,
   extractComponentCss,
   frameHeadTags,
@@ -592,6 +591,23 @@ function hasNestedComponent(el: Element): boolean {
   return false
 }
 
+function extractDescendantIds(el: Element): Record<string, PartOverride> {
+  const parts: Record<string, PartOverride> = {}
+  const stack: Element[] = kidsOf(el).filter(
+    (kid) => kid.tagName !== USE_TAG && attrOf(kid, DOOP_ATTR.instance) === undefined,
+  )
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    const id = attrOf(node, DOOP_ATTR.id)
+    const part = attrOf(node, DOOP_ATTR.part)
+    if (id && part) parts[part] = { attrs: { [DOOP_ATTR.id]: id } }
+    setAttr(node, DOOP_ATTR.id, null)
+    for (const kid of kidsOf(node)) {
+      if (kid.tagName !== USE_TAG && attrOf(kid, DOOP_ATTR.instance) === undefined) stack.push(kid)
+    }
+  }
+  return parts
+}
+
 export function createFromElement(store: ComponentCommandStore, input: CreateFromElement): CreateResult {
   checkCapacity(store)
   const name = validName(store, input.name)
@@ -605,6 +621,10 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
   if (attrOf(el, DOOP_ATTR.instance))
     fail('that element is an instance — detach it first to make a new component from it')
   if (withinInstance(el)) fail('that element sits inside an instance — edit its main, or detach the instance first')
+  if (enclosingMainId(el))
+    fail(
+      'that element sits inside another component’s main — create the child component on its own, then use it in the parent',
+    )
   if (hasNestedComponent(el)) fail('that element contains another component’s main')
 
   const def = blankComponent(() => nextComponentId(store), {
@@ -615,13 +635,10 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
     by: store.by,
   })
   const variants = props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
-  const parentMain = enclosingMainId(el)
   const detachedKey = enclosingDetachedKey(el)
-  const extraSheets = [
-    parentMain ? componentSourceCss(frame.html).get(parentMain) : undefined,
-    detachedKey ? detachedComponentCss(frame.html, detachedKey) : undefined,
-  ].filter(Boolean)
-  const sheet = [frameStylesheets(frame.html), ...extraSheets].filter(Boolean).join('\n')
+  const sheet = [frameStylesheets(frame.html), detachedKey ? detachedComponentCss(frame.html, detachedKey) : undefined]
+    .filter(Boolean)
+    .join('\n')
   const rawCss = extractComponentCss(sheet, el, def.id, variants).rawCss
   def.head = frameHeadTags(frame.html)
   const originalId = attrOf(el, DOOP_ATTR.id)
@@ -632,13 +649,19 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
     setAttr(el, DOOP_ATTR.id, null)
     setAttr(el, DOOP_ATTR.detachedFrom, null)
     stampParts(el)
+    const descendantIds = extractDescendantIds(el)
     const bound = input.autoProps !== false && !hasBindings(el) ? inferBindings(el) : []
     setAttr(el, DOOP_ATTR.component, def.id)
     writeNewMain(store, def, serializeOuter(el), rawCss)
     const saved = requireComponent(store, def.id)
-    const html = splice(frame.html, [
-      { start: located.start, end: located.end, text: instanceFor(saved, undefined, instanceId) },
-    ])
+    const overrides = Object.keys(descendantIds).length ? { parts: descendantIds } : {}
+    const replacement = instanceMarkup(
+      saved.id,
+      { componentId: saved.id, instanceId, rev: saved.rev, overrides },
+      saved,
+      undefined,
+    )
+    const html = splice(frame.html, [{ start: located.start, end: located.end, text: replacement }])
     store.writeFrame(frame.id, { html })
     store.log(`made “${saved.name}” a component`)
     return bound
