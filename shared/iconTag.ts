@@ -26,8 +26,11 @@ export interface ParsedDoopIcon {
   readonly prefix: string
   readonly icon: string
   readonly size?: string
+  readonly rawSize?: string
   readonly stroke?: string
+  readonly rawStroke?: string
   readonly color?: string
+  readonly rawColor?: string
 }
 
 /** Expand `<doop-icon ... />` to `<doop-icon ...></doop-icon>` so HTML5 parsers never swallow siblings. */
@@ -89,17 +92,22 @@ export function parseDoopIcons(html: string, defaultPack?: string | null): Parse
   const items: ParsedDoopIcon[] = []
   for (const match of html.matchAll(OPEN_ICON_TAG)) {
     const attrs = readAttrs(match[1] ?? '')
-    const rawName = attrs.name?.trim()
-    if (!rawName) continue
+    const rawName = attrs.name
+    if (!rawName || !rawName.trim()) continue
     const ref = resolveIconRef(rawName, defaultPack)
     if (!ref) continue
+    const stroke = normalizeIconStroke(attrs.stroke)
+    const color = normalizeIconColor(attrs.color)
     items.push({
       rawName,
       prefix: ref.prefix,
       icon: ref.icon,
       size: attrs.size?.trim(),
-      stroke: normalizeIconStroke(attrs.stroke),
-      color: normalizeIconColor(attrs.color),
+      rawSize: attrs.size,
+      stroke,
+      rawStroke: stroke ? attrs.stroke : undefined,
+      color,
+      rawColor: color ? attrs.color : undefined,
     })
   }
   return items
@@ -133,32 +141,41 @@ export function iconsCss(html: string, opts: { iconPack?: string | null; iconOri
   ]
   const sizes = new Map<string, string>()
   const colors = new Map<string, string>()
-  const masks = new Map<string, { rawName: string; prefix: string; icon: string; stroke?: string }>()
+  const masks = new Map<
+    string,
+    { rawName: string; prefix: string; icon: string; stroke?: string; rawStroke?: string }
+  >()
   for (const item of icons) {
     if (item.size) {
       const cssSize = normalizeIconSize(item.size)
-      if (cssSize) sizes.set(item.size, cssSize)
+      if (cssSize) sizes.set(item.rawSize ?? item.size, cssSize)
     }
-    if (item.color) colors.set(item.color, item.color)
-    const maskKey = `${item.rawName}\u0000${item.stroke ?? ''}`
+    if (item.color) colors.set(item.rawColor ?? item.color, item.color)
+    const maskKey = `${item.rawName}\u0000${item.rawStroke ?? item.stroke ?? ''}`
     if (!masks.has(maskKey)) {
-      masks.set(maskKey, { rawName: item.rawName, prefix: item.prefix, icon: item.icon, stroke: item.stroke })
+      masks.set(maskKey, {
+        rawName: item.rawName,
+        prefix: item.prefix,
+        icon: item.icon,
+        stroke: item.stroke,
+        rawStroke: item.rawStroke,
+      })
     }
   }
   for (const [raw, cssSize] of sizes) {
     lines.push(`doop-icon[size="${escapeAttrSelector(raw)}"]{width:${cssSize};height:${cssSize}}`)
   }
-  for (const [, cssColor] of colors) {
-    lines.push(`doop-icon[color="${escapeAttrSelector(cssColor)}"]{color:${cssColor}}`)
+  for (const [raw, cssColor] of colors) {
+    lines.push(`doop-icon[color="${escapeAttrSelector(raw)}"]{color:${cssColor}}`)
   }
   const baseMasks: string[] = []
   const strokeMasks: string[] = []
-  for (const { rawName, prefix, icon, stroke } of masks.values()) {
+  for (const { rawName, prefix, icon, stroke, rawStroke } of masks.values()) {
     const query = stroke ? `?stroke=${encodeURIComponent(stroke)}` : ''
     const url = `${origin}/icons/iconify/${prefix}/${icon}.svg${query}`
     if (stroke) {
       strokeMasks.push(
-        `doop-icon[name="${escapeAttrSelector(rawName)}"][stroke="${escapeAttrSelector(stroke)}"]{-webkit-mask-image:url("${url}");mask-image:url("${url}")}`,
+        `doop-icon[name="${escapeAttrSelector(rawName)}"][stroke="${escapeAttrSelector(rawStroke ?? stroke)}"]{-webkit-mask-image:url("${url}");mask-image:url("${url}")}`,
       )
     } else {
       baseMasks.push(

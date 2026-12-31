@@ -69,4 +69,15 @@ describe('doop-icon tag and composition', () => {
     expect(stripIconBlocks(placeIconBlock(source, 'doop-icon{color:red}'))).toBe(source)
     expect(sharedDependencies(source, resources).tokens).toContain('--ink')
   })
+
+  it('matches padded attribute values in generated selectors while normalizing URLs and values', () => {
+    const html = '<doop-icon name=" wallet " size=" 16 " stroke=" 1.75 " color=" var(--ink) "></doop-icon>'
+    const css = iconsCss(html, { iconPack: 'lucide', iconOrigin: 'https://doop.example' })
+    expect(css).toContain('doop-icon[size=" 16 "]{width:16px;height:16px}')
+    expect(css).toContain('doop-icon[color=" var(--ink) "]{color:var(--ink)}')
+    expect(css).toContain(
+      'doop-icon[name=" wallet "][stroke=" 1.75 "]{-webkit-mask-image:url("https://doop.example/icons/iconify/lucide/wallet.svg?stroke=1.75")',
+    )
+    expect(iconColorTokens(html)).toEqual(['--ink'])
+  })
 })

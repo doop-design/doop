@@ -41,16 +41,18 @@ export async function announceTeam(canvasId: string): Promise<void> {
   broadcast(canvas.id, { type: 'canvas:icon-pack', iconPack: wsPack, workspaceScope: true })
 }
 
-/** A workspace changed its frame statuses or icon pack: every canvas in it gets the list. */
+/** A workspace changed its frame statuses or icon pack: expire renders on all loaded canvases and notify open rooms. */
 export async function broadcastFrameStatuses(workspaceId: string): Promise<void> {
   /* read again first: a tab that joins meanwhile has the old list and is in the room for the new one, or the new one */
   await holdWorkspace(workspaceId)
   const wsPack = heldWorkspace(workspaceId)?.iconPack ?? null
+  for (const canvas of store.canvases.values()) {
+    if (canvas.workspaceId === workspaceId && !canvas.iconPack) bumpStyle(canvas.id, ICON_PACK_DEPENDENCY)
+  }
   for (const canvasId of openRooms()) {
     const canvas = store.canvasIfLoaded(canvasId)
     if (canvas?.workspaceId === workspaceId) {
       broadcast(canvasId, { type: 'frame-statuses', statuses: frameStatusesFor(canvasId) })
-      if (!canvas.iconPack) bumpStyle(canvasId, ICON_PACK_DEPENDENCY)
       broadcast(canvasId, { type: 'canvas:icon-pack', iconPack: wsPack, workspaceScope: true })
     }
   }

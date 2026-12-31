@@ -109,6 +109,12 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
     access: 'edit',
     run({ name, icon_pack }, { canvas, actor }) {
       if (name === undefined && icon_pack === undefined) return { ok: false, error: 'pass name and/or icon_pack' }
+      const nextPack = icon_pack !== undefined ? (normalizeIconPack(icon_pack) ?? null) : undefined
+      if (nextPack !== undefined && nextPack !== null && !isValidIconPack(nextPack))
+        return {
+          ok: false,
+          error: `invalid icon_pack "${icon_pack}" — use an Iconify prefix such as "lucide", "ph", "tabler"`,
+        }
       const beforeName = canvas.name
       const beforePack = canvas.iconPack ?? null
       let current = canvas
@@ -117,13 +123,7 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
         if (!renamed) return { ok: false, error: `canvas ${canvas.id} not found` }
         current = renamed
       }
-      if (icon_pack !== undefined) {
-        const nextPack = normalizeIconPack(icon_pack) ?? null
-        if (nextPack !== null && !isValidIconPack(nextPack))
-          return {
-            ok: false,
-            error: `invalid icon_pack "${icon_pack}" — use an Iconify prefix such as "lucide", "ph", "tabler"`,
-          }
+      if (nextPack !== undefined) {
         const updated = actions.setCanvasIconPack(canvas.id, nextPack, actor)
         if (!updated) return { ok: false, error: `canvas ${canvas.id} not found` }
         current = updated
