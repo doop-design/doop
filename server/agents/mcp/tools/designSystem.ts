@@ -5,11 +5,12 @@ import { z } from 'zod'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { listedGuidelines, readGuideline } from '../../sharedToolHandlers.ts'
 import * as actions from '../../../canvas/actions.ts'
+import { toolActivity } from '../../agentActivityMap.ts'
 import { text, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerDesignSystemTools(server: McpServer, ctx: ToolContext): void {
-  const { actorFrom, canvasFor, noCanvas, withRepoCardsNotice, sharedHandler } = ctx
+  const { actorFrom, canvasFor, noCanvas, withRepoCardsNotice, sharedHandler, arrive } = ctx
 
   server.registerTool(
     'list_guidelines',
@@ -22,6 +23,7 @@ export function registerDesignSystemTools(server: McpServer, ctx: ToolContext): 
     },
     async ({ canvas_id, agent_name }) => {
       if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name, toolActivity('list_guidelines', { canvas_id }))
       if (agent_name) actions.markGuidelinesSeen(canvas_id, agentKeyOf(actorFrom(agent_name)))
       const result = listedGuidelines(canvas_id)
       if (!result.guidelines.length) return text(result)
@@ -46,6 +48,7 @@ export function registerDesignSystemTools(server: McpServer, ctx: ToolContext): 
       if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       const result = readGuideline(canvas_id, name)
       if (!result.ok) return err(result.error)
+      arrive(canvas_id, agent_name, toolActivity('get_guidelines', { canvas_id }))
       if (agent_name) actions.markGuidelinesSeen(canvas_id, agentKeyOf(actorFrom(agent_name)))
       return await withRepoCardsNotice(text(result.data), canvas_id)
     },

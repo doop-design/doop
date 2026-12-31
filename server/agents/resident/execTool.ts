@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import * as actions from '../../canvas/actions.ts'
+import { toolActivity } from '../agentActivityMap.ts'
 import { uncheckedKey } from '../changeChecks.ts'
 import { restOn } from '../../db/writes/journal.ts'
 import { runOperation } from '../../canvas/workBudget.ts'
@@ -97,6 +98,10 @@ export async function execTool(
           () =>
             runOperation(`resident ${block.name}`, canvasId, () => {
               if (!BEFORE_ANSWER.has(block.name)) restOn(canvasId)
+              if (!elsewhere) {
+                const activity = toolActivity(block.name, block.input)
+                if (activity) actions.touchActivity(canvasId, actor, activity)
+              }
               return runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail)
             }).catch((error: unknown) => {
               if (error instanceof WriteRefusedError || error instanceof RetryLaterError) return fail(error.message)

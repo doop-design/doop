@@ -8,12 +8,13 @@ import { createImportedWebpageFrame } from '../../../imports/webpageImport.ts'
 import { normalizeImportUrl } from '../../../imports/importer.ts'
 import { WebsiteCaptureUnavailableError, websiteAccessErrorMessage } from '../../../imports/websiteAccess.ts'
 import { frameSummary } from '../../canvasOverview.ts'
+import { toolActivity } from '../../agentActivityMap.ts'
 import { err } from '../responses.ts'
 import { searches, imports } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void {
-  const { ownerId, actorFrom, canvasFor, noCanvas, withStatusNudge, previewMeta, withPreview } = ctx
+  const { ownerId, actorFrom, canvasFor, noCanvas, withStatusNudge, previewMeta, withPreview, arrive } = ctx
 
   server.registerTool(
     'view_website',
@@ -72,6 +73,7 @@ export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void 
     },
     async ({ url, canvas_id, agent_name }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name, toolActivity('import_webpage', { canvas_id }))
       let normalizedUrl: string
       try {
         normalizedUrl = normalizeImportUrl(url).href

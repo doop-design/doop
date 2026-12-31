@@ -13,6 +13,7 @@ import type { AgentRole } from '../../shared/agents'
 import { ACTIVITY_SHOWN } from '../../shared/types'
 import type {
   ActivityItem,
+  AgentActivity,
   AgentTask,
   ClientCanvas,
   CanvasGuide,
@@ -163,6 +164,7 @@ export interface State {
   /** the agent being followed, as last seen, so the follow pill can name it
    *  while it is idle and not in `presences` */
   followedAgent: Presence | null
+  followViewMode: 'focus' | 'frame'
 
   activePageId: string | null
   /** Metadata may be present while a page's HTML is missing or stale. */
@@ -195,6 +197,8 @@ export interface State {
   setEditing(clientId: string, frameId: string | null): void
   setPeerViewport(clientId: string, viewport: PeerViewport): void
   setFollowing: (clientId: string | null) => void
+  setFollowViewMode: (mode: 'focus' | 'frame') => void
+  setAgentActivity: (clientId: string, activity: AgentActivity | null, model?: string) => void
   /** camera write that keeps the follow alive — only the follow loop uses it */
   setViewportFollowing(v: Viewport): void
   setStatus(clientId: string, status: string | null): void
@@ -368,7 +372,7 @@ function asSource<F extends { html?: string }>(frame: F, components: readonly Sh
   return html === frame.html ? frame : { ...frame, html }
 }
 
-const UNFOLLOW = { following: null, followedAgent: null }
+const UNFOLLOW = { following: null, followedAgent: null, followViewMode: 'focus' as const }
 
 /* Only a live root can own an open popover or an unsent reply. */
 function withComments(state: State, comments: ElementComment[]) {
@@ -403,6 +407,7 @@ export const useStore = create<State>((set, get) => ({
   allowanceVersion: 0,
   flyTo: null,
   followedAgent: null,
+  followViewMode: 'focus',
   openCommentThreadId: null,
   cropRequest: null,
   composerFocusAt: 0,
@@ -627,8 +632,29 @@ export const useStore = create<State>((set, get) => ({
     const leader = following ? get().presences[following] : undefined
     const pageId = following ? get().peerViewports[following]?.pageId : undefined
     if (pageId) get().setActivePage(pageId)
-    set({ following: leader || !following ? following : null, followedAgent: leader?.kind === 'agent' ? leader : null })
+    set({
+      following: leader || !following ? following : null,
+      followedAgent: leader?.kind === 'agent' ? leader : null,
+      followViewMode: 'focus',
+    })
   },
+  setFollowViewMode: (followViewMode) => set({ followViewMode }),
+  setAgentActivity: (clientId, activity, model) =>
+    set((s) => {
+      const p = s.presences[clientId]
+      if (!p) return {}
+      return {
+        presences: {
+          ...s.presences,
+          [clientId]: {
+            ...p,
+            activity: activity ?? undefined,
+            ...(model !== undefined ? { model } : {}),
+            ...(activity?.frameId !== undefined ? { activeFrameId: activity.frameId } : {}),
+          },
+        },
+      }
+    }),
   setViewportFollowing: (viewport) => useCamera.setState({ viewport, source: 'follow' }),
   setCursor: (clientId, x, y) => set((s) => ({ cursors: { ...s.cursors, [clientId]: { x, y } } })),
   setEditing: (clientId, frameId) =>

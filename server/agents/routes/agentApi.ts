@@ -135,11 +135,13 @@ export function mountAgentApi(app: express.Express): void {
       if (await isBanned(key.userId))
         return fail(res, 403, 'forbidden', 'this account has been disabled on this server')
       const name = agentNameOf(req)
+      const model = req.get('doop-agent-model')?.trim().slice(0, 80) || undefined
       const actor = actions.resolveActor({
         name,
         kind: 'agent',
         owner: await getUserName(key.userId),
         brand: resolveAgentBrand(CLIENT_NAME, name),
+        ...(model ? { model } : {}),
       })
       res.locals.agent = { userId: key.userId, actor: { ...actor, agentKey: mcpAgentKey(key.userId, actor.name) } }
       const route = recordOf(req.route).path
@@ -193,7 +195,11 @@ export function mountAgentApi(app: express.Express): void {
         if (!(await allowed(res, found?.canvasId, 'view', 'frame'))) return
         const frame = store.getFrame(req.params.id ?? '')
         if (!frame) return fail(res, 404, 'not_found', 'no frame with that id accessible to this account')
-        actions.heartbeatAgent(frame.canvasId, agentOf(res).actor)
+        actions.touchActivity(frame.canvasId, agentOf(res).actor, {
+          kind: 'reading',
+          frameId: frame.id,
+          at: Date.now(),
+        })
         const headers = headersOf(frame)
         const read = await readFrame(frame, { rendered: req.query.form === 'rendered' })
         return (): void => void res.set(headers).type('html').send(read.html)

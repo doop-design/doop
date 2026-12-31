@@ -21,6 +21,13 @@ import {
   stopActorReads,
 } from './actorReads'
 import { hasLocalEdit, isSavedHere, lastSavedHere, onLocalEditSettled } from './localEdits'
+import {
+  clearAgentMotion,
+  noteAgentActivity,
+  noteFrameStreamEnded,
+  noteRemoteFrameActor,
+  resetAgentMotion,
+} from './agentMotion'
 import { useStore } from './store'
 import { noteTheirSave } from './theirSaves'
 
@@ -470,6 +477,10 @@ function handle(msg: ServerMessage) {
         if (firstJoin && !roleAllows(msg.canvas.role ?? 'edit', 'edit')) s.setTool('hand')
       }
       s.setPresences(msg.presences)
+      resetAgentMotion()
+      for (const presence of msg.presences) {
+        if (presence.kind === 'agent' && presence.activity) noteAgentActivity(presence.clientId, presence.activity)
+      }
       /* the Activity tab reads the lines when it is shown; the room sends the ones that follow */
       s.resetActivity()
       s.setTasks(msg.tasks)
@@ -499,10 +510,15 @@ function handle(msg: ServerMessage) {
       s.setRole(msg.role, msg.approver)
       break
     case 'presence:join':
-      if (msg.presence.clientId !== me) s.upsertPresence(msg.presence)
+      if (msg.presence.clientId !== me) {
+        s.upsertPresence(msg.presence)
+        if (msg.presence.kind === 'agent' && msg.presence.activity)
+          noteAgentActivity(msg.presence.clientId, msg.presence.activity)
+      }
       break
     case 'presence:leave':
       s.removePresence(msg.clientId)
+      clearAgentMotion(msg.clientId)
       break
     case 'cursor':
       s.setCursor(msg.clientId, msg.x, msg.y)
@@ -515,6 +531,10 @@ function handle(msg: ServerMessage) {
       break
     case 'status':
       s.setStatus(msg.clientId, msg.status)
+      break
+    case 'agent:activity':
+      s.setAgentActivity(msg.clientId, msg.activity, msg.model)
+      noteAgentActivity(msg.clientId, msg.activity)
       break
     case 'task':
       s.upsertTask(msg.task)
@@ -533,11 +553,13 @@ function handle(msg: ServerMessage) {
       break
     case 'frame:created':
       upsertRoomFrame(msg.frame)
+      noteRemoteFrameActor(msg.frame.id, msg.actor)
       if (msg.actor.clientId !== me) noteTheirSave(msg.frame)
       if (msg.actor.clientId !== me) s.flash(msg.frame.id, msg.actor.color)
       break
     case 'frame:updated':
       upsertRoomFrame(msg.frame, msg.actor.clientId)
+      noteRemoteFrameActor(msg.frame.id, msg.actor)
       /* the server rendered the frame again from a changed component: the actor renders it so */
       if (msg.rerender && msg.frame.html === undefined) rereadFrames([msg.frame.id])
       if (msg.actor.clientId === me || msg.actor.clientId === editorSession().instanceEditClientId) break
@@ -547,6 +569,8 @@ function handle(msg: ServerMessage) {
       break
     case 'frame:streaming':
       s.setStream(msg.frameId, msg.active ? msg.actor : null)
+      if (msg.active) noteRemoteFrameActor(msg.frameId, msg.actor)
+      else noteFrameStreamEnded(msg.frameId, msg.actor)
       views?.invalidate([msg.frameId])
       /* the stream's chunks came from the room; its end is read as the actor holds it */
       if (!msg.active) rereadFrames([msg.frameId])

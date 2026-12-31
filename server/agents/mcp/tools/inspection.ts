@@ -37,7 +37,12 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     async ({ frame_id, selectors, agent_name }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
-      arrive(f.canvasId, agent_name)
+      arrive(f.canvasId, agent_name, {
+        kind: 'inspecting',
+        frameId: f.id,
+        ...(selectors?.[0] ? { selector: selectors[0] } : {}),
+        at: Date.now(),
+      })
       try {
         const version = versionRead(f)
         const inspection = await inspectFrame({ ...f }, { selectors })
@@ -69,7 +74,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     async ({ frame_id, scale, delay_ms: delayMs, finish_animations: finishAnimations, agent_name }) => {
       const live = await frameFor(frame_id, 'view')
       if (!live) return noFrame(frame_id)
-      arrive(live.canvasId, agent_name)
+      arrive(live.canvasId, agent_name, { kind: 'screenshotting', frameId: live.id, at: Date.now() })
       /* a snapshot, so the picture and the text beside it are of one version: an edit landing
          while Chromium renders is not in either */
       const f = { ...live }

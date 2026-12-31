@@ -60,6 +60,7 @@ export function useCameraPaint(ref: RefObject<HTMLDivElement | null>, canvasId: 
   /* Update transforms directly to avoid React work on every camera step. */
   useLayoutEffect(() => {
     let appliedZoom = 0
+    let appliedLod = ''
     function apply(vp: Viewport) {
       const world = worldRef.current
       const stage = ref.current
@@ -70,6 +71,11 @@ export function useCameraPaint(ref: RefObject<HTMLDivElement | null>, canvasId: 
       if (vp.zoom !== appliedZoom) {
         stage.style.setProperty('--zoom', String(vp.zoom))
         appliedZoom = vp.zoom
+        const lod = vp.zoom >= 0.6 ? 'high' : vp.zoom >= 0.28 ? 'mid' : 'low'
+        if (lod !== appliedLod) {
+          stage.dataset.cursorLod = lod
+          appliedLod = lod
+        }
       }
       /* Move the shared label layer once per pan instead of updating each label. */
       labelLayerRef.current?.style.setProperty('--vx', `${vp.x}px`)

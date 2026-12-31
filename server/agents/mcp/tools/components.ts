@@ -13,6 +13,7 @@ import {
   renderPreview,
 } from '../../../render/componentPreview.ts'
 import { componentSignature } from '../../../../shared/components.ts'
+import { toolActivity } from '../../agentActivityMap.ts'
 import { text, textWithNudge, withComponentNotes, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
@@ -38,7 +39,7 @@ export function registerComponentTools(server: McpServer, ctx: ToolContext): voi
         const agent = raw.agent_name as string | undefined
         const canvas = await canvasFor(canvasId, tool.readOnly ? 'view' : 'edit')
         if (!canvas) return noCanvas(canvasId)
-        arrive(canvasId, agent)
+        arrive(canvasId, agent, toolActivity(tool.name, raw))
         const actor = actorFrom(agent)
         const outcome = await runComponentTool(tool.name, raw, {
           canvas,

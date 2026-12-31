@@ -1,3 +1,4 @@
+import { designRect, frameHeight } from './bleed'
 import { markDesignHeadNode, isScriptMadeStyle } from './designHead'
 import { syncCropVisibility } from './cropVisibility'
 import { syncPathVisibility } from './paths'
@@ -5,20 +6,29 @@ import { replayScript } from './replay'
 import { holdStill, releaseStill, vSheet } from './sheets'
 import { rebaseStyleEdits } from './styles'
 import { wasOpened } from './textSelection'
+import type { Rect } from './types'
 
 /* The parent posts HTML in and the runtime morphs the live DOM to match:
    only changed elements are touched, so updates render in place with no
    white reload flash. */
 
-function syncAttrs(from: Element, to: Element): void {
+function syncAttrs(from: Element, to: Element): boolean {
+  let dirty = false
   for (let i = from.attributes.length - 1; i >= 0; i--) {
     const name = from.attributes[i]!.name
     if (name === 'data-v-ran') continue
-    if (!to.hasAttribute(name)) from.removeAttribute(name)
+    if (!to.hasAttribute(name)) {
+      from.removeAttribute(name)
+      dirty = true
+    }
   }
   for (const a of to.attributes) {
-    if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value)
+    if (from.getAttribute(a.name) !== a.value) {
+      from.setAttribute(a.name, a.value)
+      dirty = true
+    }
   }
+  return dirty
 }
 
 function isOpaque(el: Element): boolean {
@@ -56,7 +66,13 @@ function keepInPlace(own: (Node | undefined)[], to: Node, { here, there }: Stayi
   else for (const node of own.splice(wanted, at - wanted)) (node as ChildNode).remove()
 }
 
-function morphChildren(from: Node, to: Node, staying?: Staying): void {
+function markChanged(changed: Set<Element> | undefined, node: Node | null | undefined): void {
+  if (!changed || !node) return
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement
+  if (el) changed.add(el)
+}
+
+function morphChildren(from: Node, to: Node, staying?: Staying, changed?: Set<Element>): void {
   const head = from === document.head
   /* a script-made style the new HTML also holds (a copy saved before saves
      left them out, or pasted in) is the design's from now on, so the morph
@@ -82,36 +98,87 @@ function morphChildren(from: Node, to: Node, staying?: Staying): void {
       /* after the last matched node: ahead of the script-made styles, so the
          cascade keeps the order the scripts wrote them in */
       from.insertBefore(f, last ? last.nextSibling : from.firstChild)
+      markChanged(changed, f)
     } else if (f.nodeType !== t.nodeType || (f.nodeType === 1 && f.nodeName !== t.nodeName)) {
       const fresh = document.importNode(t, true)
       from.replaceChild(fresh, f)
       f = fresh
+      markChanged(changed, fresh)
     } else if (wasOpened(f)) {
       const [text, now] = [f as Element, t as Element]
       /* the same can be in more nodes here than in a document, and the browser's undo needs them as they are */
-      if (text.innerHTML === now.innerHTML) syncAttrs(text, now)
-      else f = renew(text, now)
+      if (text.innerHTML === now.innerHTML) {
+        if (syncAttrs(text, now)) markChanged(changed, text)
+      } else {
+        f = renew(text, now)
+        markChanged(changed, f)
+      }
     } else if (t.nodeType === 3 || t.nodeType === 8) {
-      if (f.nodeValue !== t.nodeValue) f.nodeValue = t.nodeValue
+      if (f.nodeValue !== t.nodeValue) {
+        f.nodeValue = t.nodeValue
+        markChanged(changed, f)
+      }
     } else if (t.nodeType === 1) {
       const fe = f as Element
       const te = t as Element
-      syncAttrs(fe, te)
+      if (syncAttrs(fe, te)) markChanged(changed, fe)
       if (fe.nodeName === 'SCRIPT') {
         if (fe.textContent !== te.textContent) {
           fe.textContent = te.textContent
           fe.removeAttribute('data-v-ran') // changed script: re-execute
         }
       } else if (isOpaque(fe)) {
-        if (fe.innerHTML !== te.innerHTML) fe.innerHTML = te.innerHTML
+        if (fe.innerHTML !== te.innerHTML) {
+          fe.innerHTML = te.innerHTML
+          markChanged(changed, fe)
+        }
       } else {
-        morphChildren(fe, te, staying)
+        morphChildren(fe, te, staying, changed)
       }
     }
     if (head) markDesignHeadNode(f)
     last = f
   }
+  if (tc.length < own.length && !head) markChanged(changed, from)
   for (let i = tc.length; i < own.length; i++) from.removeChild(own[i]!)
+}
+
+const IGNORED_CHANGE_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT'])
+
+export function measureChangedRect(changed: Set<Element>): Rect | null {
+  const candidates: Element[] = []
+  for (const el of changed) {
+    if (!el.isConnected || IGNORED_CHANGE_TAGS.has(el.nodeName)) continue
+    candidates.push(el)
+  }
+  if (!candidates.length) return null
+  const nonRoot = candidates.filter((el) => el !== document.body && el !== document.documentElement)
+  const pool = nonRoot.length ? nonRoot : candidates
+  const roots = pool.filter((el) => !pool.some((other) => other !== el && other.contains(el)))
+  const rects = roots.map((el) => designRect(el)).filter((r) => r.width >= 2 && r.height >= 2)
+  if (!rects.length) return null
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const r of rects) {
+    minX = Math.min(minX, r.x)
+    minY = Math.min(minY, r.y)
+    maxX = Math.max(maxX, r.x + r.width)
+    maxY = Math.max(maxY, r.y + r.height)
+  }
+  const union: Rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+  const docH = Math.max(frameHeight(), document.body?.scrollHeight ?? 0, 1)
+  let chosen = union
+  if (rects.length > 3 && union.height > docH * 0.65) {
+    const meaningful = rects
+      .filter((r) => r.height <= docH * 0.7 && r.width * r.height >= 400)
+      .sort((a, b) => b.y + b.height - (a.y + a.height))
+    if (meaningful[0]) chosen = meaningful[0]
+  }
+  const { x, y, width, height } = chosen
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) return null
+  return { x, y, width, height }
 }
 
 /* A classic head script normally runs before the parser reaches the body.
@@ -199,16 +266,16 @@ function activateScripts(): void {
   firstPaint()
 }
 
-export function render(doc: Document, staying?: Staying): void {
+export function render(doc: Document, staying?: Staying, changed?: Set<Element>): void {
   holdStill()
   try {
-    morph(doc, staying)
+    morph(doc, staying, changed)
   } finally {
     releaseStill()
   }
 }
 
-function morph(doc: Document, staying?: Staying): void {
+function morph(doc: Document, staying?: Staying, changed?: Set<Element>): void {
   try {
     syncAttrs(document.documentElement, doc.documentElement)
     /* the body's own attributes carry whole design systems (<body class="glaze">
@@ -216,7 +283,7 @@ function morph(doc: Document, staying?: Staying): void {
        those designs unstyled on the canvas */
     syncAttrs(document.body, doc.body)
     morphChildren(document.head, doc.head)
-    morphChildren(document.body, doc.body, staying)
+    morphChildren(document.body, doc.body, staying, changed)
     activateScripts()
     syncPathVisibility()
     syncCropVisibility(true)

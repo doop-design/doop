@@ -35,6 +35,9 @@ page: [INDEX.md](INDEX.md).
   presence (keyed and `clientId`'d by it) and the task (`tasks.agent_key`, migration 0068);
   `set_status`, auto tasks, `endAgentTasks` on presence expiry and the guidelines nudge match on it
   (`isAgentsTask`), as do the editor's task and face fly-tos (`taskFrameId`, `locatePresence`).
+  Live tool calls also emit ephemeral `agent:activity` events (`server/agents/agentActivityMap.ts`) with phase,
+  target frame and optional selector/point; resident runs include their role color and `model.label` on presence, and
+  MCP / Agent API clients may pass `Doop-Agent-Model` to display their model beside the agent cursor.
   Not the MCP session: Codex and the `openai-mcp` clients start a session (an `initialize`) every
   few seconds and Claude Code in bursts, so a session key
   would split one agent into many; one person's two agents of one name stay one agent. Resident

@@ -153,6 +153,18 @@ export const canvas: Catalog['canvas'] = {
   online: '{online} 人在线',
   following: '正在跟随',
   followIdle: '正在等待下一个画框',
+  followOverview: '完整画框',
+  followCursor: '聚焦修改',
+  agentPhaseReading: '正在读取',
+  agentPhaseInspecting: '正在检查',
+  agentPhaseScreenshotting: '正在截图',
+  agentPhaseEditing: '正在编辑',
+  agentPhaseStreaming: '正在生成',
+  agentPhaseCreating: '正在创建',
+  agentPhaseDrafting: '正在起草',
+  agentPhaseStyling: '正在调整样式',
+  agentPhaseGenerating: '正在生成资源',
+  agentPhaseCommenting: '正在评论',
 
   /* rename yourself */
   displayNameTitle: '你的显示名称',

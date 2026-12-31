@@ -10,12 +10,13 @@ import * as imageSearch from '../../imageSearch.ts'
 import * as imageGen from '../../imageGen.ts'
 import * as backgrounds from '../../../assets/backgrounds.ts'
 import { keep } from '../../../db/writes/journal.ts'
+import { toolActivity } from '../../agentActivityMap.ts'
 import { text, err } from '../responses.ts'
 import { searches, generations } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerImageTools(server: McpServer, ctx: ToolContext): void {
-  const { ownerId, roleOn, canvasFor, noCanvas, withRepoCardsNotice } = ctx
+  const { ownerId, roleOn, canvasFor, noCanvas, withRepoCardsNotice, arrive } = ctx
 
   server.registerTool(
     'generate_image',
@@ -32,6 +33,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     },
     async ({ prompt, aspect, quality, canvas_id, agent_name }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name, toolActivity('generate_image', { canvas_id }))
       if (!generations.take(ownerId ?? agent_name)) return err('image generation rate limit — wait a minute')
       try {
         const image = await imageGen.generateImage(ownerId, { prompt, aspect, quality })

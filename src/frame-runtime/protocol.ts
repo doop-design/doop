@@ -82,7 +82,10 @@ export interface FrameRequests {
   }
   /** Show this document, the editor's number `doc`, around a text that is open. `basis` is the runtime's last edit in it:
    *  without a later one, made outside that text, it is `outdated` and not shown, since it would take that edit back. */
-  'doop:html': { send: { html: string; doc?: number; basis?: number }; reply: { outdated?: true } }
+  'doop:html': {
+    send: { html: string; doc?: number; basis?: number }
+    reply: { outdated?: true; changedRect?: Rect | null }
+  }
   /** with `selectors`, whole layers (answered with their selectors afterwards); without, the edited text's selection */
   'doop:text-format': {
     send: { command: TextFormatCommand; selectors?: string[] }

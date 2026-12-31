@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { elementIdSelector } from '../../../../shared/elementId.ts'
 import { store } from '../../../canvas/store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import * as actions from '../../../canvas/actions.ts'
@@ -93,7 +94,13 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
       if (mentioned && !(await canvasFor(canvas_id, 'edit')))
         return err('asking an agent to change the canvas needs edit access')
       const actor = actorFrom(agent_name)
-      arrive(canvas_id, agent_name)
+      arrive(canvas_id, agent_name, {
+        kind: 'commenting',
+        frameId: thread.root.frameId ?? null,
+        selector: thread.root.elementId ? elementIdSelector(thread.root.elementId) : null,
+        ...(thread.root.x != null && thread.root.y != null ? { point: { x: thread.root.x, y: thread.root.y } } : {}),
+        at: Date.now(),
+      })
       /* A reply that @mentions a resident agent is a new command to the team,
          metered like a card; plain replies stay free. Mirrors the REST reply
          route so the meter is spent exactly once either way. */

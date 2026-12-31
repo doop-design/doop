@@ -369,18 +369,19 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'doop:html': (d) => {
     const { html, doc, basis, reqId } = d
     if (typeof html !== 'string') return
-    const reply = (fields: { outdated?: true }) => reqId && answer('doop:html-result', reqId, fields)
+    const reply = (fields: { outdated?: true; changedRect?: Rect | null }) =>
+      reqId && answer('doop:html-result', reqId, fields)
     /* A document that holds our edits up to `basis` left before any made
        since: one whose save is still waiting, or one already sent.
        Rendering it would put those edits back as they were, and the
        waiting save would then send the older document. It is dropped; the
        editor sends one that has them. */
     if (typeof basis === 'number' && (basis < needed || styleSavePending())) return reply({ outdated: true })
-    showDocument(new DOMParser().parseFromString(html, 'text/html'), basis, () => {
+    showDocument(new DOMParser().parseFromString(html, 'text/html'), basis, (changedRect) => {
       if (typeof doc === 'number') shown.doc = doc
       notifyFrameUpdated()
       protoHtmlChanged()
-      reply({})
+      reply(changedRect ? { changedRect } : {})
     })
   },
   'doop:text-format': (d) => {

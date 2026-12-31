@@ -116,7 +116,7 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
     async ({ frame_id, expand_components, agent_name, inspect_instances, ...range }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
-      arrive(f.canvasId, agent_name)
+      arrive(f.canvasId, agent_name, { kind: 'reading', frameId: f.id, at: Date.now() })
       if (inspect_instances) {
         if (hasHtmlRange(range)) return err(INSPECTION_CONFLICT)
         const read = await inspectFrameInstances(f, inspect_instances)
@@ -163,6 +163,7 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
     async ({ frame_id, html, version, fit_to_content, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
+      arrive(current.canvasId, agent_name, { kind: 'editing', frameId: current.id, at: Date.now() })
       const actor = actorFrom(agent_name)
       /* refused there if it adds inline data: every form the agent may have read the frame in
          counts as what it already held, so a rewrite of the full form carries over what the
@@ -197,7 +198,7 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
 }
 
 export function registerFrameEditTools(server: McpServer, ctx: ToolContext): void {
-  const { actorFrom, frameFor, noFrame, withStatusNudge, previewMeta, withPreview } = ctx
+  const { actorFrom, frameFor, noFrame, withStatusNudge, arrive, previewMeta, withPreview } = ctx
 
   server.registerTool(
     'append_frame_html',
@@ -221,6 +222,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
     async ({ frame_id, html_chunk, start, done, version: replaced, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
+      arrive(current.canvasId, agent_name, { kind: 'streaming', frameId: current.id, at: Date.now() })
       const actor = actorFrom(agent_name)
       /* refused there if the chunk adds inline data, read joined to the end of the stream so
          far, with the wording for a chunk that only completes a block (server/canvas/canvasWrites.ts) */
@@ -275,6 +277,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
       const f = await frameFor(frame_id, 'edit')
       if (!f) return noFrame(frame_id)
       if (!old_str) return err('old_str must be a non-empty exact HTML string')
+      arrive(f.canvasId, agent_name, { kind: 'editing', frameId: f.id, at: Date.now() })
       /* matched in whichever form the text was copied from, and checked for inline data the
          frame did not hold, where the frame's writes are run (server/canvas/canvasWrites.ts) */
       const edited = await runCanvasWrite(f.canvasId, {
@@ -320,6 +323,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
       const found = await frameFor(frame_id, 'edit')
       const canvas = found && store.getCanvas(found.canvasId)
       if (!canvas) return noFrame(frame_id)
+      arrive(canvas.id, agent_name, { kind: 'editing', frameId: frame_id, at: Date.now() })
       const updated = await updateFrameMetaWithFit(canvas, frame_id, patch, fit_to_content, actorFrom(agent_name))
       if (!updated.ok) return err(updated.error)
       const { frame } = updated.value

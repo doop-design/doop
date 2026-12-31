@@ -4,7 +4,8 @@ import { selectedIn } from './caret'
 import { isTrusted, postToEditor, sendToEditor, runtimePort } from './channel'
 import { isLocked } from './dom'
 import { candidate } from './textCandidate'
-import { render } from './morph'
+import { measureChangedRect, render } from './morph'
+import type { Rect } from './types'
 import { savedDocument } from './serialize'
 import {
   asRead,
@@ -131,19 +132,20 @@ function clickedAgain({ x, y, markup, box }: OpeningClick): HTMLElement | null {
  *  as it is here, typing and caret included, unless all of it was saved and somebody else has changed it since, and no
  *  word is being put together in it. The marks of its layer are always those of the newer document: it is closed once
  *  that has it locked or hidden. */
-export function showDocument(doc: Document, edit: number | undefined, told: () => void): void {
+export function showDocument(doc: Document, edit: number | undefined, told: (changedRect?: Rect | null) => void): void {
   const text = activeEl
+  const changed = new Set<Element>()
   if (!text) {
-    render(doc)
+    render(doc, undefined, changed)
     if (editing) wearEditStyle()
-    return told()
+    return told(measureChangedRect(changed))
   }
   let there = openTextIn(doc)
-  if (!there) return showWithoutText(text, doc, told)
+  if (!there) return showWithoutText(text, doc, changed, told)
   const { id, said } = savedText!
   for (const here of [text, said]) takeMarks(here, there)
-  const changed = holdsAllEdits(edit) && !composing && !there.isEqualNode(said)
-  if (changed) {
+  const didChange = holdsAllEdits(edit) && !composing && !there.isEqualNode(said)
+  if (didChange) {
     saveTextAs(id, there)
     mark(there)
   } else {
@@ -154,12 +156,12 @@ export function showDocument(doc: Document, edit: number | undefined, told: () =
   const select = selectedIn(text)
   /* the keyboard can be in the editor's panels */
   const focused = document.hasFocus() && document.activeElement === text
-  render(doc, { here: text, there })
+  render(doc, { here: text, there }, changed)
   wearEditStyle()
-  told()
+  told(measureChangedRect(changed))
   /* the same element, unless what it stands in has become another */
   const now = document.querySelector<HTMLElement>(elementIdSelector(id))!
-  if (now !== text || changed) {
+  if (now !== text || didChange) {
     setActiveElement(now)
     prepareText(now)
     if (focused) now.focus({ preventScroll: true })
@@ -183,13 +185,18 @@ function openTextIn(doc: Document): HTMLElement | null {
 
 /* If nothing was typed, the click that opened the text counts for what is there now, but only once: a document may be
    behind time and again. */
-function showWithoutText(text: HTMLElement, doc: Document, told: () => void): void {
+function showWithoutText(
+  text: HTMLElement,
+  doc: Document,
+  changed: Set<Element>,
+  told: (changedRect?: Rect | null) => void,
+): void {
   const click = opening && holdsAllEdits(opening.edits) ? opening : null
   const select = selectedIn(text)
   deactivate()
-  render(doc)
+  render(doc, undefined, changed)
   wearEditStyle()
-  told()
+  told(measureChangedRect(changed))
   const again = click && clickedAgain(click)
   if (!again) return closeForGood()
   activate(again, click.x, click.y, true)

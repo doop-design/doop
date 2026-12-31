@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { useStore } from '../lib/store'
 import { getIdentity } from '../lib/identity'
+import { AgentCursors } from './AgentCursors'
 import { AgentIcon } from './AgentIcon'
 
 /* Smooth only the peer's movement. The arrow and name must counter-scale
@@ -48,6 +49,7 @@ export const Cursors = memo(function Cursors() {
           </div>
         )
       })}
+      <AgentCursors />
     </>
   )
 })

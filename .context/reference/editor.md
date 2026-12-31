@@ -238,13 +238,17 @@ page: [INDEX.md](INDEX.md).
   Tests include `parkedFrames.fast.test.ts`, `parkedFrames.browser.test.ts` and `frameReplay.browser.test.ts`.
 - Following (`src/lib/follow.ts`, the loop in `stage/useFollowCamera.ts`, `FollowFrame.tsx`): every face in the
   presence stack is a toggle. A person is followed by their camera (`cameraToFollow`). An agent is
-  followed to the frame it works on (`agentFollowFrame`, by `locatePresence`), fitted into the open
-  stage, onto its page first, and again whenever that frame changes, moves or grows. Agents leave
-  the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
+  followed to the frame and active section it works on (`agentFollowFrame`, `agentComfortViewport`): compact frames fit
+  whole, while tall frames lock readable width and scroll smoothly only when work leaves the middle 62% deadzone; the
+  follow pill toggles between Focus work and Whole frame, and shows the agent's short model label and active phase.
+  Agents leave the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. When following ends without a move,
   the last followed view stays on screen. It cannot replace the saved page or camera until the
-  viewer moves the camera themselves. Tests include `follow.fast.test.ts` and `pageCanvas.browser.test.ts`.
+  viewer moves the camera themselves. Active agents also render smooth screen-space cursors (`AgentCursors.tsx`),
+  section work outlines (`AgentWorkOverlay.tsx`) driven by iframe DOM diffs and server `agent:activity` events
+  (`src/lib/agentMotion.ts`), semantic zoom LOD (`data-cursor-lod`), and an off-screen edge hint (`AgentOffscreenHint.tsx`).
+  Tests include `follow.fast.test.ts`, `agentPresence.fast.test.ts`, and `pageCanvas.browser.test.ts`.
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read
