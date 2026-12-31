@@ -61,7 +61,7 @@ export function useFollowCamera(ref: RefObject<HTMLDivElement | null>, insetsRef
       const stage = { width: el.clientWidth, height: el.clientHeight }
       if (followedAgent(s)) {
         const frame = agentFollowFrame(s)
-        agentKey = agentFollowKey(frame)
+        agentKey = agentFollowKey(frame, s.followViewMode)
         if (!frame || !s.canvas) return
         const pageId = framePageId(s.canvas, frame)
         if (pageId !== s.activePageId) s.setActivePage(pageId, { keepFollow: true })
@@ -109,7 +109,7 @@ export function useFollowCamera(ref: RefObject<HTMLDivElement | null>, insetsRef
         if (
           started ||
           modeChanged ||
-          (agentFollowInputsChanged(s, prev) && agentFollowKey(agentFollowFrame(s)) !== agentKey)
+          (agentFollowInputsChanged(s, prev) && agentFollowKey(agentFollowFrame(s), s.followViewMode) !== agentKey)
         )
           retarget()
         return

@@ -18,7 +18,6 @@ interface HintState {
   color: string
   kind: AgentActivityKind
   edge: Edge
-  point: { x: number; y: number }
 }
 
 function sameHint(a: HintState | null, b: HintState | null): boolean {
@@ -58,7 +57,6 @@ function computeHint(el: HTMLElement | null, insets: StageInsets): HintState | n
           color: presence.color,
           kind: target.kind,
           edge,
-          point: target.worldPoint,
         },
       }
     }
@@ -129,7 +127,10 @@ export function AgentOffscreenHint({
         'absolute z-[34] inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-caption font-medium text-paper shadow-pop transition-opacity duration-fast hover:opacity-90',
         EDGE_CLASS[hint.edge],
       )}
-      onClick={() => useStore.getState().requestFlyToPoint(hint.point.x, hint.point.y)}
+      onClick={() => {
+        const target = useAgentMotion.getState().targets[hint.clientId]
+        if (target) useStore.getState().requestFlyToPoint(target.worldPoint.x, target.worldPoint.y)
+      }}
     >
       <span className="size-2 rounded-full" style={{ background: hint.color }} />
       <EdgeArrow edge={hint.edge} />

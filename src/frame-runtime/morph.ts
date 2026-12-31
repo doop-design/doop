@@ -140,10 +140,78 @@ function morphChildren(from: Node, to: Node, staying?: Staying, changed?: Set<El
     last = f
   }
   if (tc.length < own.length && !head) markChanged(changed, from)
-  for (let i = tc.length; i < own.length; i++) from.removeChild(own[i]!)
+  for (let i = tc.length; i < own.length; i++) {
+    const extra = own[i]!
+    if (head && changed && (extra.nodeName === 'STYLE' || extra.nodeName === 'LINK')) markChanged(changed, from)
+    from.removeChild(extra)
+  }
 }
 
 const IGNORED_CHANGE_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT'])
+const INTERACTIVE_PSEUDO_RE = /::?[a-zA-Z-]+(\([^)]*\))?/g
+const KEEP_PSEUDO_RE =
+  /::?(?:before|after|placeholder|selection|marker|backdrop|first-line|first-letter|hover|focus|focus-visible|focus-within|active|visited|link|target)\b/g
+const ROOT_SELECTORS = new Set(['', ':root', 'html', 'body', '*'])
+
+function hasVisibleChanged(changed: Set<Element>): boolean {
+  for (const el of changed) {
+    if (el.isConnected && !IGNORED_CHANGE_TAGS.has(el.nodeName)) return true
+  }
+  return false
+}
+
+function walkCssRules(rules: CSSRuleList, prefix: string, out: Map<string, string>): void {
+  for (const rule of rules) {
+    if (rule instanceof CSSStyleRule) {
+      const key = `${prefix}|${rule.selectorText}`
+      const prev = out.get(key)
+      out.set(key, prev ? `${prev}\n${rule.cssText}` : rule.cssText)
+    } else if ('cssRules' in rule && rule.cssRules) {
+      const cond =
+        'conditionText' in rule && typeof rule.conditionText === 'string' ? rule.conditionText : rule.constructor.name
+      walkCssRules(rule.cssRules as CSSRuleList, `${prefix}@${cond}`, out)
+    }
+  }
+}
+
+function collectStyleRules(): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const style of document.querySelectorAll('style')) {
+    if (style.hasAttribute('data-v-edit')) continue
+    try {
+      if (style.sheet?.cssRules) walkCssRules(style.sheet.cssRules, '', out)
+    } catch {
+      /* ignore inaccessible sheets */
+    }
+  }
+  return out
+}
+
+function queryRuleTargets(key: string, out: Set<Element>): void {
+  const splitAt = key.lastIndexOf('|')
+  const rawSelector = splitAt >= 0 ? key.slice(splitAt + 1) : key
+  for (const part of rawSelector.split(',')) {
+    const base = part
+      .replace(KEEP_PSEUDO_RE, (m) => (m.startsWith('::') ? '' : m))
+      .replace(INTERACTIVE_PSEUDO_RE, (m) =>
+        /^:(?:hover|focus|focus-visible|focus-within|active|visited|link|target)$/.test(m) ? '' : m,
+      )
+      .trim()
+    if (ROOT_SELECTORS.has(base.toLowerCase())) continue
+    try {
+      let count = 0
+      for (const el of document.querySelectorAll(base)) {
+        if (count >= 40) break
+        if (el !== document.body && document.body?.contains(el) && el.isConnected) {
+          out.add(el)
+          count++
+        }
+      }
+    } catch {
+      /* ignore invalid selectors */
+    }
+  }
+}
 
 export function measureChangedRect(changed: Set<Element>): Rect | null {
   const candidates: Element[] = []
@@ -156,7 +224,16 @@ export function measureChangedRect(changed: Set<Element>): Rect | null {
   const pool = nonRoot.length ? nonRoot : candidates
   const roots = pool.filter((el) => !pool.some((other) => other !== el && other.contains(el)))
   const rects = roots.map((el) => designRect(el)).filter((r) => r.width >= 2 && r.height >= 2)
-  if (!rects.length) return null
+  if (!rects.length) {
+    if (candidates.includes(document.body)) {
+      const width = document.documentElement.clientWidth
+      const height = Math.max(frameHeight(), document.documentElement.clientHeight)
+      if (Number.isFinite(width) && Number.isFinite(height) && width >= 2 && height >= 2) {
+        return { x: 0, y: 0, width, height }
+      }
+    }
+    return null
+  }
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
@@ -277,19 +354,43 @@ export function render(doc: Document, staying?: Staying, changed?: Set<Element>)
 
 function morph(doc: Document, staying?: Staying, changed?: Set<Element>): void {
   try {
-    syncAttrs(document.documentElement, doc.documentElement)
+    const beforeRules = changed ? collectStyleRules() : null
+    const headChanged = changed ? new Set<Element>() : undefined
+    const htmlDirty = syncAttrs(document.documentElement, doc.documentElement)
     /* the body's own attributes carry whole design systems (<body class="glaze">
        with every rule scoped under .glaze) — morphing only its children left
        those designs unstyled on the canvas */
-    syncAttrs(document.body, doc.body)
-    morphChildren(document.head, doc.head)
+    const bodyDirty = syncAttrs(document.body, doc.body)
+    const rootDirty = htmlDirty || bodyDirty
+    morphChildren(document.head, doc.head, undefined, headChanged)
     morphChildren(document.body, doc.body, staying, changed)
+    if (changed && !hasVisibleChanged(changed)) {
+      const styleTouched =
+        rootDirty ||
+        [...(headChanged ?? [])].some(
+          (el) => el.nodeName === 'STYLE' || el.nodeName === 'LINK' || el === document.head,
+        ) ||
+        [...changed].some((el) => el.nodeName === 'STYLE' || el.nodeName === 'LINK')
+      if (styleTouched) {
+        const afterRules = collectStyleRules()
+        for (const [key, css] of afterRules) {
+          if (beforeRules?.get(key) !== css) queryRuleTargets(key, changed)
+        }
+        if (beforeRules) {
+          for (const key of beforeRules.keys()) {
+            if (!afterRules.has(key)) queryRuleTargets(key, changed)
+          }
+        }
+        if (!hasVisibleChanged(changed) && document.body) changed.add(document.body)
+      }
+    }
     activateScripts()
     syncPathVisibility()
     syncCropVisibility(true)
   } catch {
     document.documentElement.innerHTML = doc.documentElement.innerHTML
     for (const node of document.head.childNodes) markDesignHeadNode(node)
+    if (changed && document.body) changed.add(document.body)
   }
   rebaseStyleEdits()
 }

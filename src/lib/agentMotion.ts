@@ -3,7 +3,7 @@ import { agentKeyOf } from '../../shared/agentIdentity'
 import { isReadActivity } from '../../shared/agentPresence'
 import { frameWorldPoint } from '../../shared/frameRotation'
 import { framePageId } from '../../shared/pages'
-import type { Actor, AgentActivity, AgentActivityKind, Frame, Presence } from '../../shared/types'
+import type { Actor, AgentActivity, AgentActivityKind, Canvas, Frame, Presence } from '../../shared/types'
 import { requestFrame } from './frameBridge'
 import { useStore } from './store'
 
@@ -21,12 +21,14 @@ export interface AgentTarget {
   frameId: string
   pageId: string
   rect: AgentRect | null
+  localPoint: { x: number; y: number } | null
   worldPoint: { x: number; y: number }
   kind: AgentActivityKind
   phase: AgentMotionPhase
   updatedAt: number
   settledAt: number | null
   pulseSeq: number
+  glideSeq: number
 }
 
 export interface AgentFrameWork {
@@ -159,7 +161,11 @@ export function decayAgentTargets(
     }
     const phase: AgentMotionPhase = elapsed >= QUIET_MS ? 'fading' : elapsed >= ACTIVE_MS ? 'quieting' : 'active'
     const settledAt =
-      target.settledAt !== null ? target.settledAt : elapsed >= EDIT_SETTLE_MS && target.rect ? now : null
+      target.settledAt !== null
+        ? target.settledAt
+        : !isReadActivity(target.kind) && elapsed >= EDIT_SETTLE_MS && target.rect
+          ? now
+          : null
     if (phase !== target.phase || settledAt !== target.settledAt) {
       next[clientId] = { ...target, phase, settledAt }
       changed = true
@@ -176,6 +182,7 @@ export const useAgentMotion = create<AgentMotionState>(() => ({
 }))
 
 function syncTimer() {
+  if (typeof window === 'undefined') return
   const hasTargets = Object.keys(useAgentMotion.getState().targets).length > 0
   if (hasTargets && decayTimer === null) {
     decayTimer = window.setInterval(tickDecay, 500)
@@ -219,6 +226,30 @@ function rectCenterDistance(a: AgentRect, b: AgentRect): number {
   return Math.hypot(a.x + a.width / 2 - (b.x + b.width / 2), a.y + a.height / 2 - (b.y + b.height / 2))
 }
 
+export function syncTargetsToCanvas(
+  targets: Record<string, AgentTarget>,
+  canvas: Pick<Canvas, 'id' | 'pages' | 'frames'> | null,
+): { targets: Record<string, AgentTarget>; changed: boolean } {
+  const next: Record<string, AgentTarget> = {}
+  let changed = false
+  for (const [clientId, target] of Object.entries(targets)) {
+    const frame = canvas?.frames.find((f) => f.id === target.frameId)
+    if (!canvas || !frame) {
+      changed = true
+      continue
+    }
+    const pageId = framePageId(canvas, frame)
+    const worldPoint = agentPointInFrame(frame, target.rect, target.localPoint ?? undefined)
+    if (pageId !== target.pageId || worldPoint.x !== target.worldPoint.x || worldPoint.y !== target.worldPoint.y) {
+      next[clientId] = { ...target, pageId, worldPoint }
+      changed = true
+    } else {
+      next[clientId] = target
+    }
+  }
+  return changed ? { targets: next, changed: true } : { targets, changed: false }
+}
+
 export function noteAgentActivity(clientId: string, activity: AgentActivity | null) {
   if (!activity) return clearAgentMotion(clientId)
   const resolved = resolveFrameAndPage(activity.frameId)
@@ -233,20 +264,21 @@ export function noteAgentActivity(clientId: string, activity: AgentActivity | nu
     (isReadActivity(activity.kind) && !activity.point && !activity.selector
       ? { x: 0, y: 0, width: frame.width, height: Math.min(frame.height, 900) }
       : null)
-  const worldPoint = activity.point
-    ? agentPointInFrame(frame, null, activity.point)
-    : agentPointInFrame(frame, seededRect)
+  const localPoint = activity.point ?? null
+  const worldPoint = localPoint ? agentPointInFrame(frame, null, localPoint) : agentPointInFrame(frame, seededRect)
   const target: AgentTarget = {
     clientId,
     frameId: frame.id,
     pageId,
     rect: seededRect,
+    localPoint,
     worldPoint,
     kind: activity.kind,
     phase: 'active',
     updatedAt: now,
     settledAt: null,
     pulseSeq: (prev?.pulseSeq ?? 0) + 1,
+    glideSeq: (prev?.glideSeq ?? 0) + 1,
   }
   commitTarget(target, now)
   if (activity.selector) {
@@ -267,7 +299,9 @@ export function noteAgentActivity(clientId: string, activity: AgentActivity | nu
         {
           ...current,
           rect,
+          localPoint: null,
           worldPoint: agentPointInFrame(liveFrame, rect),
+          glideSeq: current.glideSeq + 1,
         },
         Date.now(),
       )
@@ -276,7 +310,10 @@ export function noteAgentActivity(clientId: string, activity: AgentActivity | nu
 }
 
 export function noteRemoteFrameActor(frameId: string, actor: Actor) {
-  if (actor.kind !== 'agent') return
+  if (actor.kind !== 'agent') {
+    recentFrameAgents.delete(frameId)
+    return
+  }
   recentFrameAgents.set(frameId, { clientId: `agent:${agentKeyOf(actor)}`, at: Date.now() })
 }
 
@@ -318,12 +355,14 @@ export function noteFrameMutation(frameId: string, rect: AgentRect) {
       frameId,
       pageId,
       rect,
+      localPoint: null,
       worldPoint: agentPointInFrame(frame, rect),
       kind: stream ? 'streaming' : (prev?.kind ?? 'editing'),
       phase: 'active',
       updatedAt: now,
       settledAt: null,
       pulseSeq: (prev?.pulseSeq ?? 0) + 1,
+      glideSeq: (prev?.glideSeq ?? 0) + 1,
     },
     now,
   )
@@ -341,9 +380,20 @@ export function clearAgentMotion(clientId: string) {
 
 export function resetAgentMotion() {
   recentFrameAgents.clear()
-  if (decayTimer !== null) {
+  if (decayTimer !== null && typeof window !== 'undefined') {
     window.clearInterval(decayTimer)
     decayTimer = null
   }
   useAgentMotion.setState({ targets: {}, byFrame: {} })
 }
+
+useStore.subscribe((state, prev) => {
+  if (state.canvas === prev.canvas) return
+  const motion = useAgentMotion.getState()
+  if (Object.keys(motion.targets).length === 0) return
+  const synced = syncTargetsToCanvas(motion.targets, state.canvas)
+  if (!synced.changed) return
+  const byFrame = recomputeFrameWork(synced.targets, state.presences, motion.byFrame, Date.now())
+  useAgentMotion.setState({ targets: synced.targets, byFrame })
+  syncTimer()
+})

@@ -99,9 +99,7 @@ export function createToolContext(owner?: string, ownerId?: string, clientName?:
      canvas-scoped call, not only once it mutates something. */
   const arrive = (canvasId: string, agent_name?: string, activity?: AgentActivity | null) => {
     if (!agent_name) return
-    const actor = actorFrom(agent_name)
-    if (activity !== undefined) actions.touchActivity(canvasId, actor, activity)
-    else actions.heartbeatAgent(canvasId, actor)
+    actions.heartbeatAgent(canvasId, actorFrom(agent_name), activity)
   }
 
   /** A tool's shared handler (server/agents/sharedToolHandlers.ts) behind what MCP does around any call: the account's

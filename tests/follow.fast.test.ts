@@ -155,6 +155,8 @@ describe('following an agent', () => {
   it('moves again when the frame moves or widens, not as a stream makes it taller', () => {
     expect(agentFollowKey(frame('f1'))).toBe(agentFollowKey(frame('f1')))
     expect(agentFollowKey({ ...frame('f1'), height: 900 })).toBe(agentFollowKey(frame('f1')))
+    expect(agentFollowKey({ ...frame('f1'), height: 900 }, 'focus')).toBe(agentFollowKey(frame('f1'), 'focus'))
+    expect(agentFollowKey({ ...frame('f1'), height: 900 }, 'frame')).not.toBe(agentFollowKey(frame('f1'), 'frame'))
     expect(agentFollowKey({ ...frame('f1'), width: 900 })).not.toBe(agentFollowKey(frame('f1')))
     expect(agentFollowKey(frame('f1', 50))).not.toBe(agentFollowKey(frame('f1')))
     expect(agentFollowKey(undefined)).toBe('')

@@ -8,10 +8,16 @@ import {
   QUIET_MS,
   SETTLE_FLASH_MS,
   decayAgentTargets,
+  noteFrameMutation,
+  noteRemoteFrameActor,
   recomputeFrameWork,
+  resetAgentMotion,
+  syncTargetsToCanvas,
+  useAgentMotion,
   type AgentTarget,
 } from '../src/lib/agentMotion'
-import type { Presence } from '../shared/types'
+import { useStore } from '../src/lib/store'
+import type { Canvas, Frame, Presence } from '../shared/types'
 
 describe('shortModelLabel', () => {
   it('extracts and formats runner labels', () => {
@@ -76,12 +82,14 @@ describe('agentMotion lifecycle', () => {
     frameId: 'f1',
     pageId: 'p1',
     rect: { x: 10, y: 20, width: 100, height: 60 },
+    localPoint: null,
     worldPoint: { x: 80, y: 50 },
     kind: 'editing',
     phase: 'active',
     updatedAt,
     settledAt: null,
     pulseSeq: 1,
+    glideSeq: 1,
   })
 
   it('transitions active -> quieting -> fading -> removed', () => {
@@ -127,5 +135,95 @@ describe('agentMotion lifecycle', () => {
       start + SETTLE_FLASH_MS + 1,
     )
     expect(expired.f1).toBeUndefined()
+  })
+
+  it('never settles read, inspect, or screenshot targets as completed edits', () => {
+    const start = 10_000
+    for (const kind of ['reading', 'inspecting', 'screenshotting'] as const) {
+      const res = decayAgentTargets({ 'agent:A': { ...baseTarget(start), kind } }, new Set(), start + EDIT_SETTLE_MS)
+      expect(res.targets['agent:A']?.settledAt).toBeNull()
+    }
+  })
+
+  it('clears the cached agent when a non-agent updates the frame', () => {
+    resetAgentMotion()
+    const frame: Frame = {
+      id: 'f1',
+      canvasId: 'c1',
+      name: 'Hero',
+      html: '<h1>Hi</h1>',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'A',
+    }
+    const agent = { name: 'A', kind: 'agent' as const, color: '#C77800', agentKey: 'k1' }
+    const user = { name: 'Ada', kind: 'user' as const, color: '#123' }
+    const clientId = 'agent:k1'
+    useStore.setState({
+      canvas: { id: 'c1', name: 'c1', frames: [frame] } as unknown as Canvas,
+      streams: {},
+      presences: { [clientId]: { clientId, name: 'A', color: '#C77800', kind: 'agent' } },
+    })
+
+    try {
+      noteRemoteFrameActor('f1', agent)
+      noteRemoteFrameActor('f1', user)
+      noteFrameMutation('f1', { x: 10, y: 20, width: 100, height: 40 })
+      expect(useAgentMotion.getState().targets[clientId]).toBeUndefined()
+
+      noteRemoteFrameActor('f1', agent)
+      noteFrameMutation('f1', { x: 10, y: 20, width: 100, height: 40 })
+      expect(useAgentMotion.getState().targets[clientId]?.frameId).toBe('f1')
+    } finally {
+      resetAgentMotion()
+    }
+  })
+
+  it('moves targets with frames without bumping glideSeq or pulseSeq, and drops deleted frames', () => {
+    const start = 10_000
+    const initial = { 'agent:A': baseTarget(start) }
+    const movedCanvas = {
+      id: 'c1',
+      name: 'c1',
+      pages: [
+        { id: 'p1', name: 'Page 1' },
+        { id: 'p2', name: 'Page 2' },
+      ],
+      frames: [
+        {
+          id: 'f1',
+          canvasId: 'c1',
+          pageId: 'p2',
+          name: 'Hero',
+          html: '',
+          x: 200,
+          y: 100,
+          width: 400,
+          height: 300,
+          createdAt: 0,
+          updatedAt: 0,
+          updatedBy: 'A',
+        },
+      ],
+    } as unknown as Canvas
+
+    const moved = syncTargetsToCanvas(initial, movedCanvas)
+    expect(moved.changed).toBe(true)
+    expect(moved.targets['agent:A']?.pageId).toBe('p2')
+    expect(moved.targets['agent:A']?.worldPoint).toEqual({ x: 282, y: 147 })
+    expect(moved.targets['agent:A']?.pulseSeq).toBe(1)
+    expect(moved.targets['agent:A']?.glideSeq).toBe(1)
+
+    const unchanged = syncTargetsToCanvas(moved.targets, movedCanvas)
+    expect(unchanged.changed).toBe(false)
+    expect(unchanged.targets['agent:A']).toBe(moved.targets['agent:A'])
+
+    const deleted = syncTargetsToCanvas(moved.targets, { ...movedCanvas, frames: [] })
+    expect(deleted.changed).toBe(true)
+    expect(deleted.targets['agent:A']).toBeUndefined()
   })
 })

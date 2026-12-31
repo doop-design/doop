@@ -53,6 +53,7 @@ const AgentCursorItem = memo(function AgentCursorItem({
 }) {
   const t = useT()
   const elRef = useRef<HTMLDivElement>(null)
+  const prevGlideSeqRef = useRef(target.glideSeq)
   const posRef = useRef({
     x: target.worldPoint.x,
     y: target.worldPoint.y,
@@ -76,8 +77,14 @@ const AgentCursorItem = memo(function AgentCursorItem({
     if (!el) return
     const p = posRef.current
     const { x: tx, y: ty } = target.worldPoint
+    const isAgentMove = target.glideSeq !== prevGlideSeqRef.current
+    prevGlideSeqRef.current = target.glideSeq
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reduced || (p.x === tx && p.y === ty && !p.raf)) {
+    if (reduced || !isAgentMove || (p.x === tx && p.y === ty && !p.raf)) {
+      if (p.raf) {
+        cancelAnimationFrame(p.raf)
+        p.raf = 0
+      }
       p.x = p.tx = tx
       p.y = p.ty = ty
       el.style.translate = `${tx}px ${ty}px`
@@ -108,7 +115,7 @@ const AgentCursorItem = memo(function AgentCursorItem({
         p.raf = 0
       }
     }
-  }, [target.worldPoint])
+  }, [target.worldPoint, target.glideSeq])
 
   const model = shortModelLabel(presence.model)
   const whisper = t(agentPhaseKey(target.kind))

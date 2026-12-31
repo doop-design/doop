@@ -205,8 +205,9 @@ export function touchActivity(canvasId: string, actor: Actor, activity: AgentAct
  *  turn can stay silent longer than the presence TTL, and expiry fails the
  *  run's claimed cards as "disconnected" — resident runs beat this on a timer
  *  for as long as they are actually alive. */
-export function heartbeatAgent(canvasId: string, actor: Actor) {
-  touch(canvasId, actor)
+export function heartbeatAgent(canvasId: string, actor: Actor, activity?: AgentActivity | null) {
+  if (activity !== undefined) touchActivity(canvasId, actor, activity)
+  else touch(canvasId, actor)
 }
 
 /** Surface an agent's closing summary in the activity feed. */
