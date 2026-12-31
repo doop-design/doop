@@ -2,7 +2,16 @@ import { newInlineData } from './inlineData.ts'
 import { DependencyIndex } from './dependencyIndex.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { refuseUnclosedTemplate, refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
-import { sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
+import {
+  componentSourceCss,
+  detachedComponentCss,
+  extractComponentCss,
+  frameHeadTags,
+  frameStylesheets,
+  sortUnmatched,
+  unmatchedSelectors,
+  unreadCss,
+} from './componentCss.ts'
 import {
   alignParts,
   attrOf,
@@ -51,7 +60,7 @@ import {
   type InstanceOverrides,
   type PartOverride,
 } from './components.ts'
-import { withIdStream } from './elementId.ts'
+import { isElementId, withIdStream } from './elementId.ts'
 import { firstBlock } from './htmlBlocks.ts'
 import { bodySlots, placeInHead } from './htmlSlots.ts'
 import { resolveElement } from './elementIds.ts'
@@ -557,6 +566,32 @@ function withinInstance(el: Element): boolean {
   return false
 }
 
+function enclosingMainId(el: Element): string | undefined {
+  for (let node: Tree.ParentNode | null = el.parentNode; node && isElement(node); node = node.parentNode) {
+    const id = attrOf(node, DOOP_ATTR.component)
+    if (id !== undefined) return id
+  }
+  return undefined
+}
+
+function enclosingDetachedKey(el: Element): string | undefined {
+  for (let node: Tree.ParentNode | null = el; node && isElement(node); node = node.parentNode) {
+    const key = attrOf(node, DOOP_ATTR.detachedFrom)
+    if (key !== undefined) return key
+  }
+  return undefined
+}
+
+function hasNestedComponent(el: Element): boolean {
+  const stack: Tree.ChildNode[] = [...el.childNodes]
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isElement(node)) continue
+    if (attrOf(node, DOOP_ATTR.component) !== undefined) return true
+    pushAll(stack, node.childNodes)
+  }
+  return false
+}
+
 export function createFromElement(store: ComponentCommandStore, input: CreateFromElement): CreateResult {
   checkCapacity(store)
   const name = validName(store, input.name)
@@ -570,6 +605,7 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
   if (attrOf(el, DOOP_ATTR.instance))
     fail('that element is an instance — detach it first to make a new component from it')
   if (withinInstance(el)) fail('that element sits inside an instance — edit its main, or detach the instance first')
+  if (hasNestedComponent(el)) fail('that element contains another component’s main')
 
   const def = blankComponent(() => nextComponentId(store), {
     name,
@@ -578,15 +614,33 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
     code: input.code,
     by: store.by,
   })
-  /* one unit: a write that fails leaves no main-less component holding the name */
+  const variants = props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
+  const parentMain = enclosingMainId(el)
+  const detachedKey = enclosingDetachedKey(el)
+  const extraSheets = [
+    parentMain ? componentSourceCss(frame.html).get(parentMain) : undefined,
+    detachedKey ? detachedComponentCss(frame.html, detachedKey) : undefined,
+  ].filter(Boolean)
+  const sheet = [frameStylesheets(frame.html), ...extraSheets].filter(Boolean).join('\n')
+  const rawCss = extractComponentCss(sheet, el, def.id, variants).rawCss
+  def.head = frameHeadTags(frame.html)
+  const originalId = attrOf(el, DOOP_ATTR.id)
+  const instanceId = originalId && isElementId(originalId) ? originalId : ''
+
   const inferred = store.unit(() => {
     store.saveComponent(def)
-    setAttr(el, DOOP_ATTR.component, def.id)
+    setAttr(el, DOOP_ATTR.id, null)
+    setAttr(el, DOOP_ATTR.detachedFrom, null)
     stampParts(el)
     const bound = input.autoProps !== false && !hasBindings(el) ? inferBindings(el) : []
-    const html = splice(frame.html, [{ start: located.start, end: located.end, text: serializeOuter(el) }])
+    setAttr(el, DOOP_ATTR.component, def.id)
+    writeNewMain(store, def, serializeOuter(el), rawCss)
+    const saved = requireComponent(store, def.id)
+    const html = splice(frame.html, [
+      { start: located.start, end: located.end, text: instanceFor(saved, undefined, instanceId) },
+    ])
     store.writeFrame(frame.id, { html })
-    store.log(`made “${requireComponent(store, def.id).name}” a component`)
+    store.log(`made “${saved.name}” a component`)
     return bound
   })
   return { component: requireComponent(store, def.id), inferred }

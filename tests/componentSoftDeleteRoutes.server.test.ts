@@ -43,19 +43,21 @@ describe('soft-deleting a component over REST', () => {
     owner = await new Client(server).signUp('owner@softdelete.test', 'Owner')
     stranger = await new Client(server).signUp('stranger@softdelete.test', 'Stranger')
     canvasId = ((await (await owner.post('/api/canvases', { name: 'Soft delete' })).json()) as { id: string }).id
-    const main = (await (
+    const source = (await (
       await owner.post(`/api/canvases/${canvasId}/frames`, {
-        name: 'Main',
+        name: 'Source',
         html: doc('<span class="tag" data-doop-id="tagone">One</span>'),
       })
     ).json()) as { id: string }
-    mainFrameId = main.id
     const made = await owner.post(`/api/canvases/${canvasId}/components`, {
       name: 'Tag',
-      frameId: mainFrameId,
+      frameId: source.id,
       element: 'tagone',
     })
-    componentId = ((await made.json()) as { component: { id: string } }).component.id
+    const created = (await made.json()) as { component: { id: string; mainFrameId: string } }
+    componentId = created.component.id
+    mainFrameId = created.component.mainFrameId
+    expect(mainFrameId).not.toBe(source.id)
     const page = (await (
       await owner.post(`/api/canvases/${canvasId}/frames`, {
         name: 'Page',
@@ -75,12 +77,12 @@ describe('soft-deleting a component over REST', () => {
 
   it('deletes without writing a frame, and keeps the definition', async () => {
     const before = await pageHtml()
-    expect(await listed()).toMatchObject([{ id: componentId, instances: 2 }])
+    expect(await listed()).toMatchObject([{ id: componentId, instances: 3 }])
     expect((await stranger.delete(`/api/canvases/${canvasId}/components/${componentId}`)).status).toBe(403)
 
     const res = await owner.delete(`/api/canvases/${canvasId}/components/${componentId}`)
     expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ deleted: 'Tag', instances_kept: 2, frames: 1 })
+    expect(await res.json()).toMatchObject({ deleted: 'Tag', instances_kept: 3, frames: 2 })
     expect(await pageHtml()).toBe(before)
     expect(await listed()).toEqual([])
     expect((await canvas()).components).toMatchObject([{ id: componentId, status: 'deleted', deletedBy: 'Owner' }])
@@ -111,7 +113,7 @@ describe('soft-deleting a component over REST', () => {
     const restored = await owner.post(`/api/canvases/${canvasId}/components/${componentId}/undelete`, {})
     expect(restored.status).toBe(200)
     expect(await restored.json()).toMatchObject({ main: 'kept', component: { id: componentId, mainFrameId } })
-    expect(await listed()).toMatchObject([{ id: componentId, instances: 2 }])
+    expect(await listed()).toMatchObject([{ id: componentId, instances: 3 }])
     expect((await canvas()).components[0]!.status).toBeUndefined()
     expect(await pageHtml()).toBe(before)
   }, 60_000)
@@ -119,7 +121,7 @@ describe('soft-deleting a component over REST', () => {
   it('detaches every instance in the background when asked', async () => {
     const res = await owner.post(`/api/canvases/${canvasId}/components/${componentId}/detach-instances`, {})
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ queued: true, instances: 2, frames: 1 })
+    expect(await res.json()).toEqual({ queued: true, instances: 3, frames: 2 })
     const html = await untilDetached()
     expect(html).toContain('data-doop-detached-from')
     expect(html.match(/>One</g)).toHaveLength(2)

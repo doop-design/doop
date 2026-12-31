@@ -444,21 +444,27 @@ describe.skipIf(!!sqliteUnavailable)('a component command run by the server and 
     expect((run.actor as Error).message).toBe((run.server as Error).message)
   })
 
-  it('makes a component from an element in a frame, and links no other element', async () => {
+  it('makes a component from an element in a frame, puts its main on Components and links no other element', async () => {
     const element = 'body:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(1)'
-    const ids = { components: ['ctile00001'] }
+    const ids = { components: ['ctile00001'], frames: ['tilemain01'] }
     const from = { kind: 'element' as const, name: 'Tile', frameId: screen, element }
     const run = await bothHosts(
       { type: 'create-component', from, by: human.name, ids, libraryChecked: true },
       { type: 'create-component', from, actor: human, ids },
     )
     expectSameWrites(run)
+    const made = (run.server as { component: ComponentDef }).component
     expect(run.actor).toMatchObject({
       type: 'create-component',
-      created: { component: plain((run.server as { component: ComponentDef }).component) },
+      created: { component: plain(made) },
     })
-    expect(frameOf(screen).html).toContain('data-doop-component="ctile00001"')
-    expect(frameOf(screen).html).not.toContain('data-doop-instance="ctile00001"')
+    expect(made.mainFrameId).toBe('tilemain01')
+    expect(frameOf('tilemain01').html).toContain('data-doop-component="ctile00001"')
+    expect(frameOf('tilemain01').pageId).toBe(
+      canvasPages(store.getCanvas(canvas.id)!).find((page) => page.name === 'Components')!.id,
+    )
+    expect(frameOf(screen).html).not.toContain('data-doop-component="ctile00001"')
+    expect(frameOf(screen).html.match(/data-doop-instance="ctile00001"/g)).toHaveLength(1)
   })
 
   it('mints the same ids from an element of a frame holding an instance of a component nesting another', async () => {
@@ -482,7 +488,7 @@ describe.skipIf(!!sqliteUnavailable)('a component command run by the server and 
       },
       human,
     )!.id
-    const ids = { components: ['crow000001'] }
+    const ids = { components: ['crow000001'], frames: ['nestrow001'] }
     const from = { kind: 'element' as const, name: 'Row', frameId, element: 'body > main > section' }
     const run = await bothHosts(
       { type: 'create-component', from, by: human.name, ids, libraryChecked: true },

@@ -27,6 +27,7 @@ import { streamChunk } from './support/streamChunk.ts'
 import { changeInstances } from '../server/canvas/frames/frameInstances.ts'
 import {
   createComponentFromElement,
+  createComponentFromHtml,
   restoreComponentVersion,
   updateComponent,
 } from '../server/canvas/frames/frameComponents.ts'
@@ -69,9 +70,9 @@ describe('components edge cases', () => {
     canvasId = store.createCanvas('review').id
   })
 
-  function makeFrame(body: string) {
+  function makeFrame(body: string, css = '', head = '') {
     const frame = actions.createFrame(canvasId, { name: 'Source', html: '' }, actor)!
-    actions.updateFrame(frame.id, { html: doc(body) }, actor)
+    actions.updateFrame(frame.id, { html: doc(body, css, head) }, actor)
     return frame.id
   }
 
@@ -556,6 +557,111 @@ describe('components edge cases', () => {
     const names = ['cta-link', 'cta', 'price', 'item', 'title', 'title-2']
     expect(created.component.props.map((prop) => prop.name)).toEqual(names)
     expect(created.inferred).toEqual(names)
+  })
+
+  it('moves an element main to the Components page with its CSS and head tags, replacing the source element with an instance', async () => {
+    const font = '<link rel="stylesheet" href="https://fonts.example/card.css">'
+    const sourceId = makeFrame(
+      `<section class="hero"><article class="card" data-doop-id="abc123"><h3 class="title">Hello</h3></article></section>`,
+      '.hero { padding: 40px } :root { --ink: #222 } .hero .card { color: var(--ink) }',
+      font,
+    )
+    const created = await createComponentFromElement(
+      canvasId,
+      { name: 'Card', frameId: sourceId, element: 'abc123' },
+      actor,
+    )
+    const mainId = created.component.mainFrameId!
+    expect(mainId).not.toBe(sourceId)
+    const main = store.getFrame(mainId)!
+    const source = store.getFrame(sourceId)!
+    const componentsPage = store.getCanvas(canvasId)!.pages?.find((p) => p.name === 'Components')
+    expect(componentsPage).toBeDefined()
+    expect(main.pageId).toBe(componentsPage!.id)
+    expect(main.html).toContain(`data-doop-component="${created.component.id}"`)
+    expect(main.html).not.toContain('data-doop-id="abc123"')
+    expect(main.html).toContain(font)
+    expect(created.component.head).toEqual([font])
+    expect(created.component.rawCss).toContain('--ink: #222')
+    expect(created.component.rawCss).toContain('.card')
+    expect(created.component.rawCss).not.toContain('.hero')
+    expect(source.html).not.toContain('data-doop-component')
+    expect(source.html).toContain(`data-doop-instance="${created.component.id}"`)
+    expect(source.html).toContain('data-doop-id="abc123"')
+  })
+
+  it('preserves CSS when extracting from inside an existing main, rejects nested mains, and handles detached CSS and options', async () => {
+    const parent = await createComponentFromHtml(
+      canvasId,
+      {
+        name: 'Shell',
+        html: '<section class="shell"><button class="cta" data-doop-id="cta001">Buy</button></section>',
+        css: '.shell { padding: 12px } .cta { background: #111; color: #fff }',
+      },
+      actor,
+    )
+    const child = await createComponentFromElement(
+      canvasId,
+      { name: 'Cta', frameId: parent.component.mainFrameId!, element: 'cta001' },
+      actor,
+    )
+    expect(child.component.rawCss).toContain('.cta')
+    expect(child.component.rawCss).toContain('background: #111')
+    const componentsPage = store.getCanvas(canvasId)!.pages!.find((p) => p.name === 'Components')!
+    expect(store.getFrame(child.component.mainFrameId!)!.pageId).toBe(componentsPage.id)
+    expect(store.getFrame(parent.component.mainFrameId!)!.html).toContain(`data-doop-instance="${child.component.id}"`)
+
+    const childMain = store.getFrame(child.component.mainFrameId!)!
+    actions.updateFrame(
+      childMain.id,
+      {
+        html: childMain.html
+          .replace(`<button `, `<div class="outer" data-doop-id="out001"><button `)
+          .replace(`</button>`, `</button></div>`),
+      },
+      actor,
+    )
+    await expect(
+      createComponentFromElement(canvasId, { name: 'BadOuter', frameId: childMain.id, element: 'out001' }, actor),
+    ).rejects.toThrow('another component’s main')
+
+    const detachedKey = `${child.component.id}.1`
+    const detachedFrame = actions.createFrame(
+      canvasId,
+      {
+        name: 'Detached',
+        html:
+          `<!doctype html><html><head><style data-doop-detached-css="${detachedKey}">` +
+          `:where([data-doop-detached-from="${detachedKey}"]) .pill, .pill:where([data-doop-detached-from="${detachedKey}"]) { border-radius: 99px }` +
+          `</style></head><body>` +
+          `<button class="pill" data-doop-id="det001" data-doop-detached-from="${detachedKey}">Detached</button>` +
+          `</body></html>`,
+      },
+      actor,
+    )!
+    const fromDetached = await createComponentFromElement(
+      canvasId,
+      { name: 'Pill', frameId: detachedFrame.id, element: 'det001', autoProps: false },
+      actor,
+    )
+    expect(fromDetached.component.rawCss).toContain('border-radius: 99px')
+    expect(fromDetached.component.template).not.toContain('data-doop-detached-from')
+    expect(fromDetached.inferred).toEqual([])
+    expect(fromDetached.component.props).toEqual([])
+
+    const explicitFrame = makeFrame(
+      `<div class="box" data-doop-id="exp001"><span data-doop-prop="heading">Hi</span><div data-doop-slot="body">Slot</div><em data-doop-if="badge">New</em><doop-use component="${child.component.id}" label="Go"></doop-use></div>`,
+      '.box .cta { margin-top: 8px }',
+    )
+    const fromExplicit = await createComponentFromElement(
+      canvasId,
+      { name: 'Box', frameId: explicitFrame, element: 'exp001' },
+      actor,
+    )
+    expect(fromExplicit.component.props.map((p) => p.name)).toContain('heading')
+    expect(fromExplicit.component.slots.map((s) => s.name)).toContain('body')
+    expect(fromExplicit.component.rawCss).toContain('.box .cta')
+    expect(store.getFrame(explicitFrame)!.html).toContain(`data-doop-instance="${fromExplicit.component.id}"`)
   })
 
   it('keeps a boolean default when the prop is also bound to an attribute', () => {

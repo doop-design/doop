@@ -44,8 +44,8 @@ describe('component routes', () => {
     expect(body).toMatchObject({ converted: [] })
     expect(body.frames.map((f) => f.id)).toEqual([frameId])
     const html = body.frames[0]!.html
-    expect(html).toContain(`data-doop-component="${componentId}"`)
-    expect(html).not.toContain('data-doop-instance')
+    expect(html).not.toContain(`data-doop-component="${componentId}"`)
+    expect(html).toContain(`data-doop-instance="${componentId}"`)
     /* the copy is the writer's to replace */
     const prop = body.component.props[0]!.name
     const replaced = await owner.patch(`/api/frames/${frameId}`, {
@@ -127,7 +127,7 @@ describe('component routes', () => {
       rev: number
       instances: number
     }[]
-    expect(list[0]).toMatchObject({ id: componentId, rev: 1, instances: 1 })
+    expect(list[0]).toMatchObject({ id: componentId, rev: 1, instances: 2 })
     const res = await again.patch(`/api/canvases/${canvasId}/components/${componentId}`, {
       find: 'class="tag"',
       replace: 'class="tag after-restart"',

@@ -515,7 +515,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     const cart = pages![0]!.sections!.find((s) => s.name === 'Cart' && s.id !== 'cart')!
     const source = frames.find((f) => f.id === sourceId)!
     const copy = frames.find((f) => f.name === 'Start' && f.id !== sourceId)!
-    expect(source.html).toContain('data-doop-component')
+    expect(source.html).toContain('data-doop-instance')
     expect(copy.html).toContain('data-doop-instance')
     expect(scanInteractions(source.html)[0]!.interactions[0]!.section).toEqual({ pageId, sectionId: 'cart' })
     expect(scanInteractions(copy.html)[0]!.interactions[0]!.section).toEqual({ pageId, sectionId: cart.id })
