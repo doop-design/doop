@@ -1,7 +1,7 @@
 import type { Page } from 'puppeteer-core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 
@@ -43,7 +43,7 @@ describe.skipIf(!findBrowserPath())('Design panel drafts', () => {
     await page.keyboard.sendCharacter('FFFF00')
 
     if (route === 'canvas') {
-      const frame = (await (await page.waitForSelector('iframe[title="Board"]'))!.contentFrame())!
+      const frame = await (await page.waitForSelector('iframe[title="Board"]'))!.contentFrame()
       await frame.click('#b')
     } else {
       await page.click('[data-row-key="f|#b"]')

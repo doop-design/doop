@@ -3,29 +3,18 @@ import type { AgentTask } from '../shared/types'
 import { isAgentsTask } from '../shared/agentIdentity'
 
 /* Tasks mirror into Postgres and broadcast; these tests read the log itself. */
-vi.mock('../server/db/persist.ts', () => ({
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-  saveCanvas: () => {},
-  saveFrame: () => {},
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const { mcpAgentKey } = await import('../server/mcp.ts')
+const actions = await import('../server/canvas/actions.ts')
+const persist = await import('../server/db/persist.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { mcpAgentKey } = await import('../server/agents/mcp.ts')
 
 /**
  * Two outside agents may go by one name: two people's Claude Code on a shared
  * canvas. Each is its own agent: its own presence, its own tasks, which
- * another agent's status or disconnect never ends, and first pick of the
- * feedback left on its work. shared/agentIdentity.ts
+ * another agent's status or disconnect never ends. shared/agentIdentity.ts
  */
 
 let canvasId: string
@@ -37,12 +26,6 @@ beforeEach(() => {
     () => {},
     (_canvasId, agent) => touched.push({ name: agent.name, agentKey: agent.agentKey }),
   )
-  actions.hydrateLogs({
-    tasks: new Map(),
-    feedback: new Map(),
-    decisions: new Map(),
-    proposals: new Map(),
-  })
   canvasId = store.createCanvas('identity', 'kevin').id
 })
 
@@ -50,7 +33,7 @@ const claude = (agentKey: string, owner: string) => ({
   ...actions.resolveActor({ name: 'Claude', kind: 'agent', owner }),
   agentKey,
 })
-const open = async (key: string) => (await actions.tasks(canvasId)).filter((t) => t.agentKey === key && !t.endedAt)
+const open = async (key: string) => (await persist.readTasks(canvasId)).filter((t) => t.agentKey === key && !t.endedAt)
 
 describe('mcpAgentKey', () => {
   it('is one agent only when account and name both match', () => {
@@ -98,7 +81,7 @@ describe('tasks of agents sharing a name', () => {
     const outside = { ...resident, agentKey: 'mcp:outsider' }
     await actions.setAgentStatus(canvasId, resident, 'Polishing the nav')
     await actions.endAgentTasks(canvasId, outside)
-    expect((await actions.tasks(canvasId)).filter((t) => !t.endedAt && !t.agentKey)).toHaveLength(1)
+    expect((await persist.readTasks(canvasId)).filter((t) => !t.endedAt && !t.agentKey)).toHaveLength(1)
   })
 })
 
@@ -114,65 +97,5 @@ describe('isAgentsTask', () => {
 
   it('never matches an unclaimed card', () => {
     expect(isAgentsTask({ agentName: '' }, { name: '' })).toBe(false)
-  })
-})
-
-describe('feedback on an agent’s work', () => {
-  const taskOf = async (agent: ReturnType<typeof claude>, status: string) => {
-    await actions.setAgentStatus(canvasId, agent, status)
-    return (await actions.tasks(canvasId)).find((t) => t.agentKey === agent.agentKey && !t.endedAt)!
-  }
-
-  it('waits a minute for the agent whose work it is about, then goes to whoever asks', async () => {
-    vi.useFakeTimers()
-    try {
-      const ana = claude('mcp:ana', 'Ana')
-      const ben = claude('mcp:ben', 'Ben')
-      const fb = (await actions.addTaskFeedback(
-        canvasId,
-        (await taskOf(ben, 'Building the footer')).id,
-        'Kevin',
-        'Make it darker',
-      ))!
-
-      expect(await actions.openFeedbackFor(canvasId, ana)).toEqual([])
-      expect(await actions.takeFeedbackFor(canvasId, ana)).toEqual([])
-      vi.advanceTimersByTime(actions.OWNER_FIRST_MS)
-      expect((await actions.takeFeedbackFor(canvasId, ana)).map((f) => f.id)).toEqual([fb.id])
-      expect(await actions.takeFeedbackFor(canvasId, ben)).toEqual([])
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('makes the resident agents wait the minute too', async () => {
-    vi.useFakeTimers()
-    try {
-      const ben = claude('mcp:ben', 'Ben')
-      const fb = (await actions.addTaskFeedback(
-        canvasId,
-        (await taskOf(ben, 'Building the footer')).id,
-        'Kevin',
-        'Make it darker',
-      ))!
-      expect(await actions.pendingWorkAgents(canvasId)).toEqual([])
-      expect(await actions.takeResidentFeedbackFor(canvasId, 'Doop')).toEqual([])
-      vi.advanceTimersByTime(actions.OWNER_FIRST_MS)
-      expect(await actions.pendingWorkAgents(canvasId)).toEqual(['Doop'])
-      expect((await actions.takeResidentFeedbackFor(canvasId, 'Doop')).map((f) => f.id)).toEqual([fb.id])
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('goes to its own agent at once', async () => {
-    const ben = claude('mcp:ben', 'Ben')
-    const fb = (await actions.addTaskFeedback(
-      canvasId,
-      (await taskOf(ben, 'Building the footer')).id,
-      'Kevin',
-      'Make it darker',
-    ))!
-    expect((await actions.takeFeedbackFor(canvasId, ben)).map((f) => f.id)).toEqual([fb.id])
   })
 })

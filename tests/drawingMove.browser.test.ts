@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import {
   drag,
   drawingPage,
@@ -16,6 +16,7 @@ import {
 } from './drawingPage'
 import type { Frame } from '../shared/types'
 import { screenshotPath } from './browser'
+import { pageOpened } from './canvasPageFixture'
 
 describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }, () => {
   drawingPage()
@@ -39,6 +40,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       await page.waitForFunction((x) => window.drawingHarness.state().frames[0]?.x === x, {}, original!.x)
       expect(saved).toEqual([original])
       if (reason === 'page') await page.evaluate(() => window.drawingHarness.page('first'))
+      await pageOpened(page)
     }
   })
 
@@ -584,7 +586,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await new Promise((r) => setTimeout(r, 400))
     expect(patchRequests).toBe(patches)
     expect(await visibleDrawing('Layers', '#rect')).toEqual(before)
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     expect(await iframe.$$eval('#rect-copy', (els) => els.length)).toBe(0)
   })
 
@@ -706,6 +708,33 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(await page.$$('iframe[title="Copy at origin"]')).toHaveLength(0)
   })
 
+  it('keeps the floating copy of a shape let go on the canvas until the frame made for it shows it', async () => {
+    await seedFrames([
+      layerFrame(
+        '<div id="rect" data-doop-drawing="rectangle" style="position:absolute;left:40px;top:40px;width:100px;height:80px;background:coral"></div><p>Below</p>',
+      ),
+    ])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const rect = await visibleDrawing('Layers', '#rect')
+    const order = await page.evaluateHandle(() => {
+      const order: string[] = []
+      const source = document.querySelector<HTMLIFrameElement>('iframe[title="Layers"]')!.contentWindow
+      window.addEventListener('message', (event) => {
+        if (event.data?.type === 'doop:html-result' && event.source !== source) order.push('the frame shows it')
+      })
+      new MutationObserver((changes) => {
+        const removed = changes.flatMap(({ removedNodes }) => [...removedNodes])
+        if (removed.some((node) => node instanceof Element && node.querySelector('iframe[title="Moving drawing"]')))
+          order.push('the copy goes')
+      }).observe(document.body, { childList: true, subtree: true })
+      return order
+    })
+    await drag([rect.x + 50, rect.y + 40], [rect.x + 803, rect.y + 70])
+    await waitForFrames(2)
+    await expect.poll(() => order.jsonValue()).toHaveLength(2)
+    expect(await order.jsonValue()).toEqual(['the frame shows it', 'the copy goes'])
+  })
+
   it('⌥-drags a flow layer straight out of its frame without saving its source first', async () => {
     const source = layerFrame(`<style>body { display:flex; flex-direction:column; padding:20px }</style>
       <div id="card" style="width:100px;height:60px;background:coral"></div><p style="margin:0">Below</p>`)
@@ -750,7 +779,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.up()
     await page.keyboard.up('Alt')
     await expect.poll(() => patchRequests).toBe(1)
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('#group > #card-copy, #group > [id^="card"]:not(#card)')
     const placed = await iframe.$eval('#group > div:last-child', (el) => ({
       left: (el as HTMLElement).style.left,
@@ -774,7 +803,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       const to = onto === 'frame' ? [before.x + 213, before.y + 157] : [before.x + 803, before.y + 70]
       await page.mouse.move(to[0]!, to[1]!, { steps: 4 })
       /* the original shows again where it was while ⌥ is held */
-      const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+      const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
       await expect.poll(() => iframe.$eval('#rect', (el) => getComputedStyle(el).visibility)).toBe('visible')
       await page.mouse.up()
       await page.keyboard.up('Alt')
@@ -840,7 +869,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.up()
     await page.keyboard.up('Alt')
     await expect.poll(() => patchRequests).toBe(1)
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('[data-role="target"] > [data-doop-drawing]')
     expect(await iframe.$$eval('[data-role="target"] > [data-doop-drawing]', (els) => els.length)).toBe(1)
     expect(await iframe.$$eval('[data-role="middle"] [data-doop-drawing]', (els) => els.length)).toBe(0)
@@ -876,11 +905,11 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.up()
     await page.keyboard.up('Alt')
     await expect.poll(() => page.evaluate(() => window.drawingHarness.state().tool)).toBe('hand')
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     /* the temporary copy is cleared and nothing was saved */
     await expect.poll(() => iframe.$$eval('[data-doop-drawing]', (els) => els.length)).toBe(1)
     expect(patchRequests).toBe(0)
-    /* switching back to Select allows a later drag without frameShows blocking */
+    /* switching back to Select allows a later drag: the frame shows the saved document again */
     await page.keyboard.press('v')
     await expect.poll(() => page.evaluate(() => window.drawingHarness.state().tool)).toBe('select')
     await drag([orig.x + 40, orig.y + 30], [orig.x + 120, orig.y + 130])
@@ -908,7 +937,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await drag([box.x + 60, box.y + 60], [box.x + 97, box.y + 183])
     await page.keyboard.up('Alt')
     await expect.poll(() => patchRequests).toBe(1)
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     const color = (selector: string) => iframe.$eval(selector, (el) => getComputedStyle(el).color)
     const background = (selector: string) => iframe.$eval(selector, (el) => getComputedStyle(el).backgroundColor)
     expect(await color('#rect-copy span')).toBe('rgb(255, 255, 255)')
@@ -939,7 +968,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.keyboard.up('Alt')
     await new Promise((resolve) => setTimeout(resolve, 500))
     expect(patchRequests).toBe(0)
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     expect(await iframe.$$eval('div', (divs) => divs.map((el) => el.id))).toEqual(['rect', 'box'])
     expect(await visibleDrawing('Layers', '#box')).toEqual(box)
   })
@@ -1009,7 +1038,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     } else {
       await expect.poll(() => patchRequests).toBe(1)
       expect(saved.find((f) => f.id === 'other')!.html).not.toContain('data-doop-id')
-      const dest = (await (await page.$('iframe[title="Other"]'))!.contentFrame())!
+      const dest = await (await page.$('iframe[title="Other"]'))!.contentFrame()
       await dest.waitForSelector('#rect')
       expect(
         await dest.$eval('#rect', (el) => {
@@ -1021,7 +1050,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     /* the source never changed: the original is still there, in its place */
     expect(saved.find((f) => f.id === 'layers')!.html).toBe(source.html)
     expect(await visibleDrawing('Layers', '#rect')).toEqual(before)
-    expect(await (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!.$$('#rect-copy')).toHaveLength(0)
+    expect(await (await (await page.$('iframe[title="Layers"]'))!.contentFrame()).$$('#rect-copy')).toHaveLength(0)
     await page.evaluate(() => window.drawingHarness.undo())
     if (onto === 'canvas') await expect.poll(() => saved.length).toBe(1)
     else await expect.poll(() => saved.find((f) => f.id === 'other')!.html).toBe(other.html)
@@ -1069,7 +1098,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(copy.y - before.y).toBeCloseTo(100, 0)
     expect(copy.width).toBeCloseTo(100, 0)
     expect(copy.height).toBeCloseTo(80, 0)
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     expect(await iframe.$eval('#rect-copy', (el) => getComputedStyle(el).backgroundColor)).toBe('rgb(255, 127, 80)')
   })
 
@@ -1102,7 +1131,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.evaluate(() => window.drawingHarness.pick({ frameId: 'layers', selector: '#photo' }))
     const photo = await visibleDrawing('Layers', '#photo')
     const into = await visibleDrawing('Layers', '#into')
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await page.keyboard.down('Alt')
     await page.mouse.move(photo.x + 30, photo.y + 20)
     await page.mouse.down()
@@ -1124,7 +1153,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     const source = { ...layerFrame(rectangle), rotation: 90 }
     await seedFrames([source])
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
-    const iframe = (await (await page.waitForSelector('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.waitForSelector('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('#rect')
     /* the 700×500 frame at (70,50) turned a quarter has its centre at (420,300)
        in the world; the layer's design centre (100,100) lands at (570,50),
@@ -1167,7 +1196,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
         })
       // Switching pages also fits the viewport; compare the layer in frame pixels.
       await page.waitForSelector('iframe[title="Layers"]')
-      const restored = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+      const restored = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
       await restored.waitForFunction(() => document.querySelector('#rect')?.getBoundingClientRect().x === 50)
       expect(patchRequests).toBe(0)
       if (reason === 'remote') expect(saved[0]!.html).toContain('Remote edit')

@@ -3,8 +3,9 @@ import { inArray } from 'drizzle-orm'
 import { db } from '../server/db/index.ts'
 import * as t from '../server/db/schema.ts'
 import { readCanvas, saveFrameNow } from '../server/db/persist.ts'
-import { moveCanvasToPostgres } from '../server/canvasMoves.ts'
-import { store } from '../server/store.ts'
+import { moveCanvasToPostgres } from '../server/canvas/canvasMoves.ts'
+import { copyPage, duplicateCanvas } from '../server/canvas/canvasCopies.ts'
+import { store } from '../server/canvas/store.ts'
 import { canvasPages } from '../shared/pages.ts'
 import type { Frame, FrameApproval } from '../shared/types.ts'
 import { frameRowOf, insertFrameRow } from '../actors/actor-db/rows.ts'
@@ -28,7 +29,7 @@ vi.mock('../server/db/index.ts', async () => {
 /* the way back from an actor reads the canvas's frames and content from it: here, the frame under test
    and no content */
 const actorFrames = vi.hoisted(() => [] as unknown[])
-vi.mock('../server/actorClient.ts', () => ({
+vi.mock('../server/canvas/actor/actorClient.ts', () => ({
   actors: {
     CanvasActor: {
       get: () => ({
@@ -101,14 +102,14 @@ describe('frame rows', () => {
 
   it('a copied canvas stores its frames the same way, its sign-off cleared by the store', async () => {
     const frame = sourceFrame('canvas copy')
-    const copy = (await store.duplicateCanvas(frame.canvasId, 'owner', 'owner'))!
+    const copy = (await duplicateCanvas(frame.canvasId, 'owner', 'owner'))!
     expect(await note('canvas copy (saveCanvasCopy)', [copy.frames[0]!.id])).toEqual([{ ...CANONICAL, approval: null }])
   })
 
   it('a copied page stores its frames the same way, its sign-off cleared by the store', async () => {
     const frame = sourceFrame('page copy')
     const canvas = store.getCanvas(frame.canvasId)!
-    const copy = (await store.duplicatePage(canvas.id, canvasPages(canvas)[0]!.id, 'owner'))!
+    const copy = (await copyPage(canvas.id, canvasPages(canvas)[0]!.id, 'owner'))!
     expect(
       await note(
         'page copy (savePageCopy)',

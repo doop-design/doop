@@ -4,7 +4,7 @@ import type { ComponentDef } from '../shared/components.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
 
 /* Which components a frame uses is in `component_refs`, and what else lists say of it on its row
-   (server/storedText.ts), written with its HTML. A canvas out of memory answers from those without
+   (server/canvas/frames/storedText.ts), written with its HTML. A canvas out of memory answers from those without
    reading a frame, and the answer has to be the one its HTML gives. */
 vi.mock('../server/db/index.ts', async () => {
   const { migratedPglite } = await import('./support/pgliteSnapshot.ts')
@@ -14,19 +14,19 @@ vi.mock('../server/db/index.ts', async () => {
 })
 
 const { db } = await import('../server/db/index.ts')
-const { componentRefs, frames } = await import('../server/db/schema.ts')
+const { componentRefs, componentDependencies, frames } = await import('../server/db/schema.ts')
 const persist = await import('../server/db/persist.ts')
-const { store } = await import('../server/store.ts')
-const { htmlLoaded } = await import('../server/frameHtml.ts')
-const { loadOutlines } = await import('../server/frameOutlines.ts')
-const { placementsOf } = await import('../server/componentPlacements.ts')
-const { canvasOverview } = await import('../server/canvasOverview.ts')
-const { componentDetail, deletedComponentsInUse } = await import('../server/componentActions.ts')
-const { previewOf } = await import('../server/chatgptApp.ts')
-const { onOperation } = await import('../server/workBudget.ts')
-const { setActorCanvas } = await import('../server/actorCanvasRegistry.ts')
-const { frameStyle, noteUndescribed } = await import('../server/storedText.ts')
-const { styleIn } = await import('../server/authoredCss.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { htmlLoaded } = await import('../server/canvas/frames/frameHtml.ts')
+const { loadImportedFrom, loadOutlines } = await import('../server/canvas/frames/frameOutlines.ts')
+const { placementsOf } = await import('../server/canvas/components/componentPlacements.ts')
+const { canvasOverview } = await import('../server/agents/canvasOverview.ts')
+const { componentDetail, deletedComponentsInUse } = await import('../server/canvas/components/componentActions.ts')
+const { previewOf } = await import('../server/agents/chatgptApp.ts')
+const { onOperation } = await import('../server/canvas/workBudget.ts')
+const { setActorCanvas } = await import('../server/canvas/actor/actorCanvasRegistry.ts')
+const { frameImportedFrom, frameStyle, noteUndescribed } = await import('../server/canvas/frames/storedText.ts')
+const { styleIn } = await import('../server/canvas/frames/authoredCss.ts')
 
 /* as server/wiring.ts has it */
 persist.restFramesThrough((canvasId) => (store.getCanvas(canvasId) ? store.getComponents(canvasId) : undefined))
@@ -126,6 +126,107 @@ async function refsOf(canvasId: string) {
 
 const save = async (id: string, patch: Parameters<typeof store.updateFrame>[1]) =>
   await persist.saveFrameNow(store.updateFrame(id, patch, 'owner')!)
+
+it('stores direct dependencies, including unresolved swaps, without rewriting frames', async () => {
+  const { canvasId } = await coldCanvas()
+  const edges = async () =>
+    (await db.select().from(componentDependencies).where(eq(componentDependencies.canvasId, canvasId)))
+      .sort((a, b) => a.reference.localeCompare(b.reference))
+      .map((row) => [row.parentId, row.reference])
+  expect(await edges()).toEqual([[button.id, icon.id]])
+  const before = await refsOf(canvasId)
+  const revised = {
+    ...button,
+    rev: 2,
+    template: `<doop-use component="Panel" overrides='{"inner":{"swap":"Upcoming"}}'></doop-use>`,
+  }
+  persist.saveComponent(canvasId, revised, true)
+  await persist.settleWrites(() => undefined)
+  expect(await edges()).toEqual([
+    [button.id, 'Panel'],
+    [button.id, 'Upcoming'],
+  ])
+  const canvas = (await persist.readCanvas(canvasId))!
+  const { storedReferences } = await import('../server/db/writes/componentRows.ts')
+  expect(
+    storedReferences(canvas.components!.find((def) => def.id === button.id)!)
+      ?.slice()
+      .sort(),
+  ).toEqual(['Panel', 'Upcoming'])
+  await db.execute(sql`UPDATE components SET template = '<i></i>' WHERE id = ${button.id} AND canvas_id = ${canvasId}`)
+  const legacy = (await persist.readCanvas(canvasId))!
+  expect(storedReferences(legacy.components!.find((def) => def.id === button.id)!)).toBeUndefined()
+  persist.saveComponent(canvasId, { ...button, rev: 3, template: '<div></div>' }, true)
+  await persist.settleWrites(() => undefined)
+  expect(await edges()).toEqual([])
+  expect(await refsOf(canvasId)).toEqual(before)
+})
+
+it('loads only direct and nested candidates for a component write and verifies swaps before counting', async () => {
+  const { canvasId, ids } = await coldCanvas()
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
+  const { usageOf } = await import('../server/canvas/components/componentUsage.ts')
+  await withArgsCanvases(
+    { canvas_id: canvasId, component: 'Icon' },
+    () => {
+      expect(loaded(canvasId).sort()).toEqual(['Buttons', 'Icon', 'Swapped'])
+      const usage = usageOf(store.getCanvas(canvasId)!, icon.id)
+      expect(usage.frames.map((frame) => frame.id).sort()).toEqual([ids.Buttons, ids.Icon].sort())
+      expect(usage.instances).toBe(3)
+    },
+    'update_component',
+  )
+  await restart(canvasId)
+  await withArgsCanvases(
+    { canvas_id: canvasId, name: 'Unused' },
+    () => expect(loaded(canvasId)).toEqual([]),
+    'create_component',
+  )
+  await withArgsCanvases(
+    { canvas_id: canvasId, component: 'Star' },
+    () => {
+      expect(loaded(canvasId).sort()).toEqual(['Filled', 'Swapped'])
+      expect(usageOf(store.getCanvas(canvasId)!, star.id).instances).toBe(2)
+    },
+    'delete_component',
+  )
+})
+
+it('loads unresolved names when a later definition makes their instances render', async () => {
+  const { canvasId, ids } = await coldCanvas({
+    Plain: HTML.Plain,
+    Buttons: '<doop-use component="Upcoming"></doop-use>',
+  })
+  expect((await refsOf(canvasId)).Buttons).toBeUndefined()
+  const upcoming = component('cupcoming1', 'Upcoming', '<b data-doop-part="root">Here</b>')
+  await restart(canvasId, [...DEFS, upcoming])
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
+  const { usageOf } = await import('../server/canvas/components/componentUsage.ts')
+  await withArgsCanvases(
+    { canvas_id: canvasId, component: upcoming.id },
+    () => {
+      expect(loaded(canvasId)).toEqual(['Buttons'])
+      expect(usageOf(store.getCanvas(canvasId)!, upcoming.id)).toMatchObject({
+        instances: 1,
+        frames: [{ id: ids.Buttons }],
+      })
+    },
+    'delete_component',
+  )
+})
+
+it('checks older placement lists once and only marks the version it read', async () => {
+  const { canvasId, ids } = await coldCanvas({ Plain: HTML.Plain, Buttons: HTML.Buttons, Icon: HTML.Icon })
+  const { loadComponentFrames } = await import('../server/canvas/frames/frameOutlines.ts')
+  const { verifyOutlines } = await import('../server/db/writes/frameOutline.ts')
+  await db.update(frames).set({ placementsAt: null }).where(eq(frames.canvasId, canvasId))
+  await verifyOutlines(new Map([[ids.Plain, store.getFrame(ids.Plain)!.updatedAt - 1]]))
+  await loadComponentFrames(store.getCanvas(canvasId)!, [star.id], 'read')
+  expect(loaded(canvasId)).toEqual(['Buttons', 'Icon', 'Plain'])
+  await restart(canvasId)
+  await loadComponentFrames(store.getCanvas(canvasId)!, [star.id], 'read')
+  expect(loaded(canvasId)).toEqual([])
+})
 
 it('writes which components a frame places, a swapped one and one in a slot as well', async () => {
   const { canvasId, ids } = await coldCanvas()
@@ -339,10 +440,44 @@ it('has the colors at hand when the tokens that stood for them are gone', async 
   expect(loaded(canvasId)).toEqual([])
 })
 
+it('notes where a frame was imported from, and reads the HTML of those alone whose row does not say', async () => {
+  const mark = (name: string, content: string) =>
+    `<html><head><meta name="${name}" content="${encodeURIComponent(content)}"></head><body><doop-use component="cbutton001"></doop-use></body></html>`
+  const { canvasId, ids } = await coldCanvas({
+    Screen: mark('doop-github-screen', 'conn|page|/pricing|src/pricing.tsx'),
+    Ad: mark('doop-meta-ad', '42'),
+    Page: mark('doop-import-source', 'https://example.com/a?b=c'),
+    Drawn: '<p>Drawn here</p>',
+  })
+  const from = async () =>
+    Object.fromEntries(
+      (await db.select().from(frames).where(eq(frames.canvasId, canvasId))).map((row) => [row.name, row.importedFrom]),
+    )
+  const said = { Screen: 'github:conn', Ad: 'meta:42', Page: 'web:https://example.com/a?b=c', Drawn: '' }
+  const answered = () =>
+    Object.fromEntries(store.getCanvas(canvasId)!.frames.map((frame) => [frame.name, frameImportedFrom(frame)]))
+  expect(await from()).toEqual(said)
+  await loadImportedFrom(canvasId)
+  expect(answered()).toEqual(said)
+  expect(loaded(canvasId)).toEqual([])
+
+  /* saved last by a release without the column */
+  const screen = ids['Screen' as Name]
+  await db.update(frames).set({ importedFrom: null }).where(eq(frames.id, screen))
+  await restart(canvasId)
+  await loadImportedFrom(canvasId)
+  expect(answered()).toEqual(said)
+  expect(loaded(canvasId)).toEqual(['Screen'])
+  /* and its next save says so, a move as well */
+  await save(screen, { x: 40 })
+  expect(await from()).toEqual(said)
+})
+
 it('saves a frame whatever its text holds', async () => {
   const many = Array.from({ length: 3000 }, (_, i) => `.c${i}{color:#${i.toString(16).padStart(6, '0')}}`).join('')
   const { canvasId } = await coldCanvas({
     Marker: '<html><head><meta name="doop-sync-page" content="key%2Fa%00b"></head><body>x</body></html>',
+    Imported: '<html><head><meta name="doop-import-source" content="https%3A%2F%2Fa%00b"></head><body>x</body></html>',
     Font: `<style>h1{font-family:'Half\ud83d Sans'}</style><h1>x</h1>`,
     Escaped: `<p><doop-use component="cbutton001" overrides='{"root":{"style":{"font-family":"Set\\u0000 Sans"}}}'></doop-use></p>`,
     Colorful: `<style>${many}</style>`,
@@ -352,10 +487,32 @@ it('saves a frame whatever its text holds', async () => {
   expect(rows.every((row) => row.outlineAt === row.updatedAt)).toBe(true)
   const byName = new Map(rows.map((row) => [row.name, row]))
   expect(byName.get('Marker')?.syncMarker).toBeNull()
+  expect(byName.get('Imported')?.importedFrom).toBeNull()
   expect(byName.get('Font')?.fonts).toEqual(['Half Sans'])
   expect(byName.get('Escaped')?.fonts).toEqual(['Set Sans'])
   expect(byName.get('Colorful')?.colors).toHaveLength(256)
   expect(await refsOf(canvasId)).toEqual({ Escaped: { cbutton001: 1 } })
+})
+
+it('notes where an actor’s frame saved before the column was imported from when it is moved', async () => {
+  const { canvasId, ids } = await coldCanvas({
+    Ad: '<html><head><meta name="doop-meta-ad" content="42"></head><body><doop-use component="cbutton001"></doop-use></body></html>',
+  })
+  const id = ids['Ad' as Name]
+  await db.update(frames).set({ importedFrom: null }).where(eq(frames.id, id))
+  await restart(canvasId)
+  await loadImportedFrom(canvasId)
+  expect(loaded(canvasId)).toEqual(['Ad'])
+  setActorCanvas(canvasId, true)
+  try {
+    const frame = store.getFrame(id)!
+    Object.assign(frame, { x: 40, updatedAt: frame.updatedAt + 1 })
+    await persist.saveFrameNow(frame)
+    const [row] = await db.select().from(frames).where(eq(frames.id, id))
+    expect(row).toMatchObject({ x: 40, outlineAt: frame.updatedAt, importedFrom: 'meta:42' })
+  } finally {
+    setActorCanvas(canvasId, false)
+  }
 })
 
 it('keeps what an actor’s frame out of memory uses through a move, and not through a change of its HTML', async () => {

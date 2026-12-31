@@ -56,8 +56,8 @@ export function CanvasComments({
     (c): c is CanvasComment => isCanvasComment(c) && c.pageId === pageId && !c.parentId && !c.resolvedAt,
   )
   const openThread = useStore((s) => s.openCommentThreadId)
-  /* ⇧C hides the pins (an open thread stays); the Comment tool shows them */
-  const pinsShown = useStore((s) => s.viewOptions.comments || s.tool === 'comment')
+  /* ⇧C hides the pins (an open thread stays) */
+  const pinsShown = useStore((s) => s.viewOptions.comments)
   const rootRef = useRef<HTMLDivElement>(null)
   /* the pin being dragged, by id only: its position is the ghost's own read */
   const draggedId = useStore((s) => s.commentDrag?.id)
@@ -114,7 +114,7 @@ export function CanvasComments({
                 api
                   .replyComment(c.id, text, mentions)
                   .then(() => posthog.capture('element_comment_replied'))
-                  .catch((err) => {
+                  .catch((err: unknown) => {
                     /* the wall explains a hit limit; anything else surfaces
                        in the thread so the draft survives */
                     if (isResidentLimit(err)) useStore.getState().setLimitWall(true)

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { editingFrame, pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage, showCanvasPage } from './canvasPageFixture'
 
@@ -130,6 +130,22 @@ describe.skipIf(!findBrowserPath())('zooming over a frame being edited', { timeo
     expect(before.top - after.top).toBeCloseTo(100, 0)
     const frame = page.frames().find((f) => f !== page.mainFrame())!
     expect(await frame.$('style[data-v-edit]')).not.toBeNull()
+  })
+
+  it('keeps panning when a design replaces the event and port methods', async () => {
+    const at = await editText()
+    const frame = await editingFrame(page)
+    await frame.evaluate(() => {
+      Event.prototype.composedPath = () => {
+        throw new Error('unexpected path lookup')
+      }
+      MessagePort.prototype.postMessage = () => {
+        throw new Error('unexpected port lookup')
+      }
+    })
+    const before = await surface()
+    await plainWheel(at, 100)
+    expect(before.top - (await surface()).top).toBeCloseTo(100, 0)
   })
 
   /** load a frame of `body` markup (with the #copy text first) and start editing it */

@@ -1,9 +1,9 @@
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Piscina } from 'piscina'
 import { afterEach, expect, it, vi } from 'vitest'
-import { FrameHtmlNotLoadedError, setHtml, setResidentSource, unloadHtml } from '../server/frameHtml.ts'
-import { indexedPrototypeLinks, PrototypeScanError } from '../server/prototypeIndex.ts'
-import { prototypeReport } from '../server/prototypeTools.ts'
+import { FrameHtmlNotLoadedError, setHtml, setResidentSource, unloadHtml } from '../server/canvas/frames/frameHtml.ts'
+import { indexedPrototypeLinks, PrototypeScanError } from '../server/canvas/prototypeIndex.ts'
+import { prototypeReport } from '../server/agents/prototypeTools.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
 import { prototypeLinks } from '../shared/prototype.ts'
@@ -54,7 +54,7 @@ it('shares one worker scan across simultaneous reads and updates only changed do
   const reads = await Promise.all([prototypeReport(c), prototypeReport(c), prototypeReport(c)])
   expect(run).toHaveBeenCalledTimes(1)
   expect(reads[0]).toEqual(reads[1])
-  expect(reads[0]!.interactions[0]).toMatchObject({ targetName: 'B' })
+  expect(reads[0].interactions[0]).toMatchObject({ targetName: 'B' })
 
   b.name = 'Renamed'
   c.frames.reverse()

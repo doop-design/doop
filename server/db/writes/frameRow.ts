@@ -1,15 +1,15 @@
 import { eq } from 'drizzle-orm'
+import type { ComponentDef } from '../../../shared/components.ts'
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
-import type { FrameMap } from '../../../shared/frameMap.ts'
 import type { Frame } from '../../../shared/types.ts'
-import { extractAssetIds } from '../../assets.ts'
-import type { FrameOutline } from '../../storedText.ts'
+import { extractAssetIds } from '../../assets/assets.ts'
+import type { FrameOutline } from '../../canvas/frames/storedText.ts'
 import type { frameRow } from '../contentRows.ts'
 import { db, type Db } from '../index.ts'
 import * as t from '../schema.ts'
 import { outlineColumns, outlineMovedTo, writeOutlined } from './frameOutline.ts'
 
-/* The rows every canvas's frames have, whichever backend keeps their HTML (server/canvasBackend.ts):
+/* The rows every canvas's frames have, whichever backend keeps their HTML (server/canvas/canvasBackend.ts):
    the frame's own, the components it uses and the assets it shows. */
 
 /** A frame's row, and the components it uses with it where its outline is known. `sameText`: the
@@ -43,7 +43,10 @@ const assetsShown = (canvasId: string, html: string) => extractAssetIds(assetVie
 /** The assets a frame held as its references can show, without writing it out. All it shows is in its
  *  source, its components' markup and the values of their props, and what the canvas composes in for
  *  those. One that every instance overrides is among them. */
-export function assetsNamed(canvasId: string, { source, defs }: Pick<FrameMap, 'source' | 'defs'>): Set<string> {
+export function assetsNamed(
+  canvasId: string,
+  { source, defs }: { source: string; defs: readonly ComponentDef[] },
+): Set<string> {
   const markup = defs.map(
     ({ id, template, props }) => `<i ${DOOP_ATTR.instance}="${id}"></i>${template}${JSON.stringify(props)}`,
   )

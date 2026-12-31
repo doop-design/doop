@@ -1,7 +1,9 @@
+import type { RouteAnswer } from '../shared/api'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import Stripe from 'stripe'
+import { z } from 'zod'
 import { Client, startServer, type Server } from './harness.ts'
 import { ttf } from './fontFiles.ts'
+import { changeSubscription, startStripe, type StripeStandIn } from './stripeStandIn.ts'
 import { FREE_FONT_FAMILIES, FREE_UPLOAD_BYTES } from '../shared/billing.ts'
 
 /**
@@ -12,23 +14,48 @@ import { FREE_FONT_FAMILIES, FREE_UPLOAD_BYTES } from '../shared/billing.ts'
  * suites run on such a server.)
  */
 
-const WEBHOOK_SECRET = 'whsec_test_plan_limits'
-
 let server: Server
+let stripe: StripeStandIn
 let owner: Client
 let canvasId: string
+let secret: string
 
 beforeAll(async () => {
-  server = await startServer({
-    STRIPE_SECRET_KEY: 'sk_test_doop_fake',
-    STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
-    STRIPE_PRICE_TEAM_MONTHLY: 'price_month',
-  })
+  stripe = await startStripe()
+  server = await startServer({ ...stripe.env, MCP_UPLOAD_MIB_PER_MIN: '1' })
   owner = await new Client(server).signUp('limits-owner@test.dev', 'Owner')
+  secret = (await (await owner.post('/api/agent-keys', { name: 'Upload tests' })).json()).secret
   canvasId = (await (await owner.post('/api/canvases', { name: 'Mine' })).json()).id
 }, 70_000)
 
-afterAll(() => server?.stop())
+afterAll(async () => {
+  await server?.stop()
+  stripe?.stop()
+})
+
+const singleTicket = z.object({ upload_url: z.string() })
+const batchTicket = z.object({ upload_urls: z.array(z.string()) })
+
+async function ticket(name: 'upload_font' | 'upload_asset', extra: Record<string, unknown> = {}) {
+  const args = { local_file: true, canvas_id: canvasId, agent_name: 'Tester', ...extra }
+  const response = await fetch(`${server.base}/mcp`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      Authorization: `Bearer ${secret}`,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  })
+  const { result }: { result: { content: [{ text: string }]; isError?: boolean } } = await response.json()
+  const text = result.content[0].text
+  if (result.isError) throw new Error(text)
+  return JSON.parse(text) as unknown
+}
+
+function put(url: string, bytes: Buffer) {
+  return fetch(url, { method: 'PUT', body: new Uint8Array(bytes) })
+}
 
 function uploadFont(bytes: Buffer, fileName: string) {
   return owner.req('/api/fonts', {
@@ -49,51 +76,12 @@ function png(bytes: number) {
   })
 }
 
-function activate(workspaceId: string) {
-  const payload = JSON.stringify({
-    id: 'evt_limits_1',
-    object: 'event',
-    type: 'customer.subscription.updated',
-    created: Math.floor(Date.now() / 1000),
-    data: {
-      object: {
-        id: 'sub_limits_1',
-        object: 'subscription',
-        status: 'active',
-        customer: 'cus_limits_1',
-        cancel_at_period_end: false,
-        metadata: { workspaceId },
-        items: {
-          object: 'list',
-          data: [
-            {
-              id: 'si_limits_1',
-              object: 'subscription_item',
-              quantity: 1,
-              price: { id: 'price_month', object: 'price', recurring: { interval: 'month' } },
-            },
-          ],
-        },
-      },
-    },
-  })
-  const signature = new Stripe('sk_test_doop_fake').webhooks.generateTestHeaderString({
-    payload,
-    secret: WEBHOOK_SECRET,
-  })
-  return fetch(`${server.base}/stripe/webhook`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'stripe-signature': signature },
-    body: payload,
-  })
-}
-
 describe('the Free plan', () => {
   it('tells the app plans are on sale and the account is on Free', async () => {
     const me = await (await owner.get('/api/me')).json()
     expect(me).toMatchObject({ plan: 'free', billing: true })
-    const plans = await (await owner.get('/api/billing/plans')).json()
-    expect(plans.plans.map((p: { name: string }) => p.name)).toEqual(['Free', 'Pro', 'Enterprise'])
+    const plans: RouteAnswer<'GET /api/billing/plans'> = await (await owner.get('/api/billing/plans')).json()
+    expect(plans.plans.map((p) => p.name)).toEqual(['Free', 'Pro', 'Enterprise'])
   })
 
   it('holds two font families, and more faces of either', async () => {
@@ -116,6 +104,16 @@ describe('the Free plan', () => {
     const body = await third.json()
     expect(body.upgrade).toBe('fonts')
     expect(body.error).toMatch(/Pro/)
+
+    await expect(ticket('upload_font')).rejects.toThrow(/Alpha.*Beta|Beta.*Alpha/)
+    await expect(ticket('upload_font', { family: 'Gamma' })).rejects.toThrow(/Free plan/)
+    const { upload_url } = singleTicket.parse(await ticket('upload_font', { family: 'alpha' }))
+    const refused = await put(upload_url + 'Gamma.ttf', ttf({ family: 'Gamma' }))
+    expect(refused.status).toBe(400)
+    expect((await refused.json()).error).toMatch(/Free plan/)
+    const retry = await put(upload_url + 'Alpha.ttf', ttf({ family: 'Alpha', weight: 500 }))
+    expect(retry.status).toBe(200)
+    expect((await retry.json()).family).toBe('Alpha')
   })
 
   it('takes images up to 25 MB and says what Pro allows past that', async () => {
@@ -130,7 +128,9 @@ describe('the Free plan', () => {
 describe('on Pro', () => {
   beforeAll(async () => {
     const ws = await (await owner.post('/api/workspaces', { name: 'Pro Co' })).json()
-    const res = await activate(ws.id)
+    const paid = { workspaceId: ws.id, status: 'active', seats: 1 }
+    const now = Math.floor(Date.now() / 1000)
+    const res = await changeSubscription(stripe, server, 'evt_1', 'customer.subscription.created', now, paid)
     expect(res.status, await res.clone().text()).toBe(200)
     expect((await (await owner.get('/api/me')).json()).plan).toBe('team')
   })
@@ -138,5 +138,28 @@ describe('on Pro', () => {
   it('lifts the limits on the member’s personal canvases and library', async () => {
     expect((await png(FREE_UPLOAD_BYTES + 1024)).status).toBe(200)
     expect((await uploadFont(ttf({ family: 'Gamma' }), 'Gamma.ttf')).status).toBe(200)
+    expect(await ticket('upload_font')).toHaveProperty('upload_url')
   })
+})
+
+it('accepts 100 images in two batches, then enforces the shared transfer budget', async () => {
+  const first = batchTicket.parse(await ticket('upload_asset', { count: 50 }))
+  const second = batchTicket.parse(await ticket('upload_asset', { count: 50 }))
+  const urls = [...first.upload_urls, ...second.upload_urls]
+  expect(urls).toHaveLength(100)
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')
+  for (let i = 0; i < urls.length; i += 5) {
+    const responses = await Promise.all(urls.slice(i, i + 5).map((url) => put(url, svg)))
+    for (const response of responses) {
+      expect(response.status).toBe(200)
+      expect((await response.json()).url).toMatch(/\/a\/.*\.svg$/)
+    }
+  }
+  expect((await put(urls[0]!, svg)).status).toBe(410)
+  const { upload_url } = singleTicket.parse(await ticket('upload_asset'))
+  const over = await put(upload_url, Buffer.concat([svg, Buffer.alloc(1024 * 1024 - svg.length)]))
+  expect(over.status).toBe(429)
+  expect(Number(over.headers.get('Retry-After'))).toBeGreaterThan(0)
+  expect((await over.json()).error).toContain('1 MiB')
+  expect((await put(upload_url, svg)).status).toBe(200)
 })

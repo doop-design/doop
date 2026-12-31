@@ -1,14 +1,4 @@
-/**
- * Every `data-doop-*` attribute Doop writes or reads, in one place. Most of them sit in a frame's
- * stored HTML: a persisted contract that comments, element links, components, prototypes, locks and
- * drawings hang on, and that agents are told to keep when they rewrite markup. A misspelt copy
- * matches nothing and fails silently, so code names an attribute through `DOOP_ATTR`, never as a
- * string. Each key is the attribute's name after `data-doop-`, in camelCase.
- *
- * Spelled out on purpose elsewhere: tests (they check the stored format on their own), prose for
- * agents and people (tool descriptions, guides, error messages), `public/doop-sync.js` (shipped
- * unbundled) and functions serialized into a browser page (`page.evaluate`), which cannot import.
- */
+/* These attribute names persist in saved HTML. Renaming one can silently break existing designs. */
 export const DOOP_ATTR = {
   /* --- elements and layers --- */
   /** an element's stable id (6 lowercase letters or digits): what comments and element links point at */
@@ -34,7 +24,7 @@ export const DOOP_ATTR = {
   /** the hidden `<svg>` that holds an imported file's gradients, clips and masks: no layer of its own */
   defs: 'data-doop-defs',
 
-  /* --- components (.context/specs/components.md) --- */
+  /* --- components (.context/reference/component-model.md) --- */
   /** a component's main */
   component: 'data-doop-component',
   /** an instance's root, naming its component */
@@ -118,7 +108,7 @@ export const DOOP_ATTR = {
   carried: 'data-doop-carried',
   /** the scope a carried layer's rules are cut to */
   carriedScope: 'data-doop-carried-scope',
-  /** the height release a render installs to measure a frame's content (`server/screenshot.ts`) */
+  /** the height release a render installs to measure a frame's content (`server/render/screenshot.ts`) */
   fit: 'data-doop-fit',
   /** the `<style>` a website import's collected CSS rides in */
   import: 'data-doop-import',

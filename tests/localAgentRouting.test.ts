@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { stubEnv, unstubAllEnvs } from './envStub.ts'
 const mocks = vi.hoisted(() => ({
   preference: vi.fn(),
   account: vi.fn(),
@@ -9,12 +8,12 @@ const mocks = vi.hoisted(() => ({
 }))
 /* no default marked: the fallback order decides */
 vi.mock('../server/db/index.ts', () => ({ db: { select: () => ({ from: () => ({ where: async () => [] }) }) } }))
-vi.mock('../server/localAgentPreferences.ts', () => ({ getLocalAgentPreference: mocks.preference }))
-vi.mock('../server/cliAgentPreferences.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../server/cliAgentPreferences.ts')>()),
+vi.mock('../server/models/localAgentPreferences.ts', () => ({ getLocalAgentPreference: mocks.preference }))
+vi.mock('../server/models/cliAgentPreferences.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/models/cliAgentPreferences.ts')>()),
   getCliAgentPreferences: mocks.cli,
 }))
-vi.mock('../server/modelAccounts.ts', () => ({
+vi.mock('../server/models/modelAccounts.ts', () => ({
   getAccount: mocks.account,
   /* the routing reads every account; a test connects one (or none) */
   getAccounts: async (userId: string) => {
@@ -28,8 +27,8 @@ vi.mock('../server/modelAccounts.ts', () => ({
   accountWithPick: (account: { kind: string }, pick?: { provider: string; model?: string }) =>
     pick && pick.provider === account.kind && pick.model ? { ...account, model: pick.model } : account,
 }))
-vi.mock('../server/localAgentRuns.ts', () => ({ localAgentRuns: { online: mocks.online, start: mocks.start } }))
-import { pickModel } from '../server/agentModel.ts'
+vi.mock('../server/models/localAgentRuns.ts', () => ({ localAgentRuns: { online: mocks.online, start: mocks.start } }))
+import { pickModel } from '../server/models/agentModel.ts'
 
 const cliOff = { opencode: { enabled: false, model: 'default', models: [] } }
 mocks.cli.mockResolvedValue(cliOff)
@@ -37,21 +36,8 @@ mocks.cli.mockResolvedValue(cliOff)
 afterEach(() => {
   vi.clearAllMocks()
   mocks.cli.mockResolvedValue(cliOff)
-  unstubAllEnvs()
 })
 describe('local provider routing', () => {
-  it('routes an explicitly configured pilot user through the cloud harness without touching paid API accounts', async () => {
-    stubEnv(
-      'DOOP_GEMINI_CLOUD_WORKERS',
-      JSON.stringify({ alice: { url: 'https://worker.example', token: 'x'.repeat(32) } }),
-    )
-    const model = await pickModel('alice')
-    expect(model).toMatchObject({ provider: 'gemini-cloud', userId: 'alice' })
-    expect(model?.runHarness).toBeTypeOf('function')
-    expect(mocks.preference).not.toHaveBeenCalled()
-    expect(mocks.account).not.toHaveBeenCalled()
-    await expect(model!.run({ system: [], messages: [], tools: [], maxTokens: 1 })).rejects.toThrow('canvas tasks only')
-  })
   it('never falls back to the connected server account when Claude is offline', async () => {
     mocks.preference.mockResolvedValue({ enabled: true, model: 'sonnet' })
     mocks.account.mockResolvedValue({ kind: 'chatgpt', userId: 'alice', connectedAt: 1 })

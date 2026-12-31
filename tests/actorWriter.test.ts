@@ -1,11 +1,12 @@
+import { socketText } from '../server/lib/socketText.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
-import { actors } from '../server/actorClient.ts'
+import { actors } from '../server/canvas/actor/actorClient.ts'
 import type { ActorFrame, ActorSeed, DryRunSettings, RunResult } from '../actors/actor'
-import { seedActorCanvas } from '../server/actorFrames'
-import { unloadHtml } from '../server/frameHtml'
+import { seedActorCanvas } from '../server/canvas/actor/actorFrames'
+import { unloadHtml } from '../server/canvas/frames/frameHtml'
 import type { Canvas } from '../shared/types'
 
 /* How a canvas's actor is filled: seeded once, whole or in parts. And the request ids that make a
@@ -283,7 +284,7 @@ async function openSocket(canvasId: string) {
   const socket = new WebSocket(grant.websocketUrl)
   const messages: { type: string; requestId?: string; changes?: { committed?: { requestId?: string } } }[] = []
   let closedWith: number | undefined
-  socket.on('message', (data) => messages.push(JSON.parse(String(data))))
+  socket.on('message', (data) => messages.push(JSON.parse(socketText(data))))
   socket.on('error', () => {})
   socket.on('close', (code) => (closedWith = code))
   await new Promise<void>((resolve) => socket.once('open', () => resolve()))

@@ -1,17 +1,22 @@
 import { and, eq, isNotNull, sql, type SQLWrapper } from 'drizzle-orm'
-import type { FrameOutline } from '../../storedText.ts'
+import type { FrameOutline } from '../../canvas/frames/storedText.ts'
 import { db } from '../index.ts'
 import { componentRefs, frames } from '../schema.ts'
 
 /** The columns of a frame's row that say what its HTML does, for the row at version `at`. */
-export function outlineColumns({ length, colors, fonts, syncMarker }: FrameOutline, at: number) {
+export function outlineColumns(
+  { length, colors, fonts, syncMarker, importedFrom, verified }: FrameOutline,
+  at: number,
+) {
   return {
     outlineAt: at,
+    placementsAt: verified ? at : null,
     htmlLength: length,
     colors: [...colors],
     /* half a surrogate pair and a NUL: jsonb and text would refuse the whole row */
     fonts: fonts.map((font) => font.replace(/\p{Surrogate}|\0/gu, '')),
     syncMarker: syncMarker?.includes('\0') ? null : (syncMarker ?? null),
+    importedFrom: importedFrom?.includes('\0') ? null : (importedFrom ?? null),
   }
 }
 
@@ -57,10 +62,12 @@ export async function readOutlines(canvasId: string): Promise<Map<string, FrameO
     .select({
       id: frames.id,
       at: frames.outlineAt,
+      placementsAt: frames.placementsAt,
       length: frames.htmlLength,
       colors: frames.colors,
       fonts: frames.fonts,
       syncMarker: frames.syncMarker,
+      importedFrom: frames.importedFrom,
       placed: sql<Record<string, number> | null>`(
         SELECT jsonb_object_agg(${componentRefs.componentId}, ${componentRefs.placed})
         FROM ${componentRefs} WHERE ${componentRefs.frameId} = ${frames.id})`,
@@ -68,16 +75,28 @@ export async function readOutlines(canvasId: string): Promise<Map<string, FrameO
     .from(frames)
     .where(and(eq(frames.canvasId, canvasId), isNotNull(frames.outlineAt)))
   return new Map(
-    rows.map(({ id, at, length, colors, fonts, syncMarker, placed }) => [
+    rows.map(({ id, at, placementsAt, length, colors, fonts, syncMarker, importedFrom, placed }) => [
       id,
       {
         at: at ?? 0,
+        verified: placementsAt === at,
         length: length ?? 0,
         placed: new Map(Object.entries(placed ?? {})),
         colors: colors ?? [],
         fonts: fonts ?? [],
         ...(syncMarker === null ? {} : { syncMarker }),
+        ...(importedFrom === null ? {} : { importedFrom }),
       },
     ]),
   )
+}
+
+/** Mark existing rows only after checking the stored text on a read at that exact version. */
+export async function verifyOutlines(versions: ReadonlyMap<string, number>) {
+  if (!versions.size) return
+  await db.execute(sql`
+    UPDATE ${frames} SET placements_at = updated_at
+    FROM jsonb_each_text(${JSON.stringify(Object.fromEntries(versions))}::jsonb) AS verified
+    WHERE ${frames.id} = verified.key AND ${frames.updatedAt} = verified.value::bigint
+      AND ${frames.outlineAt} = ${frames.updatedAt} AND ${frames.placementsAt} IS DISTINCT FROM ${frames.updatedAt}`)
 }

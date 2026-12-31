@@ -1,11 +1,11 @@
 import { env } from '../env.ts'
-import { landingPageOf } from '../componentLibrary.ts'
+import { landingPageOf } from '../canvas/components/componentLibrary.ts'
 import { canvasPages, openingPageId, pageFrames } from '../../shared/pages.ts'
-import { store } from '../store.ts'
-import * as actions from '../actions.ts'
-import { beginOperation, endOperation } from '../workBudget.ts'
+import { store } from '../canvas/store.ts'
+import * as actions from '../canvas/actions.ts'
+import { beginOperation, endOperation } from '../canvas/workBudget.ts'
 import type { Canvas, Frame } from '../../shared/types.ts'
-import { htmlLoaded } from '../frameHtml.ts'
+import { htmlLoaded } from '../canvas/frames/frameHtml.ts'
 import { type Conn, room, connRole, connectionFor } from './rooms.ts'
 import { send } from './delivery.ts'
 import { framesFor, readyFrames } from './broadcast.ts'
@@ -106,8 +106,6 @@ export function startRoomEviction(): void {
     () => {
       const dropped = store.evictIdle(env.CANVAS_IDLE_MS)
       if (dropped) console.log(`[store] dropped the frame HTML of ${dropped} idle page(s)`)
-      /* after the pages: a canvas's comments go once it is idle */
-      actions.evictIdleComments(env.CANVAS_IDLE_MS)
     },
     Math.min(60_000, Math.max(1_000, env.CANVAS_IDLE_MS / 2)),
   ).unref()

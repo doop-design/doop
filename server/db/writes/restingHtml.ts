@@ -4,22 +4,15 @@ import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
 import { moveFrameMap, rendersFrom, restingMap } from '../../../shared/frameLift.ts'
 import { unpackMap, type FrameMap } from '../../../shared/frameMap.ts'
 import type { FrameVersion } from '../../../shared/types.ts'
-import type compactFrame from '../../compactFrameWorker.ts'
-import { MAX_PARSE_HERE } from '../../frameMaps.ts'
-import { definitionSerial } from '../../frameRest.ts'
-import { frameThread, WORKER_THRESHOLD } from '../../frameThread.ts'
-import { workerOperation, type WorkerReply } from '../../workerOperation.ts'
+import type compactFrame from '../../canvas/frames/compactFrameWorker.ts'
+import { MAX_PARSE_HERE } from '../../canvas/frames/frameMaps.ts'
+import { definitionSerial } from '../../canvas/frames/frameRest.ts'
+import { frameThread, WORKER_THRESHOLD } from '../../canvas/frames/frameThread.ts'
+import { workerOperation, type WorkerReply } from '../../canvas/frames/workerOperation.ts'
 
-/* Frames at rest (server/frameRest.ts): the HTML of a frame's row, and of a version of it,
-   holds each component instance as a reference, rendered from its component when the frame
-   is read. What a frame is stored as depends on its canvas's components, which the store
-   holds: the server hands them over (server/wiring.ts). Without that (a script, a test of
-   persist.ts alone) HTML is stored as given. */
 let components: (canvasId: string) => readonly ComponentDef[] | undefined = () => undefined
 
-/** Store frames at rest as references into these components: `read(canvasId)` is
- *  what the canvas has now, undefined for a canvas whose frames are stored as given (one
- *  the store does not hold, compact storage switched off). */
+/** An undefined component list means store the HTML as supplied. */
 export function restFramesThrough(read: (canvasId: string) => readonly ComponentDef[] | undefined) {
   components = read
 }
@@ -28,12 +21,10 @@ export function restFramesThrough(read: (canvasId: string) => readonly Component
 export const restingComponents = (canvasId: string) => components(canvasId)
 
 /** Is a definition stored as it stands, so that a frame's row may name it? Each backend says
- *  which of its canvases' are (server/canvasBackend.ts). */
+ *  which of its canvases' are (server/canvas/canvasBackend.ts). */
 export type IsStored = (def: ComponentDef) => boolean
 
-/* What HTML with no map was last stored as, by a hash of it and the state of its canvas's
-   definitions: a write that changed no HTML (a move, a rename, a sign-off, a version of the
-   same document) does not parse the frame again. */
+/* Avoid reparsing unchanged HTML on metadata-only writes. Include definition state in the cache key. */
 const MAX_KEPT_RESTING = 300
 const keptResting = new Map<string, string>()
 
@@ -45,7 +36,7 @@ function restingKey(canvasId: string, html: string, defs: readonly ComponentDef[
 /* One worker for every canvas, one frame at a time. Only a frame with no map waits for it: one
    made or rewritten whole, or one whose components have changed since it was read. */
 const compact = frameThread<Parameters<typeof compactFrame>[0], ReturnType<typeof compactFrame>>(
-  new URL('../../compactFrameWorker.ts', import.meta.url),
+  new URL('../../canvas/frames/compactFrameWorker.ts', import.meta.url),
 )
 
 /** What a frame's row holds for some HTML, and how the two line up when that is known. */
@@ -66,20 +57,10 @@ function compactFailed(canvasId: string, html: string, error: unknown): Resting 
   return { html }
 }
 
-/** A frame's HTML as its row keeps it. `prior` lines up an earlier state of the frame with what
- *  was stored for it (server/frameMaps.ts): then only what changed since is converted, here.
- *  Without one the whole frame is, on a worker once it is large, and the save waits its turn
- *  there: a busy worker makes a row late, never another form of it. The definitions may change
- *  meanwhile, and what comes back stands: it is what the frame would have been stored as had
- *  its turn come sooner, and a reference renders from the component as it is when read.
- *
- *  Each conversion is an operation of its own (server/workerOperation.ts). The edit that caused
- *  the save has been answered by now, but its async context reaches here through the save's
- *  timer and queue: charged to it, a conversion that had succeeded was refused for the time the
- *  edit had used.
- *
- *  Never fails a save: over that budget, or on anything the engine trips over, the rendered HTML
- *  is stored, which is always a form a read accepts. */
+/**
+ * Conversion needs a fresh budget because the save queue can inherit the original edit's async context. If
+ * compaction fails, rendered HTML is still a valid storage format.
+ */
 export function atRest(canvasId: string, html: string, stored: IsStored, prior?: FrameMap): Resting | Promise<Resting> {
   const defs = components(canvasId)
   if (!defs || !html) return { html }

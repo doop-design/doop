@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, ApiError, errorMessage, type SyncKeyInfo } from '../../lib/api'
+import type { SyncKeyInfo } from '../../../shared/api/sync'
+import { api, ApiError, errorMessage } from '../../lib/api'
 import { AppIcon } from '../ui/brand-mark'
 import { ImportStepFooter, ImportStepHeader } from '../ImportSources'
 import { posthog } from '../../lib/posthog'
@@ -31,7 +32,7 @@ export function SyncKeysSection({ canvasId, onBack }: { canvasId: string; onBack
     api
       .listSyncKeys(canvasId)
       .then(setKeys)
-      .catch((e) => {
+      .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 403) setForbidden(true)
         setKeys([])
       })

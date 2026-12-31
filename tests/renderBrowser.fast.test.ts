@@ -8,9 +8,9 @@ import {
   isBrowserFailure,
   remoteConnectFailure,
   type RendererTuning,
-} from '../server/renderBrowser.ts'
+} from '../server/render/renderBrowser.ts'
 import { fullFrameRenderScale, MAX_RENDER_PIXELS } from '../shared/exportScale.ts'
-import { renderedHeight } from '../server/renderLimits.ts'
+import { renderedHeight } from '../server/lib/renderLimits.ts'
 
 /* On 2026-11-05 prod's one shared Chromium stopped creating pages while its
    DevTools socket stayed open, and every render timed out for two hours.
@@ -163,6 +163,21 @@ describe('a wedged browser', () => {
     expect(attempts).toBe(2)
     expect(launch).toHaveBeenCalledTimes(2)
     expect(turning.close).toHaveBeenCalled()
+  })
+
+  it('reports the second browser failure without attempting a third render', async () => {
+    const first = fakeBrowser('first')
+    const second = fakeBrowser('second')
+    const { renderer, launch } = rig([first, second])
+    const result = renderer.withPage('rendering', 1_000, async (page) => {
+      const current = label(page) === 'first' ? first : second
+      current.stallContexts = true
+      throw new Error(`Target closed on ${current.label}`)
+    })
+
+    await expect(result).rejects.toThrow('Target closed on second')
+    expect(launch).toHaveBeenCalledTimes(2)
+    expect(renderer.status().active).toBe(0)
   })
 
   it('is replaced once it disconnects', async () => {

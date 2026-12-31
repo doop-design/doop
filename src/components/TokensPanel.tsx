@@ -429,7 +429,7 @@ function TokenModal({
     setError(null)
     try {
       const modeValues = Object.fromEntries(
-        themes.map((theme) => [theme, draft.themes[theme]?.trim() ? draft.themes[theme]!.trim() : null]),
+        themes.map((theme) => [theme, draft.themes[theme]?.trim() ? draft.themes[theme].trim() : null]),
       )
       if (creating) {
         const { results } = await api.createTokens(canvasId, [

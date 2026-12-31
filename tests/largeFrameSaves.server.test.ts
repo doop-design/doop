@@ -3,8 +3,8 @@ import type { ComponentDef } from '../shared/components.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 import { Client, startServer, type Server } from './harness.ts'
 
-/* Saving and creating large frames, from every place that does. The harness makes it an error for one of these to
-   write out or parse a large frame on the main thread (DOOP_WRITE_OUT_GUARD, server/writeOutGuard.ts), where it
+/* Reading, saving and creating large frames, from every place that does. The harness makes it an error for one of these to
+   write out or parse a large frame on the main thread (DOOP_WRITE_OUT_GUARD, server/canvas/frames/writeOutGuard.ts), where it
    would hold up everyone else on the server. */
 
 let server: Server
@@ -169,10 +169,49 @@ it('over MCP', async () => {
   expect((await frameNow(id)).html).toContain('<h1>Set again</h1>')
 })
 
+/** What MCP answered, as the agent reads it. */
+const answerOf = <T>(response: string): T => {
+  const line = response.startsWith('{') ? response : /^data: (.*)$/m.exec(response)![1]!
+  return JSON.parse((JSON.parse(line) as { result: { content: { text: string }[] } }).result.content[0]!.text) as T
+}
+
+it.each([
+  ['of components alone', screen('Read')],
+  ['holding a component’s main', screen('Read', '<header class="own" data-doop-id="own001"><h2>Own</h2></header>')],
+  ['with no component in it', plain('Read')],
+])('read by agents, %s', async (_what, html) => {
+  const { id } = await made(html)
+  if (html.includes('own001')) {
+    const input = { name: 'Own', frameId: id, element: 'own001' }
+    expect((await owner.post(`/api/canvases/${canvas.id}/components`, input)).status).toBe(200)
+  }
+  const { html: shown, updatedAt } = await frameNow(id)
+  interface Read {
+    html: string
+    instances?: { instance_id: string }[]
+  }
+  const read = answerOf<Read>(await tool('get_frame', { frame_id: id }))
+  const full = answerOf<Read>(await tool('get_frame', { frame_id: id, expand_components: true }))
+  expect(read.html).toContain('<h1>Read</h1>')
+  expect(full.html.length).toBeGreaterThan(300_000)
+  expect(full.instances).toEqual(read.instances)
+  expect(read.instances?.length ?? 0).toBe(html.includes(ROW) ? 190 : 0)
+  const file = await fetch(`${server.base}/api/v1/frames/${id}/html`, { headers: { Authorization: `Bearer ${key}` } })
+  expect(file.headers.get('etag')).toBe(`"${updatedAt}"`)
+  expect(await file.text()).toBe(read.html)
+  expect((await api('GET', `/frames/${id}/html?form=rendered`)).text).toBe(full.html)
+  expect(shown).toContain('<h1>Read</h1>')
+  const { instances } = answerOf<Read>(await tool('get_frame', { frame_id: id, inspect_instances: {} }))
+  expect(instances).toHaveLength(html.includes(ROW) ? 20 : 0)
+  if (!instances?.length) return
+  const inspect_instances = { instance_id: read.instances![0]!.instance_id, reset_instance: true }
+  expect(await tool('get_frame', { frame_id: id, inspect_instances })).toContain('overrides_json')
+})
+
 it('streamed over MCP, section by section', async () => {
-  const { id } = await made(screen('Replaced'))
+  const { id, updatedAt } = await made(screen('Replaced'))
   const append = (html_chunk: string, more = {}) => tool('append_frame_html', { frame_id: id, html_chunk, ...more })
-  await append('<!doctype html><html><head></head><body><h1>Streamed</h1>', { start: true })
+  await append('<!doctype html><html><head></head><body><h1>Streamed</h1>', { start: true, version: String(updatedAt) })
   await append(ROW.repeat(190))
   await append('<p>more</p>')
   await append('</body></html>', { done: true })
@@ -365,6 +404,23 @@ it('from a person’s editor', async () => {
   const response = await owner.patch(`/api/frames/${id}`, { html: screen('Pasted over', '<p>x</p>') })
   expect(response.status).toBe(200)
   expect(((await response.json()) as Frame).html).toContain('<h1>Pasted over</h1><p>x</p>')
+})
+
+it('a text typed in it, saved and undone by its id', async () => {
+  for (const html of [screen('Typed'), plain('Typed')]) {
+    const { id, updatedAt } = await made(html)
+    const path = `/api/frames/${id}/elements/typed1`
+    const at = { selector: 'body:nth-of-type(1) > h1:nth-of-type(1)', version: updatedAt }
+    expect((await owner.patch(path, { at })).status).toBe(200)
+    const was = '<h1 data-doop-id="typed1">Summer</h1>'
+    expect((await owner.patch(path, { html: was })).status).toBe(200)
+    const typed = (await frameNow(id)).html
+    expect(typed).toContain(`<body>${was}`)
+    expect(typed.length).toBeGreaterThan(300_000)
+    expect((await owner.patch(path, { html: '<h1>Typed</h1>', was: '<h1>Winter</h1>' })).status).toBe(409)
+    expect((await owner.patch(path, { html: '<h1>Typed</h1>', was })).status).toBe(200)
+    expect((await frameNow(id)).html).toBe(typed.replace('Summer', 'Typed'))
+  }
 })
 
 it('from the design sync', async () => {

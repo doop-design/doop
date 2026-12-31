@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rateLimiter } from '../server/rateLimit.ts'
+import { rateLimiter } from '../server/http/rateLimit.ts'
 
 const WINDOW = 60_000
 
@@ -34,6 +34,16 @@ describe('rateLimiter', () => {
     limiter.take('a', 20_000)
     expect(limiter.retryAfter('a', 30_000)).toBe(30_000)
     expect(limiter.retryAfter('a', 60_000)).toBe(0)
+  })
+
+  it('takes a batch atomically and waits for enough slots to retry the whole batch', () => {
+    const limiter = rateLimiter({ limit: 10, windowMs: WINDOW })
+    expect(limiter.take('a', 0, 3)).toBe(true)
+    expect(limiter.take('a', 10_000, 4)).toBe(true)
+    expect(limiter.take('a', 20_000, 7)).toBe(false)
+    expect(limiter.retryAfter('a', 20_000, 7)).toBe(50_000)
+    expect(limiter.take('a', 20_000, 3)).toBe(true)
+    expect(limiter.take('a', 70_000, 7)).toBe(true)
   })
 
   it('forgets keys whose window has passed', () => {

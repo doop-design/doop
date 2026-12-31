@@ -1,8 +1,10 @@
 /**
  * Reading a Storybook's story index (`index.json`, or v6's `stories.json`) into the components an
  * import offers: one per story title, with the story it is lifted from.
- * Spec: .context/specs/storybook-import.md.
+ * See .context/reference/storybook.md.
  */
+
+import { isRecord } from './isRecord.ts'
 
 export interface StoryEntry {
   id: string
@@ -47,9 +49,6 @@ export function storyUrl(base: URL, storyId: string): string {
   url.searchParams.set('viewMode', 'story')
   return url.href
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
 
 const str = (value: unknown) => (typeof value === 'string' ? value : undefined)
 

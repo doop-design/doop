@@ -1,11 +1,12 @@
+import { socketText } from '../server/lib/socketText.ts'
 import WebSocket from 'ws'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import type { FrameViewPage } from '../shared/frameViews.ts'
 import type { Canvas, Frame, ServerMessage } from '../shared/types.ts'
-import { viewDigest } from '../server/viewDigest.ts'
+import { viewDigest } from '../shared/viewDigest.ts'
 import { Client, startServer, type Server } from './harness.ts'
 
-/* A large frame of components is held as its references (server/frameMaps.ts). Whoever is in
+/* A large frame of components is held as its references (server/canvas/frames/frameMaps.ts). Whoever is in
    its canvas is sent it like any other: whole, and composed for a client that does not compose. */
 
 let server: Server
@@ -42,7 +43,7 @@ afterAll(() => server?.stop())
 async function join(composesFrames: boolean) {
   const messages: ServerMessage[] = []
   const socket = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
-  socket.on('message', (data) => messages.push(JSON.parse(String(data)) as ServerMessage))
+  socket.on('message', (data) => messages.push(JSON.parse(socketText(data)) as ServerMessage))
   await new Promise((resolve) => socket.once('open', resolve))
   const who = { clientId: `room-${Math.random()}`, name: 'Ada', kind: 'user' }
   socket.send(JSON.stringify({ type: 'join', canvasId: canvas.id, ...who, composesFrames }))
@@ -90,7 +91,7 @@ it.each([
   90_000,
 )
 
-/* More text than the server keeps written out (`largeViews`, server/frameHtml.ts): some of these frames are held as
+/* More text than the server keeps written out (`largeViews`, server/canvas/frames/frameHtml.ts): some of these frames are held as
    their references alone. The test server refuses to write one out where it answers a request. */
 it('opens frames nobody has read since they were written', async () => {
   const wide: Canvas = await (await owner.post('/api/canvases', { name: 'Wide' })).json()

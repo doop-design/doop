@@ -8,7 +8,7 @@ import { restingHtml } from '../shared/frameRest.ts'
 import { wakingHtml } from '../shared/frameWake.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import type { Frame } from '../shared/types.ts'
-import { priorState } from '../server/actions/versions.ts'
+import { priorState } from '../server/canvas/actions/versions.ts'
 import {
   deleteFrame,
   dropFrameSaves,
@@ -19,11 +19,11 @@ import {
   saveFrameVersion,
   settleWrites,
 } from '../server/db/persist.ts'
-import { forgetView, unloadHtml } from '../server/frameHtml.ts'
-import { frameMapOf, keepFrameMap, standingMap } from '../server/frameMaps.ts'
-import { beginOperation, onOperation, withinOperation } from '../server/workBudget.ts'
+import { forgetView, unloadHtml } from '../server/canvas/frames/frameHtml.ts'
+import { frameMapOf, keepFrameMap, standingMap } from '../server/canvas/frames/frameMaps.ts'
+import { beginOperation, onOperation, withinOperation } from '../server/canvas/workBudget.ts'
 
-const insert = vi.hoisted(() => vi.fn())
+const insert = vi.hoisted(() => vi.fn<(row: unknown) => void>())
 vi.mock('../server/db/index.ts', async () => {
   const { frameVersions } = await import('../server/db/schema.ts')
   /* the queries the save path makes, all finding nothing */
@@ -43,6 +43,7 @@ vi.mock('../server/db/index.ts', async () => {
     select: () => ({ from: () => ({ where: () => rows }) }),
     delete: () => ({ where: async () => {} }),
     execute: async () => {},
+    transaction: (work: (tx: unknown) => Promise<unknown>) => work(db),
   }
   return { db }
 })

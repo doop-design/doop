@@ -344,7 +344,7 @@ export function TokenBrowser({
             inputSize="auto"
             aria-label={t('colorPicker.search')}
             placeholder={t('colorPicker.search')}
-            className="w-full min-w-0 bg-transparent text-body text-ink outline-none placeholder:text-ink-faint"
+            className="w-full min-w-0 bg-transparent desktop:text-body text-ink outline-none placeholder:text-ink-faint"
             value={query}
             autoFocus
             onChange={(e) => setQuery(e.target.value)}

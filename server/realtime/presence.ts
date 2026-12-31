@@ -1,6 +1,7 @@
-import * as actions from '../actions.ts'
+import * as actions from '../canvas/actions.ts'
 import { colorFor, type Actor, type Presence } from '../../shared/types.ts'
 import { agentKeyOf } from '../../shared/agentIdentity.ts'
+import { swallow } from '../db/writes/lifecycle.ts'
 import { connections } from './rooms.ts'
 import { broadcast } from './broadcast.ts'
 
@@ -32,7 +33,7 @@ export function agentTouch(
      two agents both called "Claude" are two faces */
   const key = agentKeyOf(agent)
   let byKey = agentPresences.get(canvasId)
-  if (!byKey) agentPresences.set(canvasId, (byKey = new Map()))
+  if (!byKey) agentPresences.set(canvasId, (byKey = new Map<string, AgentPresence>()))
   let p = byKey.get(key)
   const isNew = !p
   if (!p) {
@@ -97,7 +98,7 @@ export function expireAgentPresence(now: number): void {
       if (now - p.lastSeen > (p.status ? 60_000 : 20_000)) {
         byKey.delete(key)
         broadcast(canvasId, { type: 'presence:leave', clientId: p.clientId })
-        void actions.endAgentTasks(canvasId, p, p.lastSeen)
+        swallow(actions.endAgentTasks(canvasId, p, p.lastSeen), 'presence.end')
       }
     }
   }

@@ -152,7 +152,7 @@ export const NO_UNDEF_PROBES: LintProbe[] = [
     [undef(4, 'console')],
   ],
   /* a `global` comment declares nothing (ESLint read it, and reported only line 3): a file's globals are listed in
-     .oxlintrc.json */
+     oxlint.config.ts */
   [
     'tools/declared.js',
     '/* global DOMParser */\nnew DOMParser()\nnew XMLSerializer()\n',
@@ -229,11 +229,9 @@ const ENV_READ_REPORTS = [env(1), env(2), env(3), env(4), env(5), env(13)]
 export const PROCESS_ENV_PROBES: LintProbe[] = [
   ['server/reads.ts', ENV_READS, ENV_READ_REPORTS],
   ['server/db/nested/reads.ts', ENV_READS, ENV_READ_REPORTS],
-  /* the three files that may */
+  /* the one file that may */
   ['server/env.ts', ENV_READS, []],
-  ['server/geminiCloudWorker.ts', ENV_READS, []],
-  ['server/geminiCloudWorkerMain.ts', ENV_READS, []],
-  /* only those three, by path */
+  /* only that one, by path */
   ['server/nested/env.ts', ENV_READS, ENV_READ_REPORTS],
   /* and only the server's TypeScript */
   [
@@ -449,7 +447,7 @@ export const ISOLATED_PROBES: LintProbe[] = [
     [outside(3, 'fromThePage', MARKED)],
   ],
   ['server/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
-  ['server/storybook/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
+  ['server/integrations/storybook/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
   ['shared/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
   ['cli/isolatedCalls.ts', ISOLATED_CALLS, ISOLATED_CALL_REPORTS],
   ['server/isolatedMarks.ts', ISOLATED_MARKS, ISOLATED_MARK_REPORTS],

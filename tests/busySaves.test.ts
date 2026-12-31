@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { expectText } from './support/expectText.ts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
 import { api } from '../src/lib/api'
@@ -6,11 +7,12 @@ import { dropComment } from '../src/lib/commentMove'
 import { promptMakeComponent } from '../src/lib/components'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
 import { beginFrameSave } from '../src/lib/frameSaves'
+import { resetLocalEdits } from '../src/lib/localEdits'
 import { useStore } from '../src/lib/store'
 import { noteTheirSave } from '../src/lib/theirSaves'
 
 /* What the editor does with a frame save the server had no time for: a 503 with `Retry-After`, and nothing written
-   (server/retryLater.ts). The server is played by the test, and answers each request when it is told to. */
+   (server/lib/retryLater.ts). The server is played by the test, and answers each request when it is told to. */
 
 const frame: Frame = {
   id: 'frame-1',
@@ -49,9 +51,10 @@ const fieldsOf = ({ body: { actor: _actor, ...fields } }: Request) => fields
 beforeEach(() => {
   requests = []
   version = 10
+  resetLocalEdits()
   openEditorSession('canvas-1')
   vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
-    const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+    const body = JSON.parse(expectText(init.body ?? '{}')) as Record<string, unknown>
     return new Promise<Response>((resolve) => {
       requests.push({
         method: init.method!,
@@ -74,7 +77,7 @@ it('sends a save again until the server takes it', async () => {
   busy(await request(1))
   ;(await request(2)).take()
   expect(await saved).toMatchObject({ html: '<p>mine</p>', updatedAt: 11 })
-  expect(requests.map(fieldsOf)).toEqual(Array(3).fill({ html: '<p>mine</p>' }))
+  expect(requests.map(fieldsOf)).toEqual(Array.from({ length: 3 }, () => ({ html: '<p>mine</p>' })))
 })
 
 it('sends a new frame again until the server takes it', async () => {
@@ -191,7 +194,9 @@ it('sends an instance edit again only during the visit it was made in', async ()
   openEditorSession(frame.canvasId)
   await expect(left).rejects.toThrow()
   expect(requests).toHaveLength(3)
-  expect(requests.map(({ body }) => body.actor)).toEqual(Array(3).fill({ clientId: visit.instanceEditClientId }))
+  expect(requests.map(({ body }) => body.actor)).toEqual(
+    Array.from({ length: 3 }, () => ({ clientId: visit.instanceEditClientId })),
+  )
 })
 
 it('gives up after five tries, with what the server said', async () => {
@@ -280,6 +285,20 @@ it('sends it against that version once its canvas is closed', async () => {
   busy(first)
   const again = await request(1)
   expect(fieldsOf(again)).toEqual({ html: '<p>mine</p>', expectedUpdatedAt: 5 })
+  again.take()
+  await saved
+})
+
+it('sends it against the version this page has saved since, once its canvas is closed', async () => {
+  const before = api.updateFrame(frame.id, { name: 'Mine' })
+  const saved = api.updateFrame(frame.id, { html: '<p>mine</p>' })
+  const [first, second] = [await request(0), await request(1)]
+  first.take()
+  const { updatedAt } = await before
+  editorSession().dispose()
+  busy(second)
+  const again = await request(2)
+  expect(fieldsOf(again)).toEqual({ html: '<p>mine</p>', expectedUpdatedAt: updatedAt })
   again.take()
   await saved
 })

@@ -39,7 +39,7 @@ function installBrowser(file: string): string {
 }
 
 async function detectBrowser(systemBrowser?: string): Promise<string | null> {
-  const { findBrowserPath } = await import('../server/screenshot.ts')
+  const { findBrowserPath } = await import('../server/render/screenshot.ts')
   const access = fs.accessSync.bind(fs)
   vi.spyOn(fs, 'accessSync').mockImplementation((candidate, mode) => {
     if (candidate === systemBrowser) return
@@ -58,7 +58,7 @@ describe('browser detection', () => {
       vi.stubEnv('PROGRAMFILES', undefined)
       vi.stubEnv('PROGRAMFILES(X86)', undefined)
       vi.stubEnv('LOCALAPPDATA', undefined)
-      vi.stubEnv(directoryVariable, config.directories[0]!)
+      vi.stubEnv(directoryVariable, config.directories[0])
       const chrome = installBrowser(path.join(config.directories[0]!, 'Google', 'Chrome', 'Application', 'chrome.exe'))
 
       expect(await detectBrowser()).toBe(chrome)

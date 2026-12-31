@@ -4,7 +4,7 @@ import type { ActorSeed, SeedResult } from '../actors/actor.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
 import type { Canvas } from '../shared/types.ts'
 
-/* Which backend keeps a canvas's design (server/canvasBackend.ts), where the canvas and the server's
+/* Which backend keeps a canvas's design (server/canvas/canvasBackend.ts), where the canvas and the server's
    list of actor canvases do not say the same: while a canvas is being made, copied, or deleted without
    ever having been read. Real rows, and an actor that is played. */
 vi.mock('../server/db/index.ts', async () => {
@@ -19,19 +19,19 @@ const actor = vi.hoisted(() => ({
   /* never answered: nothing here follows an actor */
   accessVersion: () => new Promise<number>(() => {}),
 }))
-vi.mock('../server/actorClient.ts', () => ({ actors: { CanvasActor: { get: () => actor } } }))
+vi.mock('../server/canvas/actor/actorClient.ts', () => ({ actors: { CanvasActor: { get: () => actor } } }))
 
 vi.stubEnv('DURABLE_ACTORS_CONTROL_PLANE_URL', 'http://actors.test')
 const { db } = await import('../server/db/index.ts')
 const t = await import('../server/db/schema.ts')
 const persist = await import('../server/db/persist.ts')
-const { featureFlags } = await import('../server/featureFlags.ts')
-const { store } = await import('../server/store.ts')
-const { runCanvasWrite } = await import('../server/canvasWrites.ts')
-const { transaction } = await import('../server/journal.ts')
-const { backendNamed, backendOf } = await import('../server/canvasBackend.ts')
-const { actorBackend } = await import('../server/actorBackend.ts')
-const { postgresBackend } = await import('../server/postgresBackend.ts')
+const { featureFlags } = await import('../server/accounts/featureFlags.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { runCanvasWrite } = await import('../server/canvas/canvasWrites.ts')
+const { storeRow, transaction } = await import('../server/db/writes/journal.ts')
+const { backendNamed, backendOf } = await import('../server/canvas/canvasBackend.ts')
+const { actorBackend } = await import('../server/canvas/actor/actorBackend.ts')
+const { postgresBackend } = await import('../server/canvas/postgresBackend.ts')
 
 /* with an actor runtime configured, every canvas made here goes on an actor */
 vi.spyOn(featureFlags, 'has').mockReturnValue(true)
@@ -57,7 +57,7 @@ async function rows(canvasId: string) {
   return {
     frameStore: canvas?.frameStore,
     frames: frames.map((frame) => frame.html),
-    components: components.length,
+    components: components.map((component) => component.template),
     tokens: tokens.length,
   }
 }
@@ -81,9 +81,12 @@ it('gives a new canvas to its actor when the operation that makes it commits, no
   })
   expect(backendOf(canvas.id)).toBe(actorBackend)
   persist.saveComponent(canvas.id, button, true)
-  persist.saveToken(canvas.id, ink)
+  await transaction(async () => storeRow(canvas.id, (rows) => persist.saveToken(rows, canvas.id, ink)))
   await persist.settleWrites(() => undefined)
-  expect(await rows(canvas.id)).toEqual({ frameStore: 'actor', frames: [], components: 0, tokens: 0 })
+  expect(await rows(canvas.id)).toEqual({ frameStore: 'actor', frames: [], components: [''], tokens: 0 })
+  persist.deleteComponent(canvas.id, button.id)
+  await persist.settleWrites(() => undefined)
+  expect((await rows(canvas.id)).components).toEqual([])
 })
 
 it('never gives an actor a new canvas whose operation is undone', async () => {
@@ -114,12 +117,17 @@ function copy(id: string, frameStore?: 'actor'): Canvas {
 
 it('stores a copy where the copy says it lives, which no list of canvases knows yet', async () => {
   expect(await persist.saveCanvasCopy(copy('plain'))).toBeUndefined()
-  expect(await rows('plain')).toEqual({ frameStore: null, frames: ['<p>home</p>'], components: 1, tokens: 1 })
+  expect(await rows('plain')).toEqual({
+    frameStore: null,
+    frames: ['<p>home</p>'],
+    components: [button.template],
+    tokens: 1,
+  })
   expect(actor.seed).not.toHaveBeenCalled()
 
   expect(backendOf('on-actor')).toBe(postgresBackend)
   expect(await persist.saveCanvasCopy(copy('on-actor', 'actor'))).toMatchObject({ revision: 1 })
-  expect(await rows('on-actor')).toEqual({ frameStore: 'actor', frames: [''], components: 0, tokens: 0 })
+  expect(await rows('on-actor')).toEqual({ frameStore: 'actor', frames: [''], components: [''], tokens: 0 })
   const [seed] = actor.seed.mock.calls[0]!
   expect(seed.frames.map((frame) => frame.html)).toEqual(['<p>home</p>'])
   expect([seed.components.length, seed.tokens.length]).toEqual([1, 1])

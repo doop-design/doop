@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { buildMcpServer } from '../server/mcp.ts'
-import { listAgentFeedback, recordAgentFeedback } from '../server/agentFeedback.ts'
+import { buildMcpServer } from '../server/agents/mcp.ts'
+import { listAgentFeedback, recordAgentFeedback } from '../server/agents/agentFeedback.ts'
+import { addPeople } from './support/people.ts'
 
 vi.mock('../server/db/index.ts', async () => {
   const { migratedPglite } = await import('./support/pgliteSnapshot.ts')
@@ -12,6 +13,7 @@ vi.mock('../server/db/index.ts', async () => {
 })
 
 async function connectAs(userId: string) {
+  await addPeople(userId)
   const server = buildMcpServer('Test Owner', userId)
   const client = new Client({ name: 'feedback-test-client', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()
@@ -24,6 +26,21 @@ function textOf(result: Awaited<ReturnType<Client['callTool']>>): string {
   const [first] = result.content as { type: string; text?: string }[]
   return first?.text ?? ''
 }
+
+it('offers the two feedback tools without asking agents to relay chat reactions', async ({ onTestFinished }) => {
+  const client = await connectAs('user-feedback-tools')
+  onTestFinished(() => client.close())
+  const { tools } = await client.listTools()
+  const names = tools.map((tool) => tool.name)
+  expect(names).toEqual(expect.arrayContaining(['report_issue', 'share_feedback']))
+  expect(names).not.toContain('pass_on_user_reaction')
+  expect(client.getInstructions()).toContain('report_issue')
+  expect(client.getInstructions()).not.toMatch(/pass_on_user_reaction|exact words/i)
+  for (const tool of tools) {
+    expect(tool.inputSchema.properties ?? {}, tool.name).not.toHaveProperty('user_said')
+    expect(tool.inputSchema.properties ?? {}, tool.name).not.toHaveProperty('user_reaction')
+  }
+})
 
 it('stores what an MCP agent reports, with the account and client it came from', async () => {
   const client = await connectAs('user-report')
@@ -90,6 +107,7 @@ it('rejects an empty message and caps how often one account can report', async (
     ok: false,
     error: 'message must not be empty',
   })
+  await addPeople('user-looping')
   const report = () =>
     recordAgentFeedback({ kind: 'feedback', source: 'mcp', category: 'bug', message: 'again', userId: 'user-looping' })
   for (let i = 0; i < 20; i++) expect((await report()).ok).toBe(true)
@@ -97,14 +115,29 @@ it('rejects an empty message and caps how often one account can report', async (
   expect(blocked.ok).toBe(false)
 })
 
+it('keeps a report made for an account that is gone', async () => {
+  /* the Doop Agent reports as a canvas's owner, and a shared canvas outlives its owner's account */
+  const saved = await recordAgentFeedback({
+    kind: 'issue',
+    source: 'resident',
+    category: 'bug',
+    message: 'nobody left',
+    userId: 'user-gone',
+  })
+  expect(saved.ok).toBe(true)
+  const { reports } = await listAgentFeedback({ q: 'nobody left' })
+  expect(reports).toMatchObject([{ message: 'nobody left', userId: null }])
+})
+
 it('pages through older reports and searches all of them, not just the first page', async () => {
+  await addPeople('user-paging')
   for (let i = 0; i < 5; i++)
     await recordAgentFeedback({
       kind: 'issue',
       source: 'mcp',
       category: 'bug',
       message: `paged report ${i}`,
-      userId: `user-paging-${i}`,
+      userId: 'user-paging',
     })
   /* reports from the same millisecond order by id, so walk the pages rather than assume an order */
   const seen: string[] = []

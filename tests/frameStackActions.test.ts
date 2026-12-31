@@ -2,16 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
 
 /* persistence is not under test: the batch's all-or-nothing is */
-vi.mock('../server/db/persist.ts', () => ({
-  saveTask: () => {},
-  saveActivity: () => {},
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const settings = await import('../server/canvas/canvasSettings.ts')
 
 const user: Actor = { name: 'kevin', kind: 'user', color: '#000' }
 let canvasId: string
@@ -72,7 +67,7 @@ describe('restackFrames', () => {
 
   it('keeps an explicit z when a frame changes page (undoing a page move)', () => {
     const canvas = store.getCanvas(canvasId)!
-    store.setPages(canvasId, [...(canvas.pages ?? []), { id: 'p2', name: 'Page 2' }])
+    settings.setPages(canvasId, [...(canvas.pages ?? []), { id: 'p2', name: 'Page 2' }])
     const a = actions.createFrame(canvasId, { name: 'a', z: 5 }, user)!
     actions.createFrame(canvasId, { name: 'b', z: 10 }, user)
     actions.updateFrame(a.id, { pageId: 'p2' }, user)

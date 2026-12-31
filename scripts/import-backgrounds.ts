@@ -1,28 +1,12 @@
-/**
- * Background library importer — bulk-loads a folder of images into the
- * backgrounds table (the search_backgrounds catalog) and object storage.
- *
- * Runs against the database this process is configured for: DATABASE_URL,
- * or the local PGlite under ./data when unset. Per image it does what an
- * admin upload does (server/backgrounds.ts createBackground): skip locked
- * preview tiles, re-encode a display WebP and a thumbnail, describe with
- * Claude vision, upload, insert. Images already in the table (by content
- * hash) are skipped, so a crashed run resumes where it stopped.
- *
- * --tags <file.json> skips the model: a map of source sha1 → the tag
- * fields, for hand-curated libraries (files missing from the map are
- * skipped). Without a tags file and without ANTHROPIC_API_KEY, rows are
- * created disabled with blank tags for someone to fill in later.
- *
- * Usage: node --env-file-if-exists=.env scripts/import-backgrounds.ts <folder> [--limit N] [--tags tags.json]
- */
+// node --env-file-if-exists=.env scripts/import-backgrounds.ts <folder> [--limit N] [--tags tags.json]
+// A tags file maps source SHA-1 hashes to tags. Images missing from that file are skipped.
 
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { initDb } from '../server/db/index.ts'
-import * as backgrounds from '../server/backgrounds.ts'
-import type { BackgroundTags } from '../server/backgrounds.ts'
+import * as backgrounds from '../server/assets/backgrounds.ts'
+import type { BackgroundTags } from '../server/assets/backgrounds.ts'
 
 const CONCURRENCY = 4
 
@@ -72,8 +56,8 @@ async function importOne(file: string, opts: Options): Promise<void> {
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
   await initDb()
-  await backgrounds.initBackgrounds()
-  const known = new Set(backgrounds.listBackgrounds().map((e) => e.source))
+  await backgrounds.seedBackgrounds()
+  const known = await backgrounds.knownSources()
 
   const files = readdirSync(opts.folder)
     .filter((f) => /\.(png|jpe?g|webp)$/i.test(f))
@@ -98,11 +82,11 @@ async function main() {
     }
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, worker))
-  console.log(`done: ${backgrounds.listBackgrounds().length} in the library, ${failed} failed`)
+  console.log(`done: ${(await backgrounds.knownSources()).size} in the library, ${failed} failed`)
   process.exit(0)
 }
 
-main().catch((e) => {
+main().catch((e: unknown) => {
   console.error(e)
   process.exit(1)
 })

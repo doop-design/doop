@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { api, errorMessage, type LibraryUpdateReport } from '../lib/api'
+import { useMutation } from '@tanstack/react-query'
+import type { LibraryUpdateReport } from '../../shared/api/components'
+import { api, errorMessage } from '../lib/api'
 import { trackComponentInteraction } from '../lib/componentEvents'
 import { useT } from '../lib/i18n'
 import { useStore } from '../lib/store'
@@ -11,14 +13,13 @@ import { Button } from './ui/button'
  * of the workspace using it. Publishing never does this, so it is its own
  * button behind a confirmation that says how many canvases it reaches and what
  * happens to their approved frames, and it reports what it did.
- * Spec: .context/specs/workspace-component-library.md.
+ * See .context/reference/component-libraries.md.
  */
 export function UpdateEverywhereButton({
   canvasId,
   count,
   variant,
   className,
-  onDone,
   onNotice,
 }: {
   /** the library canvas */
@@ -27,13 +28,11 @@ export function UpdateEverywhereButton({
   count: number
   variant?: 'brand'
   className?: string
-  onDone?: (report: LibraryUpdateReport) => void
   /** where the outcome is said, on a page without the canvas's notices (the Workspace page's toast) */
   onNotice?: (text: string) => void
 }) {
   const t = useT()
   const [asking, setAsking] = useState(false)
-  const [busy, setBusy] = useState(false)
   const notice = (text: string) => (onNotice ? onNotice(text) : useStore.getState().pushNotice(text))
 
   const summary = (report: LibraryUpdateReport) => {
@@ -46,19 +45,11 @@ export function UpdateEverywhereButton({
     ].join(' · ')
   }
 
-  const run = async () => {
-    trackComponentInteraction('update_everywhere')
-    setBusy(true)
-    try {
-      const report = await api.updateLibraryEverywhere(canvasId)
-      notice(summary(report))
-      onDone?.(report)
-    } catch (error) {
-      notice(errorMessage(error, t('components.libraryEverywhereFailed')))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const update = useMutation({
+    mutationFn: () => api.updateLibraryEverywhere(canvasId),
+    onSuccess: (report) => notice(summary(report)),
+    onError: (error) => notice(errorMessage(error, t('components.libraryEverywhereFailed'))),
+  })
 
   return (
     <>
@@ -66,11 +57,11 @@ export function UpdateEverywhereButton({
         size="sm"
         variant={variant}
         className={className}
-        disabled={busy}
+        disabled={update.isPending}
         onClick={() => setAsking(true)}
         data-library-update-everywhere
       >
-        {busy ? t('components.libraryUpdating') : t('components.libraryEverywhere')}
+        {update.isPending ? t('components.libraryUpdating') : t('components.libraryEverywhere')}
       </Button>
       <ConfirmDialog
         open={asking}
@@ -78,7 +69,10 @@ export function UpdateEverywhereButton({
         title={t('components.libraryEverywhereTitle', { count })}
         description={t('components.libraryEverywhereBody')}
         confirmLabel={t('components.libraryEverywhere')}
-        onConfirm={() => void run()}
+        onConfirm={() => {
+          trackComponentInteraction('update_everywhere')
+          update.mutate()
+        }}
       />
     </>
   )

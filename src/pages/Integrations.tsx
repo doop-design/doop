@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { CanvasMeta } from '../../shared/types'
 import type { Automation } from '../../shared/automations'
-import { api, type IntegrationsStatus } from '../lib/api'
+import type { IntegrationsStatus } from '../../shared/api/integrations'
+import { api } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { connectIntegration } from '../lib/integrationConnect'
 import { AppIcon } from '../components/ui/brand-mark'
@@ -40,7 +40,6 @@ function readNotice(): { tone: 'error' | 'success'; text: string } | null {
 export function Integrations() {
   const t = useT()
   const [status, setStatus] = useState<IntegrationsStatus | null>(null)
-  const [canvases, setCanvases] = useState<CanvasMeta[]>([])
   const [automations, setAutomations] = useState<Automation[]>([])
   const [busy, setBusy] = useState(false)
   const [confirmDisconnect, setConfirmDisconnect] = useState<Disconnectable | null>(null)
@@ -53,7 +52,6 @@ export function Integrations() {
 
   useEffect(() => {
     api.integrations().then(setStatus).catch(console.error)
-    api.listCanvases().then(setCanvases).catch(console.error)
     api.listAutomations().then(setAutomations).catch(console.error)
     if (notice) history.replaceState(null, '', location.pathname)
   }, [notice])
@@ -107,7 +105,7 @@ export function Integrations() {
 
   return (
     <DashLayout className={railLayout}>
-      <AppRail active="integrations" canvases={canvases} />
+      <AppRail active="integrations" />
       <DashMain className="[background:var(--paper)]">
         <DashHeader variant="bare">
           <span className="flex-1" />

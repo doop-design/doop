@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { LoadedContent } from '../server/canvasContent.ts'
+import type { LoadedContent } from '../server/canvas/canvasContent.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import type { Canvas } from '../shared/types.ts'
 
-/* store.loadContent and store.loadOthers: a canvas whose components live in its actor must
+/* store.loadContent and store.content.loadOthers: a canvas whose components live in its actor must
    load or fail loudly; a canvas it only reads from (a library) that cannot be read is left
    out; and nothing is worked out again for a canvas that is loaded with its reach. */
 
@@ -12,8 +12,8 @@ const actorsHold = new Map<string, LoadedContent | Error>()
 const reads: string[] = []
 
 /* a canvas not in memory has no row here */
-vi.mock('../server/db/persist.ts', () => ({ readCanvas: async () => undefined }))
-vi.mock('../server/actorContent.ts', () => ({
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/canvas/actor/actorContent.ts', () => ({
   loadActorContent: (canvasId: string) => {
     reads.push(canvasId)
     const held = actorsHold.get(canvasId)
@@ -21,12 +21,12 @@ vi.mock('../server/actorContent.ts', () => ({
   },
 }))
 
-vi.mock('../server/auth.ts', () => ({}))
-vi.mock('../server/workspaces.ts', () => ({ linkSharingAllowed: () => true }))
-vi.mock('../server/componentThumbnails.ts', () => ({}))
-const { publishedCanvas } = await import('../server/community.ts')
-const { store } = await import('../server/store.ts')
-const { CanvasContentNotLoadedError } = await import('../server/canvasContent.ts')
+vi.mock('../server/accounts/auth.ts', () => ({}))
+vi.mock('../server/workspaces/workspaces.ts', () => ({ linkSharingAllowed: () => true }))
+vi.mock('../server/render/componentThumbnails.ts', () => ({}))
+const { publishedCanvas } = await import('../server/canvas/routes/community.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { CanvasContentNotLoadedError } = await import('../server/canvas/canvasContent.ts')
 
 const def = (id: string) => ({ id, name: id, rev: 1, history: [] }) as unknown as ComponentDef
 const holds = (...ids: string[]): LoadedContent => ({ components: ids.map(def), tokens: [], themes: undefined })
@@ -48,8 +48,8 @@ beforeEach(() => {
   reach.mockReset()
   store.canvases.clear()
   store.init([source('page'), source('library'), source('away')])
-  store.reachChanged()
-  store.setContentReach(reach)
+  store.content.reachChanged()
+  store.content.setReach(reach)
   actorsHold.set('page', holds('Card'))
   actorsHold.set('library', holds('Button'))
   actorsHold.set('away', new Error('fetch failed'))
@@ -94,7 +94,7 @@ it('works nothing out for a canvas that is loaded with its reach, until its reac
   /* it links a component from another canvas: that canvas is read with it from now on */
   reach.mockReturnValue(['library', 'away'])
   actorsHold.set('away', holds('Badge'))
-  store.reachChanged('page')
+  store.content.reachChanged('page')
   await store.loadContent('page')
   expect(reach).toHaveBeenCalledTimes(2)
   expect(store.contentLoaded('away')).toBe(true)
@@ -107,7 +107,7 @@ it('fails the load of the canvas itself when its own actor is away', async () =>
 })
 
 it('reads other canvases for a caller that can do without one, or that cannot', async () => {
-  expect(await store.loadOthers(['library', 'away', 'gone'], { tolerant: true })).toEqual(new Set(['away']))
+  expect(await store.content.loadOthers(['library', 'away', 'gone'], { tolerant: true })).toEqual(new Set(['away']))
   expect(store.contentLoaded('library')).toBe(true)
-  await expect(store.loadOthers(['away'], { tolerant: false })).rejects.toThrow('fetch failed')
+  await expect(store.content.loadOthers(['away'], { tolerant: false })).rejects.toThrow('fetch failed')
 })

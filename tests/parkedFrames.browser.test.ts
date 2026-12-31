@@ -1,9 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
+import { pageOpened } from './canvasPageFixture'
 import { MAX_ZOOM } from '../src/lib/layoutZoom'
 import type { ElementComment, Frame } from '../shared/types'
+
+declare const window: typeof globalThis.window & { farLoads: number }
 
 /* A frame far off screen is parked (useParkedFrames): its iframe waits outside the world the camera moves, laid out
    at its own size, and comes back as it was, never reloaded. */
@@ -76,6 +79,7 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     /* the stage is 1200 wide: `far` arrives more than two stages to the right, parked before it is ever placed */
     await seed([frame('near', 0), frame('far', 4000)])
     await page.waitForSelector('iframe[title="far"]')
+    await pageOpened(page)
   }
 
   beforeEach(async () => {
@@ -99,7 +103,7 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
       `[data-frame-home="${id}"]`,
       (home) => getComputedStyle(home.closest('[data-frame-box]')!).display !== 'none',
     )
-  const doc = async (id: string) => (await (await page.$(`iframe[title="${id}"]`))!.contentFrame())!
+  const doc = async (id: string) => await (await page.$(`iframe[title="${id}"]`))!.contentFrame()
   const output = async (id: string) => (await doc(id)).$eval('output', (el) => el.textContent)
   const pin = () =>
     page.$eval(`[data-comment-pin]:has(> ${PIN_BUTTON})`, (el) => {
@@ -205,9 +209,8 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     await expect.poll(pin).toEqual({ x: 145, y: 87 })
     /* a document loaded again would fire its iframe's load event */
     await page.evaluate(() => {
-      const win = window as unknown as { farLoads: number }
-      win.farLoads = 0
-      document.querySelector('iframe[title="far"]')!.addEventListener('load', () => (win.farLoads += 1))
+      window.farLoads = 0
+      document.querySelector('iframe[title="far"]')!.addEventListener('load', () => (window.farLoads += 1))
     })
 
     /* onto `far`, which puts `near` more than a stage off to the left */
@@ -217,7 +220,7 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     expect(await parked('near')).toBe(true)
     expect(await pin()).toEqual({ x: 145, y: 87 })
     expect(await output('far')).toBe('600')
-    expect(await page.evaluate(() => (window as unknown as { farLoads: number }).farLoads)).toBe(0)
+    expect(await page.evaluate(() => window.farLoads)).toBe(0)
   })
 
   it('keeps the document in the viewport until the frame reaches the stage, even when its title is near', async () => {

@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react'
-import {
-  api,
-  ApiError,
-  errorMessage,
-  type GithubConnectionInfo,
-  type InstallationRepo,
-  type RepoManifest,
-} from '../../lib/api'
+import type { GithubConnectionInfo, InstallationRepo, RepoManifest } from '../../../shared/api/github'
+import { api, ApiError, errorMessage } from '../../lib/api'
+import { urlOf } from '../../lib/apiUrl'
 import { AppIcon } from '../ui/brand-mark'
 import { ImportStepFooter, ImportStepHeader } from '../ImportSources'
 import { posthog } from '../../lib/posthog'
@@ -55,7 +50,7 @@ export function GithubSection({
     api
       .listGithubConnections(canvasId)
       .then(setConnections)
-      .catch((e) => {
+      .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 403) setForbidden(true)
         setConnections([])
       })
@@ -71,11 +66,11 @@ export function GithubSection({
     api
       .listInstallationRepos(canvasId, installPass)
       .then(setPickerRepos)
-      .catch((e) => failed(e, translate('canvas.errListRepos')))
+      .catch((e: unknown) => failed(e, translate('canvas.errListRepos')))
   }, [canvasId, installPass])
 
   function failed(caught: unknown, fallback: string) {
-    setError(caught instanceof ApiError ? String(caught.body.error ?? fallback) : fallback)
+    setError(errorMessage(caught, fallback))
     setBusy(null)
   }
 
@@ -248,7 +243,11 @@ export function GithubSection({
             {!unconnectedRepos.length && <Note>{t('canvas.allConnected')}</Note>}
             <div className="flex items-center gap-3 pt-1">
               <Button variant="bare" size="inline" className="text-ink-faint" asChild>
-                <a href={`/api/canvases/${canvasId}/github/app/install`} target="_blank" rel="noreferrer">
+                <a
+                  href={urlOf('GET /api/canvases/:id/github/app/install', { id: canvasId })}
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   {t('canvas.addRepos')}
                 </a>
               </Button>

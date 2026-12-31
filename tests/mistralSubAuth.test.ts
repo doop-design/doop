@@ -1,3 +1,4 @@
+import { expectText } from './support/expectText.ts'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
 /* The OAuth client id is read at module load, so set it before importing the
@@ -34,7 +35,7 @@ vi.mock('../server/db/index.ts', () => ({
           const rows = storedRow.current
             ? [
                 {
-                  ...(storedRow.current as object),
+                  ...storedRow.current,
                   ...(fields?.sealedRefreshToken ? { sealedRefreshToken: 'sealed-refresh-token' } : {}),
                 },
               ]
@@ -46,9 +47,9 @@ vi.mock('../server/db/index.ts', () => ({
   },
 }))
 
-let modelAccounts: typeof import('../server/modelAccounts.ts')
+let modelAccounts: typeof import('../server/models/modelAccounts.ts')
 beforeAll(async () => {
-  modelAccounts = await import('../server/modelAccounts.ts')
+  modelAccounts = await import('../server/models/modelAccounts.ts')
 })
 
 afterEach(() => {
@@ -150,7 +151,7 @@ it('refreshes a mistral-sub account by its refresh token and stores the new id t
   const tokenCall = fetch.mock.calls.find(([url]) => String(url).includes('oauth2/token')) as
     | [string, RequestInit]
     | undefined
-  expect(String(tokenCall?.[1].body)).toContain('grant_type=refresh_token')
+  expect(expectText(tokenCall?.[1].body)).toContain('grant_type=refresh_token')
   expect(writes[0]).toMatchObject({ accessToken: fresh, refreshToken: 'rt-2' })
 })
 
@@ -388,7 +389,7 @@ it('rejects a missing pinned workspace without saving another tenant', async () 
 })
 
 it.each([429, 500, 503])('does not ask for a reconnect after an issuer %s', async (status) => {
-  const { ModelAuthError } = await import('../server/openaiAgent.ts')
+  const { ModelAuthError } = await import('../server/models/openaiAgent.ts')
   const account = {
     userId: `transient-${status}`,
     kind: 'mistral-sub' as const,
@@ -470,7 +471,7 @@ it('keeps simultaneous ChatGPT and Le Chat sign-ins separate, including bare cod
   await modelAccounts.completeChatgptAuth(user, 'openai-code')
   await modelAccounts.completeMistralSubAuth(user, 'mistral-code')
   for (const [url, init] of fetch.mock.calls.filter(([url]) => /oauth2?\/token/.test(String(url)))) {
-    const form = new URLSearchParams(String(init?.body))
+    const form = new URLSearchParams(expectText(init?.body))
     const start = new URL(String(url).includes('oauth2') ? mistral.url : chatgpt.url)
     const { createHash } = await import('node:crypto')
     expect(createHash('sha256').update(form.get('code_verifier')!).digest('base64url')).toBe(
