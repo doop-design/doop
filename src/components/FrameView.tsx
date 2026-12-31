@@ -18,6 +18,8 @@ import { useFrameSelection } from './frame/useFrameSelection'
 import { useFrameEditing } from './frame/useFrameEditing'
 import { useFrameMenu } from './frame/useFrameMenu'
 import { useFrameLinks } from './frame/useFrameLinks'
+import { useFrameInteraction } from './frame/useFrameInteraction'
+import { FrameInteractRail } from './frame/FrameInteractRail'
 
 export { FrameFailed, HiddenFrameView } from './frame/FrameFallbacks'
 
@@ -38,6 +40,7 @@ export const FrameView = memo(function FrameView({
 }) {
   const surfaceRef = useRef<HTMLDivElement>(null)
   const selected = useStore((s) => s.selectedIds.includes(frame.id))
+  const interacting = useStore((s) => s.interactingId === frame.id)
   const contextMenuOpen = useStore((s) => s.ctxMenu?.frameId === frame.id)
   /* space held: the shield stays up even in edit mode, so the press reaches
      the Stage and pans instead of vanishing into the editable iframe */
@@ -64,6 +67,7 @@ export const FrameView = memo(function FrameView({
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const runtime = useFrameSession({ frame, layoutZoom, iframeRef, surfaceRef })
   const { session } = runtime
+  useFrameInteraction({ frameId: frame.id, session, iframeRef, interacting })
   const elementMove = useElementMove(frame, session, layoutZoom)
   const openThread = useStore((s) => {
     const thread = s.openCommentThreadId && s.comments.find((c) => c.id === s.openCommentThreadId)
@@ -100,6 +104,7 @@ export const FrameView = memo(function FrameView({
       elementMove.moving ||
       resizing ||
       !!frame.locked ||
+      interacting ||
       tool === 'hand' ||
       tool === 'zoom',
   })
@@ -146,7 +151,7 @@ export const FrameView = memo(function FrameView({
     onFollowLink,
     hover,
     hitAt,
-    enabled: tool === 'select' && !editing && !panMode && !shape,
+    enabled: tool === 'select' && !editing && !panMode && !shape && !interacting,
     moving: dragging || elementMove.moving || resizing,
   })
 
@@ -183,6 +188,7 @@ export const FrameView = memo(function FrameView({
         !shapeMoving &&
         !editing &&
         !shape &&
+        !interacting &&
         /* the badge's layer paints above the whole world, so it would sit
                on top of this frame's composer (an open thread is in a layer
                above the badges) */
@@ -196,8 +202,10 @@ export const FrameView = memo(function FrameView({
           editors={editors}
           stream={stream}
           stack={lifted ? stack : undefined}
-          cursor={duping || dupKeyHeld ? DUP_CURSOR : undefined}
-          onPointerDown={(e) => startDrag(e, 'title')}
+          cursor={interacting ? undefined : duping || dupKeyHeld ? DUP_CURSOR : undefined}
+          onPointerDown={(e) => {
+            if (!interacting) startDrag(e, 'title')
+          }}
           onHover={setNameHovered}
         />
       )}
@@ -216,6 +224,7 @@ export const FrameView = memo(function FrameView({
         fileDragging={fileDragging}
         moving={elementMove.moving}
         remoteEditor={!!remoteEditor}
+        interacting={interacting}
       />
       {/* everything drawn over the frame rather than in it: selection ring,
               element outlines, grips, comments and the text formatting bar. While
@@ -234,20 +243,33 @@ export const FrameView = memo(function FrameView({
         hover={hover}
         linkHovered={!!links.linkHovered}
         resizing={resizing}
+        interacting={interacting}
         onResizing={(on) => {
           if (on) clearHover()
           setResizing(on)
         }}
       >
-        <FrameComments
-          frame={frame}
-          session={session}
-          openThread={openThread}
-          composer={showPopover ? composer : null}
-          editing={showPopover && editing}
-          onComposed={selection.dropPick}
-        />
+        {!interacting && (
+          <FrameComments
+            frame={frame}
+            session={session}
+            openThread={openThread}
+            composer={showPopover ? composer : null}
+            editing={showPopover && editing}
+            onComposed={selection.dropPick}
+          />
+        )}
       </FrameOverlays>
+      {selected &&
+        !interacting &&
+        !editing &&
+        !shape &&
+        !dragging &&
+        !elementMove.moving &&
+        !stream &&
+        !!frame.html &&
+        !isCanvasElement(frame.html) && <FrameInteractRail frame={frame} interacting={false} />}
+      {selected && interacting && !isCanvasElement(frame.html) && <FrameInteractRail frame={frame} interacting />}
     </div>
   )
 })

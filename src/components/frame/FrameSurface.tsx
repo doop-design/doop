@@ -32,6 +32,7 @@ interface SurfaceProps extends FrameLayerProps {
   fileDragging: boolean
   moving: boolean
   remoteEditor: boolean
+  interacting: boolean
 }
 
 /** Keep the iframe and its parking slot mounted across selection, zoom and document changes. */
@@ -55,6 +56,7 @@ export function FrameSurface({
   moving,
   streaming,
   remoteEditor,
+  interacting,
 }: SurfaceProps) {
   const standalone = isCanvasElement(frame.html)
   const { session, homeRef, ready, syncCursor, bleed } = runtime
@@ -96,18 +98,23 @@ export function FrameSurface({
      duplicate arrow) or the Stage's for the tool (grab, comment, zoom). Sent
      again whenever the document boots, which starts with no cursor. */
   useEffect(() => {
-    if (ready) syncCursor()
-  }, [ready, syncCursor, surfaceCursor, tool, panMode, editing])
+    if (!ready) return
+    /* interacting shows the design's own cursors, as the prototype player does */
+    if (interacting) session.setCursor('')
+    else syncCursor()
+  }, [ready, syncCursor, session, surfaceCursor, tool, panMode, editing, interacting])
   /* the Stage changes its cursor without this frame re-rendering (⌥ turning
      the Zoom tool's magnifier to zoom-out, the Path tool's pen badges, a pan
      grabbing), always through its own classes: follow those too */
   useEffect(() => {
     const stage = surfaceRef.current?.closest('.stage')
     if (!ready || !stage) return
-    const watch = new MutationObserver(syncCursor)
+    const watch = new MutationObserver(() => {
+      if (!interacting) syncCursor()
+    })
     watch.observe(stage, { attributes: true, attributeFilter: ['class'] })
     return () => watch.disconnect()
-  }, [ready, syncCursor, surfaceRef])
+  }, [ready, syncCursor, surfaceRef, interacting])
 
   return (
     <>
@@ -174,7 +181,7 @@ export function FrameSurface({
         onPointerCancel={cancelLink}
         onPointerUp={finishLink}
         onDoubleClick={(e) => {
-          if (isLinkClick(e)) return
+          if (interacting || isLinkClick(e)) return
           void enterElementEdit(designPoint(e, e.currentTarget, frame.rotation))
         }}
         onPointerMove={onPointerMove}
@@ -229,8 +236,8 @@ export function FrameSurface({
               width: frame.width + 2 * bleed,
               height: frame.height + 2 * bleed,
               ...(imageShown ? { opacity: 0 } : null),
-              /* while editing, the document takes the pointer back */
-              ...(bleed ? { pointerEvents: editing ? 'auto' : 'none' } : null),
+              /* while editing or interacting, the document takes the pointer back */
+              ...(bleed ? { pointerEvents: editing || interacting ? 'auto' : 'none' } : null),
               ...(FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
                 ? null
                 : { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }),
@@ -253,9 +260,9 @@ export function FrameSurface({
           </div>
         )}
         {/* shield keeps pointer events on the canvas, not the iframe;
-            lifted while editing so clicks land in the editable document,
-            but not under a file drag, whose drop belongs to the canvas */}
-        {(!editing || panMode || fileDragging || (tool !== 'select' && tool !== 'text')) && (
+            lifted while editing or interacting so clicks land in the live
+            document, but not under a file drag, whose drop belongs to the canvas */}
+        {(!(editing || interacting) || panMode || fileDragging || (tool !== 'select' && tool !== 'text')) && (
           <div className="absolute inset-0" />
         )}
       </div>

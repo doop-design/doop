@@ -38,6 +38,8 @@ declare global {
       frameHtml: (id: string) => string
       /** the canvas tool in use */
       tool: () => string
+      /** the frame the person is interacting with in place, if any */
+      interacting: () => string | null
       /** the failed edits reported so far, as analytics would get them */
       editFailures: EditFailure[]
       /** a pan to the right that takes effect at once, where a wheel's waits for the next animation frame */

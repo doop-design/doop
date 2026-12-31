@@ -14,6 +14,7 @@ export function useSpacePan() {
     }
     /* WebKit hides the pointer on handled key repeats. Cancel Space only when needed to prevent scrolling. */
     function startPan(e: KeyboardEvent) {
+      if (useStore.getState().interactingId) return
       const focused = document.activeElement && document.activeElement !== document.body
       if (focused || spaceWouldScroll(lastPressed, e.shiftKey)) e.preventDefault()
       if (!useStore.getState().panMode) useStore.getState().setPanMode(true)

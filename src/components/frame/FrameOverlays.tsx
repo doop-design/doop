@@ -38,6 +38,7 @@ interface OverlayProps extends FrameLayerProps {
   hover: HoverHit | null
   linkHovered: boolean
   resizing: boolean
+  interacting: boolean
   onResizing: (value: boolean) => void
   children: ReactNode
 }
@@ -61,13 +62,14 @@ export function FrameOverlays({
   hover,
   linkHovered,
   resizing,
+  interacting,
   onResizing,
   children,
 }: OverlayProps) {
   const { shellSel, picked, primary, shellPicked, shellLocked } = selection
   const { shape, closeShape } = edit
   const { dragging, shapeMoving, startRotate } = drag
-  const showElements = !editing && !shape && !dragging && !elementMove.moving
+  const showElements = !editing && !shape && !dragging && !elementMove.moving && !interacting
   /* the hover outline is for what the pointer could pick: an element already
      picked wears its selection hairline, and the hover's blue wash on top of
      it would tint a picked root wrapper's whole frame. A standalone element's
@@ -129,7 +131,7 @@ export function FrameOverlays({
         )}
         {/* Isolate the hover from the floating controls, then keep the solid
             tint separate from the outline and tag that change with zoom. */}
-        {hover && hoverRect && !linkHovered && !hoverOnSelected && showElements && !resizing && (
+        {hover && hoverRect && !linkHovered && !hoverOnSelected && showElements && !resizing && !interacting && (
           <div className="absolute inset-0 z-[4] will-change-transform">
             {/* the wash stays inside the frame: a root element taller or
                     wider than its frame (a page whose content runs past the
@@ -213,7 +215,8 @@ export function FrameOverlays({
         !shellLocked &&
         !readOnly &&
         !shape &&
-        !editing && (
+        !editing &&
+        !interacting && (
           <FrameResizeHandles
             rotation={frame.rotation ?? 0}
             onStart={(e, handle) => startDrag(e, handle)}

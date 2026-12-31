@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CanvasDialogs } from '../components/canvas/CanvasDialogs'
 import { CanvasPanels, PhoneSheets } from '../components/canvas/CanvasPanels'
 import { CanvasTopBar } from '../components/canvas/CanvasTopBar'
@@ -22,6 +22,7 @@ import { useCanvasDrop } from '../hooks/use-canvas-drop'
 import { useCanvasKeyboard } from '../hooks/use-canvas-keyboard'
 import { readCanvasLayout, subscribeCanvasLayout, useCanvasLayout } from '../hooks/use-mobile'
 import { fileImportError, hasIncoming, pasteFilesCentered, splitIncoming } from '../lib/frameClipboard'
+import { stopInteract } from '../lib/frameInteraction'
 import { createCenteredFrame } from '../lib/framePlacement'
 import { t as translate, useT } from '../lib/i18n'
 import { navigate } from '../lib/navigate'
@@ -103,6 +104,9 @@ export function CanvasPage({
   const storeNotice = useStore((s) => s.notice)
   const updateReady = useStore((s) => s.updateReady)
 
+  useEffect(() => {
+    if (presenting) stopInteract()
+  }, [presenting])
   useCanvasKeyboard(presenting)
   useCanvasClipboard(canvasId, setToast)
   useCanvasDrop(canvasId, setToast)
