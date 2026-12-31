@@ -245,7 +245,7 @@ function parseElementAttributes(
   const local = parseTransform(attrs.transform) ?? IDENTITY
   const matrix = multiply(parentMatrix, local)
   const fillRule = resolveFillRule(attrs, inheritedFillRule)
-  let subpaths: Subpath[] | null = null
+  let subpaths: Subpath[] | null
 
   switch (tag) {
     case 'path':
@@ -376,7 +376,7 @@ function parsePrimitive(input: VectorPrimitiveInput): ParsedShape[] {
     return subpaths ? [{ subpaths, fillRule: 'nonzero' }] : []
   }
 
-  let subpaths: Subpath[] | null = null
+  let subpaths: Subpath[] | null
   let fillRule: FillRule = 'nonzero'
   switch (input.type) {
     case 'rect': {
