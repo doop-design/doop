@@ -13,7 +13,32 @@ interface Held {
 let held: Held | null = null
 let told = false
 
+function running(): Held {
+  const animations = document
+    .getAnimations()
+    .filter((animation) => animation.playState === 'running' && animation.playbackRate !== 0)
+    .map((animation) => ({ animation, rate: animation.playbackRate }))
+  for (const { animation } of animations) animation.playbackRate = 0
+  /* an SVG's animations run on its outermost <svg>'s clock */
+  const svgs = [...document.querySelectorAll('svg')].filter(
+    (svg) => !svg.parentElement?.closest('svg') && !svg.animationsPaused(),
+  )
+  for (const svg of svgs) svg.pauseAnimations()
+  return { animations, svgs }
+}
+
+function holdNew(): void {
+  if (!held) return
+  /* elements replaced while parked are gone: no need to resume them */
+  held.animations = held.animations.filter(({ animation }) => animation.playState !== 'idle')
+  held.svgs = held.svgs.filter((svg) => svg.isConnected)
+  const added = running()
+  held.animations.push(...added.animations)
+  held.svgs.push(...added.svgs)
+}
+
 function tellAnimates(): void {
+  if (held) holdNew()
   if (told) return
   told = true
   postToEditor({ type: 'doop:animates' })
@@ -28,17 +53,7 @@ export function installHold(): void {
 export function setHeld(on: boolean): void {
   if (on === (held !== null)) return
   if (on) {
-    const animations = document
-      .getAnimations()
-      .filter((animation) => animation.playState === 'running' && animation.playbackRate !== 0)
-      .map((animation) => ({ animation, rate: animation.playbackRate }))
-    for (const { animation } of animations) animation.playbackRate = 0
-    /* an SVG's animations run on its outermost <svg>'s clock */
-    const svgs = [...document.querySelectorAll('svg')].filter(
-      (svg) => !svg.parentElement?.closest('svg') && !svg.animationsPaused(),
-    )
-    for (const svg of svgs) svg.pauseAnimations()
-    held = { animations, svgs }
+    held = running()
     return
   }
   const { animations, svgs } = held!

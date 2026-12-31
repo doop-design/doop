@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
 import { useStore } from '../lib/store'
+import { sameButBox } from '../lib/pages'
 import { useFrameHtmlEditor } from '../hooks/use-frame-html-editor'
 import { useFrameReads } from '../hooks/use-frame-reads'
 import {
@@ -417,43 +418,46 @@ export function Inspector({
  *  element that paints the frame, edited with the element panel's own Fill
  *  section (color, opacity, tokens, an image fill) through the live frame,
  *  so the edit is saved and undone like any style edit. */
-function FrameFillSection({ frame }: { frame: Frame }) {
-  const t = useT()
-  const [fill, setFill] = useState<FrameFill | null>(null)
-  const read = useCallback(() => readFrameFill(frame.id), [frame.id])
-  useFrameReads(frame.id, read, setFill)
+const FrameFillSection = memo(
+  function FrameFillSection({ frame }: { frame: Frame }) {
+    const t = useT()
+    const [fill, setFill] = useState<FrameFill | null>(null)
+    const read = useCallback(() => readFrameFill(frame.id), [frame.id])
+    useFrameReads(frame.id, read, setFill)
 
-  /* until the frame answers (its page loading, its iframe not up yet) */
-  if (!fill)
+    /* until the frame answers (its page loading, its iframe not up yet) */
+    if (!fill)
+      return (
+        <PropertySection title={t('inspector.sectionFill')}>
+          <StaticField>{t('inspector.fillReading')}</StaticField>
+        </PropertySection>
+      )
+    if (fill.locked) return null
+    const { selector } = fill
+
+    function showAfter(edit: Promise<unknown>) {
+      edit
+        .then(read)
+        .then((next) => {
+          if (next) setFill(next)
+        })
+        .catch(console.error)
+    }
+    const apply = (styles: StylePatch) => showAfter(styleElement(frame.id, selector, styles))
+    const scrub = (phase: 'begin' | 'commit' | 'cancel') => showAfter(styleGesture(frame.id, selector, phase))
+
     return (
-      <PropertySection title={t('inspector.sectionFill')}>
-        <StaticField>{t('inspector.fillReading')}</StaticField>
-      </PropertySection>
+      <PropertyScrubContext.Provider
+        value={{ onStart: () => scrub('begin'), onEnd: (cancel) => scrub(cancel ? 'cancel' : 'commit') }}
+      >
+        <PropertyReadContext.Provider value={fill}>
+          <FillSection frame={frame} selector={selector} info={{ ...fill, vector: null }} apply={apply} />
+        </PropertyReadContext.Provider>
+      </PropertyScrubContext.Provider>
     )
-  if (fill.locked) return null
-  const { selector } = fill
-
-  function showAfter(edit: Promise<unknown>) {
-    edit
-      .then(read)
-      .then((next) => {
-        if (next) setFill(next)
-      })
-      .catch(console.error)
-  }
-  const apply = (styles: StylePatch) => showAfter(styleElement(frame.id, selector, styles))
-  const scrub = (phase: 'begin' | 'commit' | 'cancel') => showAfter(styleGesture(frame.id, selector, phase))
-
-  return (
-    <PropertyScrubContext.Provider
-      value={{ onStart: () => scrub('begin'), onEnd: (cancel) => scrub(cancel ? 'cancel' : 'commit') }}
-    >
-      <PropertyReadContext.Provider value={fill}>
-        <FillSection frame={frame} selector={selector} info={{ ...fill, vector: null }} apply={apply} />
-      </PropertyReadContext.Provider>
-    </PropertyScrubContext.Provider>
-  )
-}
+  },
+  (before, after) => sameButBox(before.frame, after.frame),
+)
 
 /** One titled block of the rail: a 12px grey heading over its controls. */
 function InspectorGroup({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {

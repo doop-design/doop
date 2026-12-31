@@ -200,6 +200,16 @@ describe.skipIf(!findBrowserPath())('frames far off screen', { timeout: 30_000 }
     expect(await parked('far')).toBe(true)
   })
 
+  it('parks and unparks a frame when only its box moves', async () => {
+    expect(await parked('far')).toBe(true)
+    await seed([frame('near', 0), frame('far', 0)])
+    await expect.poll(() => parked('far')).toBe(false)
+    expect(await boxShown('far')).toBe(true)
+    await seed([frame('near', 0), frame('far', 4000)])
+    await expect.poll(() => parked('far')).toBe(true)
+    expect(await boxShown('far')).toBe(false)
+  })
+
   it('parks a far frame laid out at its size, and brings it back with the same document', async () => {
     expect(await parked('near')).toBe(false)
     expect(await parked('far')).toBe(true)

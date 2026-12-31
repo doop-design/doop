@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { EXPORT_SCALE_PRESETS, formatExportScale, parseExportScale } from '../../shared/exportScale'
 import type { ExportPickFormat, ExportSettings } from '../lib/exportSettings'
 import { useT } from '../lib/i18n'
@@ -25,7 +25,7 @@ const isPreset = (scale: number) => (EXPORT_SCALE_PRESETS as readonly number[]).
  * a list whose rows are the formats. A pick `formats` lacks (a PDF, in a
  * layer's menu) shows as the first of them, which is what that export uses.
  */
-export function ExportOptions({
+export const ExportOptions = memo(function ExportOptions({
   value,
   onChange,
   withFormat = true,
@@ -115,4 +115,4 @@ export function ExportOptions({
       )}
     </div>
   )
-}
+})

@@ -249,7 +249,13 @@ function listen() {
     const message = frameMessage(ev.data)
     if (!message) return
     if (message.type === 'doop:animates') {
-      if (ev.source) animating.add(ev.source)
+      if (ev.source) {
+        animating.add(ev.source)
+        const frameId = frameWindowOf(ev.source)
+        if (frameId && parkedFrames.has(frameId)) parkedWindows.add(ev.source as Window)
+        if (zoomHeldOn) zoomHeld.add(ev.source as Window)
+        syncHeld(ev.source as Window)
+      }
     } else if (message.type === 'doop:frame-updated' || message.type === 'doop:text-selection') {
       const listeners = message.type === 'doop:frame-updated' ? changeListeners : selectionListeners
       for (const [frameId, { win }] of mounted) {
@@ -315,6 +321,9 @@ export function registerFrameWindow(
   },
 ) {
   mounted.set(frameId, { win, ...session })
+  if (parkedFrames.has(frameId)) parkedWindows.add(win)
+  if (zoomHeldOn) zoomHeld.add(win)
+  syncHeld(win)
   if (outlines) postToFrame(win, { type: 'doop:outlines', on: true })
   frameChanged(frameId)
 }
@@ -322,6 +331,8 @@ export function registerFrameWindow(
 export function unregisterFrameWindow(frameId: string, win: Window) {
   if (mounted.get(frameId)?.win !== win) return
   mounted.delete(frameId)
+  zoomHeld.delete(win)
+  parkedWindows.delete(win)
   heldWindows.delete(win)
 }
 
@@ -558,19 +569,54 @@ export function setOutlines(on: boolean) {
   for (const { win } of mounted.values()) postToFrame(win, { type: 'doop:outlines', on })
 }
 
-/* the frames told to hold their animations while the canvas zooms (setFramesHeld) */
+/* the frames held because the canvas is zooming, and after it zooms even while
+   one of them is parked off the stage (setFramesHeld, setFrameParked) */
+const zoomHeld = new Set<Window>()
+const parkedWindows = new Set<Window>()
 const heldWindows = new Set<Window>()
+const parkedFrames = new Set<string>()
+let zoomHeldOn = false
+
+function frameWindowOf(win: MessageEventSource): string | undefined {
+  for (const [frameId, { win: mountedWindow }] of mounted) if (mountedWindow === win) return frameId
+  return undefined
+}
+
+function syncHeld(win: Window) {
+  if (!animating.has(win)) return
+  const want = zoomHeld.has(win) || parkedWindows.has(win)
+  if (want && !heldWindows.has(win)) {
+    heldWindows.add(win)
+    postToFrame(win, { type: 'doop:hold', on: true })
+  } else if (!want && heldWindows.has(win)) {
+    heldWindows.delete(win)
+    postToFrame(win, { type: 'doop:hold', on: false })
+  }
+}
 
 /** Include frames mounted mid-zoom. */
 export function setFramesHeld(on: boolean) {
+  zoomHeldOn = on
   if (on) {
     for (const { win } of mounted.values()) {
-      if (!animating.has(win) || heldWindows.has(win)) continue
-      heldWindows.add(win)
-      postToFrame(win, { type: 'doop:hold', on: true })
+      zoomHeld.add(win)
+      syncHeld(win)
     }
     return
   }
-  for (const win of heldWindows) postToFrame(win, { type: 'doop:hold', on: false })
-  heldWindows.clear()
+  const zoomed = [...zoomHeld]
+  zoomHeld.clear()
+  for (const win of zoomed) syncHeld(win)
+}
+
+/** A frame's home is off the stage: hold its animations until it returns, so
+ *  a document nobody can see does not keep drawing itself. */
+export function setFrameParked(frameId: string, parked: boolean) {
+  if (parked) parkedFrames.add(frameId)
+  else parkedFrames.delete(frameId)
+  const win = mounted.get(frameId)?.win
+  if (!win) return
+  if (parked) parkedWindows.add(win)
+  else parkedWindows.delete(win)
+  syncHeld(win)
 }

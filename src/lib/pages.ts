@@ -37,7 +37,7 @@ export function pageHtmlReady(
 
 /** The active page's frames, once that page is ready (none while its HTML is
  *  on its way). */
-function activePageFrames(state: Pick<State, 'canvas' | 'stalePages' | 'activePageId'>): Frame[] {
+export function activePageFrames(state: Pick<State, 'canvas' | 'stalePages' | 'activePageId'>): Frame[] {
   const { canvas, activePageId } = state
   if (!canvas) return []
   const pageId = activePageId ?? canvasPages(canvas)[0]!.id
@@ -53,15 +53,21 @@ function pageCanvas(state: Pick<State, 'canvas' | 'stalePages' | 'activePageId'>
 const BOX_KEYS: ReadonlySet<string> = new Set(['x', 'y', 'width', 'height', 'rotation'])
 
 /* the same frames in the same order, differing in nothing but their boxes */
-function sameButBoxes(a: Frame[], b: Frame[]): boolean {
+export function sameButBoxes(a: readonly Frame[], b: readonly Frame[]): boolean {
   return a === b || (a.length === b.length && a.every((frame, i) => sameButBox(frame, b[i]!)))
 }
 
-function sameButBox(a: Frame, b: Frame): boolean {
+export function sameButBox(a: Frame, b: Frame): boolean {
   if (a === b) return true
-  const fieldsOf = (frame: Frame) => Object.keys(frame) as (keyof Frame)[]
-  /* both ways round, so a field one of them lacks counts as a difference */
-  return [a, b].every((frame) => fieldsOf(frame).every((key) => BOX_KEYS.has(key) || a[key] === b[key]))
+  /* both ways round, so a field one of them lacks counts as a difference; no
+     key arrays are built on the drag path */
+  for (const key in a) {
+    if (!BOX_KEYS.has(key) && a[key as keyof Frame] !== b[key as keyof Frame]) return false
+  }
+  for (const key in b) {
+    if (!(key in a) && !BOX_KEYS.has(key)) return false
+  }
+  return true
 }
 
 /** The active page's frames for a view that shows no frame's box, the Layers
@@ -96,4 +102,25 @@ export function currentPageCanvas() {
 /** Waiting for the room's first canvas or for the active page's frames. */
 export function usePageLoading(): boolean {
   return useStore((s) => !s.canvas || (!!s.activePageId && !pageReady(s, s.activePageId)))
+}
+
+/* The current frame object from a canvas, looked up once per canvas object.
+   A drag replaces one frame's object; other frames keep theirs, so a selector
+   reading a frame sees a new value only when that frame changed. */
+const frameLookup = new WeakMap<ClientCanvas, Map<string, Frame>>()
+export function canvasFrame(canvas: ClientCanvas | null, id: string | null): Frame | undefined {
+  if (!id) return undefined
+
+  if (!canvas) return undefined
+  let byId = frameLookup.get(canvas)
+  if (!byId) {
+    byId = new Map(canvas.frames.map((frame) => [frame.id, frame]))
+    frameLookup.set(canvas, byId)
+  }
+  return byId.get(id)
+}
+
+/** A frame's current object in the open canvas, or `fallback` when no canvas holds it. */
+export function useCanvasFrame(id: string, fallback: Frame): Frame {
+  return useStore((s) => canvasFrame(s.canvas, id) ?? fallback)
 }

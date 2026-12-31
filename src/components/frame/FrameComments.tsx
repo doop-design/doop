@@ -32,7 +32,8 @@ interface FrameCommentsProps {
 
 /** Pins live in frame coordinates. The composer and formatting bar share the Stage's popover layer. */
 export function FrameComments({ frame, session, openThread, composer, editing, onComposed }: FrameCommentsProps) {
-  const comments = useStore((s) => s.comments).filter((c) => c.frameId === frame.id)
+  const allComments = useStore((s) => s.comments)
+  const comments = allComments.filter((c) => c.frameId === frame.id)
   return (
     <div data-comment-ui className="pointer-events-none absolute inset-0">
       {/* only thread roots get a pin; replies live inside the root's popover */}

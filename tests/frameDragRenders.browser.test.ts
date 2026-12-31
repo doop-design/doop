@@ -21,6 +21,9 @@ describe.skipIf(!findBrowserPath())('the editor page and the Layers rail on a fr
       CanvasPage: 'input[accept="image/*,.svg,.pdf,application/pdf"]',
       /* the rail's first row: the frame in front, not the one dragged */
       LayersRow: '[role="treeitem"]',
+      /* the first frame's box, not the one dragged: FrameStack ignores a
+         box-only change, so the other frames are not redrawn either */
+      FrameView: '[data-frame-box]',
     })
     await openCanvasPage(page, [
       canvasFrame({ id: 'a', name: 'A', x: 0, y: 0, width: 200, height: 150 }),
@@ -58,6 +61,7 @@ describe.skipIf(!findBrowserPath())('the editor page and the Layers rail on a fr
     expect(await inspectorX()).toBeGreaterThan(260)
     expect(await renderCount(page, 'CanvasPage')).toBe(0)
     expect(await renderCount(page, 'LayersRow')).toBe(0)
+    expect(await renderCount(page, 'FrameView')).toBe(0)
     await page.mouse.up()
 
     /* the count does see a render: selecting the row's frame is one */
