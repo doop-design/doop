@@ -163,8 +163,14 @@ describe('MCP status across a pause', () => {
 describe('an MCP agent and the Doop Agent get the same answer from a shared tool', () => {
   it('update_canvas', async () => {
     const { mcp, run } = await both('update_canvas', { name: 'Renamed' })
-    expect(mcp).toEqual({ error: false, body: { ok: true, id: canvasId, name: 'Renamed' } })
+    expect(mcp).toEqual({ error: false, body: { ok: true, id: canvasId, name: 'Renamed', iconPack: null } })
     expect(run).toEqual(mcp)
+    const setPack = await both('update_canvas', { icon_pack: 'lucide' })
+    expect(setPack.mcp).toEqual({ error: false, body: { ok: true, id: canvasId, name: 'Renamed', iconPack: 'lucide' } })
+    expect(setPack.run).toEqual(setPack.mcp)
+    const cleared = await both('update_canvas', { icon_pack: null })
+    expect(cleared.mcp).toEqual({ error: false, body: { ok: true, id: canvasId, name: 'Renamed', iconPack: null } })
+    expect(cleared.run).toEqual(cleared.mcp)
   })
 
   it('says a change was not saved, in the words a person gets', async ({ onTestFinished }) => {
