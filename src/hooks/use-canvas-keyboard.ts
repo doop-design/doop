@@ -30,7 +30,8 @@ export function useCanvasKeyboard(presenting: boolean) {
       }
       /* an interacting frame has the keyboard: canvas shortcuts wait until it is left */
       if (useStore.getState().interactingId) {
-        if (e.key === 'Escape' && !typing) {
+        if (typing) return
+        if (e.key === 'Escape') {
           e.preventDefault()
           stopInteract()
         } else if (e.key === 'Backspace' || e.key === 'Delete') {

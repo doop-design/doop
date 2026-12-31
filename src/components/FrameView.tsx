@@ -261,6 +261,7 @@ export const FrameView = memo(function FrameView({
         )}
       </FrameOverlays>
       {selected &&
+        tool === 'select' &&
         !interacting &&
         !editing &&
         !shape &&
@@ -269,7 +270,9 @@ export const FrameView = memo(function FrameView({
         !stream &&
         !!frame.html &&
         !isCanvasElement(frame.html) && <FrameInteractRail frame={frame} interacting={false} />}
-      {selected && interacting && !isCanvasElement(frame.html) && <FrameInteractRail frame={frame} interacting />}
+      {selected && tool === 'select' && interacting && !isCanvasElement(frame.html) && (
+        <FrameInteractRail frame={frame} interacting />
+      )}
     </div>
   )
 })
