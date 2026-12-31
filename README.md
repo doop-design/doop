@@ -117,6 +117,10 @@ Or self-host the production build with Docker:
 BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d   # app + Postgres on :4400
 ```
 
+To keep it running, put `BETTER_AUTH_SECRET` in a `.env` file beside `docker-compose.yml`, so it stays the
+same between starts. Add `SECRETS_ENCRYPTION_KEYS=k1:<key>`, with a key from `openssl rand -base64 32`, to
+encrypt the credentials users connect. Back both up: losing the encryption key loses those credentials.
+
 Production build without Docker: `bun run build && bun run start` (single server on :4400 serving
 everything). Set `DATABASE_URL` to use a real Postgres — same code path as PGlite.
 
