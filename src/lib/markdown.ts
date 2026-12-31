@@ -5,7 +5,7 @@
    strikethrough, inline code, links (http(s), mailto, and safe root-relative
    paths) and autolinks. Anything else stays literal text. */
 
-export type TableAlignment = 'left' | 'center' | 'right'
+type TableAlignment = 'left' | 'center' | 'right'
 
 export type Inline =
   | { kind: 'text'; text: string }
