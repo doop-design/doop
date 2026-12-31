@@ -194,6 +194,23 @@ describe.each(PLACES)('a comment on $place', ({ Place, route }) => {
     expect(field()!.value).toBe('Second')
   })
 
+  it('offers nobody to mention while the comment is on its way', async () => {
+    vi.mocked(api.canvasPeople).mockResolvedValue([{ id: 'u1', name: 'Ada Lovelace' }])
+    const server = sent()
+    await act(async () => root.render(<Place />))
+    await press('Open')
+    type('Ask @ad')
+    expect(document.querySelector('[role=option]')?.textContent).toContain('Ada Lovelace')
+    await press('Post')
+    expect(document.querySelector('[role=option]')).toBeNull()
+    act(
+      () => void field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })),
+    )
+    expect(field()!.value).toBe('Ask @ad')
+    await server.refuse(0)
+    expect(document.querySelector('[role=option]')?.textContent).toContain('Ada Lovelace')
+  })
+
   it('forgets a text that was never posted', async () => {
     sent()
     await act(async () => root.render(<Place />))

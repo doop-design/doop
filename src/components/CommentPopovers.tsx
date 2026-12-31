@@ -407,7 +407,7 @@ export function CommentComposer({
   return (
     <div className="w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
       <div className="relative">
-        {skillMenu.menu}
+        {!sending && skillMenu.menu}
         <Textarea
           ref={taRef}
           variant="bare"
@@ -426,14 +426,14 @@ export function CommentComposer({
             mentions.onCaret(e)
           }}
           onKeyDown={(e) => {
-            if (skillMenu.onKeyDown(e) || mentions.onKeyDown(e)) return
+            if (!sending && (skillMenu.onKeyDown(e) || mentions.onKeyDown(e))) return
             /* keys that finish an IME composition belong to it */
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send()
             if (e.key === 'Escape') onClose()
           }}
         />
-        {mentions.list}
+        {!sending && mentions.list}
       </div>
       {!mentioned && canAskAgents && (
         /* Leave room inside the scrollport for the pills' shadow outlines and focus rings. */
