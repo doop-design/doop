@@ -201,6 +201,8 @@ export const componentRoutes = {
       code: codeSchema.nullable().optional(),
       find: z.string().optional(),
       replace: z.string().optional(),
+      cssFind: z.string().optional(),
+      cssReplace: z.string().optional(),
       expectedRev: z.number().optional(),
     }),
     answer: json<Wired<UpdateResult>>(),

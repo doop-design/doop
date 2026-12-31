@@ -1003,6 +1003,67 @@ describe('an agent working with components', () => {
     expect(opening).toContain('insert_instance')
   })
 
+  it('changes CSS by css_find + css_replace, and refuses ambiguous or conflicting edits', async () => {
+    const canvas = newCanvas()
+    await button(canvas.id)
+    const frameId = await framed(canvas.id, '<doop-use component="Button"></doop-use>')
+
+    const changed = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      css_find: 'padding: 8px 14px',
+      css_replace: 'padding: 12px 20px',
+    })
+    expect(changed.isError).toBe(false)
+    expect(findComponent(canvas.id, 'Button')!.rawCss).toContain('padding: 12px 20px')
+    expect(renderedHtml(frameId)).toContain('padding: 12px 20px')
+
+    const dollars = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      css_find: 'padding: 12px 20px',
+      css_replace: 'padding: 12px 20px; --price: "$& $$"',
+    })
+    expect(dollars.isError).toBe(false)
+    expect(findComponent(canvas.id, 'Button')!.rawCss).toContain('--price: "$& $$"')
+
+    const missing = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      css_find: 'padding: 8px 14px',
+      css_replace: 'padding: 1px',
+    })
+    expect(missing.isError).toBe(true)
+    expect(missing.text).toContain('css_find text is not in the CSS')
+
+    const twice = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      css_find: 'color:',
+      css_replace: 'color: red;',
+    })
+    expect(twice.isError).toBe(true)
+    expect(twice.text).toContain('css_find text occurs 2 times')
+
+    const both = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      css: '.btn { color: red }',
+      css_find: 'color:',
+      css_replace: 'color: red;',
+    })
+    expect(both.isError).toBe(true)
+    expect(both.text).toContain('not both')
+
+    const orphan = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      css_replace: 'color: #222',
+    })
+    expect(orphan.isError).toBe(true)
+    expect(orphan.text).toContain('without css_find')
+  })
+
   it('counts one update as one revision, whatever it changes together', async () => {
     const canvas = newCanvas()
     await button(canvas.id)

@@ -799,6 +799,9 @@ export interface UpdateInput {
   head?: string[]
   find?: string
   replace?: string
+  /** exact text in the stylesheet, once, replaced by cssReplace; pass css or these, not both */
+  cssFind?: string
+  cssReplace?: string
   expectedRev?: number
   /** a name or description change does not move the revision: these refuse a write over one */
   expectedName?: string
@@ -843,8 +846,8 @@ function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
     if (count === 0)
       fail(
         def.rawCss.includes(input.find)
-          ? 'find text is in the CSS, and find + replace works on the template only — pass the whole changed stylesheet as css (get_component returns the current one)'
-          : 'find text is not in the template — read it with get_component. find + replace works on the template markup only; CSS is replaced whole through css',
+          ? 'find text is in the CSS, not the template — use css_find + css_replace to change the stylesheet, or pass the whole changed stylesheet as css (get_component returns the current one)'
+          : 'find text is not in the template — read it with get_component. find + replace works on the template markup only; change CSS with css_find + css_replace, or replace it whole through css',
       )
     if (count > 1) fail(`find text occurs ${count} times — include more context so it matches once`)
     const html = def.template.replace(input.find, input.replace ?? '')
@@ -852,6 +855,24 @@ function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
     return slotsAsEdited(html, def.template)
   }
   return input.html === undefined ? undefined : slotsAsEdited(input.html, def.template)
+}
+
+function nextCss(def: ComponentDef, input: UpdateInput): string | undefined {
+  if (input.cssFind !== undefined) {
+    if (input.css !== undefined) fail('pass the stylesheet as css or as css_find/css_replace, not both')
+    const count = def.rawCss.split(input.cssFind).length - 1
+    if (count === 0)
+      fail(
+        'css_find text is not in the CSS — read it with get_component (get_component returns the stylesheet as stored)',
+      )
+    if (count > 1) fail(`css_find text occurs ${count} times — include more context so it matches once`)
+    const css = def.rawCss.replace(input.cssFind, () => input.cssReplace ?? '')
+    if (newInlineData(css, def.rawCss).length) fail('A replacement cannot add base64 data. Use an asset URL.')
+    return css
+  }
+  if (input.cssReplace !== undefined)
+    fail('css_replace is given without css_find — pass both, or the whole stylesheet as css')
+  return input.css
 }
 
 /** The caller must roll back metadata and revision changes if writing the main fails. */
@@ -870,6 +891,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   if (input.expectedDescription !== undefined && input.expectedDescription !== (def.description ?? ''))
     fail(`component “${def.name}” has a new description — someone changed it; read it again`)
   const html = nextHtml(def, input)
+  const css = nextCss(def, input)
   if (html !== undefined && store.agent) refuseUnclosedTemplate(html)
   const nextRoot = html !== undefined ? alignedRoot(html, def) : undefined
   const usage = store.usage(def.id)
@@ -887,7 +909,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
       ? carryBindings(nextRoot, previousRoot, (prop) => !nextProps || nextProps.some((p) => p.name === prop))
       : []
   const propsChanged = nextProps !== undefined && JSON.stringify(nextProps) !== JSON.stringify(def.props)
-  const writesMain = nextRoot !== undefined || input.css !== undefined || input.props !== undefined
+  const writesMain = nextRoot !== undefined || css !== undefined || input.props !== undefined
   const root = writesMain ? (nextRoot ?? alignedRoot(def.template, def)) : undefined
   const meta: ComponentDef = {
     ...(propsChanged ? bumpRevision(def, store.by, store.now()) : def),
@@ -903,7 +925,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   store.saveComponent(meta)
 
   if (root) {
-    const write = () => writeMain(store, meta, root, input.css, input.head ? def.head : undefined)
+    const write = () => writeMain(store, meta, root, css, input.head ? def.head : undefined)
     /* the props above opened a revision: the main's write is the rest of it, not another */
     if (propsChanged) withinRevision(store.canvasId, def.id, write)
     else write()
@@ -914,7 +936,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
     store.writeFrame(def.mainFrameId, { name: meta.name })
   }
   /* A missing diagnostic must never turn a completed update into a failure. */
-  if (input.css) store.optional(() => reportUnmatchedCss(store, requireComponent(store, def.id), input.css!))
+  if (css) store.optional(() => reportUnmatchedCss(store, requireComponent(store, def.id), css!))
   store.optional(() =>
     reportBindings(store, requireComponent(store, def.id), {
       carried,

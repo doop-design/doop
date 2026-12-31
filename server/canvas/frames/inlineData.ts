@@ -50,8 +50,23 @@ export function inlineDataRefusal(
 
 /** nextHtml checks the template after applying the replacement. Counting
  * either fragment here would mistake search text or a partial URI for an upload. */
-export function componentUpdateFields(input: { find?: unknown; replace?: unknown }) {
-  const { find: _find, replace: _replace, ...fields } = input
+export function componentUpdateFields(input: {
+  find?: unknown
+  replace?: unknown
+  css_find?: unknown
+  css_replace?: unknown
+  cssFind?: unknown
+  cssReplace?: unknown
+}) {
+  const {
+    find: _find,
+    replace: _replace,
+    css_find: _cssFind,
+    css_replace: _cssReplace,
+    cssFind: _camelCssFind,
+    cssReplace: _camelCssReplace,
+    ...fields
+  } = input
   return fields
 }
 
