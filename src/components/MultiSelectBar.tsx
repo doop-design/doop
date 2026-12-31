@@ -2,13 +2,14 @@ import { useMemo, useState } from 'react'
 import { AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter } from 'lucide-react'
 import type { Frame } from '../../shared/types'
 import { align, distributeSpacingOf, tidy } from '../lib/actions/edits'
-import { api, errorMessage } from '../lib/api'
+import { api } from '../lib/api'
 import { editorSession } from '../lib/editorSession'
 import { recordCreate } from '../lib/history'
 import { useT } from '../lib/i18n'
 import { usePageCanvas } from '../lib/pages'
 import { wrapSelectionInSection } from '../lib/sections'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 import { cn } from '../lib/utils'
 import {
   AlignCenterHorizontalIcon,
@@ -86,8 +87,8 @@ export function MultiSelectBar({ hidden = false }: { hidden?: boolean }) {
         state.select(created.id)
       }
     } catch (error) {
-      if (session.disposed || useStore.getState().canvas?.id !== targetCanvasId) return
-      useStore.getState().pushNotice(errorMessage(error, t('stage.sectionCreateFailed')))
+      const shown = !session.disposed && useStore.getState().canvas?.id === targetCanvasId
+      tellEditFailed(t('stage.sectionCreateFailed'), { error, canvasId: targetCanvasId, shown })
     } finally {
       setWrapping(false)
     }
