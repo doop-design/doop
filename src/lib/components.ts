@@ -1,7 +1,9 @@
 import type { InstanceChange } from '../../shared/componentCommands'
 import {
+  conditionHolds,
   directBindings,
   parseBindings,
+  parseCondition,
   activeComponents,
   isDeleted,
   isHollow,
@@ -257,7 +259,7 @@ function countAssignmentOverrides(value: Record<string, unknown>): number {
         if (key === 'inheritProps') continue
         if (key === 'style' && isRecord(entry)) count += Object.keys(entry).length
         else if (key === 'attrs' && isRecord(entry))
-          count += Object.keys(entry).filter((attr) => attr !== DOOP_ATTR.text).length
+          count += Object.keys(entry).filter((attr) => attr !== DOOP_ATTR.text && attr !== DOOP_ATTR.id).length
         else if (key === 'use' && isRecord(entry)) count += countAssignmentOverrides(entry)
         else count += 1
       }
@@ -283,13 +285,22 @@ function resolveDefRef(defs: readonly WireComponentDef[], ref: string | null): W
   return defs.find((d) => d.id === ref || d.name === ref)
 }
 
-function configuredUseProps(useEl: Element): string[] {
-  const keys: string[] = []
+function configuredUseProps(useEl: Element): Record<string, string> {
+  const props: Record<string, string> = {}
   for (const attr of useEl.attributes) {
     if (attr.name === 'component' || attr.name === 'id' || attr.name.startsWith('data-doop-')) continue
-    keys.push(toPropName(attr.name))
+    props[toPropName(attr.name)] = attr.value
   }
-  return keys
+  return props
+}
+
+function effectiveOwnerProps(owner: Element, ownerDef: WireComponentDef): Record<string, string | undefined> {
+  const values: Record<string, string | undefined> = {}
+  for (const prop of ownerDef.props) values[prop.name] = prop.default
+  for (const [key, value] of Object.entries(parseRecord(owner.getAttribute(DOOP_ATTR.props)))) {
+    if (typeof value === 'string') values[key] = value
+  }
+  return values
 }
 
 function elementAttrsMatch(rendered: Element, template: Element): boolean {
@@ -310,10 +321,21 @@ function nodesMatchTemplate(
   renderedNodes: NodeListOf<ChildNode>,
   templateNodes: NodeListOf<ChildNode>,
   defs: readonly WireComponentDef[],
-  configuredByNode: Map<Element, string[]>,
+  ownerProps: Record<string, string | undefined>,
+  configuredByNode: Map<Element, Record<string, string>>,
 ): boolean {
   const rList = [...renderedNodes].filter((n) => n.nodeType !== Node.COMMENT_NODE || n.nodeValue === 'empty')
-  const tList = [...templateNodes].filter((n) => n.nodeType !== Node.COMMENT_NODE || n.nodeValue === 'empty')
+  const tList = [...templateNodes].filter((n) => {
+    if (n.nodeType === Node.COMMENT_NODE) return n.nodeValue === 'empty'
+    if (n.nodeType === Node.ELEMENT_NODE) {
+      const cond = (n as Element).getAttribute(DOOP_ATTR.if)
+      if (cond !== null) {
+        const parsed = parseCondition(cond)
+        if (parsed && !conditionHolds(parsed, ownerProps[parsed.prop])) return false
+      }
+    }
+    return true
+  })
   if (rList.length !== tList.length) return false
   for (let i = 0; i < tList.length; i++) {
     const tNode = tList[i]!
@@ -340,7 +362,7 @@ function nodesMatchTemplate(
     }
     if (rEl.tagName.toLowerCase() !== tEl.tagName.toLowerCase()) return false
     if (!elementAttrsMatch(rEl, tEl)) return false
-    if (!nodesMatchTemplate(rEl.childNodes, tEl.childNodes, defs, configuredByNode)) return false
+    if (!nodesMatchTemplate(rEl.childNodes, tEl.childNodes, defs, ownerProps, configuredByNode)) return false
   }
   return true
 }
@@ -349,7 +371,8 @@ function slotMatchesTemplate(
   rendered: Element,
   template: Element,
   defs: readonly WireComponentDef[],
-  configuredByNode: Map<Element, string[]>,
+  ownerProps: Record<string, string | undefined>,
+  configuredByNode: Map<Element, Record<string, string>>,
 ): boolean {
   const renderedHasEmpty = [...rendered.childNodes].some(
     (n) => n.nodeType === Node.COMMENT_NODE && n.nodeValue === 'empty',
@@ -359,23 +382,25 @@ function slotMatchesTemplate(
   )
   if (renderedHasEmpty !== templateHasEmpty) return false
   if (!rendered.children.length && !template.children.length) {
-    return (plainSlotText(rendered) ?? '') === (plainSlotText(template) ?? '')
+    const renderedText = plainSlotText(rendered)
+    const templateText = plainSlotText(template)
+    if (renderedText !== undefined && templateText !== undefined) return renderedText === templateText
   }
-  return nodesMatchTemplate(rendered.childNodes, template.childNodes, defs, configuredByNode)
+  return nodesMatchTemplate(rendered.childNodes, template.childNodes, defs, ownerProps, configuredByNode)
 }
 
 function templateConfiguredPropsFor(
   root: Element,
   defs: readonly WireComponentDef[],
   instanceSelector: string,
-): Map<Element, string[]> {
-  const configured = new Map<Element, string[]>()
+): Map<Element, Record<string, string>> {
+  const configured = new Map<Element, Record<string, string>>()
   for (const owner of [root, ...root.querySelectorAll(instanceSelector)]) {
     const ownerDef = defs.find((d) => d.id === owner.getAttribute(DOOP_ATTR.instance))
     if (!ownerDef) continue
     const tpl = componentTemplate(ownerDef)?.content
     if (!tpl) continue
-    const usesByPart = new Map<string, string[]>()
+    const usesByPart = new Map<string, Record<string, string>>()
     for (const useEl of tpl.querySelectorAll(USE_TAG)) {
       const part = useEl.getAttribute(DOOP_ATTR.part)
       if (part) usesByPart.set(part, configuredUseProps(useEl))
@@ -384,7 +409,7 @@ function templateConfiguredPropsFor(
       if (child.parentElement?.closest(instanceSelector) !== owner) continue
       const part = child.getAttribute(DOOP_ATTR.part)
       const props = part ? usesByPart.get(part) : undefined
-      if (props?.length) configured.set(child, props)
+      if (props && Object.keys(props).length) configured.set(child, props)
     }
   }
   return configured
@@ -403,14 +428,15 @@ export function hasInstanceOverrides(
   const inherited = new Map<Element, string[]>()
   const simple = simplePropertyTarget(html, defs, target, inherited)
   const fallbackConfigured = simple
-    ? new Map<Element, string[]>()
+    ? new Map<Element, Record<string, string>>()
     : templateConfiguredPropsFor(root, defs, instanceSelector)
-  const slotConfigured = new Map<Element, string[]>()
+  const slotConfigured = new Map<Element, Record<string, string>>()
 
   const allInstances = [root, ...root.querySelectorAll(instanceSelector)]
   for (const owner of allInstances) {
     const ownerDef = owner === root ? def : defs.find((d) => d.id === owner.getAttribute(DOOP_ATTR.instance))
     if (!ownerDef?.slots.length) continue
+    const ownerProps = effectiveOwnerProps(owner, ownerDef)
     const templateSlots = [...(componentTemplate(ownerDef)?.content.querySelectorAll(`[${DOOP_ATTR.slot}]`) ?? [])]
     for (const slot of [owner, ...owner.querySelectorAll(`[${DOOP_ATTR.slot}]`)]) {
       if (!slot.hasAttribute(DOOP_ATTR.slot)) continue
@@ -421,15 +447,19 @@ export function hasInstanceOverrides(
         (candidate) =>
           candidate.getAttribute(DOOP_ATTR.slot) === name && candidate.getAttribute(DOOP_ATTR.part) === part,
       )
-      if (!match || !slotMatchesTemplate(slot, match, defs, slotConfigured)) return true
+      if (!match || !slotMatchesTemplate(slot, match, defs, ownerProps, slotConfigured)) return true
     }
   }
 
   for (const node of allInstances) {
     const props = parseRecord(node.getAttribute(DOOP_ATTR.props))
     for (const key of inherited.get(node) ?? []) delete props[key]
-    for (const key of fallbackConfigured.get(node) ?? []) delete props[key]
-    for (const key of slotConfigured.get(node) ?? []) delete props[key]
+    for (const [key, expected] of Object.entries(fallbackConfigured.get(node) ?? {})) {
+      if (props[key] === expected) delete props[key]
+    }
+    for (const [key, expected] of Object.entries(slotConfigured.get(node) ?? {})) {
+      if (props[key] === expected) delete props[key]
+    }
     if (Object.keys(props).length > 0) return true
     if (countAssignmentOverrides({ parts: parseRecord(node.getAttribute(DOOP_ATTR.overrides)) }) > 0) return true
   }

@@ -965,3 +965,82 @@ it('does not show Reset all for data-doop-text-only marks or clean root/wrapped 
     await Promise.resolve()
   })
 })
+
+it('detects section-tag slot text changes, configured child prop value changes, and omits false data-doop-if defaults', () => {
+  mocks.writer = 'server'
+  const current = def()
+
+  const sectionSlot = def({
+    id: 'csec',
+    name: 'SectionCard',
+    props: [],
+    slots: [{ name: 'body', suggested: [] }],
+    template: '<div data-doop-part="r"><section data-doop-part="s" data-doop-slot="body">Default</section></div>',
+  })
+  const changedSection = {
+    ...frame,
+    html: '<div data-doop-instance="csec" data-doop-id="sec001" data-doop-rev="1"><section data-doop-part="s" data-doop-slot="body">Custom</section></div>',
+  }
+  mocks.components = [sectionSlot]
+  mocks.frames = [changedSection]
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={changedSection}
+        context={componentContextOf(changedSection.html, "[data-doop-id='sec001']", [sectionSlot])}
+      />,
+    ),
+  )
+  expect(button('Reset all')).toBeDefined()
+
+  const configuredSlot = def({
+    id: 'ccfg',
+    name: 'ActionBox',
+    props: [],
+    slots: [{ name: 'content', suggested: [] }],
+    template:
+      '<div data-doop-part="r" data-doop-slot="content"><doop-use component="cbutton" data-doop-part="b" label="Go"></doop-use></div>',
+  })
+  const changedChild = {
+    ...frame,
+    html:
+      '<div data-doop-instance="ccfg" data-doop-id="cfg001" data-doop-rev="1" data-doop-slot="content">' +
+      `<button data-doop-instance="cbutton" data-doop-id="btn002" data-doop-rev="1" data-doop-part="b" data-doop-props='{"label":"Custom"}'><span data-doop-part="l">Custom</span></button>` +
+      '</div>',
+  }
+  mocks.components = [current, configuredSlot]
+  mocks.frames = [changedChild]
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={changedChild}
+        context={componentContextOf(changedChild.html, "[data-doop-id='cfg001']", [current, configuredSlot])}
+      />,
+    ),
+  )
+  expect(button('Reset all')).toBeDefined()
+
+  const condSlot = def({
+    id: 'ccond',
+    name: 'CondCard',
+    props: [{ name: 'show', type: 'boolean', default: 'false' }],
+    slots: [{ name: 'body', suggested: [] }],
+    template:
+      '<div data-doop-part="r"><div data-doop-part="s" data-doop-slot="body"><span>Keep</span><em data-doop-if="show">Hidden</em></div></div>',
+  })
+  const cleanCond = {
+    ...frame,
+    html: '<div data-doop-instance="ccond" data-doop-id="cnd001" data-doop-rev="1"><div data-doop-part="s" data-doop-slot="body"><span>Keep</span></div></div>',
+  }
+  mocks.components = [condSlot]
+  mocks.frames = [cleanCond]
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={cleanCond}
+        context={componentContextOf(cleanCond.html, "[data-doop-id='cnd001']", [condSlot])}
+      />,
+    ),
+  )
+  expect(button('Reset all')).toBeUndefined()
+})
