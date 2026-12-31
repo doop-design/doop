@@ -82,6 +82,7 @@ export async function duplicateCanvas(
       : {}),
     ...(tokens?.length ? { tokens } : {}),
     ...(source.tokenThemes?.length ? { tokenThemes: [...source.tokenThemes] } : {}),
+    ...(source.iconPack ? { iconPack: source.iconPack } : {}),
   }
   const { frames, stored } = await copyFrames(copying, {
     ids: frameIds,

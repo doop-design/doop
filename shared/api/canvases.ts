@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { activeAgentTasks } from '../agentActivity.ts'
 import { LINK_ACCESS_LEVELS, type CanvasRole } from '../canvasRole.ts'
 import type { FrameStatus } from '../frameStatuses.ts'
+import { isValidIconPack } from '../iconPack.ts'
 import { frameViewLimit, type FrameViewPage } from '../frameViews.ts'
 import {
   COMMUNITY_CATEGORIES,
@@ -73,6 +74,16 @@ export const canvasRoutes = {
   'PATCH /api/canvases/:id': {
     body: z.object({
       name: orIgnored(z.string().trim()),
+      /** default Iconify icon pack override; null or empty inherits workspace */
+      iconPack: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .max(40)
+        .transform((value) => (value.length ? value : null))
+        .refine((value) => value === null || isValidIconPack(value), 'invalid icon pack name')
+        .nullable()
+        .optional(),
       /** what the share link grants: the owner's alone to say */
       linkAccess: z.enum(LINK_ACCESS_LEVELS, 'linkAccess must be "none", "view", "comment" or "edit"').optional(),
       actor,

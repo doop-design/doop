@@ -112,15 +112,18 @@ async function iconIds(params: URLSearchParams): Promise<string[]> {
   return ids
 }
 
+import { isValidIconPack } from '../../shared/iconPack.ts'
+
 export async function searchIcons(
   query: string,
-  opts: { logos?: boolean; limit?: number } = {},
+  opts: { logos?: boolean; limit?: number; pack?: string } = {},
 ): Promise<IconResult[]> {
   const limit = Math.max(1, Math.min(opts.limit ?? 24, 48))
   /* always ask for at least 32, so every limit up to it shares one cached answer */
   const params = new URLSearchParams({ query: query.trim().toLowerCase(), limit: String(Math.max(limit, 32)) })
   /* the logos + simple-icons collections are the brand marks */
   if (opts.logos) params.set('prefixes', 'logos,simple-icons')
+  else if (opts.pack && opts.pack !== 'all' && isValidIconPack(opts.pack)) params.set('prefixes', opts.pack)
   const ids = await iconIds(params)
   return ids.slice(0, limit).map((id) => {
     const [prefix, name] = id.split(':')
@@ -129,7 +132,7 @@ export async function searchIcons(
 }
 
 export const ICON_USAGE_NOTE =
-  'Hotlink svg_url in <img src> or CSS. Monochrome icons render black by default — append ?color=%23<hex> (URL-encoded #) to recolor, and &height=<px> to size. For company/brand logos use search_logos instead.'
+  'Prefer <doop-icon name="<id>" size="16"></doop-icon> (inherits currentColor in light/dark, supports optional stroke="1.75" and color="var(--token)", and exports to real icon-library imports in Dev Mode). You can also hotlink svg_url in <img src> or CSS (?color=%23<hex>&height=<px>&stroke=<width>). For company/brand logos use search_logos instead.'
 
 function logoSearchEnabled(): boolean {
   return Boolean(env.BRANDFETCH_CLIENT_ID)

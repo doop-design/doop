@@ -17,6 +17,7 @@ export function canvasColumns(c: Canvas) {
     guides: c.guides?.length ? c.guides : null,
     printColors: c.printColors?.length ? c.printColors : null,
     tokenThemes: c.tokenThemes?.length ? c.tokenThemes : null,
+    iconPack: c.iconPack ?? null,
     decisionCaptureEnabled: c.decisionCaptureEnabled ?? true,
     copyCount: c.copyCount ?? 0,
     thumbnailFrameId: c.thumbnailFrameId ?? null,

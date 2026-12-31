@@ -49,9 +49,14 @@ function readAtHand(frame: Frame, { rendered, instances }: ReadOptions): FrameRe
 
 async function readAway(frame: Frame, options: ReadOptions): Promise<FrameRead> {
   const { canvasId } = frame
-  const { tokens, themes, components } = resourcesOf(store.getCanvas(canvasId) ?? {})
+  const { tokens, themes, components, iconPack, iconOrigin } = resourcesOf(store.getCanvas(canvasId) ?? {})
   /* token edits change live objects, and the worker may be busy with something else until later */
-  const resources = { ...structuredClone({ tokens, themes }), components: [...components] }
+  const resources = {
+    ...structuredClone({ tokens, themes }),
+    components: [...components],
+    iconPack,
+    iconOrigin,
+  }
   const version = htmlKey(frame)
   const document = frameSnapshots()(frame)
   const { prior, ...read } = await jobOutput(

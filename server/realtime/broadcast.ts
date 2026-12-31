@@ -91,6 +91,10 @@ export function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?
   }
   if (msg.type === 'tokens' || msg.type === 'component')
     sharedChanges.set(canvasId, (sharedChanges.get(canvasId) ?? 0) + 1)
+  if (msg.type === 'canvas:icon-pack' && (!msg.workspaceScope || !store.canvasIfLoaded(canvasId)?.iconPack)) {
+    sharedChanges.set(canvasId, (sharedChanges.get(canvasId) ?? 0) + 1)
+    void restyleForLegacy(canvasId, { iconPack: true }, msg.actor ?? { name: 'Workspace', kind: 'user', color: '#888' })
+  }
   if (msg.type === 'tokens') void restyleForLegacy(canvasId, { tokens: true }, msg.actor)
   if (msg.type === 'component') void restyleForLegacy(canvasId, { componentId: msg.id }, msg.actor)
   if (msg.type === 'frame:created' && !carriesHtml(msg.frame)) followWithHtml(canvasId, msg.frame.id, msg.actor)
@@ -180,6 +184,8 @@ function forPages(conn: Conn, msg: ServerMessage, composed?: (frame: WireFrame) 
   if (conn.frameViews && conn.frameViews !== 'source') {
     if (msg.type === 'component') return { type: 'views:invalidate', componentId: msg.id }
     if (msg.type === 'tokens') return { type: 'views:invalidate' }
+    if (msg.type === 'canvas:icon-pack' && (!msg.workspaceScope || !store.canvasIfLoaded(conn.canvasId)?.iconPack))
+      return { type: 'views:invalidate' }
   }
   if (msg.type !== 'frame:created' && msg.type !== 'frame:updated') return msg
   if (conn.frameViews) return { ...msg, frame: frameMeta(msg.frame) }

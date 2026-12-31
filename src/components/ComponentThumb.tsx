@@ -16,9 +16,10 @@ export function usePreviewStamp(): string {
   const tokens = useStore((s) => s.canvas?.tokens)
   const themes = useStore((s) => s.canvas?.tokenThemes)
   const components = useStore((s) => s.canvas?.components)
+  const iconPack = useStore((s) => s.canvas?.iconPack ?? s.canvas?.workspaceIconPack ?? null)
   return useMemo(
-    () => stamp(JSON.stringify([tokens, themes, components?.map((c) => [c.id, c.rev, c.updatedAt])])),
-    [tokens, themes, components],
+    () => stamp(JSON.stringify([tokens, themes, iconPack, components?.map((c) => [c.id, c.rev, c.updatedAt])])),
+    [tokens, themes, iconPack, components],
   )
 }
 

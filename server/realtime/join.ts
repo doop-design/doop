@@ -17,6 +17,7 @@ import { colorFor, type Canvas, type ClientMessage, type Presence, type ServerMe
 import { isActorCanvas } from '../canvas/actor/actorFrames.ts'
 import { pendingSeed } from '../canvas/actor/actorCanvases.ts'
 import { rememberTokens, type SentFrames } from '../canvas/frames/legacyFrames.ts'
+import { heldWorkspace } from '../canvas/heldWorkspaces.ts'
 import { room, connectionFor, joinConnection, type Conn } from './rooms.ts'
 import { limitMessages, send } from './delivery.ts'
 import { joinMark } from './access.ts'
@@ -118,6 +119,7 @@ async function joinAsGuest(
       landingPageId: landingPageOf(canvas),
       team,
       frameStatuses: actions.frameStatusesFor(canvas.id),
+      workspaceIconPack: canvas.workspaceId ? (heldWorkspace(canvas.workspaceId)?.iconPack ?? null) : null,
     },
     loadedPageIds: opened.loadedPageIds,
     ...(frameViews ? { frameViews: { mode: frameViews, version: 1 as const } } : {}),
@@ -295,6 +297,7 @@ export async function joinRoom(
         landingPageId: landingPageOf(canvas),
         team,
         frameStatuses: actions.frameStatusesFor(canvas.id),
+        workspaceIconPack: canvas.workspaceId ? (heldWorkspace(canvas.workspaceId)?.iconPack ?? null) : null,
       },
       loadedPageIds: opened.loadedPageIds,
       ...(actorReads ? { actorReads: true as const } : {}),

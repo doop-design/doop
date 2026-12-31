@@ -70,6 +70,8 @@ export const DOOP_ATTR = {
   theme: 'data-doop-theme',
   /** the `<style>` block of `@font-face` rules for the custom fonts a frame uses */
   fonts: 'data-doop-fonts',
+  /** the `<style>` block for `<doop-icon>` elements, composed in when a frame is read */
+  icons: 'data-doop-icons',
   /** the `<link>` to the hosted web fonts a frame uses */
   webfonts: 'data-doop-webfonts',
   /** the `<style>` block of fonts a PDF import embedded */

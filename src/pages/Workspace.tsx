@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { WorkspaceDetail, WorkspaceRole } from '../../shared/types'
 import { billedSeats, formatUsd, TEAM_SEAT_PRICE, type WorkspaceStatus } from '../../shared/billing'
+import { ICON_PACKS } from '../../shared/iconPack'
 import { navigate } from '../lib/navigate'
 import { useUrlParam } from '../hooks/use-url-param'
 import { api, ApiError, errorMessage, paywalledWorkspace } from '../lib/api'
@@ -687,6 +688,8 @@ function GeneralPane({
 
   const setLibraryPublish = (libraryPublish: WorkspaceDetail['libraryPublish']) =>
     update({ libraryPublish }, t('workspace.libraryPublishSaved'), t('workspace.libraryPublishFailed'))
+  const setIconPack = (value: string) =>
+    update({ iconPack: value === 'none' ? null : value }, t('workspace.iconPackSaved'), t('workspace.iconPackFailed'))
   const setLinkSharing = (linkSharing: WorkspaceDetail['linkSharing']) =>
     update(
       { linkSharing },
@@ -764,6 +767,28 @@ function GeneralPane({
               </Select>
             }
           />
+        )}
+        {admin && (
+          <CardRow
+            label={t('workspace.iconPack')}
+            control={
+              <Select value={ws.iconPack ?? 'none'} disabled={busy} onValueChange={setIconPack}>
+                <SelectTrigger className="w-full" aria-label={t('workspace.iconPackAria')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">{t('workspace.iconPackNone')}</SelectItem>
+                  {ICON_PACKS.map((pack) => (
+                    <SelectItem key={pack.id} value={pack.id}>
+                      {pack.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            }
+          >
+            <span className="text-label text-ink-faint">{t('workspace.iconPackHint')}</span>
+          </CardRow>
         )}
         {admin && (
           <CardRow

@@ -65,6 +65,8 @@ export interface WorkspaceRecord {
   approvals: ApprovalPolicy
   /** may its members keep personal canvases */
   personalCanvases: PersonalCanvasPolicy
+  /** default Iconify icon pack for canvases in this workspace; null = none */
+  iconPack: string | null
   createdAt: number
   updatedAt: number
 }
@@ -81,6 +83,7 @@ const workspaceOf = (row: typeof t.workspaces.$inferSelect): WorkspaceRecord => 
   frameStatuses: storedStatuses(row.frameStatuses),
   approvals: row.approvals === 'approvers' ? 'approvers' : 'editors',
   personalCanvases: row.personalCanvases === 'off' ? 'off' : 'allowed',
+  iconPack: row.iconPack ?? null,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 })
@@ -156,6 +159,7 @@ async function summariesFor(list: { ws: WorkspaceRecord; role: WorkspaceRole }[]
       frameStatusesCustom: !!ws.frameStatuses,
       approvals: ws.approvals,
       personalCanvases: ws.personalCanvases,
+      iconPack: ws.iconPack,
       createdAt: ws.createdAt,
       updatedAt: ws.updatedAt,
     }
@@ -212,7 +216,7 @@ async function createWorkspace(name: string, ownerId: string): Promise<Workspace
   return workspaceOf(row)
 }
 
-type Settings = Pick<WorkspaceRecord, 'name' | 'libraryPublish' | 'personalCanvases' | 'frameStatuses'>
+type Settings = Pick<WorkspaceRecord, 'name' | 'libraryPublish' | 'personalCanvases' | 'frameStatuses' | 'iconPack'>
 
 /** Store settings that decide nothing about who may open what (those go through `accessWrite`). What is left out
  *  stays as it is. Rejects with `NotSaved`, nothing changed, when Postgres does not take them. */
@@ -394,6 +398,7 @@ on('GET /api/workspaces/:id', workspace(), ({ workspace: ws, role }) => detailFo
 on('PATCH /api/workspaces/:id', workspace('admin'), async ({ workspace: ws, role, body }) => {
   const { linkSharing, approvals, ...settings } = body
   await storeSettings(ws.id, settings)
+  if (settings.iconPack !== undefined) statusesChanged(ws.id)
   if (linkSharing) await setLinkSharing(ws.id, linkSharing)
   if (approvals) await setApprovals(ws.id, approvals)
   return changedSummary(ws.id, role)

@@ -184,6 +184,10 @@ export interface Canvas {
   tokens?: DesignToken[]
   /** Preserve the user's theme order. */
   tokenThemes?: string[]
+  /** Default Iconify icon pack for `<doop-icon>` without a prefix; overrides workspace. */
+  iconPack?: string
+  /** Inherited workspace icon pack, sent to clients so empty overrides resolve reactively. */
+  workspaceIconPack?: string | null
 }
 
 const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const
@@ -221,12 +225,15 @@ export interface WorkspaceSummary {
   /** Epoch milliseconds. Also the end date if cancellation is scheduled. */
   currentPeriodEnd?: number
   cancelAtPeriodEnd: boolean
+  /** Where the workspace allows publishing libraries. */
   libraryPublish: LibraryPublishPolicy
   linkSharing: LinkSharingPolicy
   frameStatuses: FrameStatus[]
   frameStatusesCustom: boolean
   approvals: ApprovalPolicy
   personalCanvases: PersonalCanvasPolicy
+  /** Default Iconify icon pack for canvases in this workspace. */
+  iconPack?: string | null
   createdAt: number
   updatedAt: number
 }
@@ -580,6 +587,7 @@ export type ServerMessage =
   | { type: 'library'; actor: Actor }
   | { type: 'team'; team: AgentRole[] }
   | { type: 'frame-statuses'; statuses: FrameStatus[] }
+  | { type: 'canvas:icon-pack'; iconPack: string | null; workspaceScope?: true; actor?: Actor }
   /** Null removes the guide. */
   | { type: 'guidelines'; name: string; doc: GuidelineDoc | null; actor: Actor }
   /** Replaces all tokens and themes. */

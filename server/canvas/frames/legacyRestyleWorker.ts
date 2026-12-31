@@ -15,6 +15,7 @@ type Edit = { actor: Actor; order: number }
 export interface LegacyChanges {
   components: Map<string, Edit>
   tokens: Map<string, Edit>
+  iconPack?: Edit
 }
 
 interface Snapshot {
@@ -39,7 +40,7 @@ function prepare({ resources, changes }: Snapshot) {
   }
   for (const [id, edit] of components) markers.push([` ${DOOP_ATTR.instance}="${id}"`, edit])
   markers.sort((a, b) => b[1].order - a[1].order)
-  return { resources, markers }
+  return { resources, markers, iconPack: changes.iconPack }
 }
 
 // Interleaved rooms each keep only their current revision, until their drain ends.
@@ -54,14 +55,17 @@ export default function restyle(batch: Batch) {
   if (batch.snapshot) active.set(jobId, prepare(batch.snapshot))
   const state = active.get(jobId)
   if (!state) return null // Piscina replaced the worker. Ask for this revision again.
-  const { resources, markers } = state
+  const { resources, markers, iconPack } = state
   // Styles and tokens can make the reply much larger than the input.
   // Return the prefix that fits this turn, always finishing at least one.
   const results = []
   let size = 0
   for (const document of batch.documents) {
     const source = documentOf(batch.canvasId, document)
-    const match = markers.find(([marker]) => source.includes(marker))
+    let match = markers.find(([marker]) => source.includes(marker))
+    if (iconPack && /<doop-icon\b/i.test(source) && (!match || iconPack.order > match[1].order)) {
+      match = ['<doop-icon', iconPack]
+    }
     const result = match && { ...composeLegacy(source, resources), actor: match[1].actor }
     results.push(result)
     /* writing a frame out is work too, whether or not the change reaches it */

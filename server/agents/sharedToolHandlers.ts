@@ -11,6 +11,7 @@ import { prototypeReport, prototypeUrl, setPrototypeStart } from './prototypeToo
 import { tokenImpact } from '../canvas/components/tokenImpact.ts'
 import { store } from '../canvas/store.ts'
 import { agentKeyOf } from '../../shared/agentIdentity.ts'
+import { isValidIconPack, normalizeIconPack } from '../../shared/iconPack.ts'
 import type { CanvasRole } from '../../shared/canvasRole.ts'
 import {
   describeTokens,
@@ -106,11 +107,37 @@ export function readGuideline(
 const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   update_canvas: {
     access: 'edit',
-    run({ name }, { canvas, actor }) {
-      const before = canvas.name
-      const renamed = actions.renameCanvas(canvas.id, name, actor)
-      if (!renamed) return { ok: false, error: `canvas ${canvas.id} not found` }
-      return { ok: true, data: { ok: true, id: renamed.id, name: renamed.name }, arranged: renamed.name !== before }
+    run({ name, icon_pack }, { canvas, actor }) {
+      if (name === undefined && icon_pack === undefined) return { ok: false, error: 'pass name and/or icon_pack' }
+      const nextPack = icon_pack !== undefined ? (normalizeIconPack(icon_pack) ?? null) : undefined
+      if (nextPack !== undefined && nextPack !== null && !isValidIconPack(nextPack))
+        return {
+          ok: false,
+          error: `invalid icon_pack "${icon_pack}" — use an Iconify prefix such as "lucide", "ph", "tabler"`,
+        }
+      const beforeName = canvas.name
+      const beforePack = canvas.iconPack ?? null
+      let current = canvas
+      if (name !== undefined) {
+        const renamed = actions.renameCanvas(canvas.id, name, actor)
+        if (!renamed) return { ok: false, error: `canvas ${canvas.id} not found` }
+        current = renamed
+      }
+      if (nextPack !== undefined) {
+        const updated = actions.setCanvasIconPack(canvas.id, nextPack, actor)
+        if (!updated) return { ok: false, error: `canvas ${canvas.id} not found` }
+        current = updated
+      }
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          id: current.id,
+          name: current.name,
+          iconPack: current.iconPack ?? null,
+        },
+        arranged: current.name !== beforeName || (current.iconPack ?? null) !== beforePack,
+      }
     },
   },
   create_canvas_page: {

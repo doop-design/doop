@@ -1,5 +1,7 @@
-import { ModelAuthError, ModelUnavailableError } from '../../../models/openaiAgent.ts'
 import { env } from '../../../env.ts'
+import { ModelAuthError, ModelUnavailableError } from '../../../models/openaiAgent.ts'
+import { effectiveIconPack } from '../../../canvas/frames/frameCompose.ts'
+import { isValidIconPack, normalizeIconPack } from '../../../../shared/iconPack.ts'
 import { reportCaughtToolError } from '../diagnostics.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -190,7 +192,7 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Search icons',
       description:
-        'Search 200,000+ open-source UI icons (Iconify: Material, Lucide, Tabler, Phosphor, …) and get hotlinkable SVG URLs for frame HTML. Search one concept per call ("shopping cart", "arrow right") — multi-concept queries return nothing; call once per icon. Results are semantically named ids — pick by name. For company/brand logos use search_logos instead.',
+        'Search 200,000+ open-source UI icons (Iconify: Lucide, Phosphor, Tabler, Heroicons, Material Symbols, …). Filter with `pack` (an Iconify prefix like "lucide", "ph", "tabler", or "all"); when omitted and `canvas_id` is passed, it defaults to the canvas or workspace icon pack. Embed chosen icons with `<doop-icon name="prefix:icon" size="16"></doop-icon>` (optional `stroke="1.75"`, `color="var(--ink)"`) instead of hand-drawing SVG paths, or use the returned `svg_url`. Search one concept per call ("shopping cart", "arrow right"). For company/brand logos use search_logos instead.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.search_icons,
@@ -201,17 +203,23 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
         agent_name: agentName,
       },
     },
-    async ({ query, limit, canvas_id }) => {
+    async ({ query, pack, limit, canvas_id }) => {
       try {
-        const icons = await imageSearch.searchIcons(query, { limit })
+        const canvas = canvas_id ? await canvasFor(canvas_id, 'view') : undefined
+        const requested = normalizeIconPack(pack)
+        if (requested && requested !== 'all' && !isValidIconPack(requested))
+          return err(`invalid pack "${pack}" — use an Iconify prefix such as "lucide", "ph", "tabler", or "all"`)
+        const activePack = requested ?? (canvas ? (effectiveIconPack(canvas).pack ?? undefined) : undefined)
+        const icons = await imageSearch.searchIcons(query, { limit, pack: activePack })
         const result = text({
           ok: true,
+          ...(activePack && activePack !== 'all' ? { pack: activePack } : {}),
           icons,
           ...(icons.length === 0 ? { note: `No results for "${query}" — try a synonym or broader concept.` } : {}),
           usage: imageSearch.ICON_USAGE_NOTE,
         })
         /* no gate read this canvas's role: its notices go by one read here */
-        if (canvas_id) await roleOn(canvas_id)
+        if (canvas_id && !canvas) await roleOn(canvas_id)
         return canvas_id ? await withRepoCardsNotice(result, canvas_id) : result
       } catch (e) {
         reportCaughtToolError(e)

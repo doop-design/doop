@@ -84,7 +84,7 @@ function changedTokens(canvas: Canvas): ReadonlySet<string> | 'all' {
   return changed
 }
 
-export type SharedChange = { tokens: true } | { componentId: string }
+export type SharedChange = { tokens: true } | { componentId: string } | { iconPack: true }
 
 const render = frameThread<Parameters<typeof restyle>[0], ReturnType<typeof restyle>>(
   new URL('./legacyRestyleWorker.ts', import.meta.url),
@@ -236,6 +236,7 @@ export function legacyRestyles<V extends { sent: SentFrames }>(delivery: Deliver
     const job: Job = jobs.get(id) ?? { changes: { components: new Map(), tokens: new Map() }, revision: 0 }
     const edit = { actor, order: ++job.revision }
     if ('componentId' in change) job.changes.components.set(change.componentId, edit)
+    else if ('iconPack' in change) job.changes.iconPack = edit
     // A theme change reaches every document or component rule that reads a variable.
     else if (names === 'all') job.changes.tokens.set('var(', edit)
     else if (names) for (const name of names) job.changes.tokens.set(name, edit)

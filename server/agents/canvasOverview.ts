@@ -10,6 +10,8 @@ import { existingStyle, existingStyleBrief } from './existingStyle.ts'
 import { frameLength } from '../canvas/frames/storedText.ts'
 import { fontsForCanvas } from '../assets/fonts.ts'
 import { describeSyncFlow, getSyncFlow } from '../imports/ingest.ts'
+import { iconPackBrief } from '../../shared/iconPack.ts'
+import { effectiveIconPack } from '../canvas/frames/frameCompose.ts'
 import { store } from '../canvas/store.ts'
 import { activeComponents } from '../../shared/components.ts'
 import { describeTokens, NO_TOKENS_BRIEF, tokensBrief } from '../../shared/designTokens.ts'
@@ -158,6 +160,7 @@ export async function canvasOverview(
   }
   const docs = store.getGuidelines(c.id)
   const library = fontsForCanvas(c)
+  const iconInfo = effectiveIconPack(c)
   const customAgents = await customAgentsForCanvas(c)
   const sharedLibraries = libraryCatalog(c)
   /* one pass over the canvas's frames answers for the catalog and for what was deleted */
@@ -187,6 +190,7 @@ export async function canvasOverview(
             ]
           : []),
         ...(library.length ? [libraryBrief(library)] : []),
+        ...(iconInfo.pack && iconInfo.source ? [iconPackBrief(iconInfo.pack, iconInfo.source)] : []),
         webFontsBrief(),
         ...(tokens.length ? [tokensBrief(tokens, tokenThemes)] : established ? [] : [NO_TOKENS_BRIEF]),
         ...(established ? [existingStyleBrief(established, { tokens: tokens.length > 0 })] : []),
@@ -236,6 +240,7 @@ export async function canvasOverview(
       webFonts: webFontFamilies(),
       ...(tokens.length ? { tokens: describeTokens(tokens) } : {}),
       ...(tokenThemes.length ? { tokenThemes } : {}),
+      ...(iconInfo.pack ? { iconPack: iconInfo.pack, iconPackSource: iconInfo.source } : {}),
       ...(established ? { existingStyle: established } : {}),
       ...(flow.length ? { flow } : {}),
       ...(notes.length ? { note: notes.join(' ') } : {}),

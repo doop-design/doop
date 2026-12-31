@@ -7,6 +7,8 @@ import type { Frame } from '../../../shared/types.ts'
 
 /** every token's theme blocks follow the canvas's theme list */
 export const THEMES_DEPENDENCY = 'themes'
+/** `<doop-icon>` without a prefix follows the canvas/workspace icon pack */
+export const ICON_PACK_DEPENDENCY = 'iconPack'
 export const tokenDependency = (name: string) => `token:${name}`
 export const componentDependency = (id: string) => `component:${id}`
 

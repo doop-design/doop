@@ -12,6 +12,8 @@ import { store } from '../store.ts'
 import * as actions from '../actions.ts'
 import { avatarUrl } from '../../../shared/avatar.ts'
 import { fontsForCanvas } from '../../assets/fonts.ts'
+import { effectiveIconPack } from '../frames/frameCompose.ts'
+import { heldWorkspace } from '../heldWorkspaces.ts'
 import {
   canManageCanvas,
   canvasAccessFor,
@@ -166,6 +168,8 @@ export function mountCanvasRoutes(app: express.Express): void {
     if (!role) return refuse(403, ROLE_DENIED.view)
     const c = store.getCanvas(canvas.id)
     if (!c) return refuse(404, 'not found')
+    const iconInfo = effectiveIconPack(c)
+    const wsPack = c.workspaceId ? (heldWorkspace(c.workspaceId)?.iconPack ?? null) : null
     await sendCanvas(res, {
       ...withWireComponents(c),
       role,
@@ -173,6 +177,12 @@ export function mountCanvasRoutes(app: express.Express): void {
       landingPageId: landingPageOf(c),
       team: await teamOfCanvas(c),
       frameStatuses: actions.frameStatusesFor(c.id),
+      ...(c.iconPack ? { iconPack: c.iconPack } : {}),
+      ...(wsPack
+        ? { workspaceIconPack: wsPack }
+        : iconInfo.source === 'workspace' && iconInfo.pack
+          ? { workspaceIconPack: iconInfo.pack }
+          : {}),
     })
     return SENT
   })
@@ -285,12 +295,13 @@ export function mountCanvasRoutes(app: express.Express): void {
     return { ok: true }
   })
 
-  on('PATCH /api/canvases/:id', canvasSettings, async ({ canvas, actor, body: { name, linkAccess } }) => {
+  on('PATCH /api/canvases/:id', canvasSettings, async ({ canvas, actor, body: { name, iconPack, linkAccess } }) => {
     if (linkAccess) {
       if (linkAccess !== 'none' && !(await workspaces.linkSharingAllowed(canvas.workspaceId))) return linkSharingOff()
       await setLinkAccess(canvas.id, linkAccess)
     }
     if (name) actions.renameCanvas(canvas.id, name, actor)
+    if (iconPack !== undefined) actions.setCanvasIconPack(canvas.id, iconPack, actor)
     return { ok: true }
   })
 

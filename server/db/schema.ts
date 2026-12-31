@@ -66,6 +66,8 @@ export const canvases = pgTable(
     printColors: jsonb('print_colors').$type<PrintColor[]>(),
     /** Preserve display order. Null means no themes. */
     tokenThemes: jsonb('token_themes').$type<string[]>(),
+    /** Default Iconify icon pack for `<doop-icon>` without a prefix. Null inherits workspace. */
+    iconPack: text('icon_pack'),
     decisionCaptureEnabled: boolean('decision_capture_enabled').notNull().default(true),
     id: text('id').primaryKey(),
     name: text('name').notNull(),
@@ -167,6 +169,8 @@ export const workspaces = pgTable('workspaces', {
   approvals: text('approvals'),
   /** 'off' prevents members from creating personal canvases. */
   personalCanvases: text('personal_canvases'),
+  /** Default Iconify icon pack for canvases in this workspace. Null means none. */
+  iconPack: text('icon_pack'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })

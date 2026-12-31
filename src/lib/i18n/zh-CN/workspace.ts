@@ -122,6 +122,12 @@ export const workspace: Catalog['workspace'] = {
   libraryPublishAdmins: '仅所有者和管理员',
   libraryPublishSaved: '组件库发布权限已更新',
   libraryPublishFailed: '无法更改发布权限',
+  iconPack: '默认图标库',
+  iconPackAria: '此工作区画布的默认图标库',
+  iconPackNone: '不限图标库',
+  iconPackHint: '为未单独设置的画布提供 search_icons 筛选与 <doop-icon> 短名称默认值。',
+  iconPackSaved: '默认图标库已更新',
+  iconPackFailed: '无法更改默认图标库',
   statusesTitle: '画框状态',
   statusesDescription:
     '此工作区的画框状态会显示在检查器中，Agent 也能读取。你可以重命名、添加状态或调整顺序。每个状态都有固定类别，供审批、自动化和 Agent 使用。',

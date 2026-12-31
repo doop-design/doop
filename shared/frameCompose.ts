@@ -12,6 +12,7 @@ import {
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { withoutBlocks } from './htmlBlocks.ts'
 import { headSlots } from './htmlSlots.ts'
+import { iconColorTokens, iconsCss, normalizeDoopIcons, placeIconBlock, stripIconBlocks } from './iconTag.ts'
 
 /** Clients without this header need self-contained documents. */
 export const COMPOSES_HEADER = 'x-doop-composes-frames'
@@ -25,6 +26,8 @@ export interface FrameResources {
   tokens: readonly DesignToken[]
   themes: readonly string[]
   components: readonly SharedComponent[]
+  iconPack?: string | null
+  iconOrigin?: string
 }
 
 export interface ComposeOptions {
@@ -146,7 +149,7 @@ function hollowIdsIn(html: string, defs: readonly SharedComponent[]): Set<string
 
 /** Keep styles for hollow components because their definitions cannot supply replacements. */
 export function stripSharedBlocks(html: string, keep: ReadonlySet<string> = new Set()): string {
-  return stripTokenBlocks(stripComponentHead(html, keep))
+  return stripIconBlocks(stripTokenBlocks(stripComponentHead(html, keep)))
 }
 
 function stripTokenBlocks(html: string): string {
@@ -187,12 +190,16 @@ export function composeFrame(source: string, resources: FrameResources, options:
   if (options.partial && !topSettled(source)) return { html: source as ComposedHtml, shared: '' }
   /* from the source every time: a token block the document already carries would
      otherwise keep the place it has, and the result depend on what was there */
-  const design = stripTokenBlocks(source)
+  const design = normalizeDoopIcons(stripIconBlocks(stripTokenBlocks(source)))
   const defs = componentsUsedBy(design, resources.components)
   const withComponents = syncComponentHead(design, defs)
-  const tokens = tokensCss(tokensUsedBy(withComponents, resources.tokens), resources.themes)
-  const html = placeTokenBlock(withComponents, tokens)
-  const shared = [tokens, ...defs.map((def) => `${def.id}\n${def.css}\n${def.head.join('\n')}`)].join('\u0000')
+  const iconStyles = iconsCss(withComponents, { iconPack: resources.iconPack, iconOrigin: resources.iconOrigin })
+  const withIcons = placeIconBlock(withComponents, iconStyles)
+  const tokens = tokensCss(tokensUsedBy(withIcons, resources.tokens), resources.themes)
+  const html = placeTokenBlock(withIcons, tokens)
+  const shared = [tokens, iconStyles, ...defs.map((def) => `${def.id}\n${def.css}\n${def.head.join('\n')}`)].join(
+    '\u0000',
+  )
   return { html: (html === source ? source : html) as ComposedHtml, shared }
 }
 
@@ -210,10 +217,11 @@ export function sharedDependencies(
   source: string,
   resources: FrameResources,
 ): { tokens: string[]; components: string[] } {
-  const design = stripTokenBlocks(source)
+  const design = normalizeDoopIcons(stripIconBlocks(stripTokenBlocks(source)))
   const defs = componentsUsedBy(design, resources.components)
   const withComponents = syncComponentHead(design, defs)
   const tokens = tokenDependencyNames(withComponents, resources.tokens)
   for (const name of referencedTokens(withComponents)) tokens.add(name)
+  for (const name of iconColorTokens(withComponents)) tokens.add(name)
   return { tokens: [...tokens], components: defs.map((def) => def.id) }
 }

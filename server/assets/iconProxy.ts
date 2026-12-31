@@ -1,7 +1,9 @@
 import type { Request, Response } from 'express'
 import { env } from '../env.ts'
 import { hostedCopies, sendCopy } from './hostedCopies.ts'
+import { hasLocalLucide, localLucideSvg } from './localLucide.ts'
 import { hostIconLinks } from '../../shared/hostedIcons.ts'
+import { ICON_STROKE_RE, parseDoopIcons } from '../../shared/iconTag.ts'
 
 /**
  * Icons from search_icons, served from Doop: /icons/iconify/<prefix>/<name>.svg (the provider in the path, so another icon source
@@ -88,20 +90,50 @@ async function iconSvg(url: string): Promise<Buffer | null> {
   return (await icons.get(url))?.body ?? null
 }
 
+function applyStrokeWidth(svg: Buffer, stroke: string): Buffer {
+  const raw = svg.toString('utf8')
+  const updated = raw.replace(/\bstroke-width="[^"]+"/g, `stroke-width="${stroke}"`)
+  return updated === raw ? svg : Buffer.from(updated, 'utf8')
+}
+
+function strokeParam(query: Record<string, unknown>): string | undefined {
+  const raw = query.stroke
+  return typeof raw === 'string' && ICON_STROKE_RE.test(raw.trim()) ? raw.trim() : undefined
+}
+
 /** A Doop icon URL read in-process (exports that must not fetch their own origin); undefined when it is not one. */
 export function hostedIconSvg(src: URL): Promise<Buffer | null> | undefined {
   if (src.origin !== new URL(env.BETTER_AUTH_URL).origin) return undefined
   const match = /^\/icons\/iconify\/([^/]+)\/([^/]+)$/.exec(src.pathname)
   if (!match) return undefined
-  const upstream = upstreamFor(match[1]!, match[2]!, Object.fromEntries(src.searchParams))
-  return upstream ? iconSvg(upstream) : Promise.resolve(null)
+  const query = Object.fromEntries(src.searchParams)
+  const upstream = upstreamFor(match[1]!, match[2]!, query)
+  if (!upstream) return Promise.resolve(null)
+  if (match[1] === 'lucide') {
+    const local = localLucideSvg(match[2]!.slice(0, -4), query)
+    if (local) return Promise.resolve(local)
+  }
+  const stroke = strokeParam(query)
+  return iconSvg(upstream).then((buf) => (buf && stroke ? applyStrokeWidth(buf, stroke) : buf))
 }
 
 export async function serveIcon(req: Request, res: Response) {
   const { prefix, file } = req.params as { prefix: string; file: string }
-  const upstream = upstreamFor(prefix, file, req.query)
+  const query = req.query as Record<string, unknown>
+  const upstream = upstreamFor(prefix, file, query)
   if (!upstream) return res.status(404).end()
-  await sendCopy(res, icons.get(upstream), 'public, max-age=604800')
+  if (prefix === 'lucide') {
+    const local = localLucideSvg(file.slice(0, -4), query)
+    if (local) {
+      await sendCopy(res, Promise.resolve({ body: local, mime: 'image/svg+xml' }), 'public, max-age=604800')
+      return
+    }
+  }
+  const stroke = strokeParam(query)
+  const fetched = stroke
+    ? icons.get(upstream).then((entry) => (entry ? { ...entry, body: applyStrokeWidth(entry.body, stroke) } : null))
+    : icons.get(upstream)
+  await sendCopy(res, fetched, 'public, max-age=604800')
 }
 
 /** A frame's Iconify hotlinks pointed at Doop's copies (shared/hostedIcons.ts). Every frame
@@ -134,13 +166,26 @@ async function drainWarmQueue() {
 
 /** Start fetching the icons a saved frame links, so they are in the bucket before anyone
  *  opens it. Fire and forget: whatever is not warmed is fetched by the first viewer instead. */
-export function warmHostedIcons(html: string): void {
-  if (!html.includes('/icons/iconify/')) return
-  for (const [, prefix, file, query] of html.matchAll(HOSTED_LINK)) {
-    if (warmQueue.size >= MAX_WARM_QUEUE) break
-    const params = new URLSearchParams((query ?? '').slice(1).replace(/&amp;/gi, '&'))
-    const upstream = upstreamFor(prefix!, file!, Object.fromEntries(params))
-    if (upstream) warmQueue.add(upstream)
+export function warmHostedIcons(html: string, iconPack?: string | null): void {
+  const hasLinks = html.includes('/icons/iconify/')
+  const hasTags = /<doop-icon\b/i.test(html)
+  if (!hasLinks && !hasTags) return
+  if (hasLinks) {
+    for (const [, prefix, file, query] of html.matchAll(HOSTED_LINK)) {
+      if (warmQueue.size >= MAX_WARM_QUEUE) break
+      if (prefix === 'lucide' && hasLocalLucide(file!.slice(0, -4))) continue
+      const params = new URLSearchParams((query ?? '').slice(1).replace(/&amp;/gi, '&'))
+      const upstream = upstreamFor(prefix!, file!, Object.fromEntries(params))
+      if (upstream) warmQueue.add(upstream)
+    }
+  }
+  if (hasTags) {
+    for (const item of parseDoopIcons(html, iconPack)) {
+      if (warmQueue.size >= MAX_WARM_QUEUE) break
+      if (item.prefix === 'lucide' && hasLocalLucide(item.icon)) continue
+      const upstream = upstreamFor(item.prefix, `${item.icon}.svg`, {})
+      if (upstream) warmQueue.add(upstream)
+    }
   }
   while (warming < WARM_AT_ONCE && warmQueue.size) void drainWarmQueue()
 }

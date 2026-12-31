@@ -10,6 +10,7 @@ import {
   type WorkspaceMember,
   type WorkspaceSummary,
 } from '../types.ts'
+import { isValidIconPack } from '../iconPack.ts'
 import { nameUpTo, orIgnored, readBy } from './fields.ts'
 import { json, type RouteTable } from './route.ts'
 
@@ -29,6 +30,16 @@ const settings = z
     approvals: z.enum(APPROVAL_POLICIES, 'approvals must be editors or approvers').optional(),
     /** may its members keep canvases of their own */
     personalCanvases: z.enum(PERSONAL_CANVAS_POLICIES, 'personalCanvases must be allowed or off').optional(),
+    /** default Iconify icon pack for canvases in this workspace; null or empty clears it */
+    iconPack: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(40)
+      .transform((value) => (value.length ? value : null))
+      .refine((value) => value === null || isValidIconPack(value), 'invalid icon pack name')
+      .nullable()
+      .optional(),
     name: orIgnored(workspaceName),
   })
   .refine((change) => Object.values(change).some((value) => value !== undefined), 'name required')

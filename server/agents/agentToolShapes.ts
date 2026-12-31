@@ -93,7 +93,17 @@ export const TOOL_SHAPES = {
       .describe('Older filter: ready_for_dev is the approved and done categories. Prefer status'),
   },
   update_canvas: {
-    name: z.string().trim().min(1).max(MAX_CANVAS_NAME).describe('The new canvas name'),
+    name: z.string().trim().min(1).max(MAX_CANVAS_NAME).optional().describe('The new canvas name'),
+    icon_pack: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(40)
+      .nullable()
+      .optional()
+      .describe(
+        'Default Iconify icon pack prefix for <doop-icon> (e.g. "lucide", "ph", "tabler"), or null/"" to inherit from workspace',
+      ),
   },
   list_guidelines: {},
   get_guidelines: { name: z.string().describe('Doc name from get_canvas / list_guidelines, e.g. "feature-image"') },
@@ -316,6 +326,12 @@ export const TOOL_SHAPES = {
   },
   search_icons: {
     query: z.string().describe('A single icon concept, e.g. "light bulb"'),
+    pack: z
+      .string()
+      .optional()
+      .describe(
+        'Filter by Iconify pack prefix (e.g. "lucide", "ph", "tabler", "heroicons"), or "all" for every pack. Defaults to the canvas/workspace icon pack when canvas_id is passed.',
+      ),
     limit: z.number().min(1).max(48).optional().describe('Max results, default 24'),
   },
   search_logos: {
