@@ -186,8 +186,9 @@ export async function listAll(): Promise<{ id: string; name: string; memberCount
     .orderBy(asc(t.workspaces.createdAt))
 }
 
-async function listFor(userId: string): Promise<WorkspaceSummary[]> {
+export async function listFor(userId: string): Promise<WorkspaceSummary[]> {
   const roles = await workspaceRolesOf(userId)
+  if (!roles.size) return []
   const rows = await db
     .select()
     .from(t.workspaces)

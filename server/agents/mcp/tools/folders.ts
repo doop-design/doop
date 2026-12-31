@@ -56,11 +56,14 @@ export function registerFolderTools(server: McpServer, ctx: ToolContext): void {
     'create_folder',
     {
       title: 'Create a workspace folder',
-      description: `Add a folder to a workspace, or a subfolder with parent_id (folders nest ${MAX_FOLDER_DEPTH} levels deep at most). Pass workspace_id (list_canvases and list_folders show them) for a top-level folder; a subfolder is in its parent's workspace. A new top-level folder is open to the whole workspace until an admin shares it with fewer people in the app, and a subfolder is seen by whoever sees the folder above it. File canvases in it with create_canvas's folder_id or move_canvas.`,
+      description: `Add a folder to a workspace, or a subfolder with parent_id (folders nest ${MAX_FOLDER_DEPTH} levels deep at most). Pass workspace_id (from list_workspaces) for a top-level folder; a subfolder is in its parent's workspace. A new top-level folder is open to the whole workspace until an admin shares it with fewer people in the app, and a subfolder is seen by whoever sees the folder above it. File canvases in it with create_canvas's folder_id or move_canvas.`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         name: folderName.describe('Folder name'),
-        workspace_id: z.string().optional().describe('The workspace it goes in; needed for a top-level folder'),
+        workspace_id: z
+          .string()
+          .optional()
+          .describe('The workspace it goes in (list_workspaces); needed for a top-level folder'),
         parent_id: z.string().optional().describe('Make it a subfolder of this folder (list_folders)'),
       },
     },
@@ -180,7 +183,7 @@ export function registerFolderTools(server: McpServer, ctx: ToolContext): void {
           .min(1)
           .nullable()
           .optional()
-          .describe("The destination workspace id, or null for the owner's personal space"),
+          .describe("The destination workspace id (list_workspaces), or null for the owner's personal space"),
       },
     },
     async ({ canvas_id, folder_id, workspace_id }) => {

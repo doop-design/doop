@@ -237,7 +237,7 @@ work. Code: `shared/folders.ts`, `server/workspaces/folders.ts`, `server/workspa
 - Home shows folders in the rail and as tiles, with a folder view, its Share dialog (read-only for anyone but admins; a
   subfolder shows its top-level folder's) and "Move to folder…". New canvases, prompts and imports land in the folder in
   view when the person may add there.
-- MCP has `list_folders`, `create_canvas { folder_id }`, folder ids and names on `list_canvases` rows, and in
+- MCP has `list_workspaces` (including empty workspaces), `list_folders`, `create_canvas { workspace_id, folder_id }`, folder ids and names on `list_canvases` rows, and in
   `server/agents/mcp/tools/folders.ts` `create_folder`, `update_folder` (its name), `delete_folder`, `duplicate_canvas`,
   `move_canvas` (to a `folder_id` or a `workspace_id`) and `delete_canvas`, which takes the canvas's exact name too, so
   a wrong id deletes nothing. They follow the routes' rules. Sharing a folder and managing groups stay out of MCP, and
