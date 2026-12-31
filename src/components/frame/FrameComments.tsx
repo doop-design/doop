@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ElementComment, Frame } from '../../../shared/types'
 import { FRAME_COMMENT_SELECTOR, isElementComment, elementCommentPosition } from '../../../shared/comments'
 import { elementIdSelector } from '../../../shared/elementId'
-import { api, errorMessage, noticeFailure } from '../../lib/api'
+import { api, noticeFailure } from '../../lib/api'
 import type { FrameSession } from '../../lib/frameSession'
 import { useT } from '../../lib/i18n'
 import { posthog } from '../../lib/posthog'
@@ -152,7 +152,7 @@ function ElementComposer({
     <OverFrame frame={frame} at={at}>
       <CommentComposer
         placeholder={hit ? undefined : t('stage.commentOnFrame')}
-        onSubmit={(text, mentions) => {
+        onPost={(text, mentions) =>
           /* Keep the clicked point until the element moves. If the
                      element cannot be found in saved HTML, use a frame pin. */
           api
@@ -167,14 +167,8 @@ function ElementComposer({
               elementOrigin: { x: origin.x, y: origin.y },
             })
             .then(() => posthog.capture('element_comment_created'))
-            .catch((err: unknown) => {
-              /* an @mention past the free tier raises the wall */
-              if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-              else useStore.getState().pushNotice(errorMessage(err, t('stage.commentFailed')))
-            })
-          onDone()
-        }}
-        onCancel={onDone}
+        }
+        onClose={onDone}
       />
     </OverFrame>
   )

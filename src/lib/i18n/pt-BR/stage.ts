@@ -156,7 +156,7 @@ export const stage: Catalog['stage'] = {
   replyTo: 'Responder a {name}',
   markResolved: 'Marcar esta conversa como resolvida',
   resolveFailed: 'Não foi possível resolver o comentário. Tente novamente.',
-  commentFailed: 'Não foi possível publicar seu comentário. Escreva-o novamente.',
+  commentFailed: 'Não foi possível publicar seu comentário. O texto foi mantido para você tentar de novo.',
   editNotSaved: 'Outra pessoa alterou este frame, então sua última alteração não foi salva.',
   textReplaced: 'Outra pessoa alterou este texto enquanto você digitava. Sua versão foi mantida.',
   undoTextChanged: 'Este texto mudou desde então, por isso essa etapa não pode ser desfeita.',

@@ -80,15 +80,6 @@ export function CanvasComments({
     }
   }, [composeAt, onComposeDone])
 
-  function post(text: string, mentions: string[]) {
-    if (!canvasId || !pageId || !composeAt) return
-    api
-      .addCanvasComment(canvasId, { pageId, x: composeAt.x, y: composeAt.y, text, mentions })
-      .then(() => posthog.capture('canvas_comment_created'))
-      .catch(reportLimit)
-    onComposeDone()
-  }
-
   return (
     /* `data-comment-ui`: the Comment tool's cursor is forced over the whole
        stage except inside the comment UI, which keeps its own cursors */
@@ -136,7 +127,7 @@ export function CanvasComments({
 
       <CommentDragGhost />
 
-      {composeAt && canvasId && (
+      {composeAt && canvasId && pageId && (
         <div
           className={cn('pointer-events-auto absolute z-[7]', ANCHOR_SCALE)}
           style={{ left: composeAt.x, top: composeAt.y }}
@@ -153,7 +144,15 @@ export function CanvasComments({
             className={cn('absolute -top-[13px]', composeAt.placement.side === 'left' ? 'right-[20px]' : 'left-[20px]')}
             style={composeAt.placement.shift ? { transform: `translateX(${composeAt.placement.shift}px)` } : undefined}
           >
-            <CommentComposer placeholder={t('stage.commentHere')} onSubmit={post} onCancel={onComposeDone} />
+            <CommentComposer
+              placeholder={t('stage.commentHere')}
+              onPost={(text, mentions) =>
+                api
+                  .addCanvasComment(canvasId, { pageId, x: composeAt.x, y: composeAt.y, text, mentions })
+                  .then(() => posthog.capture('canvas_comment_created'))
+              }
+              onClose={onComposeDone}
+            />
           </div>
         </div>
       )}

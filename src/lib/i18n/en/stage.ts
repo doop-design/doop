@@ -156,7 +156,7 @@ export const stage = {
   replyTo: 'Reply to {name}',
   markResolved: 'Mark this thread as resolved',
   resolveFailed: 'Couldn’t resolve the comment. Please try again.',
-  commentFailed: 'Couldn’t post your comment. Please write it again.',
+  commentFailed: 'Couldn’t post your comment. Your text is kept, so you can try again.',
   editNotSaved: 'Someone else changed this frame, so your last change wasn’t saved.',
   textReplaced: 'Someone else changed this text while you were typing. Your version was kept.',
   undoTextChanged: 'This text has changed since, so that step can’t be undone.',
