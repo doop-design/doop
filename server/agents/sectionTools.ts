@@ -52,6 +52,12 @@ function findSection(canvas: Canvas, { pageId, section_id }: Input<'delete_secti
 
 function styled(section: CanvasSection, input: Input<'create_section'> | Input<'update_section'>) {
   const next = { ...section }
+  if (input.color !== undefined) {
+    if (input.color && next.colorToken) next.fillOpacity ??= next.colorTokenOpacity
+    delete next.colorToken
+    delete next.colorTokenOpacity
+  }
+  if (input.stroke !== undefined) delete next.strokeToken
   for (const key of ['color', 'fillOpacity', 'stroke', 'strokeWidth', 'borderRadius', 'padding'] as const) {
     const value = input[key]
     if (value === null) delete next[key]
