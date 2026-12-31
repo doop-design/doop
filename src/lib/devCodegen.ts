@@ -28,7 +28,7 @@ export interface DevCodegenInput {
   tokenNames?: readonly string[]
 }
 
-export interface CssModulesOutput {
+interface CssModulesOutput {
   css: string
   classNames: Record<string, string>
 }

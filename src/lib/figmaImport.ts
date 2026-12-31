@@ -1,6 +1,6 @@
 import { DOOP_ATTR, FIGMA_COMPONENT_ATTR } from '../../shared/doopAttrs.ts'
 
-export type FigmaNodeType =
+type FigmaNodeType =
   | 'FRAME'
   | 'GROUP'
   | 'COMPONENT'
@@ -12,33 +12,33 @@ export type FigmaNodeType =
   | 'LINE'
   | 'SECTION'
 
-export interface FigmaColor {
+interface FigmaColor {
   readonly r: number
   readonly g: number
   readonly b: number
   readonly a?: number
 }
 
-export interface FigmaVector {
+interface FigmaVector {
   readonly x: number
   readonly y: number
 }
 
-export type FigmaTransform = readonly [readonly [number, number, number], readonly [number, number, number]]
+type FigmaTransform = readonly [readonly [number, number, number], readonly [number, number, number]]
 
-export interface FigmaColorStop {
+interface FigmaColorStop {
   readonly position: number
   readonly color: FigmaColor
 }
 
-export interface FigmaSolidPaint {
+interface FigmaSolidPaint {
   readonly type: 'SOLID'
   readonly color: FigmaColor
   readonly opacity?: number
   readonly visible?: boolean
 }
 
-export interface FigmaGradientPaint {
+interface FigmaGradientPaint {
   readonly type: 'GRADIENT_LINEAR' | 'GRADIENT_RADIAL' | 'GRADIENT_ANGULAR' | 'GRADIENT_DIAMOND'
   readonly gradientTransform?: FigmaTransform
   readonly gradientHandlePositions?: readonly FigmaVector[]
@@ -47,15 +47,15 @@ export interface FigmaGradientPaint {
   readonly visible?: boolean
 }
 
-export interface FigmaOtherPaint {
+interface FigmaOtherPaint {
   readonly type: 'IMAGE' | 'VIDEO' | 'PATTERN' | (string & {})
   readonly opacity?: number
   readonly visible?: boolean
 }
 
-export type FigmaPaint = FigmaSolidPaint | FigmaGradientPaint | FigmaOtherPaint
+type FigmaPaint = FigmaSolidPaint | FigmaGradientPaint | FigmaOtherPaint
 
-export interface FigmaEffect {
+interface FigmaEffect {
   readonly type: 'DROP_SHADOW' | 'INNER_SHADOW' | 'LAYER_BLUR' | 'BACKGROUND_BLUR' | (string & {})
   readonly visible?: boolean
   readonly color?: FigmaColor
@@ -64,33 +64,31 @@ export interface FigmaEffect {
   readonly spread?: number
 }
 
-export interface FigmaVectorPath {
+interface FigmaVectorPath {
   readonly windingRule?: 'NONZERO' | 'EVENODD' | 'NONE'
   readonly data: string
 }
 
-export interface FigmaGeometryPath {
+interface FigmaGeometryPath {
   readonly path?: string
   readonly data?: string
   readonly windingRule?: 'NONZERO' | 'EVENODD' | 'NONE'
 }
 
-export interface FigmaFontName {
+interface FigmaFontName {
   readonly family: string
   readonly style?: string
 }
 
-export type FigmaLineHeight =
-  | { readonly value: number; readonly unit: 'PIXELS' | 'PERCENT' }
-  | { readonly unit: 'AUTO' }
+type FigmaLineHeight = { readonly value: number; readonly unit: 'PIXELS' | 'PERCENT' } | { readonly unit: 'AUTO' }
 
-export interface FigmaLetterSpacing {
+interface FigmaLetterSpacing {
   readonly value: number
   readonly unit: 'PIXELS' | 'PERCENT'
 }
 
 /** REST API `style` shape on `TEXT` nodes. */
-export interface FigmaTypeStyle {
+interface FigmaTypeStyle {
   readonly fontFamily?: string
   readonly fontWeight?: number
   readonly fontSize?: number
@@ -102,7 +100,7 @@ export interface FigmaTypeStyle {
   readonly italic?: boolean
 }
 
-export interface FigmaRect {
+interface FigmaRect {
   readonly x: number
   readonly y: number
   readonly width: number

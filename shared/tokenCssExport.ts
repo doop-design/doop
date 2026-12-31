@@ -2,7 +2,7 @@ import postcss, { type AtRule, type Declaration, type Rule } from 'postcss'
 import safeParse from 'postcss-safe-parser'
 import { effectiveValue, sortTokens, tailwindName, type DesignToken } from './designTokens.ts'
 
-export type TokenCssMode = 'light-dark' | 'media' | 'data-theme'
+type TokenCssMode = 'light-dark' | 'media' | 'data-theme'
 
 export interface ExportLightDarkCssOptions {
   /** Dark-mode output format. Defaults to `'light-dark'`. */
@@ -21,7 +21,7 @@ export interface ExportLightDarkCssOptions {
   indent?: string
 }
 
-export interface ParsedCssToken {
+interface ParsedCssToken {
   name: string
   value: string
   themes?: Record<string, string>
@@ -38,7 +38,7 @@ export interface ParsedCssTokens {
   themes: Record<string, Record<string, string>>
 }
 
-export interface TokenDiffChange {
+interface TokenDiffChange {
   name: string
   from: { value: string; themes?: Record<string, string> }
   to: { value: string; themes?: Record<string, string> }
