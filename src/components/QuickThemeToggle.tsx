@@ -3,19 +3,12 @@ import type { Frame } from '../../shared/types'
 import { commitFrameBatch } from '../lib/frameMutations'
 import { useT } from '../lib/i18n'
 import { usePageCanvas } from '../lib/pages'
-import {
-  resolveNextTheme,
-  toggleFramesTheme,
-  type FrameThemeChange,
-  type ToggleFramesThemeResult,
-} from '../lib/sections'
+import { toggleFramesTheme } from '../lib/sections'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 import { MoonIcon, PaletteIcon, SunIcon } from './ui/icons'
 import { Tooltip } from './ui/tooltip'
-
-export { resolveNextTheme, toggleFramesTheme, type FrameThemeChange, type ToggleFramesThemeResult }
 
 const NO_THEMES: readonly string[] = []
 const NO_FRAMES: readonly Frame[] = []

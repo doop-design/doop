@@ -13,10 +13,10 @@ export const SECTION_ATTR = {
   style: `${DOOP_ATTR_PREFIX}section-style`,
 } as const
 
-export const SECTION_STATUSES = ['draft', 'review', 'ready', 'archived'] as const
+const SECTION_STATUSES = ['draft', 'review', 'ready', 'archived'] as const
 export type SectionStatus = (typeof SECTION_STATUSES)[number]
 
-export const SECTION_COLORS = ['slate', 'blue', 'violet', 'emerald', 'amber', 'rose'] as const
+const SECTION_COLORS = ['slate', 'blue', 'violet', 'emerald', 'amber', 'rose'] as const
 export type SectionColor = (typeof SECTION_COLORS)[number]
 
 export const DEFAULT_SECTION_COLOR: SectionColor = 'slate'
@@ -120,11 +120,11 @@ export interface MoveSectionOptions {
   skipLocked?: boolean
 }
 
-export function isSectionColor(value: unknown): value is SectionColor {
+function isSectionColor(value: unknown): value is SectionColor {
   return typeof value === 'string' && (SECTION_COLORS as readonly string[]).includes(value)
 }
 
-export function isSectionStatus(value: unknown): value is SectionStatus {
+function isSectionStatus(value: unknown): value is SectionStatus {
   return typeof value === 'string' && (SECTION_STATUSES as readonly string[]).includes(value)
 }
 
@@ -520,13 +520,13 @@ export function expandDragSelectionWithSections(
   return result
 }
 
-export interface FrameThemeChange {
+interface FrameThemeChange {
   frameId: string
   before: { html: string }
   after: { html: string }
 }
 
-export interface ToggleFramesThemeResult {
+interface ToggleFramesThemeResult {
   currentTheme: string | null
   nextTheme: string | null
   changes: FrameThemeChange[]
