@@ -417,7 +417,7 @@ export async function runAntigravityAcp(
 }
 
 /** Query available account models and subscription tier via a short-lived `agy acp` handshake. */
-export async function probeAntigravityModels(
+async function probeAntigravityModels(
   signal: AbortSignal,
   command = defaultCommand(),
 ): Promise<AntigravityModelsResponse> {
@@ -514,7 +514,7 @@ export async function probeAntigravityModels(
 }
 
 /** Generate one image via agy's built-in `image-generator` subagent under strict deny permissions. */
-export async function runAntigravityImageGen(
+async function runAntigravityImageGen(
   req: AntigravityImageRequest,
   signal: AbortSignal,
   command = defaultCommand(),

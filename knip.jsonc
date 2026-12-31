@@ -10,6 +10,8 @@
     // workers started as `new Worker(new URL('./x.mjs', import.meta.url))`
     "server/ops/stallWatcher.mjs",
     "addons/server/*Worker.mjs",
+    // Docker worker entrypoint (workers/antigravity/Dockerfile)
+    "server/models/antigravityCloudWorkerMain.ts",
     // bundled by esbuild into every frame's srcdoc (src/frame-runtime/vitePlugin.ts)
     "src/frame-runtime/main.ts",
     // bundled by scripts/build-*.mjs

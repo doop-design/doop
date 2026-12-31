@@ -19,7 +19,7 @@ export const ANTIGRAVITY_CLOUD_TIMEOUT_MS = 30 * 60_000
 export const ANTIGRAVITY_IMAGE_TIMEOUT_MS = 3 * 60_000
 export const ANTIGRAVITY_MODELS_TIMEOUT_MS = 15_000
 
-export const EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+const EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 const EFFORT_SUFFIX = /-(none|low|medium|high|xhigh|max)$/
 const EFFORT_LABEL = /\s*\((?:None|Low|Medium|High|XHigh|Extra|Max)\)\s*$/i
 
@@ -40,7 +40,7 @@ export const antigravityCloudResultSchema = z.object({
   limitReached: z.boolean().optional(),
 })
 
-export const antigravityModelOptionSchema = z.object({
+const antigravityModelOptionSchema = z.object({
   id: z.string().min(1).max(120),
   name: z.string().min(1).max(120),
   blurb: z.string().max(300).default(''),
@@ -67,7 +67,6 @@ export const antigravityImageResponseSchema = z.object({
   mime: z.string().min(1).max(64),
   data: z.string().min(1),
 })
-export type AntigravityImageResponse = z.infer<typeof antigravityImageResponseSchema>
 
 /** Fallback lineup shown only while the sidecar worker is temporarily unreachable. */
 export const DEFAULT_ANTIGRAVITY_MODELS: AntigravityModelOption[] = [
