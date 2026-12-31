@@ -5,6 +5,7 @@ import { canvasPages, framePageId } from '../../shared/pages'
 import { DEFAULT_PROTO_DURATION, sectionAction, targetsFrame, type Interaction } from '../../shared/prototype'
 import { screenPx } from '../lib/layoutZoom'
 import { useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 import { useCamera } from '../lib/camera'
 import { usePageCanvas } from '../lib/pages'
 import { inspectElement, onFrameChange, scanHotspots, type ScannedHotspot } from '../lib/frameBridge'
@@ -495,7 +496,7 @@ function ConnectHandle({
     if (!target) return
     const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame
     const list = elementInteractions(live.html, selector)
-    if (!list) return useStore.getState().pushNotice(translate('panels.protoScriptElement'))
+    if (!list) return tellEditFailed(translate('panels.protoScriptElement'), { frameId: frame.id })
     const next: Interaction = {
       trigger: 'click',
       action: 'navigate',

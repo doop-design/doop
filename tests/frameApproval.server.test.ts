@@ -1,3 +1,4 @@
+import { socketText } from '../server/lib/socketText.ts'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -46,7 +47,7 @@ function approval(frame: Frame, status = 'ready_for_dev', client = owner, extra 
 async function approve(frame: Frame): Promise<Frame> {
   const response = await approval(frame)
   expect(response.status, await response.clone().text()).toBe(200)
-  return response.json()
+  return response.json() as Promise<Frame>
 }
 
 async function read(frame: Frame): Promise<Frame> {
@@ -58,14 +59,19 @@ async function callTool(name: string, args: Record<string, unknown>) {
   const result = await agent.callTool({ name, arguments: args })
   expect(result.isError).toBeFalsy()
   const content = result.content as { type: string; text?: string }[]
-  return JSON.parse(content.find((item) => item.type === 'text')!.text!)
+  return JSON.parse(content.find((item) => item.type === 'text')!.text!) as {
+    frames: unknown[]
+    frame: Frame
+    approvalStatus: string
+    approval: Frame['approval']
+  }
 }
 
 it('attributes approvals to the signed-in person, broadcasts them and records activity', async () => {
   const { canvas, frame } = await create()
   const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
   const messages: ServerMessage[] = []
-  ws.on('message', (data) => messages.push(JSON.parse(String(data))))
+  ws.on('message', (data) => messages.push(JSON.parse(socketText(data))))
   try {
     await new Promise<void>((resolve) => ws.once('open', resolve))
     ws.send(

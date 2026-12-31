@@ -4,7 +4,7 @@ import { applySectionChanges, MAX_SECTIONS } from '../../shared/sectionWrites.ts
 import type { Actor, Canvas, CanvasSection } from '../../shared/types.ts'
 import * as actions from './actions.ts'
 import { runCanvasWrite, settleSectionMove } from './canvasWrites.ts'
-import type { sectionEdit } from './sectionSchemas.ts'
+import type { sectionEdit } from '../../shared/sectionSchemas.ts'
 
 type Result =
   | { ok: true; sections: CanvasSection[] }

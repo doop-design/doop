@@ -1,3 +1,4 @@
+import { recordOf } from '../../shared/isRecord.ts'
 import { frameSyncMarker } from '../canvas/frames/storedText.ts'
 import { SYNC_PAGE_META } from '../canvas/frames/syncMarker.ts'
 import { env } from '../env.ts'
@@ -11,24 +12,13 @@ import { sourceHtml } from '../canvas/frames/frameCompose.ts'
 import { frameAssets } from '../canvas/frames/frameAssets.ts'
 import * as actions from '../canvas/actions.ts'
 import { runImportWrite } from '../canvas/canvasWrites.ts'
+import type { SyncFlow } from '../../shared/api/sync.ts'
 import type { Frame } from '../../shared/types.ts'
 import { MAX_FRAME_HTML_BYTES } from '../lib/limits.ts'
 import { placeInHead } from '../../shared/htmlSlots.ts'
 import { rateLimiter } from '../http/rateLimit.ts'
 
-/**
- * Design sync: a PostHog-style snippet (public/doop-sync.js) embedded in an
- * app posts serialized DOM snapshots of its screens here, and each distinct
- * screen becomes (or refreshes) a frame on one canvas. The bearer secret in
- * the URL is the whole credential — write-only, scoped to a single canvas —
- * so apps behind VPNs/SSO that the server-side importer can never reach can
- * still push their designs in from the user's own browser.
- *
- * Snapshots are scrubbed of scripts like importer snapshots are, but that is
- * hygiene (the app's JS must not run again inside the canvas), not the
- * security boundary — frames always render in a sandboxed iframe without
- * same-origin, exactly like agent-authored HTML that may carry scripts.
- */
+/* Protect the write credential in the URL. Keep the frame sandbox even after removing scripts. */
 
 export interface SyncKey {
   id: string
@@ -58,20 +48,12 @@ export function listSyncKeys(canvasId: string): Promise<SyncKey[]> {
   return db.select().from(syncKeys).where(eq(syncKeys.canvasId, canvasId)).orderBy(desc(syncKeys.createdAt))
 }
 
-/** Revocation is deletion: the next ingest with the secret gets a 404. */
+/** Revocation is deletion: the next ingest with the secret gets a 404. What it recorded goes with it. */
 export async function deleteSyncKey(canvasId: string, id: string): Promise<boolean> {
   const gone = await db
     .delete(syncKeys)
     .where(and(eq(syncKeys.id, id), eq(syncKeys.canvasId, canvasId)))
     .returning({ id: syncKeys.id })
-  if (gone.length) {
-    db.delete(syncLinks)
-      .where(eq(syncLinks.keyId, id))
-      .catch((err: unknown) => console.error('[ingest] link cleanup failed', err))
-    db.delete(syncEdges)
-      .where(eq(syncEdges.keyId, id))
-      .catch((err: unknown) => console.error('[ingest] edge cleanup failed', err))
-  }
   return gone.length > 0
 }
 
@@ -271,8 +253,9 @@ export async function handleIngest(req: express.Request, res: express.Response) 
   const canvas = await store.load(key.canvasId)
   if (!canvas) return res.status(410).json({ error: 'the canvas this key points at no longer exists' })
 
-  const page = cleanPage(req.body?.page)
-  const html = typeof req.body?.html === 'string' ? req.body.html : ''
+  const body = recordOf(req.body)
+  const page = cleanPage(body.page)
+  const html = typeof body.html === 'string' ? body.html : ''
   if (!page) return res.status(400).json({ error: 'page (a rooted path) is required' })
 
   if (!ingests.take(key.id)) {
@@ -280,7 +263,7 @@ export async function handleIngest(req: express.Request, res: express.Response) 
     return res.status(429).json({ error: 'sync rate limit — slow down' })
   }
 
-  const edgesRecorded = await recordEdges(key.id, req.body?.edges)
+  const edgesRecorded = await recordEdges(key.id, body.edges)
   /* From here on, edges from this request are in the database — every
      response (including the page-throttle 429 below) carries this marker so
      the snippet knows not to requeue them. The rate-limit 429 above returns
@@ -300,11 +283,11 @@ export async function handleIngest(req: express.Request, res: express.Response) 
   }
   /* hotspots persist only once the frame write they describe lands (below) —
      a 429'd snapshot must not leave coordinates for content nobody sees */
-  const links = cleanLinks(req.body?.links, page)
+  const links = cleanLinks(body.links, page)
 
   let baseUrl: string | undefined
   try {
-    const url = new URL(String(req.body?.url ?? ''))
+    const url = new URL(typeof body.url === 'string' ? body.url : '')
     if (url.protocol === 'http:' || url.protocol === 'https:') baseUrl = url.href
   } catch {
     /* no usable base — same-origin assets just won't resolve */
@@ -312,9 +295,9 @@ export async function handleIngest(req: express.Request, res: express.Response) 
 
   const marker = `${key.id}${page}`
   const wrapped = wrapSnapshotHtml(html, marker, baseUrl)
-  const title = typeof req.body?.title === 'string' && req.body.title.trim() ? req.body.title.trim() : page
-  const width = Math.min(3840, Math.max(320, Math.round(Number(req.body?.width) || 1280)))
-  const height = Math.min(8000, Math.max(400, Math.round(Number(req.body?.height) || 900)))
+  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : page
+  const width = Math.min(3840, Math.max(320, Math.round(Number(body.width) || 1280)))
+  const height = Math.min(8000, Math.max(400, Math.round(Number(body.height) || 900)))
   const actor = actions.resolveActor({ name: key.name, kind: 'user' })
 
   db.update(syncKeys)
@@ -386,7 +369,7 @@ export async function handleIngest(req: express.Request, res: express.Response) 
  *  (deduped by label), and where users actually navigate, most-traveled
  *  first. One shared formatter so MCP agents and the resident team read the
  *  same picture. Returns [] when the canvas has no flow data. */
-export function describeSyncFlow(flow: { links: SyncFlowLink[]; edges: SyncFlowEdge[] }, frames: Frame[]): string[] {
+export function describeSyncFlow(flow: SyncFlow, frames: Frame[]): string[] {
   const nameOf = (id: string) => {
     const f = frames.find((x) => x.id === id)
     return f ? `"${f.name}" (${f.id})` : id
@@ -412,29 +395,10 @@ export function syncedFrameCount(canvas: { frames: Frame[] }, keyId: string): nu
   return canvas.frames.filter((f) => syncFrameMarker(f)?.startsWith(`${keyId}/`)).length
 }
 
-export interface SyncFlowLink {
-  fromFrameId: string
-  toFrameId: string
-  x: number
-  y: number
-  width: number
-  height: number
-  label: string | null
-}
-
-export interface SyncFlowEdge {
-  fromFrameId: string
-  toFrameId: string
-  count: number
-  lastAt: number
-}
-
 /** The canvas's flow map: declared link hotspots and traversal counts, with
  *  pages resolved to the frames that carry their marker. Links to pages no
  *  one has visited yet have no frame to point at and are dropped. */
-export async function getSyncFlow(canvas: {
-  frames: Frame[]
-}): Promise<{ links: SyncFlowLink[]; edges: SyncFlowEdge[] }> {
+export async function getSyncFlow(canvas: { frames: Frame[] }): Promise<SyncFlow> {
   const frameByMarker = new Map<string, string>()
   for (const f of canvas.frames) {
     const marker = syncFrameMarker(f)
@@ -447,14 +411,14 @@ export async function getSyncFlow(canvas: {
     db.select().from(syncLinks).where(inArray(syncLinks.keyId, keyIds)),
     db.select().from(syncEdges).where(inArray(syncEdges.keyId, keyIds)),
   ])
-  const links: SyncFlowLink[] = []
+  const links: SyncFlow['links'] = []
   for (const row of linkRows) {
     const fromFrameId = frameByMarker.get(`${row.keyId}${row.page}`)
     const toFrameId = frameByMarker.get(`${row.keyId}${row.toPage}`)
     if (!fromFrameId || !toFrameId) continue
     links.push({ fromFrameId, toFrameId, x: row.x, y: row.y, width: row.width, height: row.height, label: row.label })
   }
-  const edges: SyncFlowEdge[] = []
+  const edges: SyncFlow['edges'] = []
   for (const row of edgeRows) {
     const fromFrameId = frameByMarker.get(`${row.keyId}${row.fromPage}`)
     const toFrameId = frameByMarker.get(`${row.keyId}${row.toPage}`)

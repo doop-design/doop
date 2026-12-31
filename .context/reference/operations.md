@@ -66,6 +66,24 @@ page: [INDEX.md](INDEX.md).
   browser cannot reach our private network (a hosted provider): it then fetches public URLs itself
   instead of through `guardPublicPageRequests`' DNS-pinned proxy; never set it for a self-hosted
   renderer.
+- The optional independent monitor (`scripts/monitor-doop.ts`) runs outside the application. No server startup
+  or deployment starts it. Use Node 26 and an authenticated Railway CLI (tested with 5.31.0) on a separate
+  host with read access to both log streams. Set `DOOP_MONITOR_ORIGIN` to the HTTPS service origin,
+  `DOOP_MONITOR_PROJECT` to the project ID, `DOOP_MONITOR_ENVIRONMENT` to the environment and
+  `DOOP_MONITOR_SERVICE` to the service. Keep CLI credentials and webhook URLs in that host's secret store.
+  - `node scripts/monitor-doop.ts` checks once without sending. A failed probe, incomplete log read or incident
+    in the last three minutes returns a nonzero exit code. Add `--watch` for a continuous dry run.
+    Notifications require both `--watch --notify` and `DOOP_MONITOR_WEBHOOK` pointing to an HTTPS endpoint
+    accepting Slack's `{"text":"..."}` payload. Messages contain summaries only. Delivery retries every 20 seconds
+    with a bounded in-memory queue. Supervise the process and watch stderr for delivery failures.
+  - A probe of `/healthz` every 10 seconds has a three-second timeout. Three misses open an incident and two
+    successes close it. Independently, every 20 seconds the monitor reads three minutes of Railway HTTP logs
+    for ten distinct API or MCP 5xx responses in any rolling minute, and deployment logs for unexpected
+    `[exit] server` lines or a fatal watchdog stall. Ordinary deploy stops are ignored. Each source reports
+    separately and clears after two minutes with no new event. Three failed or capped log reads alert as well.
+  - Railway's deployment log command follows the latest deployment. A missing exit line, a switch of deployments
+    or an interruption longer than the lookback can hide an exit. The external probe and HTTP log check continue
+    independently. Restarting the monitor forgets prior alerts and can repeat events in the lookback.
 - Stall watchdog (`server/ops/stallWatchdog.ts`, watcher thread `server/ops/stallWatcher.mjs`): every
   operation (`server/canvas/workBudget.ts` opens one per HTTP request, MCP or resident tool call and queued
   frame) is written into a `SharedArrayBuffer` when it begins and cleared when it ends, and the main
@@ -103,6 +121,12 @@ page: [INDEX.md](INDEX.md).
     and the most queries waiting for one at any once-a-second look since the last line, with the
     share of samples with waiting queries. Left out on PGlite, which has no pool.
     `sockets` is the room WebSockets open.
+- Room message limit (`limitMessages` in `server/realtime/delivery.ts`): a client that cannot take a message of any
+  size sends `maxEventBytes` with `join`, and a message whose JSON is over that many UTF-8 bytes closes its socket
+  with 1009 instead of being sent, the first `init` included. A malformed limit closes with 1008; without one
+  nothing is limited. The server says it knows the limit in the upgrade header `Doop-Room-Limits: 1` and, for a
+  proxy that drops headers, by answering `room:limits` before the join. `node android/scripts/check-room.mjs
+  <origin>` checks a server for it (without an origin it asks doop.design). Tests: `roomCompression.server.test.ts`.
 - Heap jumps (`server/ops/heapJumps.ts`, read on the stall watchdog's 500 ms heartbeat): the server
   keeps the lowest heap of the last minute, and once the heap is `HEAP_JUMP_LOG_MB` (1024 in
   production, off elsewhere; 0 switches it off) above it logs the increase, elapsed time and affected memory spaces,
@@ -150,7 +174,7 @@ page: [INDEX.md](INDEX.md).
   agent feedback, ingest, the import routes, CLI device sign-ins) is a `rateLimiter({ limit, windowMs })`: a sliding
   window in this process's memory, where a refused take uses nothing and keys whose window has
   passed are swept, so the map follows recent callers. `retryAfter` says when a slot frees (the
-  upload refusal's "Retry in Ns"). Tests: `rateLimit.fast.test.ts`, `rate-limit-wiring.test.ts`.
+  upload refusal's "Retry in Ns"). Tests: `rateLimit.fast.test.ts`, `rateLimitWiring.test.ts`.
 - PGlite upgrade (`server/db/pgliteUpgrade.ts`): a directory PGlite 0.5 wrote is PostgreSQL 18, which 0.6
   (PostgreSQL 19) cannot open, so
   `initDb` upgrades it first (`server/db/pgliteUpgrade.ts`): the 0.5 engine
@@ -212,7 +236,7 @@ page: [INDEX.md](INDEX.md).
     canvases, whose counts of frames, components, revisions (20 for one component in twenty),
     tokens, guidelines, activity, tasks, comments and decisions follow sample distributions.
     A second account and its agent key build the component-heavy canvas over MCP
-    (`scripts/bench/componentCanvas.ts`, shared with the canvas benchmark): an `Icon`
+    (`scripts/bench/component-canvas.ts`, shared with the canvas benchmark): an `Icon`
     sprite (one `<svg>` of 105 glyphs, about 85 KB,
     whose CSS shows only the glyph its `name` enum prop picks, so every copy carries all 105), a
     `Button`, and a `Card` that nests both; one page holds a frame with 84 Icons (about 8 MB with
@@ -223,7 +247,7 @@ page: [INDEX.md](INDEX.md).
     server's CPU time per round beside it, and the share of the row's time the server's event loop
     was busy and its worst delay (`eventLoopUtilization`, and `monitorEventLoopDelay` sampling every
     10 ms, so an idle loop reads 10-16 ms), all read by a probe preloaded into the server
-    (`scripts/bench/memoryProbe.ts`), which also reads heap and RSS after a full GC. "boot to
+    (`scripts/bench/memory-probe.ts`), which also reads heap and RSS after a full GC. "boot to
     ready" runs from spawn until `/healthz` answers, which is after the hydrate. "cold open" is a
     probe canvas opened for the first time since boot as the editor opens it (the room's `init`
     and the fonts request; closing the room afterwards is not timed, though its server CPU counts);
@@ -280,7 +304,7 @@ page: [INDEX.md](INDEX.md).
     The script reads the canvas and downloads its assets into the ignored `fixtures/doop-site/` directory.
     Use the same sample throughout a comparison. The asset
     server on port 4499 (`BENCH_ASSET_PORT`) serves both. The component-heavy canvas the server bench also
-    measures (`scripts/bench/componentCanvas.ts`: an `Icon` sprite of 105 glyphs, a `Button`, a `Card` nesting
+    measures (`scripts/bench/component-canvas.ts`: an `Icon` sprite of 105 glyphs, a `Button`, a `Card` nesting
     both; one page with a frame of 84 Icons, about 8 MB with its copies written out, and 20 screens of about 1 MB,
     the mains on a page of their own) is built by an agent key over MCP and opened two ways, each its own table:
     `components-icons` on the 84-icon frame and `components-page` on the first screen. The page's frames all load

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../lib/api'
-import type { ImageModelStatus } from '../lib/api'
+import type { ImageModelStatus } from '../../shared/api/agentSettings'
 import { IMAGE_MODELS, type ImageModelOption, type ImageProvider } from '../../shared/modelMenu'
 import { posthog } from '../lib/posthog'
 import { useStore } from '../lib/store'
@@ -8,7 +8,7 @@ import { useT, type PlainMessageKey } from '../lib/i18n'
 import { AvailableRow, ConnectionSection, ModelSelect } from './ConnectionTable'
 import { CustomProviderForm } from './CustomProviderForm'
 import { Button } from './ui/button'
-import type { CustomProviderInput } from '../lib/api'
+import type { CustomProviderInput } from '../../shared/api/modelAccounts'
 import { Pressable } from './ui/pressable'
 import { AppIcon } from './ui/brand-mark'
 import { CheckIcon } from './ui/icons'
@@ -42,6 +42,8 @@ const BLURBS: Partial<Record<string, PlainMessageKey>> = {
   'chatgpt-image-latest': 'models.imageChatgptLatestBlurb',
   'gpt-image-1.5': 'models.imageGpt15Blurb',
   'gpt-image-1-mini': 'models.imageGpt1MiniBlurb',
+  'gemini-nano-banana-3': 'models.imageNanoBanana3Blurb',
+  'gemini-nano-banana-2.1': 'models.imageNanoBanana21Blurb',
   'gemini-3.1-flash-image': 'models.imageNanoBananaBlurb',
   'seedream-5-0-pro': 'models.imageSeedreamProBlurb',
   'seedream-5-0-lite': 'models.imageSeedreamLiteBlurb',

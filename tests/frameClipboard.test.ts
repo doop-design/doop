@@ -26,7 +26,7 @@ vi.stubGlobal('localStorage', {
   setItem: (k: string, v: string) => void store.set(k, v),
   removeItem: (k: string) => void store.delete(k),
 })
-vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800 })
+vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} })
 vi.stubGlobal('document', { querySelector: () => null })
 
 const { useStore } = await import('../src/lib/store')
@@ -86,6 +86,13 @@ describe('multi-frame copy and paste', () => {
 
     expect(api.createFrame.mock.calls[0]![1]).toMatchObject({ x: 10, y: 20 })
     expect(api.createFrame.mock.calls[1]![1]).toMatchObject({ x: 210, y: 70 })
+  })
+
+  it('ignores malformed JSON and rejects the whole group if one frame is invalid', () => {
+    store.set('doop:frame-clipboard', '{')
+    expect(clipboard.readFrameClip()).toEqual([])
+    store.set('doop:frame-clipboard', JSON.stringify({ frames: [frame('a'), { ...frame('b'), width: 'wide' }] }))
+    expect(clipboard.readFrameClip()).toEqual([])
   })
 
   it('still reads a single-frame clip written before multi-frame copy', async () => {

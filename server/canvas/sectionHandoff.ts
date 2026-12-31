@@ -3,12 +3,12 @@ import type { z } from 'zod'
 import { wireComponent } from '../../shared/components.ts'
 import { canvasPages, pageFrames } from '../../shared/pages.ts'
 import { sectionContents } from '../../shared/sectionGeometry.ts'
-import { sectionHandoff, type SectionHandoff } from '../../shared/sectionHandoff.ts'
+import { sectionHandoff, sectionHandoffRevision, type SectionHandoff } from '../../shared/sectionHandoff.ts'
 import type { Actor, Canvas, CanvasPageInfo, CanvasSection, Frame } from '../../shared/types.ts'
 import { canApproveCanvas } from '../workspaces/access.ts'
 import * as actions from './actions.ts'
 import { appliedRevision } from './actor/actorWriters.ts'
-import { backendNamed } from './canvasBackend.ts'
+import { backendFor } from './canvasBackend.ts'
 import { chunksBySize, chunksOf } from '../lib/chunks.ts'
 import { resourcesOf } from './frames/frameCompose.ts'
 import { carriesHtml, htmlKey } from './frames/frameHtml.ts'
@@ -16,7 +16,9 @@ import { documentSize, frameSnapshots, readBatchChars } from './frames/frameSnap
 import { framePool, TURN_TIMEOUT_MS } from './frames/frameThread.ts'
 import { RetryLaterError } from '../lib/retryLater.ts'
 import type reviewDesigns from './sectionHandoffWorker.ts'
-import { sectionDisplayName, type handoffEdit } from './sectionSchemas.ts'
+import { sectionDisplayName, type handoffEdit } from '../../shared/sectionSchemas.ts'
+import { queuePageWrite } from './canvasCopies.ts'
+import { nextHandoffRevision } from './pageSections.ts'
 import { store } from './store.ts'
 
 const pool = framePool<Parameters<typeof reviewDesigns>[0], ReturnType<typeof reviewDesigns>>(
@@ -73,7 +75,7 @@ export async function withSectionReview<T>(
 
     // Streams can outlive this server. The actor accepts at most 1,000 frame IDs per read.
     const durableStreams = new Set<string>()
-    const backend = backendNamed(canvas.frameStore)
+    const backend = backendFor(canvas)
     for (const batch of chunksOf(members, 1000)) {
       const read = backend.readStreams(
         canvas.id,
@@ -102,7 +104,9 @@ export async function withSectionReview<T>(
   }
 }
 
-type Result = { ok: true; handoff: SectionHandoff | null } | { ok: false; status: number; error: string }
+type Result =
+  | { ok: true; handoff: SectionHandoff | null; revision: number }
+  | { ok: false; status: number; error: string }
 
 export function setSectionHandoff(
   canvas: Canvas,
@@ -112,7 +116,7 @@ export function setSectionHandoff(
   user: { id: string; name: string },
   actor: Actor,
 ): Promise<Result> {
-  return store.queuePageWrite<Result>(canvas.id, async () => {
+  return queuePageWrite<Result>(canvas.id, async () => {
     if (!(await canApproveCanvas(user.id, canvas))) {
       return { ok: false, status: 403, error: 'Only approvers can change a section handoff here.' }
     }
@@ -128,20 +132,23 @@ export function setSectionHandoff(
       if (status && !review.frames.length)
         return { ok: false, status: 400, error: 'An empty section cannot be signed off.' }
       if (status && streaming) return { ok: false, status: 409, error: 'Wait for all screens to finish saving.' }
+      const previous = sectionHandoffRevision(page, sectionId)
+      if (!status && !review.record) return { ok: true, handoff: null, revision: previous }
+      const revision = nextHandoffRevision(previous)
       const handoff = status
         ? {
             sectionId,
             status,
             snapshot: review.snapshot,
-            approvedAt: Math.max(Date.now(), (review.record?.approvedAt ?? 0) + 1),
+            approvedAt: revision,
             approvedBy: user.name,
             approvedByUserId: user.id,
             ...(actor.kind === 'agent' ? { approvedVia: actor.name } : {}),
             ...(note ? { note } : {}),
           }
         : null
-      if (handoff || review.record) actions.saveSectionHandoff(canvas.id, page, section, handoff, actor)
-      return { ok: true, handoff }
+      actions.saveSectionHandoff(canvas.id, page, section, handoff, revision, actor)
+      return { ok: true, handoff, revision }
     })
   })
 }

@@ -1,3 +1,4 @@
+import { socketText } from '../server/lib/socketText.ts'
 import { exerciseFrameViews } from './support/frameViews.ts'
 import {
   agentEditedSource,
@@ -43,7 +44,10 @@ type Statement = [sql: string, params?: unknown[]]
 function inline([statement, params = []]: Statement): string {
   return statement.replace(/\$(\d+)/g, (_, at: string) => {
     const value = params[Number(at) - 1]
-    return value === null || value === undefined ? 'null' : `'${String(value).replaceAll("'", "''")}'`
+    if (value == null) return 'null'
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+      throw new TypeError('Expected a scalar SQL parameter')
+    return `'${String(value).replaceAll("'", "''")}'`
   })
 }
 
@@ -92,7 +96,7 @@ describe('compact storage', () => {
         ),
       )
       this.socket.on('message', (data) => {
-        this.messages.push(JSON.parse(String(data)) as ServerMessage)
+        this.messages.push(JSON.parse(socketText(data)) as ServerMessage)
         for (const wake of this.waiters.splice(0)) wake()
       })
     }
@@ -475,7 +479,11 @@ describe('compact storage', () => {
     )
     const path = `/api/frames/${frame.id}/component-property`
     const send = (command: unknown) => owner.patch(path, { command, actor: { name: 'forged', clientId: 'this-tab' } })
-    expect((await send({})).status).toBe(400)
+    for (const command of [{}, undefined]) {
+      const refused = await send(command)
+      expect(refused.status).toBe(400)
+      expect(await refused.json()).toEqual({ kind: 'invalid', reason: 'Invalid property edit.' })
+    }
     const old = await cold([['alter table frame_versions add constraint fail_history check (false) not valid']])
     const source = old.frames.get(frame.id)!.html
     const instanceId = /id="([a-z0-9]{6})" label="Old"/.exec(source)![1]

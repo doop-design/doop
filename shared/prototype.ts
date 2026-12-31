@@ -5,24 +5,6 @@ import { isCanvasElementHtml } from './canvasPreview.ts'
 import { readingOrder } from './frameOrder.ts'
 import { sectionBranches } from './sectionGeometry.ts'
 
-/**
- * Clickable prototypes. Interactions live in the frame HTML as data
- * attributes on the element that triggers them, so they persist, sync and
- * version with the frame, and agents author them with the ordinary HTML
- * tools. Spec: .context/specs/prototyping.md.
- *
- * One interaction (the canonical form the editor writes for one):
- *   data-doop-on="click" data-doop-action="navigate:<frameId>"
- *   data-doop-transition="dissolve" data-doop-duration="300"
- * Several on one element (what the editor writes for two or more):
- *   data-doop-interactions='[{"on":"click","action":"navigate:abc"},{"on":"key:Escape","action":"back"}]'
- * An overlay (`overlay:` or `swap-overlay:`) may say where it opens and how
- * it closes:
- *   data-doop-overlay-position="anchor" data-doop-overlay-offset="0,48"
- *   data-doop-overlay-close-outside="false" data-doop-overlay-backdrop="true"
- * (`position`, `offset`, `closeOutside` and `backdrop` in the JSON form).
- */
-
 const PROTO_TRIGGERS = ['click', 'hover', 'press', 'delay', 'key'] as const
 export type ProtoTrigger = (typeof PROTO_TRIGGERS)[number]
 
@@ -41,10 +23,6 @@ const PROTO_TRANSITIONS = [
 ] as const
 export type ProtoTransition = (typeof PROTO_TRANSITIONS)[number]
 
-/** Where an overlay opens: centred in the player (the default), against an
- *  edge or corner of the screen under it, or `anchor`ed to the element that
- *  opened it, its top-left at the trigger's top-left plus
- *  the offset. */
 const PROTO_OVERLAY_POSITIONS = [
   'center',
   'top-left',
@@ -57,9 +35,6 @@ const PROTO_OVERLAY_POSITIONS = [
 ] as const
 export type OverlayPosition = (typeof PROTO_OVERLAY_POSITIONS)[number]
 
-/** How an overlay opens. Defaults: centred; a click outside it closes it
- *  (what a click on the scrim always did); the scrim shows behind a centred
- *  overlay only, so a dropdown or a popover opens bare. */
 export interface OverlaySettings {
   position: OverlayPosition
   /** design px from the trigger's top-left to the overlay's; `anchor` only */
@@ -157,12 +132,7 @@ export function readInteractionAttrs(get: (name: string) => string | null | unde
   }
 }
 
-/**
- * Parse an element's interaction attributes: the single-attribute form first,
- * then every entry of the JSON form. Invalid entries are dropped, never
- * repaired. The frame runtime bundles it too (src/frame-runtime/proto.ts),
- * so both sides of the sandbox read interactions the same way.
- */
+/** Accept both single-interaction attributes and the JSON list. */
 export function parseInteractions(attrs: InteractionAttrs): Interaction[] {
   const transitions = [
     'instant',
@@ -284,7 +254,7 @@ export function parseInteractions(attrs: InteractionAttrs): Interaction[] {
     if (single) list.push(single)
   }
   if (attrs.interactions) {
-    let parsed: unknown = null
+    let parsed: unknown
     try {
       parsed = JSON.parse(attrs.interactions)
     } catch {
@@ -323,9 +293,6 @@ export function actionString(i: Pick<Interaction, 'action' | 'target' | 'section
   return i.action === 'back' || i.action === 'close-overlay' ? i.action : `${i.action}:${i.target ?? ''}`
 }
 
-/** An overlay's settings that differ from the defaults, as strings in
- *  attribute form (offset "x,y", flags "true" / "false"); empty for an
- *  interaction that opens no overlay. */
 export function overlayValues(
   i: Pick<Interaction, 'action' | 'overlay'>,
 ): Partial<Record<'position' | 'offset' | 'closeOutside' | 'backdrop', string>> {
@@ -339,14 +306,7 @@ export function overlayValues(
   return out
 }
 
-/**
- * The canonical attributes for a list of interactions: one interaction is
- * written as the single-attribute form (transition, duration and overlay
- * settings only when they differ from the defaults), two or more as
- * `data-doop-interactions`.
- * Every attribute the other form would use is set to null (= remove), so an
- * element never carries both forms after an editor write.
- */
+/** Clear attributes belonging to the other representation so both forms cannot survive an edit. */
 export function interactionAttributes(list: Interaction[]): Record<string, string | null> {
   const none: Record<string, string | null> = {
     [DOOP_ATTR.on]: null,
@@ -418,6 +378,7 @@ export interface SectionRemap {
   ids?: ReadonlyMap<string, string>
 }
 
+/** Remap frame and section links within the copied set. Keep external links intact. */
 export function remapFrameTargets(html: string, ids: ReadonlyMap<string, string>, sections?: SectionRemap): string {
   return html.replace(
     TARGET_ATTRS,
@@ -451,6 +412,39 @@ export function opensFrame(
   pageId?: string,
 ): boolean {
   return namesFrame(template, ids, pageId) || namesFrame(JSON.stringify(props), ids, pageId)
+}
+
+/* where an instance keeps links of its own, in its props, overrides and slots: its reference's attributes, or
+   the ones its root is marked with once it is written out */
+const INSTANCE_LINKS = new RegExp(
+  `<doop-use\\b(?:"[^"]*"|'[^']*'|[^>"'])*>|\\s(?:${DOOP_ATTR.props}|${DOOP_ATTR.overrides})\\s*=\\s*(?:"[^"]*"|'[^']*')`,
+  'gi',
+)
+
+/** `remapFrameTargets` for HTML as it is stored: the links its instances keep follow too. */
+export function remapStoredTargets(html: string, ids: ReadonlyMap<string, string>): string {
+  return remapFrameTargets(html, ids).replace(INSTANCE_LINKS, (kept) => remapNamed(kept, ids))
+}
+
+/** A component's markup and props with its links to these frames following. */
+export function remapDefinitionTargets<Def extends { template: string; props: readonly unknown[] }>(
+  def: Def,
+  ids: ReadonlyMap<string, string>,
+): Def {
+  if (!opensFrame(def, ids)) return def
+  return {
+    ...def,
+    template: remapStoredTargets(def.template, ids),
+    props: JSON.parse(remapNamed(JSON.stringify(def.props), ids)) as Def['props'],
+  }
+}
+
+function remapNamed(text: string, ids: ReadonlyMap<string, string>): string {
+  return text.replace(A_TARGET, (link: string, _kind: string, target?: string) => {
+    if (!target) return link
+    const next = ids.get(target)
+    return next ? link.slice(0, -target.length) + next : link
+  })
 }
 
 /* ---- reading interactions out of HTML without a DOM (server, MCP) ---- */
@@ -508,10 +502,7 @@ function textAfter(html: string, from: number): string {
 
 const interactionMarker = new RegExp([DOOP_ATTR.on, DOOP_ATTR.interactions, DOOP_ATTR.action].join('|'), 'i')
 
-/** Every element in the HTML that carries interactions. Script and style
- *  bodies are skipped, in any letter case (HTML tag names are, and the `i`
- *  flag makes the `\1` close tag match case-blind too); elements a script
- *  creates at runtime are not seen. */
+/** Ignore attribute-like text inside scripts and styles. */
 export function scanInteractions(html: string): ScannedInteractive[] {
   if (!interactionMarker.test(html)) return []
   const out: ScannedInteractive[] = []

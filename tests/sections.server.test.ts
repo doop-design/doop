@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { socketText } from '../server/lib/socketText.ts'
+import type { RouteAnswer } from '../shared/api'
 import type { SectionFrameMove } from '../shared/sectionMoves.ts'
 import type { CanvasPageInfo, ServerMessage } from '../shared/types.ts'
 import { Client, sharedServer, type Server } from './harness.ts'
@@ -46,7 +48,7 @@ it('broadcasts page sections and rejects a stale group change without overwritin
   const { canvas, first, edit } = await setup()
   const socket = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
   const seen: ServerMessage[] = []
-  socket.on('message', (raw) => seen.push(JSON.parse(String(raw))))
+  socket.on('message', (raw) => seen.push(JSON.parse(socketText(raw)) as ServerMessage))
   socket.on('open', () =>
     socket.send(JSON.stringify({ type: 'join', canvasId: canvas.id, clientId: 'observer', name: 'A', kind: 'user' })),
   )
@@ -55,7 +57,7 @@ it('broadcasts page sections and rejects a stale group change without overwritin
     expect(await (await edit([{ before: null, after: SIGN_IN }])).json()).toEqual([SIGN_IN])
     await expect
       .poll(() => seen.find((m) => m.type === 'canvas:pages')?.pages)
-      .toEqual([{ ...first, sections: [SIGN_IN] }])
+      .toEqual([{ ...first, sections: [SIGN_IN], sectionHandoffRevisions: { a: expect.any(Number) } }])
     expect(await (await edit([{ before: null, after: CHECKOUT }])).json()).toEqual([SIGN_IN, CHECKOUT])
     const moved = { ...SIGN_IN, stroke: '#bc1220' }
     expect(await (await edit([{ before: SIGN_IN, after: moved }])).json()).toEqual([moved, CHECKOUT])
@@ -74,21 +76,29 @@ it('broadcasts page sections and rejects a stale group change without overwritin
 it('keeps sections through copying, renaming and restoring pages, including a reload from storage', async () => {
   const { canvas, base, first, page, save, edit } = await setup()
   expect((await edit([{ before: null, after: SIGN_IN }])).status).toBe(200)
-  const copy = await (await owner.post(`${page}/duplicate`)).json()
+  const copy: RouteAnswer<'POST /api/canvases/:id/pages/:pageId/duplicate'> = await (
+    await owner.post(`${page}/duplicate`)
+  ).json()
   expect(copy.page.sections).toEqual([SIGN_IN])
-  const renamed = { ...first, name: 'Main', sections: [SIGN_IN] }
+  const renamed = {
+    ...first,
+    name: 'Main',
+    sections: [SIGN_IN],
+    sectionHandoffRevisions: copy.pages[0]!.sectionHandoffRevisions,
+  }
   const stale = copy.pages.map(({ id, name }: CanvasPageInfo) => ({ id, name }))
   expect((await save(stale, [renamed])).status).toBe(409)
   const removed = await save(copy.pages, [{ ...renamed, sections: [CHECKOUT] }])
   expect(await removed.json()).toEqual([renamed])
   const restored = await save([renamed], [renamed, copy.page])
-  expect(await restored.json()).toEqual([renamed, copy.page])
+  const saved: CanvasPageInfo[] = await restored.json()
+  expect(saved).toEqual([renamed, { ...copy.page, sectionHandoffRevisions: { a: expect.any(Number) } }])
   expect((await edit([{ before: SIGN_IN, after: null }])).status).toBe(200)
-  const expected = [{ ...first, name: 'Main' }, copy.page]
+  const main = { ...first, name: 'Main' }
   await server.settleWrites()
   await until(() => server.dropIdle(canvas.id))
-  expect((await (await owner.get(base)).json()).pages).toEqual(expected)
-  expect((await (await owner.post(`${base}/duplicate`)).json()).pages).toEqual(expected)
+  expect((await (await owner.get(base)).json()).pages).toEqual([main, saved[1]])
+  expect((await (await owner.post(`${base}/duplicate`)).json()).pages).toEqual([main, copy.page])
 })
 
 it('allows only editors and validates both normal writes and restored pages', async () => {

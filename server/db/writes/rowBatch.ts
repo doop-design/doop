@@ -3,6 +3,7 @@ import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core
 import { storable } from '../../../shared/storableText.ts'
 import { answered } from '../guardedPool.ts'
 import { db, type Db } from '../index.ts'
+import { queueFrameBatch } from './frameWrites.ts'
 
 type Row = Record<string, unknown>
 type ColumnOf<T extends PgTable> = keyof T['$inferInsert'] & string
@@ -17,8 +18,7 @@ interface TableChanges {
 }
 
 /** Writes of several steps, in their order, with the connection of the transaction they are in. */
-type Steps = (tx: Pick<Db, 'delete' | 'execute'>) => Promise<void>
-type Order = (write: () => Promise<void>) => Promise<void>
+type Steps = (tx: Pick<Db, 'select' | 'insert' | 'delete' | 'execute'>) => Promise<void>
 
 /**
  * The rows an operation changed, as its commit stores them (server/db/writes/journal.ts): in one statement, so
@@ -30,7 +30,7 @@ export class RowBatch {
   private readonly tables = new Map<PgTable, TableChanges>()
   private readonly others = new Map<string, SQLWrapper>()
   private readonly steps: Steps[] = []
-  private readonly orders: Order[] = []
+  private readonly frames = new Map<string, string>()
 
   /** Write a row, as it is now and with its text as Postgres can hold it. One that is there already
    *  takes the columns `update` names, and stays as it is when none are. */
@@ -59,9 +59,9 @@ export class RowBatch {
 
   /** Go before the rest, in one transaction with it: for writes that must take their rows in the order
    *  other transactions take them, which one statement does not promise. */
-  inSteps(steps: Steps, order?: Order) {
+  inSteps(steps: Steps, frames: readonly { id: string; canvasId: string }[] = []) {
     this.steps.push(steps)
-    if (order) this.orders.push(order)
+    for (const { id, canvasId } of frames) this.frames.set(id, canvasId)
   }
 
   get empty(): boolean {
@@ -82,18 +82,15 @@ export class RowBatch {
     this.tables.clear()
     this.others.clear()
     this.steps.length = 0
-    this.orders.length = 0
+    this.frames.clear()
   }
 
   /** Rejects when Postgres did not take them. It may have, unheard, when the connection was cut or
    *  went silent: they go once more then, which changes nothing about the ones that landed. The first try
    *  cannot land any more (server/db/guardedPool.ts). */
-  store(): Promise<void> {
-    const write = this.orders.reduceRight<() => Promise<void>>(
-      (next, order) => () => order(next),
-      () => this.tryStore(),
-    )
-    return write()
+  store(landing?: Promise<void>): Promise<void> {
+    if (!this.frames.size) return this.tryStore()
+    return queueFrameBatch(this.frames, () => this.tryStore(), landing)
   }
 
   private async tryStore(): Promise<void> {

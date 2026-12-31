@@ -1,3 +1,5 @@
+import { socketText } from '../server/lib/socketText.ts'
+import type { Frame } from '../shared/types'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { clientMessageSchema } from '../shared/roomSchemas.ts'
@@ -5,7 +7,7 @@ import { Client, sharedServer, type Server } from './harness.ts'
 
 /**
  * Input checked at the boundary, against the REAL server (see ./harness.ts): the frame routes
- * answer a body of the wrong type 400 and write nothing (server/canvas/frames/frameSchemas.ts), and the room
+ * answer a body of the wrong type 400 and write nothing (shared/api/frames.ts), and the room
  * drops a message that does not match its schema instead of relaying it to every peer
  * (shared/roomSchemas.ts).
  */
@@ -25,7 +27,7 @@ afterAll(() => server?.stop())
 type StoredFrame = { id: string; name: string; x: number; width: number; html: string; updatedAt: number }
 
 async function framesOnCanvas(): Promise<StoredFrame[]> {
-  return (await (await owner.get(`/api/canvases/${canvasId}`)).json()).frames
+  return (await (await owner.get(`/api/canvases/${canvasId}`)).json()).frames as Frame[]
 }
 
 describe('POST /api/canvases/:id/frames', () => {
@@ -156,7 +158,7 @@ class Room {
 
   private constructor(ws: WebSocket) {
     this.ws = ws
-    ws.on('message', (raw) => this.messages.push(JSON.parse(String(raw)) as RoomMessage))
+    ws.on('message', (raw) => this.messages.push(JSON.parse(socketText(raw)) as RoomMessage))
     ws.on('error', () => {})
   }
 
@@ -272,6 +274,12 @@ describe('clientMessageSchema', () => {
     expect(clientMessageSchema.safeParse({ ...join, clientId: { id: 1 } }).success).toBe(false)
     expect(clientMessageSchema.safeParse({ ...join, clientId: '' }).success).toBe(false)
     expect(clientMessageSchema.safeParse({ ...join, clientId: 'k'.repeat(201) }).success).toBe(false)
+  })
+
+  it('takes word of the frame somebody types in, or of none', () => {
+    const typing = (frameId: unknown) => clientMessageSchema.safeParse({ type: 'typing', frameId }).success
+    expect(['f1', null].map(typing)).toEqual([true, true])
+    expect([42, undefined, '', { id: 'f1' }, 'x'.repeat(10_000)].map(typing)).toEqual(Array(5).fill(false))
   })
 
   it('takes the page messages the browser sends and an unknown type is refused', () => {

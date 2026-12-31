@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { applyHandoff, handoffDesigns, sectionHandoff } from '../shared/sectionHandoff'
 import { translateSection } from '../shared/sectionGeometry'
 import type { CanvasSection, Frame } from '../shared/types'
 import { copyProperties } from '../src/lib/actions/edits'
@@ -8,6 +9,10 @@ import * as bridge from '../src/lib/frameBridge'
 import { api, ApiError } from '../src/lib/api'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
 import { settleSaves } from '../src/lib/editorMutation'
+import { saveElement } from '../src/lib/elementSaves'
+import { takeTurn } from '../src/lib/saveTurns'
+import { resourcesOf } from '../src/lib/frameCompose'
+import { saveSectionHandoff } from '../src/lib/sectionHandoff'
 import { undo } from '../src/lib/history'
 import { savePages } from '../src/lib/pageEdits'
 import {
@@ -19,6 +24,7 @@ import {
 } from '../src/lib/sectionEdits'
 import { contentsOf, wrapInSection } from '../src/lib/sections'
 import { useStore } from '../src/lib/store'
+import { expectText } from './support/expectText'
 
 const SHOP = { id: 'outer', name: 'Shop', x: 0, y: 0, width: 800, height: 600 }
 const CART = { ...SHOP, id: 'inner', name: 'Cart', width: 300, height: 300 }
@@ -119,6 +125,24 @@ it('reapplies rapid nudges over an earlier page broadcast without losing a peerâ
   expect(live().canvas?.frames[0]).toMatchObject({ x: 40, name: 'Basket' })
 })
 
+it('lets an earlier element fallback finish before a document queued behind a section move', async () => {
+  const writes: string[] = []
+  const frame = { ...SCREEN, html: '<p>Earlier</p>' }
+  load([SHOP], [frame])
+  vi.spyOn(api, 'setSections').mockResolvedValue([])
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    const { html } = JSON.parse(expectText(init?.body)) as { html: string }
+    writes.push(html)
+    return Response.json({ ...frame, html, updatedAt: writes.length + 1 })
+  })
+  takeTurn(frame.id, false).done('failed')
+  const earlier = saveElement({ frameId: frame.id, id: 'title' }, { html: frame.html })
+  nudge()
+  const later = api.updateFrame(frame.id, { html: '<p>Later</p>' })
+  await vi.waitFor(() => expect(writes).toEqual([frame.html, '<p>Later</p>']))
+  await Promise.all([earlier, later])
+})
+
 it('keeps a second drag over a late echo and cancels only the preview on reconnect', async () => {
   vi.spyOn(api, 'setSections').mockResolvedValue([])
   const initial = live().canvas!
@@ -164,6 +188,28 @@ it('keeps a newer section broadcast when the page rename response arrives last',
   live().setPages([{ ...renamed, sections: [CART], sectionHandoffs: [HANDOFF] }])
   await saving
   expect(live().canvas?.pages?.[0]).toMatchObject({ sections: [CART], sectionHandoffs: [HANDOFF] })
+})
+
+it('keeps a newer handoff clear when both a page rename and an approval answer late', async () => {
+  const page = { ...PAGE, sections: [CART] }
+  load(page.sections)
+  const { version } = sectionHandoff(page, CART, [SCREEN], handoffDesigns(resourcesOf(live().canvas)))
+  const save = vi.spyOn(api, 'setSectionHandoff').mockResolvedValue({ handoff: HANDOFF, revision: 4 })
+  const approval = saveSectionHandoff(page.id, CART.id, HANDOFF.status, version)
+  expect(save).toHaveBeenCalledOnce()
+  const renamed = { ...page, name: 'Orders' }
+  vi.spyOn(api, 'setPages').mockResolvedValue([renamed])
+  const rename = savePages(live().canvas!, [renamed])
+  const signed = applyHandoff(renamed, CART.id, HANDOFF, 4)
+  live().setPages([signed])
+  live().setPages([applyHandoff(signed, CART.id, null, 5)])
+  await rename
+  expect(await approval).toBe(false)
+  const current = live().canvas?.pages?.[0]
+  expect(current?.sectionHandoffs).toBeUndefined()
+  expect(current?.sectionHandoffRevisions?.[CART.id]).toBe(5)
+  expect(await saveSectionHandoff(page.id, CART.id, HANDOFF.status, version)).toBe(false)
+  expect(save).toHaveBeenCalledOnce()
 })
 
 it('cancels a second drag when its starting position is rejected and restores the server version', async () => {

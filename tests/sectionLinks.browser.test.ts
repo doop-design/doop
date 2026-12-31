@@ -144,7 +144,7 @@ describe.skipIf(!findBrowserPath())('section navigation', { timeout: 25_000 }, (
 
   it('renames in place and toggles multiple selected rows with Shift', async () => {
     await openCanvasPage(page, [], '', { pages: [main] })
-    const bounds = () => page.$eval('[data-section=checkout]', (el) => el.getBoundingClientRect().toJSON())
+    const bounds = () => page.$eval('[data-section=checkout]', (el) => el.getBoundingClientRect().toJSON() as DOMRect)
     const before = await bounds()
     await page.click(row, { count: 2 })
     await page.waitForSelector('[data-slot=pages-panel] [data-section-name]:focus')

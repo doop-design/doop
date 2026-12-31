@@ -1,18 +1,4 @@
-/* What the editor and a frame's runtime say to each other: every `doop:*`
-   message, in both directions, with the fields it carries. Both sides
-   compile against these maps (src/lib/frameBridge.ts sends and listens for
-   the editor, commands.ts and the other runtime modules answer), so a
-   misspelt name or a renamed field is a type error on the side that got it
-   wrong, not a reply that is quietly undefined.
-
-   - FrameRequests: the editor asks, the runtime answers `doop:<name>-result`
-     with the request's reqId (frameBridge's `askFrameWindow`).
-   - FrameCommands: the editor tells the runtime, nothing comes back.
-   - FrameEvents: the runtime tells the editor on its own.
-   - RuntimePortMessage: keys, wheels, saves and a mouse's side buttons, which travel over the
-     private port (channel.ts), never as window messages.
-
-   Types only: nothing here is in the runtime's bundle. */
+/* Privileged input and saves travel over the private port. Frame scripts can forge ordinary window messages. */
 
 import type { Interaction, SideButtonStep } from '../../shared/prototype'
 import type {
@@ -45,9 +31,7 @@ type Picked = { selected?: string | string[] }
 /** a request's id, echoed by its reply: frameBridge numbers its own, the prototype player names some */
 export type ReqId = number | string
 
-/** Which document a message from the runtime is about: `doc` is the editor's number for the last
- *  one rendered there (0 before the first it numbered), `edits` how many edited documents the
- *  runtime has sent. Every reply and every save carries one. */
+/** doc counts editor documents (zero before the first numbered render). edits counts changes sent by the runtime. */
 export interface DocumentStamp {
   doc: number
   edits: number
@@ -77,8 +61,8 @@ export interface FrameRequests {
     reply: { info?: ElementInfo | null; patches?: StylePatch[] }
   }
   'doop:style': {
-    send: { selector: string; styles: StylePatch; uniformText: boolean }
-    reply: { ok: boolean; info: ElementInfo | null }
+    send: { selector: string; styles: StylePatch; uniformText: boolean; rootFillOnly?: boolean }
+    reply: { ok: boolean; info: ElementInfo | null; fill?: FrameFill | null }
   }
   'doop:replace-image': {
     send: { selector: string; image: NonNullable<ElementInfo['image']>; url: string }
@@ -96,8 +80,8 @@ export interface FrameRequests {
     send: { selector: string; phase: 'begin' | 'commit' | 'cancel'; followers: string[] }
     reply: { info: ElementInfo | null }
   }
-  /** show this document, the editor's number `doc`; `basis` is the edit a document built from one of the
-   *  runtime's own was made from */
+  /** Show this document, the editor's number `doc`, around a text that is open. `basis` is the runtime's last edit in it:
+   *  without a later one, made outside that text, it is `outdated` and not shown, since it would take that edit back. */
   'doop:html': { send: { html: string; doc?: number; basis?: number }; reply: { outdated?: true } }
   /** with `selectors`, whole layers (answered with their selectors afterwards); without, the edited text's selection */
   'doop:text-format': {
@@ -166,6 +150,8 @@ export interface FrameRequests {
   'doop:snapshot': { send: NoFields; reply: { html: string | null } }
   /** two current animation frames after the editor stopped moving the camera */
   'doop:zoom-ready': { send: { since: number; timeout: number }; reply: NoFields }
+  /** answered once the document shown is painted, which its head scripts can hold back */
+  'doop:painted': { send: NoFields; reply: NoFields }
   /** the prototype player's switch; answered once it has taken */
   'doop:proto': { send: { on: boolean; hints?: boolean }; reply: { on: boolean } }
   /** a key offered to the screen's own key interactions */
@@ -207,8 +193,9 @@ interface FrameEvents {
   'doop:text-selection': NoFields
   /** which formats the edited text's selection wears */
   'doop:text-state': { state: TextFormatState }
-  /** the element being edited, or null */
-  'doop:active': { hit: HitInfo | null }
+  /** the element being edited, or null. A newer document was shown when it is the `same` one, which can stand somewhere
+   *  else by now, and when it is `gone`, closed since nobody can say which it is there */
+  'doop:active': { hit: HitInfo | null; same?: true; gone?: true }
   /** Escape while editing text */
   'doop:edit-esc': NoFields
   /** Escape the document did not take */
@@ -275,13 +262,30 @@ interface WheelRelay {
   shiftKey: boolean
 }
 
+/** a text opened for typing that had no `data-doop-id`: the one it has from now on, and the selector of where it stands
+ *  in the document as it is saved, counted from the body */
+export interface NamedText {
+  id: string
+  selector: string
+}
+
+/** the open text as it is saved, its own tag included, and as the editor knew it until then */
+export interface TextMarkup {
+  id: string
+  html: string
+  was: string
+}
+
 /** what travels over the private port */
 export type RuntimePortMessage =
   | KeyRelay
   | WheelRelay
   | { event: 'edit-click' }
-  /** the edited document, which its stamp counts; `discrete` keeps it out of a typing run */
-  | { event: 'edited'; html: string; discrete: boolean; about: DocumentStamp }
+  /** the edited document, which its stamp counts; `discrete` keeps it out of a typing run. `text` is there when nothing
+   *  but the open text changed: that is then saved by itself */
+  | { event: 'edited'; html: string; discrete: boolean; text?: TextMarkup; about: DocumentStamp }
+  /** one of the runtime's edits too */
+  | ({ event: 'text-named'; about: DocumentStamp } & NamedText)
   /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
   | { event: 'prototype-fullscreen' }
   | { event: 'side-button'; direction: SideButtonStep }

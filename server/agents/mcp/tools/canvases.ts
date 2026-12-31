@@ -4,7 +4,9 @@ import { z } from 'zod'
 import { store } from '../../../canvas/store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { canvasesFor, folderAccess, folderRoleFor, mayFileIn } from '../../../workspaces/access.ts'
+import { workspaceActive } from '../../../workspaces/workspaceBilling.ts'
 import * as workspaces from '../../../workspaces/workspaces.ts'
+import { isWorkspaceMember, workspaceRolesOf } from '../../../workspaces/workspaceMembers.ts'
 import * as folders from '../../../workspaces/folders.ts'
 import * as persist from '../../../db/persist.ts'
 import { canvasOverview, isCompactCanvasView } from '../../canvasOverview.ts'
@@ -12,18 +14,8 @@ import { text, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
-  const {
-    owner,
-    ownerId,
-    actorFrom,
-    canvasFor,
-    noCanvas,
-    withFeedbackNotice,
-    arrive,
-    sharedHandler,
-    previewMeta,
-    withPreview,
-  } = ctx
+  const { owner, ownerId, canvasFor, noCanvas, withRepoCardsNotice, arrive, sharedHandler, previewMeta, withPreview } =
+    ctx
 
   server.registerTool(
     'list_canvases',
@@ -39,16 +31,15 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
       const listed = await canvasesFor(ownerId ?? '')
       /* a canvas not in memory is counted from the table, never opened for a list */
       const unloaded = listed.filter((m) => !store.canvasIfLoaded(m.id)).map((m) => m.id)
-      const [stored, folderNames] = await Promise.all([
+      const [stored, folderNames, workspaceNames] = await Promise.all([
         unloaded.length ? persist.guidelineCounts(unloaded) : new Map<string, number>(),
         folders.folderNames(listed.flatMap((m) => m.folderId ?? [])),
+        workspaces.workspaceNames(listed.flatMap((m) => m.workspaceId ?? [])),
       ])
       return text(
         listed.map((m) => ({
           ...m,
-          ...(m.workspaceId
-            ? { workspace_id: m.workspaceId, workspace_name: workspaces.getWorkspace(m.workspaceId)?.name }
-            : {}),
+          ...(m.workspaceId ? { workspace_id: m.workspaceId, workspace_name: workspaceNames.get(m.workspaceId) } : {}),
           ...(m.folderId ? { folder_id: m.folderId, folder_name: folderNames.get(m.folderId) } : {}),
           guidelinesCount: store.canvasIfLoaded(m.id)?.guidelines?.length ?? stored.get(m.id) ?? 0,
         })),
@@ -68,8 +59,14 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
       },
     },
     async ({ workspace_id }) => {
-      const ids = workspaces.workspaceIdsFor(ownerId ?? '').filter((id) => !workspace_id || id === workspace_id)
-      const [theirs, ofThem] = await Promise.all([folderAccess(ownerId), folders.foldersIn(ids)])
+      const ids = [...(await workspaceRolesOf(ownerId ?? '')).keys()].filter(
+        (id) => !workspace_id || id === workspace_id,
+      )
+      const [theirs, ofThem, workspaceNames] = await Promise.all([
+        folderAccess(ownerId),
+        folders.foldersIn(ids),
+        workspaces.workspaceNames(ids),
+      ])
       return text(
         ids.flatMap((id) =>
           ofThem
@@ -82,7 +79,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
                   id: folder.id,
                   name: folder.name,
                   workspace_id: id,
-                  workspace_name: workspaces.getWorkspace(id)?.name,
+                  workspace_name: workspaceNames.get(id),
                   ...(folder.parentId ? { parent_id: folder.parentId } : {}),
                   role,
                   can_add_canvases: theirs.mayFileIn(id, folder.id),
@@ -138,16 +135,16 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
         return err(`no folder with id ${folder_id}`)
       if (folder && workspace_id && folder.workspaceId !== workspace_id)
         return err(`folder ${folder.id} is not in workspace ${workspace_id}`)
-      const home = workspace_id || folder ? null : workspaces.personalCanvasHome(ownerId ?? '')
+      const home = workspace_id || folder ? null : await workspaces.personalCanvasHome(ownerId ?? '')
       if (home === 'ambiguous')
         return err(
           'your workspaces keep every canvas (no personal canvases): pass workspace_id to say which one this goes in (list_canvases shows them)',
         )
       const workspaceId = workspace_id ?? folder?.workspaceId ?? home?.workspaceId
       if (workspaceId) {
-        const ws = workspaces.getWorkspace(workspaceId)
-        if (!ws || !workspaces.isWorkspaceMember(ws.id, ownerId)) return err(`no workspace with id ${workspaceId}`)
-        if (!workspaces.isActive(ws))
+        const ws = await workspaces.getWorkspace(workspaceId)
+        if (!ws || !(await isWorkspaceMember(ws.id, ownerId))) return err(`no workspace with id ${workspaceId}`)
+        if (!(await workspaceActive(ws.id)))
           return err(`workspace "${ws.name}" needs a Team plan before canvases can be added`)
       }
       if (folder && !(await mayFileIn(ownerId, folder.workspaceId, folder.id)))
@@ -187,7 +184,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
       title: 'Get a canvas and its frames',
       _meta: previewMeta('Reading the canvas…', 'Canvas loaded'),
       description:
-        'For large canvases, use view="pages" for page IDs and counts or view="layout" for frame positions and sizes. Use list_sections for each flow’s frame IDs and nested sections. Add query to find frames by name. The default full overview includes the design system, canvas name, pages (id, name, prototype start frame), the frame statuses its workspace uses (frameStatuses: id, name, category) and its frames with pageId, position, size, status (the status\'s name), statusCategory and who set it (not the HTML — use get_frame for that). Categories: draft, review, approved (signed off, OK to build) and done (implemented); only approved and done are sign-off. Pass page_id to see one page\'s frames only; filter status to a status name or a category (approved finds screens approved for implementation). Use this to see the current layout before adding or editing frames. Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).',
+        'For large canvases, use view="pages" for page IDs and counts or view="layout" for frame positions and sizes. Use list_sections for each flow’s frame IDs and nested sections. Add query to find frames by name. The default full overview includes the design system, canvas name, pages (id, name, prototype start frame), the frame statuses its workspace uses (frameStatuses: id, name, category) and its frames with pageId, position, size, status (the status\'s name), statusCategory and who set it (not the HTML — use get_frame for that). Categories: draft, review, approved (signed off, OK to build) and done (implemented); only approved and done are sign-off. Pass page_id to see one page\'s frames only; filter status to a status name or a category (approved finds screens approved for implementation). Use this to see the current layout before adding or editing frames. Pass your agent_name so people on the canvas see you are there.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -203,11 +200,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
       arrive(canvas_id, agent_name)
       // A preview duplicates the frame list and reads HTML to tell whether each frame is empty.
       const compact = isCompactCanvasView(input.view)
-      const result = await withFeedbackNotice(
-        text(compact ? JSON.stringify(overview.data) : overview.data),
-        canvas_id,
-        agent_name ? actorFrom(agent_name) : undefined,
-      )
+      const result = await withRepoCardsNotice(text(compact ? JSON.stringify(overview.data) : overview.data), canvas_id)
       return compact ? result : withPreview(result, canvas_id, overview.shown)
     },
   )

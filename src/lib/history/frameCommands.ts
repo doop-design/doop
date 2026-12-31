@@ -7,10 +7,21 @@ import { remapFrameTargets } from '../../../shared/prototype'
 import { discardCopies, relinkCopies } from '../copiedFrames'
 import { t } from '../i18n'
 import { editorSession } from '../editorSession'
+import { saveElement, type FrameElement } from '../elementSaves'
 import { requestFrame } from '../frameBridge'
-import { clearElementId, elementIdAt, elementName, setElementName } from '../layers'
+import {
+  clearElementId,
+  elementIdAt,
+  elementName,
+  rewriteElement,
+  sameBody,
+  sameText,
+  setElementName,
+  stampElement,
+} from '../layers'
 import { useStore } from '../store'
-import { loadFramePages } from '../ws'
+import { tellEditFailed } from '../tellEditFailed'
+import { loadFramePages, rereadFrame } from '../ws'
 import {
   isConflict,
   type Command,
@@ -104,6 +115,10 @@ export function relinkHistory(ids: ReadonlyMap<string, string>) {
       for (const patch of [e.before, e.after]) {
         if (patch.html) patch.html = remapFrameTargets(patch.html, ids)
       }
+    } else if (e.type === 'element' && recreated.has(e.frameId)) {
+      e.before = remapFrameTargets(e.before, ids)
+      e.after = remapFrameTargets(e.after, ids)
+      if (e.named) e.named = { ...e.named, html: remapFrameTargets(e.named.html, ids) }
     } else if ((e.type === 'create' || e.type === 'delete') && recreated.has(e.frameId)) {
       e.snapshot.html = remapFrameTargets(e.snapshot.html, ids)
     }
@@ -177,6 +192,41 @@ export async function applyStack(e: Command<'stack'>, direction: Direction) {
   await saveStack(e.canvasId, forward ? e.before : e.after, forward ? e.after : e.before)
 }
 
+/** One element says again what it said before the step, or after it. Only while it says what the step left there: where
+ *  somebody has changed or removed it since, nothing is written and the step is over. */
+export async function applyElement(e: Command<'element'>, direction: Direction) {
+  const session = editorSession()
+  const { frameId, elementId, named } = e
+  const [was, html] = direction === 'redo' ? [e.before, e.after] : [e.after, e.before]
+  await loadFramePages([frameId])
+  const frame = useStore.getState().canvas?.frames.find(({ id }) => id === frameId)
+  if (session.disposed || !frame) return null
+
+  const element: FrameElement = { frameId, id: elementId }
+  let source = frame.html
+  if (named && elementIdAt(source, elementIdSelector(elementId)) === null && sameBody(source, named.html)) {
+    source = stampElement(source, named.selector, elementId) ?? source
+    element.unnamed = { selector: named.selector, version: frame.updatedAt }
+  }
+  const change = rewriteElement(source, elementId, html)
+  if (typeof change === 'string' || !sameText(change.before, was)) return changedSince(direction, frameId)
+  useStore.getState().patchFrameLocal(frameId, { html: change.html })
+  try {
+    await saveElement(element, { html, was })
+  } catch (error) {
+    if (session.disposed) return null
+    rereadFrame(frameId)
+    if (!isConflict(error)) throw error
+    return changedSince(direction, frameId)
+  }
+  return e
+}
+
+function changedSince(direction: Direction, frameId: string) {
+  tellEditFailed(t(direction === 'undo' ? 'stage.undoTextChanged' : 'stage.redoTextChanged'), { frameId })
+  return null
+}
+
 export async function applyLayerName(e: Command<'layer-name'>, direction: Direction) {
   const session = editorSession()
   const forward = direction === 'redo'
@@ -235,7 +285,7 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
     const current = s.canvas?.frames.find((f) => f.id === e.frameId)
     const newer = (than: Frame | undefined) => !!current && !!than && current.updatedAt > than.updatedAt
     if (remote?.id === e.frameId) {
-      if (!newer(remote)) s.upsertFrame(remote)
+      if (!newer(remote)) s.upsertFrame(remote, { theirs: true })
     } else if (!newer(frame)) s.patchFrameLocal(e.frameId, rollback)
     throw err
   }

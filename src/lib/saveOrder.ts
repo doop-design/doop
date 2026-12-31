@@ -60,7 +60,7 @@ export function reservePlacement(ids: string[]) {
   for (const id of ids) placements.set(id, done)
   return {
     ready: waiting.size ? Promise.all(waiting) : undefined,
-    finish() {
+    finish: () => {
       for (const id of ids) if (placements.get(id) === done) placements.delete(id)
       release()
     },

@@ -13,7 +13,7 @@ import { pageFrames } from '../../shared/pages'
 import { editSections, pageSections } from './sectionEdits'
 import type { WorldBox } from './viewFit'
 import { t } from './i18n'
-import { activePageFrames } from './pages'
+import { activePageFrames, pageHtmlReady } from './pages'
 
 export function contentsOf(
   section: CanvasSection,
@@ -37,8 +37,10 @@ export function selectedBranch(state = useStore.getState()) {
 }
 
 export function sectionExportFrames() {
-  if (!useStore.getState().selectedSectionId) return null
-  return selectedBranch().frames
+  const state = useStore.getState()
+  if (!state.selectedSectionId) return null
+  if (!state.activePageId || !pageHtmlReady(state, state.activePageId)) return 'loading'
+  return selectedBranch(state).frames
 }
 
 export function focusSection(pageId: string, sectionId: string) {

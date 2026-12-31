@@ -1,12 +1,19 @@
 import { pageFrames } from '../../shared/pages'
-import { handoffDesigns, replaceHandoff, sectionHandoff, type SectionHandoffStatus } from '../../shared/sectionHandoff'
-import { api, ApiError, errorMessage } from './api'
+import {
+  applyHandoff,
+  handoffDesigns,
+  sectionHandoff,
+  sectionHandoffRevision,
+  type SectionHandoffStatus,
+} from '../../shared/sectionHandoff'
+import { api, ApiError } from './api'
 import { beginMutation } from './editorMutation'
 import { resourcesOf } from './frameCompose'
 import { useFrameSaves } from './frameSaves'
 import { t } from './i18n'
 import { pageHtmlReady } from './pages'
 import { canApproveOpenCanvas, useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 
 export async function saveSectionHandoff(
   pageId: string,
@@ -24,11 +31,12 @@ export async function saveSectionHandoff(
     s.pushNotice(t('stage.pageLoading'))
     return false
   }
-  const {
-    record,
-    frames,
-    version: current,
-  } = sectionHandoff(page, section, pageFrames(canvas, pageId), handoffDesigns(resourcesOf(canvas)))
+  const { frames, version: current } = sectionHandoff(
+    page,
+    section,
+    pageFrames(canvas, pageId),
+    handoffDesigns(resourcesOf(canvas)),
+  )
   if (version !== current) {
     s.pushNotice(t('stage.sectionConflict'))
     return false
@@ -40,24 +48,25 @@ export async function saveSectionHandoff(
   }
   const mutation = beginMutation(canvas.id)
   try {
-    const { handoff } = await mutation.track(api.setSectionHandoff(canvas.id, pageId, sectionId, status, version, note))
+    const { handoff, revision } = await mutation.track(
+      api.setSectionHandoff(canvas.id, pageId, sectionId, status, version, note),
+    )
     if (!mutation.current()) return false
     const live = useStore.getState().canvas!
-    const pages = live.pages?.map((p) => {
-      if (p.id !== pageId || !p.sections?.some((item) => item.id === sectionId)) return p
-      const latest = p.sectionHandoffs?.find((r) => r.sectionId === sectionId)
-      if (latest?.approvedAt !== record?.approvedAt) return p
-      return { ...p, sectionHandoffs: replaceHandoff(p, sectionId, handoff) }
-    })
+    const latest = live.pages?.find((p) => p.id === pageId)
+    if (!latest?.sections?.some((item) => item.id === sectionId)) return false
+    const currentRevision = sectionHandoffRevision(latest, sectionId)
+    if (currentRevision >= revision) return currentRevision === revision
+    const pages = live.pages?.map((p) => (p === latest ? applyHandoff(p, sectionId, handoff, revision) : p))
     useStore.setState({ canvas: { ...live, pages } })
     return true
   } catch (error) {
-    if (mutation.current())
-      s.pushNotice(
-        error instanceof ApiError && error.status === 409
-          ? t('stage.sectionConflict')
-          : errorMessage(error, t('stage.sectionSaveFailed')),
-      )
+    tellEditFailed(t('stage.sectionSaveFailed'), {
+      error,
+      canvasId: canvas.id,
+      says: error instanceof ApiError && error.status === 409 ? t('stage.sectionConflict') : undefined,
+      shown: mutation.current(),
+    })
     return false
   }
 }

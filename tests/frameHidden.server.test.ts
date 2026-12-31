@@ -1,3 +1,4 @@
+import type { ClientCanvas } from '../shared/types'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
 
@@ -25,11 +26,11 @@ describe('frame hidden flag', () => {
   })
 
   async function newFrame(name: string): Promise<string> {
-    return (await (await client.post(`/api/canvases/${canvasId}/frames`, { name })).json()).id
+    return (await (await client.post(`/api/canvases/${canvasId}/frames`, { name })).json()).id as string
   }
   async function frameOf(frameId: string): Promise<{ hidden?: boolean; name: string }> {
-    const canvas = await (await client.get(`/api/canvases/${canvasId}`)).json()
-    return canvas.frames.find((f: { id: string }) => f.id === frameId)
+    const canvas: ClientCanvas = await (await client.get(`/api/canvases/${canvasId}`)).json()
+    return canvas.frames.find((f) => f.id === frameId)!
   }
 
   it('hides and shows a frame through PATCH', async () => {
@@ -45,6 +46,7 @@ describe('frame hidden flag', () => {
 
   it('takes only a literal true as hidden', async () => {
     const id = await newFrame('strict')
+    await client.patch(`/api/frames/${id}`, { hidden: true })
     const frame = await (await client.patch(`/api/frames/${id}`, { hidden: 'yes' })).json()
     expect(frame.hidden).toBe(false)
   })

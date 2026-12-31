@@ -4,10 +4,11 @@ import { canvasPages, framePageId } from '../../shared/pages'
 import { chordHint, firstChord } from '../lib/actions/chords'
 import { actionById, isEnabled, runAction } from '../lib/actions/registry'
 import { useT, t as translate } from '../lib/i18n'
-import { api, errorMessage } from '../lib/api'
+import { api } from '../lib/api'
 import { moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 import { ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from './ui/context-menu'
 import { DropdownMenuItem } from './ui/dropdown-menu'
 import { MenuHint } from './ui/menu'
@@ -61,8 +62,9 @@ export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
       canvas,
       movable.map((f) => f.id),
       pageId,
-    ).catch(() => {
-      if (isCurrent()) useStore.getState().pushNotice(t('panels.pagesMoveFailed'))
+    ).catch((error: unknown) => {
+      const says = t('panels.pagesMoveFailed')
+      tellEditFailed(says, { error, canvasId: canvas.id, says, shown: isCurrent() })
     })
   }
   return (
@@ -89,7 +91,7 @@ function setThumbnail(frame: Frame, picked: boolean) {
       const current = useStore.getState()
       if ((current.canvas?.thumbnailFrameId ?? null) === next) current.setThumbnailLocal(before)
     },
-    failure: (err) => errorMessage(err, translate('stage.thumbnailFailed')),
+    failure: { what: translate('stage.thumbnailFailed'), frameId: frame.id },
   })
 }
 

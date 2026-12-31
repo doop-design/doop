@@ -1,5 +1,6 @@
 import type { Frame } from '../../../shared/types.ts'
-import { noteFailedWrite, swallow } from './lifecycle.ts'
+import { isFrameBeingWritten, queueFrameWrite } from './frameWrites.ts'
+import { noteFailedWrite } from './lifecycle.ts'
 
 /** One frame's saves, as the queue shows them to the writer of its row. */
 export interface FrameSaves {
@@ -29,22 +30,6 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
    copy, or reload the stored row over a newer one still being written. */
   const dirtyFrames = new Map<string, symbol>()
 
-  const writesInFlight = new Map<string, Set<Promise<void>>>()
-  const placements = new Map<string, Promise<unknown>>()
-
-  function inPlacementOrder(ids: string[], write: () => Promise<void>, settled: Promise<boolean> | undefined) {
-    const pending = ids.flatMap((id) => [...(writesInFlight.get(id) ?? [])])
-    const done = Promise.allSettled(pending).then(write)
-    // The move still rejects. A waiting save reads the live frame only after its position is restored.
-    const ready = done
-      .catch(() => settled)
-      .finally(() => {
-        for (const id of ids) if (placements.get(id) === ready) placements.delete(id)
-      })
-    for (const id of ids) placements.set(id, ready)
-    return done
-  }
-
   function markDirty(frameId: string) {
     dirtyFrames.set(frameId, Symbol())
   }
@@ -66,40 +51,28 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
     if (existing) clearTimeout(existing)
     if (immediate) {
       frameTimers.delete(f.id)
-      swallow(writeFrame(f))
+      void writeFrame(f)
       return
     }
     frameTimers.set(
       f.id,
       setTimeout(() => {
         frameTimers.delete(f.id)
-        swallow(writeFrame(f)) // f is mutated in place by the store, so the ref holds the latest state
+        void writeFrame(f) // f is mutated in place by the store, so the ref holds the latest state
       }, FRAME_DEBOUNCE_MS),
     )
   }
 
-  async function writeFrame(f: Frame, mustLand = false) {
-    const saves = savesOf(f.id)
-    const generation = saves.generation()
-    for (let pending = placements.get(f.id); pending; pending = placements.get(f.id)) {
-      await pending
-      const latest = saves.generation()
-      if (!latest || (!mustLand && latest !== generation)) return
-    }
-    const active = writesInFlight.get(f.id) ?? new Set<Promise<void>>()
-    writesInFlight.set(f.id, active)
-    const write = writeFrameRow(f, mustLand, saves)
-    active.add(write)
-    try {
-      await write
-    } catch (error) {
-      /* not given up: the frame stays dirty, and the idle sweep writes it again (retryFrameWrite) */
-      noteFailedWrite('frames', false)
-      throw error
-    } finally {
-      active.delete(write)
-      if (!active.size) writesInFlight.delete(f.id)
-    }
+  function writeFrame(f: Frame, mustLand = false): Promise<void> {
+    return queueFrameWrite(f.id, f.canvasId, async () => {
+      try {
+        await writeFrameRow(f, mustLand, savesOf(f.id))
+      } catch (error) {
+        /* not given up: the frame stays dirty, and the idle sweep writes it again (retryFrameWrite) */
+        noteFailedWrite('frames', false)
+        throw error
+      }
+    })
   }
 
   /** A frame whose latest state is not yet stored: waiting on its debounce,
@@ -112,7 +85,7 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
    *  write failed. The idle sweep calls this for the frames that keep their
    *  canvas from being dropped. */
   function retryFrameWrite(f: Frame) {
-    if (dirtyFrames.has(f.id) && !frameTimers.has(f.id) && !writesInFlight.has(f.id)) queueFrameRow(f)
+    if (dirtyFrames.has(f.id) && !frameTimers.has(f.id) && !isFrameBeingWritten(f.id)) queueFrameRow(f)
   }
 
   function cancel(frameId: string) {
@@ -143,12 +116,11 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
   return {
     saveFrameNow,
     queueFrameRow,
-    inPlacementOrder,
     writeFrame,
     frameWritePending,
     retryFrameWrite,
-    // A row may be clean while this save is still replacing its asset refs.
-    frameWriteBusy: (id: string) => dirtyFrames.has(id) || writesInFlight.has(id),
+    // A row may be clean while its asset refs or a version are still being written.
+    frameWriteBusy: (id: string) => dirtyFrames.has(id) || isFrameBeingWritten(id),
     cancel,
     drain,
     dirtyCount: () => dirtyFrames.size,

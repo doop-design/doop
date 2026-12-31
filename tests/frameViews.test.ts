@@ -5,16 +5,39 @@ import { blankComponent } from '../shared/framePipeline.ts'
 import type { Frame } from '../shared/types.ts'
 import { packSpans } from '../shared/compactSave.ts'
 import { frameMapOf, keepFrameMap } from '../server/canvas/frames/frameMaps.ts'
-import { frameView, viewQuery, viewPage } from '../server/canvas/frames/frameViews.ts'
+import { frameView, viewPage } from '../server/canvas/frames/frameViews.ts'
+import { canvasRoutes } from '../shared/api/canvases.ts'
 import { viewMode, type FrameView } from '../shared/frameViews.ts'
 
 it('negotiates only supported views and bounds the number of frame ids', () => {
   expect(viewMode({ mode: 'source', version: 1 })).toBe('source')
   expect(viewMode({ mode: 'composed', version: 1 })).toBe('composed')
   expect(viewMode({ mode: 'composed', version: 2 })).toBe('fallback')
-  expect(viewQuery.parse({ frameId: 'one' })).toEqual({ mode: 'composed', version: 1, frameId: ['one'] })
+  const { query } = canvasRoutes['GET /api/canvases/:id/frame-views']
+  expect(query.parse({ frameId: 'one' })).toEqual({ mode: 'composed', version: 1, frameId: ['one'] })
   for (const frameId of ['', [], ['repeated', 'repeated'], Array.from({ length: 33 }, (_, i) => 'f' + i)])
-    expect(viewQuery.safeParse({ frameId }).success).toBe(false)
+    expect(query.safeParse({ frameId }).success).toBe(false)
+})
+
+it('pages compact views by the browser worker expansion budget', () => {
+  const ids = ['a', 'b', 'c']
+  const read = (frameId: string): FrameView => ({
+    frameId,
+    kind: 'source',
+    source: '<div/>',
+    updatedAt: 1,
+    digest: 'digest',
+  })
+  const page = viewPage(ids, read, () => 4 * 1024 * 1024)
+  expect(page.views.map((frame) => frame.frameId)).toEqual(['a', 'b'])
+  expect(viewPage(ids, read, () => 9 * 1024 * 1024).views).toHaveLength(1)
+  expect(viewPage(ids, read).views).toHaveLength(3)
+  const mixed = viewPage(
+    ids,
+    (id) => (id === 'b' ? { frameId: id, kind: 'expanded', html: 'text', updatedAt: 1 } : read(id)),
+    () => 4 * 1024 * 1024,
+  )
+  expect(mixed.views.map((frame) => frame.frameId)).toEqual(['a', 'b'])
 })
 
 it('limits the serialized UTF-8 response and always advances beyond oversized frames', () => {

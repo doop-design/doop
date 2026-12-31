@@ -15,7 +15,9 @@ page: [INDEX.md](INDEX.md).
   agents are `AgentRole`s with `custom: true`: a fixed handle (its role id and its only @mention
   spelling) and name (its presence identity), editable color, one-liner, instructions (up to 2,000
   characters) and reviewer flag, at most 20 per scope, in `custom_agents`. `scope` is `ws:<id>` or
-  `user:<id>` in both tables (migration 0057), mirrored in memory. A table keyed this way (agents, overrides, skills) is dropped in both `deleteWorkspace` and `purgeUserData`; `accountDeletion.test.ts` counts the drops. Instructions a team wrote (a
+  `user:<id>` in both tables. Both are read from Postgres each time a team is asked for, and a
+  change Postgres refuses answers 503 `not_saved`. A workspace's rows go with it (a foreign key),
+  a person's in `purgeUserData`. Instructions a team wrote (a
   custom agent's, a rewritten built-in's: `briefByTeam`) sit in the resident's system prompt inside
   `<role_instructions>`, under the shared rules. Every role lookup takes a `Roster`
   (`actions.canvasRoster` / `rosterFor` on the server, `useRoster` / `useCanvasRoster` in the
@@ -36,35 +38,15 @@ page: [INDEX.md](INDEX.md).
   Not the MCP session: Codex and the `openai-mcp` clients start a session (an `initialize`) every
   few seconds and Claude Code in bursts, so a session key
   would split one agent into many; one person's two agents of one name stay one agent. Resident
-  roles carry no key and are their name. Feedback on an outside agent's task waits
-  `OWNER_FIRST_MS` (a minute, the presence lifetime) for that agent before any agent may take it,
-  and `get_feedback` and delivered feedback say whose work it is about (`whoseWork`). Tests:
+  roles carry no key and are their name. Tests:
   `agentIdentity.test.ts`, `agentIdentity.server.test.ts`, the shared-name cases in `locate.fast.test.ts`.
-- Skills (`.context/specs/skills.md`, `shared/skills.ts`, `server/workspaces/skills.ts`, `server/workspaces/routes/skills.ts`,
-  `src/components/Skills.tsx`): named instructions a workspace (Workspace → Agents) or a person
-  (Settings → Doop Agent, for their personal canvases) writes once, at most 50 per scope, in
-  `skills` (migration 0067, `scope` as in `custom_agents`, mirrored in memory). A handle
-  (`brand-check`) is fixed once created. `/handle` in a request asks for one: `skillHandlesIn`
-  finds a `/handle` that starts the text or follows whitespace or `(` and ends at whitespace or
-  punctuation, so paths and URLs are never skills. The resident run scans its cards, comments,
-  feedback, each feedback's task and what came before each comment in its thread
-  and the instructions a team wrote for the running agent
-  (`requestedSkillsPrompt` in `server/agents/resident/prompts.ts`), and `skillsBlock` adds the bodies of the
-  first five the canvas's scope has as a cached system block after the guidelines, on both the API
-  and harness paths; a handle with no skill changes nothing. Skill text never reaches canvas
-  viewers. Route: `/api/skills` (`?workspace=`, members only). Typing `/` in the composer, a
-  comment, a reply, an automation's agent step, Home's prompt box or an agent's Instructions opens `useSkillMenu` (`src/components/SkillMenu.tsx`,
-  `partialHandleAt`), fed by `GET /api/canvases/:id/skills` (edit role, handle and description
-  only, plus `addIn`: where this viewer may add one); Home, before its canvas exists, reads
-  `/api/skills` for the scope it will make the canvas in. The composer also has a Skills button that
-  writes the `/`, and its menu ends with "New skill", the skills card's form via `?skill=new`. Tests: `skills.fast.test.ts`, `skills.server.test.ts`, `residentSkills.test.ts`,
-  `skillMenu.test.tsx`, `skillsCard.test.tsx`, `agentInstructionsSkills.test.tsx`.
+- Skills, the instructions a request asks for with `/handle`: [skills.md](skills.md).
 - Chat in the Agents tab (`src/components/AgentChat.tsx`, `src/lib/agentChat.ts`): under Recent
-  tasks, each composer prompt (a board card without a `kind`) and any feedback left on it is a
+  tasks, each composer prompt (a card without a `kind`) is a
   turn, oldest first, with the agent's answer under it: waiting, working, the run's closing words,
   or the failure reason. The answer renders as light markdown (`src/lib/markdown.ts`, `Markdown.tsx`: paragraphs,
-  headings, lists, fenced code, bold, italic, inline code, http(s) and mailto: links; bare URLs stay text), built as React elements, never HTML. A finished resident run keeps those words on the cards and feedback it
-  handled (`actions.recordWorkReply`, `reply` on `tasks` and `feedback`, migration 0056; a later
+  headings, lists, fenced code, bold, italic, inline code, http(s) and mailto: links; bare URLs stay text), built as React elements, never HTML. A finished resident run keeps those words on the cards it
+  handled (`actions.recordWorkReply`, `reply` on `tasks`, migration 0056; a later
   pipeline stage replaces an earlier one's), so the answer survives a reload. The run's model label
   (`AgentModel.label`, what actually ran, not the composer's pick) is kept beside it (`ran_on`,
   migration 0078) and shows on hover or focus of the agent's name, which wears a dotted underline when
@@ -93,44 +75,46 @@ page: [INDEX.md](INDEX.md).
   to check access before dispatching to `toolHandlers.ts`. Screenshot results are built in `images.ts`.
 
 - In Memory → Decisions, editors can turn off automatic saving for the whole canvas
-  (`canvases.decision_capture_enabled`, on by default). This stops new entries from completed feedback,
+  (`canvases.decision_capture_enabled`, on by default). This stops new entries from
   resolved agent comments and `save_decision` on both agent surfaces. Existing decisions and rules stay in
-  place. Editors can delete individual decisions, which also dismisses pending suggestions that use them.
-  The original comments, feedback and accepted rules stay intact.
+  place. Decisions are a record for people: no agent reads them, agents follow the style guides. Editors can delete
+  individual decisions; the comments they came from and the rules stay intact.
+  Decisions (`decisions`; `server/canvas/actions/memory.ts`) are never in memory: a join reads the newest 100 from
+  Postgres (`persist.readDecisions`). What a room hears of them while a join reads, the join sends after
+  `init` (`hearWhileReading` in `server/realtime/broadcast.ts`). A new decision is stored with its operation, a deletion
+  at once. Tests: `designMemory.test.ts`, `roomJoin.test.ts`, `decisions.browser.test.ts`.
 
-- Tasks in memory (`server/canvas/actions/taskLog.ts`, `tasks` and `feedback` in `server/db/persist.ts`): a canvas's agent tasks
-  (status rows and board cards) and the feedback on them are in memory only while it is open. Boot reads none.
-  Callers of `server/canvas/actions.ts` reach them through async exports that read them first when they are not in
-  memory: `actions.tasks(canvasId)`, `actions.feedback(canvasId)`, `actions.task(canvasId, id)`, and every change
-  (`setAgentStatus`, `addQueuedCard`, `failCard`, `takeFeedbackFor`, …), so a caller can never see an empty board
-  because nothing loaded it; each opens the canvas first when it is not in memory (`store.open`, so a job or timer
-  that names a canvas left idle works too). The synchronous readers (`…Now`) stay inside `server/canvas/actions/`. A read takes a canvas's
-  newest 100 tasks, every card still on its board however old, and its newest 100 feedback. A canvas's opening
-  starts it too (`store.loadContent`, through `store.keepPerCanvas(actions.logsKeeper)` wired in `server/bootstrap.ts`; a
-  frame render, `renderableFrame`, does not), so a room join, an MCP or agent API call and a canvas route find them in
-  memory. A canvas's Memory decisions and proposals (`decisions`, `memory_proposals`) are kept the same way, by the
-  same keeper in `server/canvas/actions/logs.ts` with its newest 100 of each read when it opens (`persist.readMemoryLogs`), none at boot, and let go with
-  its tasks (`evictMemoryLogs`); `getDecisions` / `getProposals` read memory, on a
-  canvas that is open (the distiller holds its canvas through its model calls). From
-  then on a `set_status`, a card or a reply changes memory, and its row is stored as its operation commits. One made
-  by a job or a timer is an operation of its own that nobody waits for (`onTasks`, through `unattended`).
-  What memory gained before a read came back is kept, the same objects. `evictTasks` drops them once the canvas has
-  no page in memory, nothing holds or uses it, nobody asked for `CANVAS_IDLE_MS`, and no commit on the canvas is on
-  its way (`/healthz/store` counts the canvases with tasks in memory, `tasks`). What reads across canvases asks the
-  table instead: a task or feedback's canvas by id
-  (`persist.taskCanvasId`, `feedbackCanvasId`), Home's agents and open tasks for canvases not open (`agentWorkOf`,
-  through `tasks_canvas_idx (canvas_id, started_at)` and `tasks_open_idx`, unfinished tasks only), Live Activities
-  (`canvasesWithOpenTasks`, and `tasksOf`, which reads a closed canvas's without keeping them), the cards a boot
-  restarts and the canvases `wake` sweeps (`canvasesWithWaitingCards`, `canvasesWithWaitingFeedback`). Before any of
-  that, boot settles what the last process left half done in the table (`persist.settleInterruptedWork`): an open
-  status row closes, a job it ran fails, a claimed card pauses as failed, and feedback an agent had taken fails, all
-  retryable. Tests seed a canvas's tasks, decisions and proposals with `hydrateLogs`. Tests:
-  `tasksOnDemand.server.test.ts`, `canvasOnDemandAgents.server.test.ts` (decisions read again as a dropped canvas opens),
-  `workReplyPersist.test.ts`, `liveActivityDelivery.test.ts`, `approvalAutomations.test.ts` (a read after the tasks
-  were let go).
+- Agent tasks (`server/db/persist/tasks.ts`): status rows and cards, the work agents are given. They are never in memory. Whoever
+  looks at them reads Postgres, which opens no canvas (a job that goes on to use the canvas opens it itself): a joining room, an agent's run and Live Activities take a
+  canvas's newest 100 and every card not finished however old (`persist.readTasks`), Slack, Linear and an answer to a
+  task the one they name (`readTask`, `taskCanvasId`), Home each canvas's agents and open tasks (`readAgentWork`, through
+  `tasks_canvas_idx (canvas_id, started_at)` and `tasks_open_idx`), and `wake` the canvases with work waiting
+  (`canvasesWithWaitingCards`). A row holds all a page shows: how far an import is, stored at
+  each step, and when the run a status belongs to began.
+- A change of tasks (`server/canvas/actions/tasks.ts`, `cards.ts`) names what it is about: an agent's open work, one task,
+  or the canvas's open cards. It reads those rows, decides in plain code what they become and stores that at once
+  (`persist.changeWork`), then tells the room. Changes of one agent's work go one after the other, and so do those of a
+  canvas's cards (Postgres advisory locks), since calls come side by side: a card gets one agent, and a prompt sent twice
+  one card. The embedded Postgres of the tests runs one transaction at a time and cannot show a mistake there. What a
+  frame write does to its agent's tasks (`recordFrameWork`: the task it starts, the frame it names) goes with that
+  write's commit, and is undone with it (`changeWorkWith`).
+  A change that got no answer is tried once more. It may have landed all the same: the next try asks Postgres about the
+  transaction of the last one (`Tried` in `persist.ts`), so a stop, a claim or a hand-off is done and told of once,
+  and the room is shown the task as it is by then. A
+  run's, a job's or a timer's change goes on being tried while Postgres does not take it (`untilDone`); a step of an
+  import is left out instead. Boot first settles what the last
+  process left half done (`persist.settleInterruptedWork`): an open status row closes, a job it ran fails,
+  a claimed card pauses as failed, for a person to retry. Tests seed a canvas's tasks
+  with `storeTasks` (`tests/support/persistStandIn.ts`). Tests: `storedTasks.test.ts`, `presenceExpiry.test.ts`,
+  `taskFrames.test.ts`, `cardPrompt.test.ts`, `repoCards.test.ts`, `tasksOnDemand.server.test.ts`,
+  `liveActivityDelivery.test.ts`.
+
+- People ask agents for changes in comments. `get_feedback` once handed out replies to tasks; it is retired and always
+  answers an empty list, since `doop wait` in CLI 0.16 and older calls it (`mcpRepoCardsNotice.test.ts`).
+
 - Outside agents lose their live status after a minute of silence. A frame edit by the same account and
   agent name on that canvas within ten minutes of last activity reopens the same task and restores its
-  status. Only a timeout qualifies, while the task stays in memory. Reads leave it closed and an explicit
+  status. Only a timeout qualifies, and none from before a restart. Reads leave it closed and an explicit
   clear cancels the return. Posting an inferred task's wording makes that task explicit.
   Frame actions call `recordFrameWork` in `server/canvas/actions/tasks.ts` once per write. It handles presence
   and task resumption before inferring a task for design work. Tests: `sharedToolHandlers.test.ts`,
@@ -158,7 +142,12 @@ page: [INDEX.md](INDEX.md).
   looked at what it changed before it finishes. For a single standalone prompt asking only for an answer,
   review or pause, a non-reviewer can call `finish_without_changes` with its reply after reads, status updates or
   reports to Doop. An attempted edit rules this out, even if it failed. Typing “stop” queues a
-  prompt like any other. The Stop button stops the actual card. Tests: `residentChecks.test.ts`, `stopCard.test.ts`.
+  prompt like any other. The Stop button stops the actual card: a run hears of each card that ends meanwhile from the canvas's
+  events (`watchCards` in `server/agents/resident.ts`), drops its model turn once all of its cards are over, and draws no repo card
+  stopped before its turn. Tests: `residentChecks.test.ts`, `stopCard.test.ts`, `stopRepoCard.test.ts`.
+- `server/agents/mcp/diagnostics.ts` follows a request from before JSON parsing to response finish or disconnect.
+  `loadToolTargets` tracks each call in a batch separately and learns its canvas from the existing frame lookup.
+  See [error reports](integrations-and-analytics.md) and `tests/mcpDiagnostics.test.ts`.
 - Shared tool shapes (`server/agents/agentToolShapes.ts`): every tool both MCP agents and the resident call takes its
   parameters from one zod shape, there or beside its handler (`COMPONENT_TOOLS`). `server/agents/mcp/tools/` registers it with
   its call context (`canvas_id`, `agent_name`); the resident keeps each one in `SHARED_PARAMETERS` (`server/agents/resident/toolSchemas.ts`, typed so a
@@ -168,7 +157,7 @@ page: [INDEX.md](INDEX.md).
   own machine and `extend` for run state (`awaiting_answer`, `as_reference`). Section descriptions are shared
   in `server/agents/sectionToolShapes.ts`. Both surfaces validate inputs with the same Zod schema before the handler
   runs. The resident’s `checkedInput` trims text, fills defaults and reports invalid types, missing parameters
-  and out-of-range values. A rejected call does not count as a Glassray tool failure. The resident omits null
+  and out-of-range values. The resident omits null
   optional arguments unless the schema allows null, such as a section color reset. It also accepts old names
   (`find`, `replace` and `page_id` in `OLD_SPELLINGS`) and keeps unlisted parameters. The resident-only tools
   with a hand-written schema skip this check. The shared handlers in `server/agents/sharedToolHandlers.ts` manage
@@ -178,7 +167,7 @@ page: [INDEX.md](INDEX.md).
   `set_canvas_thumbnail`, tokens (`get_tokens`, `create_tokens`, `set_tokens`, `set_token_themes`), `set_guidelines`,
   `save_decision`, `resolve_comment` and `set_status`. The handler does the work and gives the answer, the same on both
   surfaces. Around it MCP checks the account's access to the canvas (the handler's `access`: view, comment or edit),
-  marks the agent present and adds the feedback waiting for it; the Doop Agent counts what the call delivered
+  marks the agent present and says when repo cards wait for it; the Doop Agent counts what the call delivered
   (`arranged`, `tokenWrites`). Every other shared tool keeps a handler on each surface. For some the work differs: `reply_to_comment`
   (MCP meters an @mention of the Doop Agent; a run hands the thread back), `set_frame_approval` (the connected
   account over MCP; the person who asked in a run, never an automation),
@@ -192,7 +181,7 @@ page: [INDEX.md](INDEX.md).
   (both surfaces answer alike), `residentFrameVersions.test.ts` and `actorHost.test.ts` (a run's restore, on an actor
   canvas too), `zodWording.fast.test.ts`. zod is 4.x, one copy shared with the MCP SDK (`zod ^3.25 || ^4`),
   so `registerTool` takes these shapes as they are. What a refused resident call and a REST 400
-  (`server/http/validated.ts`) say is still zod 3's wording (`plainWording` in `server/http/zodWording.ts`, passed to that one
+  (`server/http/apiRoute.ts`) say is still zod 3's wording (`plainWording` in `server/http/zodWording.ts`, passed to that one
   parse, never `z.config`: the SDK and better-auth may share the copy), and a wrong type is said once, without the
   bounds zod 4 also checks. An MCP call is checked by the SDK and answers in zod 4's own words. A free-keyed object
   is `keyed` (`shared/schemaFields.ts`), whose JSON Schema leaves out zod 4's `propertyNames`; objects no longer
@@ -202,6 +191,36 @@ page: [INDEX.md](INDEX.md).
   With the returned ID or an existing frame's ID, `begin_frame_rewrite` starts a draft, `append_frame_rewrite`
   adds up to 12,000 characters per call (100,000 total), and only `commit_frame_rewrite` replaces the live design.
   External MCP agents can stream with `append_frame_html`. Tests: `agentToolParity.test.ts`, `residentPageTools.chrome.test.ts`.
+- MCP `get_frame` returns the full frame by default. With `query`, `offset` or `limit` it shares the Doop Agent's
+  `get_frame_html` search and paging logic in `server/agents/frameHtmlRead.ts`. A page returns `html`. A literal,
+  case-insensitive search returns up to five `matches`, each with the match index, snippet offset and exact HTML.
+  Both include the version, total character count and `next_offset` for continuing the same read. The HTML limit
+  applies across all matches. Instance inspection has its own offset inside `inspect_instances`.
+- When `edit_frame_html` misses in every form, it can quote up to 480 characters of the compact HTML around a
+  unique literal fragment (`shared/frameEditExcerpt.ts`). A short, empty `<doop-use>` appears whole with its ID
+  and sorted props. The excerpt is only for a retry. The failed edit writes nothing.
+- A rewrite lands only on the design the agent has read (`server/canvas/frames/frameRewrite.ts`). A call that replaces a frame's whole
+  design (`set_frame_html`, the first chunk of `append_frame_html`, the resident's `set_frame_html` and
+  `commit_frame_rewrite`) takes the `version` that came with that design (from `get_frame` or `get_frame_html`,
+  `inspect_frame`, or the answer to `create_frame`, to an earlier rewrite or to the last chunk of a stream). Where the
+  frame's HTML has changed since, nothing is written: the refusal names who changed it, quotes the change if it is short
+  (`server/canvas/frames/changedMarkup.ts`) and gives the version to send the HTML again with. That goes for the agent's own
+  `edit_frame_html` too, since two sessions under one name look the same from here; only a stream the agent has open may
+  be started over at the version it began with. Nothing is merged, and no element of the new document is matched with one
+  of the old: an element keeps its `data-doop-id`, and with it its comments and links, where the agent sends that id back.
+  Without a version an agent may only write over its own work: a frame it made or has replaced whole and nobody else has
+  changed since, or an empty one.
+  `server/canvas/frames/contentVersion.ts` keeps beside each frame in memory which version brought its HTML, and who alone has
+  changed it since when. A move, a rename or a sign-off advances `updatedAt` too and refuses nothing. A change that is
+  undone ([canvas-writes.md](canvas-writes.md), Commits) takes that note back with it: what was read before it is still
+  read, a design that is gone again is not what the frame holds, and no version is given twice.
+  The host checks again as it writes (`ifUpdatedAt`), a stream with its first chunk, before the frame is cleared.
+  While somebody types in a text of the frame, a rewrite is refused until they are done; `edit_frame_html` is not. The
+  editor says so with the room's `typing` message, which counts for 60 s (`typistIn` in `server/realtime/rooms.ts`). The
+  write boundary asks as the write starts and, since opening a text changes nothing in the frame, once more as it lands
+  (`server/canvas/frames/frameInUse.ts`); for a canvas actor it asks as the write is sent.
+  The agent API refuses a `PUT` then as well (503) and otherwise goes by `If-Match` alone. Tests:
+  `frameRewrite.test.ts`, `actorStreamCommands.test.ts`, the redesign case in `overlappingEdits.browser.test.ts`.
 - Other canvases (`server/agents/resident/toolAccess.ts`, `READS_ELSEWHERE`): a Doop Agent run writes only to its own canvas, but
   its reads can look at another one. `get_canvas`, `list_sections`, `get_section_handoff` and `get_tokens` take an optional `canvas_id`
   (MCP names its canvas on every call; a run names one only to read elsewhere), and `screenshot_frame`,
@@ -220,8 +239,8 @@ page: [INDEX.md](INDEX.md).
 - Developer handoff is a separate sign-off on a section. `list_sections` reports `has_handoff` without
   reading frame content. `get_section_handoff` loads the selected page and reports the current status,
   prior reviewer, note, frame statuses and `expectedVersion`. Use this version for `set_section_handoff`
-  with `ready_for_dev`, `completed` or null to clear. Only on a person's request, using that person's
-  approval access. The resident agent refuses automated requests. Both surfaces attribute the record
+  with `ready_for_dev`, `completed` or null to clear. Both signing and clearing invalidate earlier versions.
+  Change the status only on a person's request, using that person's approval access. The resident agent refuses automated requests. Both surfaces attribute the record
   to the account and the agent. Frame approvals and their automations are independent.
 - Pages over MCP (`server/agents/mcp/tools/`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`. On both agent surfaces, `query` filters
@@ -240,7 +259,7 @@ page: [INDEX.md](INDEX.md).
   `pageId` too (a run's comment pin places the frame only when it lands on the pin's page); both surfaces run
   `server/canvas/pageTools.ts`, the resident discovers frames by name or page through paginated `list_frames` and reads page details with `get_canvas`. A
   run whose only work was arranging counts as delivered (`arrangeWrites`). Tests: the page and
-  `update_canvas` cases in `mcp-tools.test.ts`, `residentPageTools.chrome.test.ts`.
+  `update_canvas` cases in `mcpTools.test.ts`, `residentPageTools.chrome.test.ts`.
 - Fitting a frame to its content (`server/agents/frameFit.ts`, `measureContent` in
   `server/render/screenshot.ts`): `fit_to_content` (`FIT_AXES`: `"height"`, `"width"`, `"both"`) on
   `update_frame`, `create_frame` and `set_frame_html`, for MCP agents and the resident alike
@@ -318,18 +337,18 @@ page: [INDEX.md](INDEX.md).
   per request (`withArgsCanvases`), under the roles the MCP tools use, and a read waits for queued component changes as `get_frame` does. A frame's `updatedAt` is its version:
   the `ETag`, and `If-Match` becomes the write's `ifUpdatedAt`, checked in the same step as the write.
   An answer to a write is sent after its operation has committed. A write answers the frame, `html_changed` (the canvas stored the markup differently), `warnings` (what
-  could not be done with components), `notes` (reuse advice) and the human `feedback` it claimed. Errors are
+  could not be done with components), `notes` (reuse advice) and `feedback`, always empty and kept for CLI 0.16 and older. Errors are
   `{ error: { code, message } }`: 401 `unauthorized`, 403 `forbidden`, 404 `not_found`, 409 `conflict` (with the
   frame as it is now), 422 `refused` (inline data), 400 `invalid` (a body that is not HTML, a bad `If-Match`),
-  413 `too_large`, 503 `busy` with `Retry-After` (not saved, or the canvas is busy; nothing was changed). The agent
-  is its account plus the `Doop-Agent` header, the identity an MCP agent of that name has. Tested in
-  `tests/agentApi.server.test.ts`.
+  413 `too_large`, 503 `busy` with `Retry-After` (not saved, the canvas is busy, or somebody is typing in the frame;
+  nothing was changed). The agent is its account plus the `Doop-Agent` header, the identity an MCP agent of that name
+  has. Tested in `tests/agentApi.server.test.ts`.
 - Doop CLI (`cli/doop.ts`, `cli/doop/`, built to `public/cli/doop.mjs` by `bun run build:cli` and served at
   `/cli/doop.mjs`; the same bundle is the npm package `@doop-design/cli`, packed into `cli/dist` by
   `bun run pack:cli` with its own version in `cli/package.json`, released as in
   [RELEASE.md](../RELEASE.md#doop-cli-npm)): Doop from a shell, for coding agents and scripts. Frame HTML goes over the agent API;
   everything else is plain `tools/call` requests to `/mcp` (no session, no SDK), so it has the MCP tools'
-  permissions, transactions and human feedback. One dependency-free file, with an agent key for both.
+  permissions and transactions. One dependency-free file, with an agent key for both.
   - Arguments: one id in 64 starts with `-` and one in 4096 with `--` (ids are nanoids), so an argument is an
     option only when it is spelled like one (`--` and a lowercase name, or a single letter such as `-o`), and an
     option's value is the next argument unless that is spelled like a long option: `doop link -Ab3…`,
@@ -399,8 +418,7 @@ page: [INDEX.md](INDEX.md).
     to `.doop/expanded/`, marked as generated; `push` refuses any path under `.doop/`.
   - `screenshot`, `export` and `call` write images and PDFs to disk and print the path (`.doop/shots/` for
     screenshots, named `.jpg` or `.png` after what the server sent: a frame is a JPEG, a component preview a PNG); `inspect` prints `problems` only, the full report under `--json`.
-  - `doop wait` polls `get_comments` and then `get_feedback` (which claims the requests, so nothing may fail
-    after it) every 5s and exits when a person leaves something, or with exit 6 after `--timeout` (30m unless
+  - `doop wait` polls `get_comments` every 5s and exits when a person leaves a comment, or with exit 6 after `--timeout` (30m unless
     set, 0 for none). New comments are those after the mark in `.doop/comments-seen.json`, the newest one a
     wait has seen on that canvas, so one left between two waits is reported by the second, and a directory
     linked to another canvas starts again. The mark has its own file so that a wait, which runs for minutes
@@ -410,7 +428,7 @@ page: [INDEX.md](INDEX.md).
     canvas (`create_tokens`, then `set_tokens`), deleting only with `--prune`. `asset upload` fills the
     one-time upload ticket for a local file.
   - `pull` and `push` refuse `--canvas` for another canvas than the linked one, and what the server said
-    beside an earlier step (warnings, claimed feedback) is printed even when a later step fails.
+    beside an earlier step (warnings, notes) is printed even when a later step fails.
   - `doop call <tool> key=text… key:=json… key@=file…` runs any MCP tool with `canvas_id` and `agent_name` filled in, `doop tools`
     lists them, and `doop guide` prints the CLI's own primer (`cli/doop/primer.ts`) ahead of the agent guide.
     `doop init` writes a marked block into `AGENTS.md` and, in a repository set up for Claude or with
@@ -420,11 +438,11 @@ page: [INDEX.md](INDEX.md).
     `get_jsx` requests inline styles. Width and height each come from the markup, then the remembered
     artboard, then `--width` or `--height` for a missing dimension. Use `-o <dir>` for HTML files instead of
     canvas frames. See `cli/doop/importDesign.ts`, `shared/jsxToHtml.ts` and `tests/paperImport.server.test.ts`.
-  - Output is text, or one JSON document (`ok`, `data`, `notes`, `feedback`) with `--json`. Exit codes: 1
+  - Output is text, or one JSON document (`ok`, `data`, `warnings`, `notes`) with `--json`. Exit codes: 1
     failed, 2 usage, 3 conflict, 4 not signed in, 5 not found, 6 wait timed out. Tested in
     `tests/doopCli.server.test.ts` against a real server.
 
-## Feedback and signals
+## Agent feedback
 
 - Agent feedback (`server/agents/agentFeedback.ts`, `shared/agentFeedback.ts`): agents talk to the Doop
   team through two MCP tools, which the resident agent has under the same names. `report_issue`
@@ -439,53 +457,3 @@ page: [INDEX.md](INDEX.md).
   feedback), 50 at a time with `kind`, `q` (searched on the server, account email included) and a
   `before=<at>:<id>` cursor for older pages. They never reach the humans on a canvas. Tests:
   `agentFeedback.test.ts`, `agentFeedback.server.test.ts` (separate HTTP requests).
-- Outbound webhooks (`shared/webhooks.ts`, `server/integrations/webhooks.ts`, `server/integrations/routes/webhooks.ts`,
-  `src/components/Webhooks.tsx`): a person registers URLs in Settings → Webhooks and Doop POSTs
-  signed canvas events there, for every canvas they durably reach. Agents make them over MCP too
-  (`server/agents/mcp/tools/webhooks.ts`: `create_webhook`, `list_webhooks`, `test_webhook`, `delete_webhook`),
-  with less reach, since an agent reads text other people wrote and a hook it was talked into keeps
-  sending: scoped to one canvas (`webhooks.canvas_id`, migration 0071) it edits with durable access,
-  `MAX_AGENT_WEBHOOKS_PER_CANVAS` there inside the account's cap, labelled with the agent's name
-  (`created_by_agent`) in Settings, and the owner is emailed when one is made. An agent sees, tests
-  and deletes only the hooks on the canvas it names; account-wide hooks, pausing and secret
-  rotation stay in Settings. The resident Doop Agent does not get the tools (comments start its
-  runs). Tests: `webhooks.test.ts`, `webhookRoutes.test.ts`, `mcpWebhooks.test.ts`.
-- Glassray (`server/agents/glassray.ts`, `@glassray/signals`): where the agents' work goes wrong, and
-  why. Each signal describes one event and links it to a person and canvas when known.
-  Agents send a signal for every
-  `recordAgentFeedback` report (`report_issue` / `share_feedback`, MCP and resident alike, its
-  category sent as it is: `bug` / `tool_error` / `confusing` / `missing_capability` / `other` for
-  an issue, all negative; `idea` / `improvement` / `other` neutral and `praise` positive for
-  feedback), and a resident run's tool failures:
-  `execTool` groups repeated failures locally in `ToolFailures`. When the run ends, including
-  after a stop or crash, each distinct failure sends the registered tool name or `unknown`, the
-  fixed message `Resident tool failed` and the repeat count when greater than one. The error
-  text stays local. A `get_frame_html` search with no matches sends no failure signal.
-  From people: deleting a frame an agent wrote in the last 30 minutes
-  (`AGENT_WORK_FRESH_MS`; deletes by one person on one canvas within `DELETE_SWEEP_MS` go out as
-  one signal with `value` the number of frames, a demo frame is never counted, and `flushSignals`
-  sends a sweep still gathering when the server shuts down), restoring an
-  earlier version over an agent's design (no window — throwing away exactly what the agent did is
-  a reaction whenever it happens), and feedback left on an agent's card, with the person's own
-  words. A card reply is sent only when it says the work was wrong, as a `correction`; asking for
-  something more is no reaction to the work and is not sent. The resident agent that reads the
-  reply calls `mark_correction` with its number in the current run's feedback list. It rejects
-  numbers outside that list. When the run ends, even if it failed or stopped, each marked reply
-  goes out with its own id so a retry uses the same id even if the list changed.
-  `actions.agentWroteFrame` is the one agent-or-person test: the in-memory
-  bursts, so a restart or an unwritten frame answers no and nothing is sent. A restore asks it
-  inside `restoreFrameVersion` and hands the answer back as `replacedByAgent`, since reading the
-  version awaits the database and a write landing in that gap would make an earlier answer
-  describe a design the restore never replaced. `wrapMcpServer`
-  (`server/agents/mcp.ts`, after `loadToolTargets` so a call's canvas is loaded, before any
-  `registerTool`) records tool names, durations and outcomes. MCP traces and recent calls omit
-  arguments, results and error text. Each server has its own session id and recent calls, even
-  when two connections share an account and client name. The current call's canvas or frame
-  supplies the work item. Doop keeps its own `report_issue` and `share_feedback` tools
-  (`reportTools: false`). Setting `reactionTool: false` disables the SDK's tool and instructions
-  for forwarding user reactions from MCP chats.
-  Set `GLASSRAY_API_KEY` to enable signals and optionally `GLASSRAY_ENDPOINT` to choose the
-  endpoint. Tests blank both (`tests/setup.ts`, `tests/harness.ts`). `glassraySignals.test.ts`
-  covers connection isolation and captured MCP payloads. `glassrayNoise.test.ts` covers sweeps
-  and grouped failures. `residentSignals.test.ts` and `residentSignalRuns.test.ts` cover correction
-  numbers, retries and stopped runs. `agentFeedbackSignals.test.ts` checks report categories.

@@ -1,3 +1,4 @@
+import { requestUrl } from './support/requestUrl.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import {
@@ -40,7 +41,7 @@ describe('Context.dev rendered HTML client', () => {
 
     expect(request).toHaveBeenCalledOnce()
     const [input, init] = request.mock.calls[0]!
-    const endpoint = new URL(String(input))
+    const endpoint = new URL(requestUrl(input))
     expect(`${endpoint.origin}${endpoint.pathname}`).toBe('https://api.context.dev/v1/web/scrape/html')
     expect(Object.fromEntries(endpoint.searchParams)).toEqual({
       url: 'https://example.com/pricing',
@@ -86,7 +87,7 @@ describe('Context.dev rendered HTML client', () => {
       ),
     )
 
-    const error = await scrapeContextWebsiteHtml('https://example.com', request).catch((cause) => cause)
+    const error = await scrapeContextWebsiteHtml('https://example.com', request).catch((cause: unknown) => cause)
 
     expect(error).toBeInstanceOf(WebsiteCaptureUnavailableError)
     expect(error).toHaveProperty(
@@ -107,7 +108,7 @@ describe('Context.dev rendered HTML client', () => {
       ),
     )
 
-    const error = await scrapeContextWebsiteHtml('https://example.com', request).catch((cause) => cause)
+    const error = await scrapeContextWebsiteHtml('https://example.com', request).catch((cause: unknown) => cause)
 
     expect(error).toBeInstanceOf(Error)
     expect(error).not.toBeInstanceOf(WebsiteCaptureUnavailableError)
@@ -126,7 +127,7 @@ describe('Context.dev rendered HTML client', () => {
       jsonResponse({ error_code: errorCode, message: 'Cannot import this page' }, status),
     )
 
-    const error = await scrapeContextWebsiteHtml('https://example.com', request).catch((cause) => cause)
+    const error = await scrapeContextWebsiteHtml('https://example.com', request).catch((cause: unknown) => cause)
 
     expect(error).toBeInstanceOf(WebsiteCaptureUnavailableError)
     expect(error).toHaveProperty(
@@ -146,7 +147,7 @@ describe('Context.dev rendered HTML client', () => {
       }),
     )
 
-    const error = await scrapeContextWebsiteHtml('https://example.com', request).catch((cause) => cause)
+    const error = await scrapeContextWebsiteHtml('https://example.com', request).catch((cause: unknown) => cause)
 
     expect(error).toBeInstanceOf(WebsiteCaptureUnavailableError)
     expect(error).toHaveProperty('reason', 'Context.dev returned an unsafe final website URL')
@@ -166,7 +167,7 @@ describe('Context.dev rendered HTML client', () => {
     const urls = await scrapeContextSitemap('https://example.com/start', 2, request)
 
     const [input, init] = request.mock.calls[0]!
-    const endpoint = new URL(String(input))
+    const endpoint = new URL(requestUrl(input))
     expect(`${endpoint.origin}${endpoint.pathname}`).toBe('https://api.context.dev/v1/web/scrape/sitemap')
     expect(Object.fromEntries(endpoint.searchParams)).toEqual({
       domain: 'example.com',

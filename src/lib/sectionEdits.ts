@@ -1,6 +1,7 @@
 import { create } from 'zustand'
+import { isRecord } from '../../shared/isRecord'
 import { canvasPages, framePageId } from '../../shared/pages'
-import { applySectionChanges, type SectionChange } from '../../shared/sectionWrites'
+import { MAX_SECTIONS, applySectionChanges, type SectionChange } from '../../shared/sectionWrites'
 import type { SectionFrameMove } from '../../shared/sectionMoves'
 import type { CanvasPageInfo, CanvasSection, Frame, WireCanvas } from '../../shared/types'
 import { api, ApiError } from './api'
@@ -11,6 +12,7 @@ import { push } from './history/push'
 import { t } from './i18n'
 import { reservePlacement } from './saveOrder'
 import type { SnapGuide } from './snap'
+import { tellEditFailed } from './tellEditFailed'
 import { canEditOpenCanvas, useStore, type State } from './store'
 
 export function pageSections(s: State, pageId = s.activePageId) {
@@ -159,13 +161,19 @@ export function installSavedPages(canvasId: string, saved: CanvasPageInfo[], ref
     const current = live.find((p) => p.id === page.id)
     if (!current) return page
     const previous = refreshFrom?.find((p) => p.id === page.id)
-    if (previous && current.sections === previous.sections && current.sectionHandoffs === previous.sectionHandoffs)
+    if (
+      previous &&
+      current.sections === previous.sections &&
+      current.sectionHandoffs === previous.sectionHandoffs &&
+      current.sectionHandoffRevisions === previous.sectionHandoffRevisions
+    )
       return page
-    const { sections: _sections, sectionHandoffs: _handoffs, ...rest } = page
+    const { sections: _sections, sectionHandoffs: _handoffs, sectionHandoffRevisions: _revisions, ...rest } = page
     return {
       ...rest,
       ...(current.sections && { sections: current.sections }),
       ...(current.sectionHandoffs && { sectionHandoffs: current.sectionHandoffs }),
+      ...(current.sectionHandoffRevisions && { sectionHandoffRevisions: current.sectionHandoffRevisions }),
     }
   })
   state.setPages(refreshFrom ? withPendingSections(pages) : pages, canvasId)
@@ -178,11 +186,27 @@ export function rejoinWithSections(canvas: WireCanvas): WireCanvas {
   return { ...canvas, pages: withPendingSections(canvasPages(canvas)) }
 }
 
+export function isSectionList(value: unknown): value is CanvasSection[] {
+  if (!Array.isArray(value) || value.length > MAX_SECTIONS) return false
+  const ids = new Set<string>()
+  for (const section of value as unknown[]) {
+    if (!isRecord(section)) return false
+    const { id, name, x, y, width, height, color, stroke, fillOpacity, strokeWidth, borderRadius, padding } = section
+    if (typeof id !== 'string' || !id || ids.has(id) || typeof name !== 'string') return false
+    if (![x, y, width, height].every(Number.isFinite) || Number(width) <= 0 || Number(height) <= 0) return false
+    if (![color, stroke].every((paint) => paint === undefined || typeof paint === 'string')) return false
+    if (![fillOpacity, strokeWidth, borderRadius, padding].every((n) => n === undefined || Number.isFinite(n)))
+      return false
+    ids.add(id)
+  }
+  return true
+}
+
 function refreshConflict(edit: Edit, error: unknown) {
-  if (!(error instanceof ApiError) || error.status !== 409 || !Array.isArray(error.body.sections)) return
+  if (!(error instanceof ApiError) || error.status !== 409 || !isSectionList(error.body.sections)) return
   const s = useStore.getState()
   const current = pageSections(s, edit.pageId) ?? []
-  const saved = error.body.sections as CanvasSection[]
+  const saved = error.body.sections
   const changes = edit.changes
     .map(({ before, after }) => {
       const id = (before ?? after)!.id
@@ -195,7 +219,13 @@ function refreshConflict(edit: Edit, error: unknown) {
   if (!Array.isArray(error.body.positions)) return
   const frames = new Map(s.canvas?.frames.map((frame) => [frame.id, frame]))
   const moves = new Map(edit.frames.map((move) => [move.id, move.before]))
-  for (const { id, x, y, locked, pageId, updatedAt } of error.body.positions) {
+  for (const position of error.body.positions as unknown[]) {
+    if (!isRecord(position)) continue
+    const { id, x, y, locked, pageId, updatedAt } = position
+    if (typeof id !== 'string' || typeof x !== 'number' || typeof y !== 'number' || typeof updatedAt !== 'number')
+      continue
+    if (locked !== undefined && typeof locked !== 'boolean') continue
+    if (pageId !== undefined && typeof pageId !== 'string') continue
     const frame = frames.get(id)
     const before = moves.get(id)
     if (frame && before && frame.updatedAt <= updatedAt && frame.x === before.x && frame.y === before.y)
@@ -285,16 +315,12 @@ export function editSections(changes: SectionChange[], frames: SectionFrameMove[
   const session = editorSession()
   push(entry)
   void saveSections(entry).catch((error: unknown) => {
-    if (session.disposed) return
-    session.history.undo = session.history.undo.filter((item) => item !== entry)
-    useStore
-      .getState()
-      .pushNotice(
-        handoffRefused(error)
-          ? t('stage.sectionClearHandoff')
-          : error instanceof ApiError && error.status === 409
-            ? t('stage.sectionConflict')
-            : t('stage.sectionSaveFailed'),
-      )
+    if (!session.disposed) session.history.undo = session.history.undo.filter((item) => item !== entry)
+    const says = handoffRefused(error)
+      ? t('stage.sectionClearHandoff')
+      : error instanceof ApiError && error.status === 409
+        ? t('stage.sectionConflict')
+        : t('stage.sectionSaveFailed')
+    tellEditFailed(t('stage.sectionSaveFailed'), { error, canvasId: canvas.id, says, shown: !session.disposed })
   })
 }

@@ -1,4 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm'
+import type { SectionCursor } from '../../../actors/actor.ts'
 import type { Frame } from '../../../shared/types.ts'
 import { openActorCanvas, readActorFrames, type ActorOpen } from '../../canvas/actor/actorFrames.ts'
 import { htmlLoaded } from '../../canvas/frames/frameHtml.ts'
@@ -21,7 +22,7 @@ export async function openActorFrames(
   known: readonly Frame[],
   wanted: ReadonlySet<string>,
   metadataOnly = false,
-  pages?: import('../../../actors/actor.ts').SectionCursor[],
+  pages?: SectionCursor[],
 ): Promise<ActorOpen & { aligned: boolean }> {
   // A crash can separate a metadata-only row repair from its background
   // asset read. Force those versions through reconciliation again on open.

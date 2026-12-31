@@ -1,3 +1,4 @@
+import { recordOf } from '../../shared/isRecord'
 import { remapFrameTargets, type SectionRemap } from '../../shared/prototype'
 import type { Frame } from '../../shared/types'
 import { api } from './api'
@@ -7,6 +8,7 @@ import { frameHtmlReady } from './pages'
 import { loadFramePages } from './ws'
 import { isConflict } from './history/entries'
 import { useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 
 export interface FrameRequest {
   canvasId: string
@@ -45,7 +47,10 @@ export async function relinkCopies(copies: Copy[], sections?: SectionRemap) {
   const failure = results.find((result) => result.status === 'rejected')
   if (failure) {
     console.error('Saving copied prototype links failed', failure.reason)
-    if (!session.disposed) useStore.getState().pushNotice(t('inspector.saveFailed'))
+    const what = t('inspector.saveFailed')
+    const { canvasId } = session
+    const error: unknown = failure.reason
+    tellEditFailed(what, { error, canvasId, says: what, shown: !session.disposed })
   }
   return { ids, saved, retryHtml, failed: !!failure }
 }
@@ -70,6 +75,6 @@ export async function discardCopies<T extends Pick<Frame, 'id' | 'updatedAt'>>(f
   const removed = await Promise.allSettled(frames.map((f) => api.deleteFrame(f.id, f.updatedAt)))
   return frames.filter((_, i) => {
     const result = removed[i]
-    return result?.status === 'rejected' && result.reason?.status !== 404 && !isConflict(result.reason)
+    return result?.status === 'rejected' && recordOf(result.reason).status !== 404 && !isConflict(result.reason)
   })
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/render/screenshot'
 import { editingFrame, frameBarrier, nextFrames, screenshotPath, waitForFrameZoom } from './browser'
+import { pageOpened } from './canvasPageFixture'
 import {
   drag,
   drawingPage,
@@ -14,6 +15,8 @@ import {
   waitForFrames,
 } from './drawingPage'
 import type { Frame } from '../shared/types'
+
+declare const window: typeof globalThis.window & { leaked: unknown }
 
 describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }, () => {
   drawingPage()
@@ -36,9 +39,9 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       window.drawingHarness.state().frames[0]?.html.includes('data-doop-drawing="circle"'),
     )
     const iframe = await (await page.$('iframe'))!.contentFrame()
-    await iframe!.waitForSelector('[data-doop-drawing="circle"]')
+    await iframe.waitForSelector('[data-doop-drawing="circle"]')
     expect(
-      await iframe!.$eval('[data-doop-drawing="circle"]', (el) => ({
+      await iframe.$eval('[data-doop-drawing="circle"]', (el) => ({
         width: getComputedStyle(el).width,
         height: getComputedStyle(el).height,
       })),
@@ -292,7 +295,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     const frame = (await handle.contentFrame())!
     const path = (await frame.waitForSelector('svg[data-doop-drawing="path"] > path'))!
     const point = await path.evaluate((el) => {
-      const curve = el as SVGPathElement
+      const curve = el
       const p = curve.getPointAtLength(curve.getTotalLength() / 2).matrixTransform(curve.getScreenCTM()!)
       return { x: p.x, y: p.y }
     })
@@ -593,7 +596,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       },
     ])
     const handle = await page.waitForSelector('iframe[title="Copy"]')
-    const iframe = (await handle!.contentFrame())!
+    const iframe = await handle!.contentFrame()
     await iframe.waitForSelector('#b')
     /* the runtime reports the element being text-edited when editing starts,
        and again after every save while it stays active */
@@ -722,7 +725,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 80, zoom: 1 }))
     const text = await visibleDrawing('Layers', '#text')
     await page.mouse.click(text.x + 20, text.y + 10, { count: 2, delay: 60 })
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('#text[contenteditable]')
     await iframe.evaluate(() => {
       const text = document.querySelector('#text')!.firstChild!
@@ -739,7 +742,8 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.waitForFunction(() => !document.querySelector('[aria-label="Text formatting"]'))
     await iframe.waitForFunction(() => !document.querySelector('[contenteditable]'))
     await page.evaluate(() => window.drawingHarness.undo())
-    await expect.poll(() => saved[0]?.html).toBe(source.html)
+    /* the text keeps the id it got when it was opened */
+    await expect.poll(() => saved[0]?.html.replace(/ data-doop-id="\w{6}"/, '')).toBe(source.html)
     await page.evaluate(() => window.drawingHarness.redo())
     await expect.poll(() => saved[0]?.html).toContain('<b>Hello</b> world')
   })
@@ -761,7 +765,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(await page.evaluate(() => window.drawingHarness.state().selectedElement?.selector)).toBe(paragraph)
     /* the save comes back before the frame's own document shows the undo;
        formatting acts on that document, so wait until the bold is gone from it */
-    const doc = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const doc = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await doc.waitForFunction(() => document.querySelector('p')?.innerHTML === 'Hello <b>world</b>')
     // The paragraph becomes a div so the list survives reload; the selection follows it.
     expect(await page.evaluate(() => window.drawingHarness.formatText('insertUnorderedList'))).toBe(true)
@@ -782,7 +786,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
        command would have reached its document before the frame answers this */
     expect(await page.evaluate(() => window.drawingHarness.formatText('bold'))).toBe(true)
     await frameBarrier(page, 'iframe[title="Layers"]')
-    const doc = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const doc = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     expect(await doc.evaluate(() => document.querySelector('#text')?.innerHTML)).toBe('Hello')
     expect(saved[0]?.html).toBe(source.html)
   })
@@ -793,7 +797,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
     const text = await visibleDrawing('Layers', '#text')
     await page.mouse.click(text.x + 20, text.y + 10, { count: 2, delay: 60 })
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('style[data-v-edit]')
     /* the double-click itself opens the text with every character selected
        (no second click to place a caret), outlined by the page's hairline
@@ -846,7 +850,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.down()
     await page.mouse.up()
     /* the press edits that text, the caret where it landed, rather than opening a new one */
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('#text[contenteditable]')
     const caret = await iframe.evaluate(() => {
       const s = getSelection()
@@ -880,12 +884,13 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.waitForFunction(() => !!window.drawingHarness)
     await seedFrames([layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')])
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    await pageOpened(page)
     const text = await visibleDrawing('Layers', '#text')
     await frameBarrier(page, 'iframe[title="Layers"]')
     await page.keyboard.press('t')
     /* a tap moves no pointer first: no hover has outlined the text */
     await page.touchscreen.tap(text.x + 20, text.y + 10)
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('#text[contenteditable]')
     expect(await page.$('textarea[data-drawing-input]')).toBeNull()
     expect(await iframe.evaluate(() => getSelection()?.isCollapsed)).toBe(true)
@@ -899,6 +904,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     const source = layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')
     await seedFrames([source])
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    await pageOpened(page)
     const text = await visibleDrawing('Layers', '#text')
     await frameBarrier(page, 'iframe[title="Layers"]')
     await page.keyboard.press('t')
@@ -909,7 +915,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.waitForFunction(() => window.drawingHarness.state().frames[0]?.locked === true)
     await page.touchscreen.touchEnd()
     await frameBarrier(page, 'iframe[title="Layers"]')
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     expect(await iframe.$('#text[contenteditable]')).toBeNull()
     expect(await iframe.$('style[data-v-edit]')).toBeNull()
   })
@@ -924,7 +930,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.move(text.x + 20, text.y + 10)
     await page.waitForSelector('[data-hover-outline]')
     await page.mouse.click(text.x + 20, text.y + 10)
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('#text[contenteditable]')
     const frame = await page.$eval('iframe[title="Layers"]', (el) => el.getBoundingClientRect().toJSON() as DOMRect)
     await page.mouse.click(frame.right + 80, frame.bottom + 80)
@@ -953,7 +959,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await holdReplies('doop:hover-result')
     await page.mouse.click(cover.x + 20, text.y + 10)
     await page.waitForSelector('textarea[data-drawing-input]')
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     expect(await iframe.$('style[data-v-edit]')).toBeNull()
   })
 
@@ -974,7 +980,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
     const text = await visibleDrawing('Layers', '#text')
     await page.mouse.click(text.x + 20, text.y + 10, { count: 2, delay: 60 })
-    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    const iframe = await (await page.$('iframe[title="Layers"]'))!.contentFrame()
     await iframe.waitForSelector('style[data-v-edit]')
     await iframe.click('#text')
     await iframe.waitForSelector('#text[contenteditable]')
@@ -1035,18 +1041,17 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     /* nor can it fish the port out of the runtime's send, or make the key
        the person pressed read as another one */
     await iframe.evaluate(() => {
-      const w = window as unknown as { leaked: unknown }
-      const call = Function.prototype.call
+      const call = Function.prototype.call as (this: unknown, thisArg: unknown, ...args: unknown[]) => unknown
       Function.prototype.call = function (this: unknown, thisArg: unknown, ...rest: unknown[]) {
-        if (this === MessagePort.prototype.postMessage) w.leaked = thisArg
-        return Reflect.apply(call, this, [thisArg, ...rest])
+        if (this === MessagePort.prototype.postMessage) window.leaked = thisArg
+        return call.apply(this, [thisArg, ...rest])
       }
       const key = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, 'key')!
       Object.defineProperty(KeyboardEvent.prototype, 'key', { ...key, get: () => 'h' })
     })
     await page.keyboard.press('r')
     expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('rectangle')
-    expect(await iframe.evaluate(() => (window as unknown as { leaked: unknown }).leaked)).toBeUndefined()
+    expect(await iframe.evaluate(() => window.leaked)).toBeUndefined()
     await forge('h')
     await forge('Delete')
     await forge('Backspace')

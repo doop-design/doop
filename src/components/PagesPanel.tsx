@@ -13,6 +13,7 @@ import { canvasPages } from '../../shared/pages'
 import { sectionHierarchy } from '../../shared/sectionGeometry'
 import type { CanvasPageInfo, CanvasSection } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 import { savePages, duplicatePage, moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { copyPageLink } from '../lib/pageUrl'
@@ -20,7 +21,6 @@ import { focusSection } from '../lib/sections'
 import { copySectionLink, copySectionPrototypeLink } from '../lib/sectionLink'
 import { actionById } from '../lib/actions/registry'
 import { chordHint, firstChord } from '../lib/actions/chords'
-import { ApiError } from '../lib/api'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
@@ -108,8 +108,9 @@ export function PagesPanel({
     setBusy(true)
     try {
       await moveFramesToPage(canvas, movableIds, pageId)
-    } catch {
-      if (isCurrent()) useStore.getState().pushNotice(t('panels.pagesMoveFailed'))
+    } catch (error) {
+      const says = t('panels.pagesMoveFailed')
+      tellEditFailed(says, { error, canvasId, says, shown: isCurrent() })
     } finally {
       setBusy(false)
     }
@@ -131,15 +132,7 @@ export function PagesPanel({
         await savePages(current, next, selectId)
         return isCurrent()
       } catch (error) {
-        if (isCurrent()) {
-          useStore
-            .getState()
-            .pushNotice(
-              error instanceof ApiError && typeof error.body.error === 'string'
-                ? error.body.error
-                : t('panels.pagesSaveFailed'),
-            )
-        }
+        tellEditFailed(t('panels.pagesSaveFailed'), { error, canvasId, shown: isCurrent() })
         return false
       } finally {
         setBusy(false)
@@ -227,14 +220,7 @@ export function PagesPanel({
       try {
         await duplicatePage(current, pageId)
       } catch (error) {
-        if (!isCurrent()) return
-        useStore
-          .getState()
-          .pushNotice(
-            error instanceof ApiError && typeof error.body.error === 'string'
-              ? error.body.error
-              : t('panels.pagesDuplicateFailed'),
-          )
+        tellEditFailed(t('panels.pagesDuplicateFailed'), { error, canvasId, shown: isCurrent() })
       } finally {
         setBusy(false)
       }

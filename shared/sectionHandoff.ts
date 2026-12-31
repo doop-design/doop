@@ -46,7 +46,7 @@ function reviewPage(page: CanvasPageInfo, designDigest: DesignDigest) {
       return design
     })
     const snapshot = digest(JSON.stringify([page.id, section.id, children.sort(byId), screens.sort(byId)]))
-    const version = digest(JSON.stringify([snapshot, record?.approvedAt]))
+    const version = digest(JSON.stringify([snapshot, sectionHandoffRevision(page, section.id)]))
     return {
       record,
       version,
@@ -102,8 +102,25 @@ export function pageSectionHandoffs(page: CanvasPageInfo, frames: readonly Frame
   return reviews
 }
 
-export function replaceHandoff(page: CanvasPageInfo, sectionId: string, record: SectionHandoff | null) {
-  const kept = page.sectionHandoffs?.filter((r) => r.sectionId !== sectionId) ?? []
+export function sectionHandoffRevision(page: CanvasPageInfo, sectionId: string): number {
+  const revision = page.sectionHandoffRevisions?.[sectionId]
+  if (typeof revision === 'number') return revision
+  return page.sectionHandoffs?.find((record) => record.sectionId === sectionId)?.approvedAt ?? 0
+}
+
+export function applyHandoff(
+  page: CanvasPageInfo,
+  sectionId: string,
+  record: SectionHandoff | null,
+  revision: number,
+): CanvasPageInfo {
+  if (revision <= sectionHandoffRevision(page, sectionId)) return page
+  const { sectionHandoffs, sectionHandoffRevisions, ...rest } = page
+  const kept = sectionHandoffs?.filter((r) => r.sectionId !== sectionId) ?? []
   if (record) kept.push(record)
-  return kept
+  return {
+    ...rest,
+    ...(kept.length ? { sectionHandoffs: kept } : {}),
+    sectionHandoffRevisions: { ...sectionHandoffRevisions, [sectionId]: revision },
+  }
 }

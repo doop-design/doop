@@ -16,10 +16,11 @@ import { frameStatusOf, isReopened } from '../../shared/frameStatuses.ts'
 import { frameStatusesFor } from '../canvas/actions.ts'
 import { getUserName } from '../accounts/auth.ts'
 import { setSectionHandoff, withSectionReview } from '../canvas/sectionHandoff.ts'
-import { sectionEdit } from '../canvas/sectionSchemas.ts'
+import { sectionEdit } from '../../shared/sectionSchemas.ts'
 import type { sectionToolShapes } from './sectionToolShapes.ts'
 import { writeSections } from '../canvas/sectionWrites.ts'
 import type { SharedToolHandler } from './sharedToolHandlers.ts'
+import { queuePageWrite } from '../canvas/canvasCopies.ts'
 import { store } from '../canvas/store.ts'
 
 const FIT_CONFLICT =
@@ -116,7 +117,7 @@ function updateSection(canvas: Canvas, input: Input<'update_section'>): Plan | s
 }
 
 function editSections(canvas: Canvas, actor: Actor, plan: () => Plan | string) {
-  return store.queuePageWrite(canvas.id, async () => {
+  return queuePageWrite(canvas.id, async () => {
     const edit = plan()
     if (typeof edit === 'string') return { ok: false as const, error: edit }
     const checked = sectionEdit.safeParse(edit)
@@ -126,15 +127,15 @@ function editSections(canvas: Canvas, actor: Actor, plan: () => Plan | string) {
     const { before, after } = changes[0]!
     const arranged = frames.length > 0 || changes.some((change) => !sameSection(change.before, change.after))
     if (arranged) {
-      const write = () => writeSections(canvas, pageId, checked.data, actor)
-      const saved = frames.length
-        ? await store.withFrames(
-            canvas.id,
-            frames.map((frame) => frame.id),
-            write,
-          )
-        : await write()
-      if (!saved.ok) return saved
+      const ids = frames.map(({ id }) => id)
+      const release = store.hold(canvas.id, { pages: [], frames: ids })
+      try {
+        if (ids.length) await store.loadPages(canvas.id, [], ids)
+        const saved = await writeSections(canvas, pageId, checked.data, actor)
+        if (!saved.ok) return saved
+      } finally {
+        release()
+      }
     }
     const sections = canvasPages(canvas).find((page) => page.id === pageId)?.sections ?? []
     const data = after

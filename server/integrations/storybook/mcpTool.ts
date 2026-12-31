@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isRecord, scalarText } from '../../../shared/isRecord.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { McpToolHelpers } from '../../extensions.ts'
 import { MAX_STORYBOOK_COMPONENTS } from '../../../shared/storybookSource.ts'
@@ -8,19 +9,17 @@ import type { StoryCapture } from '../../../shared/storybookCapture.ts'
 import { readStorybook } from './importer.ts'
 import { jobById, jobView, runningJobOn, startStorybookJob, waitForJob, type StorybookJob } from './jobs.ts'
 import { publicView, sourceByUrl, sourcesOf } from './sources.ts'
-import { parsePicks } from './routes.ts'
+import { storybookPicks } from '../../../shared/api/storybook.ts'
 
 /**
  * Storybook over MCP: list a Storybook's components, import them (or what the CLI captured on the
  * developer's machine), sync what a canvas imports from. Imports run on as a job; a call waits up
- * to `WAIT_MS` and then answers with its progress. Spec: .context/specs/storybook-import.md.
+ * to `WAIT_MS` and then answers with its progress. See .context/reference/storybook.md.
  */
 
 const WAIT_MS = 50_000
 const MAX_SCREENSHOT_CHARS = 1_000_000
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
 const strings = (value: unknown) => isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string')
 
 function asStory(raw: unknown): StoryCapture | null {
@@ -28,7 +27,7 @@ function asStory(raw: unknown): StoryCapture | null {
   if (!raw.rules.every((rule) => typeof rule === 'string') || !strings(raw.vars)) return null
   return {
     html: raw.html,
-    rules: raw.rules as string[],
+    rules: raw.rules,
     vars: raw.vars as Record<string, string>,
     fontFaces: Array.isArray(raw.fontFaces)
       ? raw.fontFaces.filter((face): face is string => typeof face === 'string')
@@ -57,28 +56,31 @@ function asCaptures(raw: unknown): ComponentCapture[] | string {
       storyId: typeof entry.storyId === 'string' ? entry.storyId : '',
       ...(typeof entry.codePath === 'string' ? { codePath: entry.codePath } : {}),
       ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
-      props: props
-        .filter(
-          (prop) => typeof prop.name === 'string' && Array.isArray(prop.options) && typeof prop.default === 'string',
-        )
-        .map((prop) => ({
-          name: String(prop.name),
-          arg: String(prop.arg ?? prop.name),
-          kind: prop.kind === 'boolean' ? ('boolean' as const) : ('enum' as const),
-          options: (prop.options as unknown[]).map(String),
-          values: (prop.options as unknown[]).map(String),
-          default: String(prop.default),
-        })),
-      texts: (Array.isArray(entry.texts) ? entry.texts.filter(isRecord) : [])
-        .filter((text) => typeof text.name === 'string' && typeof text.value === 'string')
-        .map((text) => ({ name: String(text.name), arg: String(text.arg ?? text.name), value: String(text.value) })),
+      props: props.flatMap((prop) => {
+        if (typeof prop.name !== 'string' || !Array.isArray(prop.options) || typeof prop.default !== 'string') return []
+        const options = prop.options.map(scalarText)
+        return [
+          {
+            name: prop.name,
+            arg: typeof prop.arg === 'string' ? prop.arg : prop.name,
+            kind: prop.kind === 'boolean' ? ('boolean' as const) : ('enum' as const),
+            options,
+            values: [...options],
+            default: prop.default,
+          },
+        ]
+      }),
+      texts: (Array.isArray(entry.texts) ? entry.texts.filter(isRecord) : []).flatMap((text) => {
+        if (typeof text.name !== 'string' || typeof text.value !== 'string') return []
+        return [{ name: text.name, arg: typeof text.arg === 'string' ? text.arg : text.name, value: text.value }]
+      }),
       base,
       variants: (Array.isArray(entry.variants) ? entry.variants.filter(isRecord) : []).map((variant) => {
         const capture = asStory(variant.capture)
         return {
-          prop: String(variant.prop ?? ''),
-          value: String(variant.value ?? ''),
-          ...(capture ? { capture } : { error: String(variant.error ?? 'not rendered') }),
+          prop: typeof variant.prop === 'string' ? variant.prop : '',
+          value: scalarText(variant.value),
+          ...(capture ? { capture } : { error: typeof variant.error === 'string' ? variant.error : 'not rendered' }),
         }
       }),
       ...(strings(entry.darkVars) ? { darkVars: entry.darkVars as Record<string, string> } : {}),
@@ -98,10 +100,10 @@ const NEXT_STEPS =
   'Each component is on the canvas’s Components page with its variants as enum props, its code path in `code`, and the theme as tokens. Check a few with get_component_preview beside the story; a note under a component says what did not come across. Use them in frames as <doop-use component="…">.'
 
 export function registerStorybookMcpTools(server: McpServer, helpers: McpToolHelpers): void {
-  const { ownerId, actorFrom, canvasFor, noCanvas, err, text, textWithNudge, withFeedback } = helpers
+  const { ownerId, actorFrom, canvasFor, noCanvas, err, text, textWithNudge } = helpers
 
   /** Wait for the job a while, then say where it stands. */
-  async function answer(job: StorybookJob, canvasId: string, agent?: string) {
+  async function answer(job: StorybookJob) {
     const finished = await waitForJob(job, WAIT_MS)
     const view = jobView(job)
     if (!finished)
@@ -110,7 +112,7 @@ export function registerStorybookMcpTools(server: McpServer, helpers: McpToolHel
         note: `Still importing. Call import_storybook with canvas_id and job_id "${job.id}" to wait for it again; the canvas shows it as the Storybook Import task.`,
       })
     if (job.state === 'failed') return err(`Storybook import failed: ${job.error}`)
-    return withFeedback(textWithNudge(view, NEXT_STEPS), canvasId, actorFrom(agent))
+    return textWithNudge(view, NEXT_STEPS)
   }
 
   server.registerTool(
@@ -184,13 +186,13 @@ export function registerStorybookMcpTools(server: McpServer, helpers: McpToolHel
       if (job_id) {
         const job = jobById(canvas_id, job_id)
         if (!job) return err(`no Storybook import ${job_id} on this canvas (finished imports are kept 30 minutes)`)
-        return answer(job, canvas_id, agent_name)
+        return answer(job)
       }
       if (!ownerId) return err('importing needs a signed-in account')
       if (!url) return err('pass the Storybook url')
       try {
         const base = storybookBase(url).href
-        const picks = parsePicks(
+        const { data: picks } = storybookPicks.safeParse(
           (components ?? []).map((pick) =>
             typeof pick === 'string' ? pick : { title: pick.title, storyId: pick.story_id, select: pick.select },
           ),
@@ -217,7 +219,7 @@ export function registerStorybookMcpTools(server: McpServer, helpers: McpToolHel
           },
           `Importing ${count} ${count === 1 ? 'component' : 'components'} from Storybook`,
         )
-        return answer(job, canvas_id, agent_name)
+        return await answer(job)
       } catch (error) {
         return err(error instanceof Error ? error.message : 'the Storybook import failed')
       }
@@ -272,7 +274,7 @@ export function registerStorybookMcpTools(server: McpServer, helpers: McpToolHel
           },
           `Syncing ${source.components.length} ${source.components.length === 1 ? 'component' : 'components'} from Storybook`,
         )
-        return answer(job, canvas_id, agent_name)
+        return await answer(job)
       } catch (error) {
         return err(error instanceof Error ? error.message : 'the Storybook sync failed')
       }

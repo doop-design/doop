@@ -1,3 +1,4 @@
+import { expectText } from './support/expectText.ts'
 import type express from 'express'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
@@ -52,7 +53,7 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (_url: string, init: RequestInit) => {
-      posted.push(JSON.parse(String(init.body)) as Sent)
+      posted.push(JSON.parse(expectText(init.body)) as Sent)
       return new Response('{}')
     }),
   )
@@ -233,8 +234,6 @@ describe('reportError', () => {
     const named = (name: string) => Object.assign(new Error('no'), { name })
 
     reportError(new Error('page limit'), { where: 'pages.duplicate', status: 400 })
-    reportError(Object.assign(new Error('too large'), { status: 413 }), { where: 'route.unhandled' })
-    reportError(Object.assign(new Error('bad json'), { statusCode: 400 }), { where: 'route.unhandled' })
     for (const name of [
       'WorkBudgetError',
       'RendererBusyError',
@@ -247,7 +246,13 @@ describe('reportError', () => {
     expect(posted).toHaveLength(0)
     expect(isExpectedRefusal(new Error('boom'))).toBe(false)
     expect(isExpectedRefusal(new Error('boom'), 500)).toBe(false)
-    expect(isExpectedRefusal(Object.assign(new Error('gateway'), { status: 502 }))).toBe(false)
+  })
+
+  it('reports an SDK’s error whatever status it carries: that is what someone else answered us', async () => {
+    const { reportError } = await load()
+    reportError(Object.assign(new Error('Your card was declined.'), { statusCode: 402 }), { where: 'billing.webhook' })
+    reportError(Object.assign(new Error('invalid x-api-key'), { status: 401 }), { where: 'route.unhandled' })
+    expect(posted.map((event) => event.properties.status)).toEqual([500, 500])
   })
 
   it('only logs when PostHog is not configured', async () => {

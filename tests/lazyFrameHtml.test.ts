@@ -15,9 +15,12 @@ vi.mock('../server/db/index.ts', async () => {
 const persist = await import('../server/db/persist.ts')
 const frameHtmlRows = await import('../server/db/frameHtmlRows.ts')
 const { store } = await import('../server/canvas/store.ts')
+const { duplicateCanvas } = await import('../server/canvas/canvasCopies.ts')
+const settings = await import('../server/canvas/canvasSettings.ts')
+const { renderableFrame } = await import('../server/canvas/frames/unloadedFrames.ts')
 const { CanvasLoadConflict } = await import('../server/canvas/canvasLifecycle.ts')
 const { inCanvasOrder } = await import('../server/db/writes/commitQueue.ts')
-const { FrameHtmlNotLoadedError, htmlLoaded } = await import('../server/canvas/frames/frameHtml.ts')
+const { FrameHtmlNotLoadedError, htmlLoaded, unloadHtml } = await import('../server/canvas/frames/frameHtml.ts')
 
 const HOUR = 60 * 60_000
 
@@ -120,18 +123,29 @@ it('drops an idle canvas, but not one held, in use or waiting on a commit or a w
 
 it('renders one frame of an unloaded canvas without loading the canvas', async () => {
   const { canvasId, secondId } = await bootedCanvas('Render')
-  const frame = await store.renderableFrame(secondId)
+  const frame = await renderableFrame(secondId)
   expect(frame?.html).toBe('<p>second</p>')
   expect(frame?.name).toBe('Second')
   expect(store.isLoaded(canvasId)).toBe(false)
   expect(htmlLoaded(store.getFrame(secondId)!)).toBe(false)
 })
 
-it('loads the source canvas of a copy', async () => {
+it('copies a canvas without reading its frames or the copies into memory', async () => {
   const { canvasId } = await bootedCanvas('Copy source')
-  const copy = await store.duplicateCanvas(canvasId, 'owner', 'owner')
-  expect(copy!.frames.map((frame) => frame.html).sort()).toEqual(['<p>first</p>', '<p>second</p>'])
-  expect(store.isLoaded(copy!.id)).toBe(true)
+  const copy = (await duplicateCanvas(canvasId, 'owner', 'owner'))!
+  expect([...store.getCanvas(canvasId)!.frames, ...copy.frames].filter(htmlLoaded)).toEqual([])
+  await store.load(copy.id)
+  expect(copy.frames.map((frame) => frame.html).sort()).toEqual(['<p>first</p>', '<p>second</p>'])
+})
+
+it('copies the edit of a frame that is not stored yet', async () => {
+  const { canvasId, firstId, secondId } = await bootedCanvas('Copy unsaved')
+  await store.load(canvasId)
+  store.updateFrame(firstId, { html: '<p>edited</p>' }, 'owner')
+  unloadHtml(store.getFrame(secondId)!)
+  const copy = (await duplicateCanvas(canvasId, 'owner', 'owner'))!
+  await store.load(copy.id)
+  expect(copy.frames.map((frame) => frame.html).sort()).toEqual(['<p>edited</p>', '<p>second</p>'])
 })
 
 it('keeps a canvas while a frame write is in flight, and drops it once the write lands', async () => {
@@ -188,13 +202,36 @@ it.each([
   const badge = blankComponent(() => 'cbadge0001', { name: 'Badge', by: 'owner', now: 1 })
   store.getCanvas(canvasId)!.components = [{ ...badge, template: '<b>New</b>' }]
   const agent = await mcpClient()
+  const replaces = name === 'set_frame_html' || name === 'append_frame_html'
+  const version = replaces ? { version: String(store.getFrame(firstId)!.updatedAt) } : {}
   try {
-    const result = await agent.callTool({ name, arguments: { frame_id: firstId, agent_name: 'Tester', ...args } })
+    const result = await agent.callTool({
+      name,
+      arguments: { frame_id: firstId, agent_name: 'Tester', ...args, ...version },
+    })
     expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
     /* what the write leaves for later has run too: a read of another frame would load its page */
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(htmlLoaded(store.getFrame(firstId)!)).toBe(true)
     expect(htmlLoaded(store.getFrame(secondId)!)).toBe(false)
+  } finally {
+    await agent.close()
+  }
+})
+
+it('creates and updates a component through MCP while unrelated frames stay cold', async () => {
+  const { canvasId, firstId, secondId } = await bootedCanvas('Cold components')
+  const agent = await mcpClient()
+  try {
+    for (const [name, input] of [
+      ['create_component', { name: 'Label', html: '<b>Old</b>' }],
+      ['update_component', { component: 'Label', find: 'Old', replace: 'New' }],
+    ] as const) {
+      const result = await agent.callTool({ name, arguments: { canvas_id: canvasId, agent_name: 'Tester', ...input } })
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
+      expect([firstId, secondId].map((id) => htmlLoaded(store.getFrame(id)!))).toEqual([false, false])
+    }
+    expect(store.getComponents(canvasId)[0]?.template).toContain('New')
   } finally {
     await agent.close()
   }
@@ -246,6 +283,25 @@ it('reads the component mains for a frame write, and the whole canvas to delete 
     'edit_frame_html',
   )
   await withArgsCanvases({ frame_id: onHome.id }, () => expect(loaded()).toEqual([true, true, true]), 'delete_frame')
+})
+
+it('leaves the other mains to the actor for edit_frame_html', async () => {
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
+  const { setActorCanvas } = await import('../server/canvas/actor/actorCanvasRegistry.ts')
+  const { onHome, main } = await bootedPages('Actor edit')
+  setActorCanvas(onHome.canvasId, true)
+  try {
+    await withArgsCanvases(
+      { frame_id: onHome.id },
+      () => {
+        expect(htmlLoaded(store.getFrame(onHome.id)!)).toBe(true)
+        expect(htmlLoaded(store.getFrame(main.id)!)).toBe(false)
+      },
+      'edit_frame_html',
+    )
+  } finally {
+    setActorCanvas(onHome.canvasId, false)
+  }
 })
 
 it('opens only metadata before a paged MCP token preview chooses its window', async () => {
@@ -310,7 +366,7 @@ async function bootedPages(name: string) {
   const canvas = store.createCanvas(name, 'owner')
   const home = canvas.pages![0]!
   const second = { id: `${canvas.id}-second`, name: 'Second' }
-  store.setPages(canvas.id, [home, second])
+  settings.setPages(canvas.id, [home, second])
   const onHome = store.createFrame(canvas.id, { name: 'Home', html: '<p>home</p>' }, 'owner')!
   const onSecond = store.createFrame(canvas.id, { name: 'Second', pageId: second.id, html: '<p>2</p>' }, 'owner')!
   const main = store.createFrame(canvas.id, { name: 'Main', pageId: second.id, html: '<p>main</p>' }, 'owner')!
@@ -376,16 +432,16 @@ it('keeps only the pages a write works on while it runs, and counts only those a
   try {
     await store.load(canvasId)
     /* a write on the home page, under way through an idle sweep: the other page is not its to keep */
-    await store.withFrames(canvasId, [onHome.id], async () => {
-      store.evictIdle(HOUR / 2, start + HOUR)
-    })
+    const writing = store.hold(canvasId, store.framesScope(canvasId, [onHome.id]))
+    store.evictIdle(HOUR / 2, start + HOUR)
+    writing()
     expect(htmlLoaded(store.getFrame(onHome.id)!)).toBe(true)
     expect(htmlLoaded(store.getFrame(onSecond.id)!)).toBe(false)
 
     /* writes on home go on for a while: releasing them never makes the other page recent */
     await store.load(canvasId)
     now.mockReturnValue(start + HOUR)
-    await store.withFrames(canvasId, [onHome.id], async () => {})
+    store.hold(canvasId, store.framesScope(canvasId, [onHome.id]))()
     store.evictIdle(HOUR / 2, start + HOUR + HOUR / 4)
     expect(htmlLoaded(store.getFrame(onHome.id)!)).toBe(true)
     expect(htmlLoaded(store.getFrame(onSecond.id)!)).toBe(false)
@@ -399,12 +455,12 @@ it('previews a canvas by a thumbnail picked on a page it has not read, and reads
   await store.loadPages(canvasId, [second])
   expect(htmlLoaded(store.getFrame(onHome.id)!)).toBe(false)
 
-  store.setThumbnail(canvasId, onSecond.id)
+  settings.setThumbnail(canvasId, onSecond.id)
   expect(store.getCanvas(canvasId)!.previewFrameId).toBe(onSecond.id)
   expect(htmlLoaded(store.getFrame(onHome.id)!)).toBe(false)
 
   /* back to the default, the first page's first frame: that frame is read to tell it from a shape */
-  store.setThumbnail(canvasId, null)
+  settings.setThumbnail(canvasId, null)
   await expect.poll(() => store.getCanvas(canvasId)!.previewFrameId).toBe(onHome.id)
 })
 

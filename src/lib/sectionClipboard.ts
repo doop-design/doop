@@ -13,17 +13,18 @@ import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY, SECTION_CLIP_KEY } from './clipboardK
 import { clientToWorld, type Point } from './commentMove'
 import { createFrameCopies, discardCopies } from './copiedFrames'
 import { beginMutation } from './editorMutation'
-import { readFrameClip } from './frameClipboard'
+import { isClipFrame, readFrameClip } from './frameClipboard'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 import { dropEntry, recordCreates, recordSectionCopy } from './history'
 import type { Command, Entry } from './history/entries'
 import { t } from './i18n'
 import { pageHtmlReady } from './pages'
 import { reservePlacement } from './saveOrder'
-import { saveSections } from './sectionEdits'
+import { isSectionList, saveSections } from './sectionEdits'
 import { checkPaste, pasteObstacles } from './sectionPaste'
 import { selectedBranch } from './sections'
 import { canEditOpenCanvas, useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 
 type Screen = ReturnType<typeof readFrameClip>[number] & Pick<Frame, 'hidden' | 'locked'>
 type Clip = { pageId?: string; sections: CanvasSection[]; frames: Screen[] }
@@ -217,7 +218,7 @@ function createCopy(clip: Clip, at: Point | { inside: string }, explicitDrag = f
         flyTo: { section: { ...(sections[0] ?? parent!), ...bounds, ...dest }, reveal: true, at: Date.now() },
       })
   }
-  mutation.submit(save(pageId).finally(slot.finish), { failure: () => t('stage.sectionSaveFailed') })
+  mutation.submit(save(pageId).finally(slot.finish), { failure: { what: t('stage.sectionSaveFailed') } })
 }
 
 export function duplicateSections(delta?: Point) {
@@ -232,34 +233,28 @@ export function pasteSections(at?: Point) {
   if (!raw) return
   try {
     const clip: unknown = JSON.parse(raw)
-    if (!validLayout(clip, true)) return useStore.getState().pushNotice(t('stage.sectionSaveFailed'))
+    if (!validLayout(clip, true)) return tellEditFailed(t('stage.sectionSaveFailed'))
     const position = at
       ? clientToWorld(at.x, at.y)
       : frameCenterPosition(useCamera.getState().viewport, stageViewportSize(), boundsOf(clip.sections)!)
     createCopy(clip, position)
   } catch {
-    useStore.getState().pushNotice(t('stage.sectionSaveFailed'))
+    tellEditFailed(t('stage.sectionSaveFailed'))
   }
-}
-
-function validBox(box: Box) {
-  return [box.x, box.y, box.width, box.height].every(Number.isFinite) && box.width > 0 && box.height > 0
 }
 
 function validLayout(value: unknown, branch: boolean): value is Clip {
   if (!value || typeof value !== 'object' || !('sections' in value) || !('frames' in value)) return false
   const { sections, frames } = value
-  if (!Array.isArray(sections) || !Array.isArray(frames) || (branch ? !sections.length : !frames.length)) return false
+  if (!isSectionList(sections) || !Array.isArray(frames) || (branch ? !sections.length : !frames.length)) return false
   if ('pageId' in value && typeof value.pageId !== 'string') return false
-  if (sections.length > MAX_SECTIONS || new Set(sections.map((s) => s.id)).size !== sections.length) return false
-  if (sections.some((s) => !validBox(s) || !s.id || typeof s.id !== 'string' || typeof s.name !== 'string'))
-    return false
   const ids = new Set<string>()
-  for (const f of frames) {
-    if (!validBox(f) || typeof f.name !== 'string' || typeof f.html !== 'string') return false
-    if (f.rotation !== undefined && !Number.isFinite(f.rotation)) return false
+  for (const f of frames as unknown[]) {
+    if (!isClipFrame(f) || f.width <= 0 || f.height <= 0) return false
+    if ('hidden' in f && typeof f.hidden !== 'boolean') return false
+    if ('locked' in f && typeof f.locked !== 'boolean') return false
     if (f.id !== undefined) {
-      if (!f.id || typeof f.id !== 'string' || ids.has(f.id)) return false
+      if (!f.id || ids.has(f.id)) return false
       ids.add(f.id)
     }
     if (branch && !frameSection(f, sections)) return false
@@ -274,9 +269,9 @@ export function pasteIntoSection(section: CanvasSection) {
   try {
     const raw = localStorage.getItem(SECTION_CLIP_KEY)
     const clip: unknown = raw ? JSON.parse(raw) : { sections: [], frames: readFrameClip() }
-    if (!validLayout(clip, !!raw)) return state.pushNotice(t('stage.sectionSaveFailed'))
+    if (!validLayout(clip, !!raw)) return tellEditFailed(t('stage.sectionSaveFailed'))
     createCopy(clip, { inside: section.id })
   } catch {
-    state.pushNotice(t('stage.sectionSaveFailed'))
+    tellEditFailed(t('stage.sectionSaveFailed'))
   }
 }

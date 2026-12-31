@@ -5,6 +5,9 @@ import { scanInteractions } from '../shared/prototype'
 import { findBrowserPath } from '../server/render/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer, screenshotPath, waitForFrameZoom } from './browser'
 import { freePort, startServer, type Server } from './harness'
+import { pageOpened } from './canvasPageFixture'
+
+declare const window: typeof globalThis.window & { prevented: boolean[] }
 
 describe.skipIf(!findBrowserPath())('page list controls and keyboard history', () => {
   let web: BuiltServer
@@ -44,7 +47,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role: null, intent: null }),
       })
-      const canvas = await (
+      const canvas: { id: string } = await (
         await fetch('/api/canvases', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -260,6 +263,13 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     await page.waitForFunction(() => document.querySelector('[data-page-id]')?.textContent?.includes('Main'))
   }, 20_000)
 
+  async function reloadCheckout() {
+    await page.reload()
+    await page.waitForSelector('[data-section-title]')
+    await waitForFrameZoom(page, 2)
+    await pageOpened(page)
+  }
+
   async function wrapCheckout() {
     await page.evaluate(async () => {
       const canvasId = location.pathname.split('/')[2]
@@ -365,9 +375,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     )
     await edit('X position', '150')
     await saved
-    await page.reload()
-    await page.waitForSelector('[data-section-title]')
-    await waitForFrameZoom(page, 2)
+    await reloadCheckout()
     await page.click('[data-section-title]')
     await page.waitForSelector(field('Section name'))
     await expect.poll(positions).toEqual([174, 434])
@@ -422,9 +430,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     await shortcut(true)
     await expect.poll(positions).toEqual(moved)
 
-    await page.reload()
-    await page.waitForSelector('[data-section-title]')
-    await waitForFrameZoom(page, 2)
+    await reloadCheckout()
     await expect.poll(positions).toEqual(moved)
 
     await page.click('[data-section-title]')
@@ -470,7 +476,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     const { pageId, sourceId } = await page.evaluate(async () => {
       const base = '/api/canvases/' + location.pathname.split('/')[2]
       const pageId = document.querySelector<HTMLElement>('[data-page-id]')!.dataset.pageId!
-      async function write(path: string, body: unknown, method = 'POST') {
+      async function write(path: string, body: unknown, method = 'POST'): Promise<unknown> {
         const response = await fetch(base + path, {
           method,
           headers: { 'Content-Type': 'application/json' },
@@ -480,7 +486,9 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
         return response.json()
       }
       const html = `<button data-doop-id="jumpgo" data-doop-on="click" data-doop-action="section:${pageId}/cart">Go</button>`
-      const start = await write('/frames', { name: 'Start', x: 100, y: 200, width: 180, height: 240, html })
+      const start = (await write('/frames', { name: 'Start', x: 100, y: 200, width: 180, height: 240, html })) as {
+        id: string
+      }
       await write('/components', { name: 'Continue', frameId: start.id, element: 'jumpgo' })
       await write('/frames', { name: 'Cart', x: 400, y: 200, width: 180, height: 240 })
       const sections = [
@@ -492,7 +500,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
         { changes: sections.map((after) => ({ before: null, after })) },
         'PUT',
       )
-      return { pageId, sourceId: start.id as string }
+      return { pageId, sourceId: start.id }
     })
     await page.reload()
     await page.locator('[data-section-title=shop]').click()
@@ -621,7 +629,7 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     )
     const destination = await page.$eval(
       '[data-page-id] > button:first-of-type:not([aria-current="page"])',
-      (button) => button.textContent!,
+      (button) => button.textContent,
     )
     await page.click('button[aria-label="New frame"]')
     await page.waitForSelector('iframe[data-doop-frame]')
@@ -669,16 +677,16 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     const url = page.url()
     await page.evaluate(() => {
       window.addEventListener('keydown', (e) => {
-        if (e.key === 'Backspace') (window as unknown as { prevented: boolean[] }).prevented.push(e.defaultPrevented)
+        if (e.key === 'Backspace') window.prevented.push(e.defaultPrevented)
       })
-      ;(window as unknown as { prevented: boolean[] }).prevented = []
+      window.prevented = []
     })
     /* nothing selected: the key does nothing, and the browser never sees an
        unhandled Backspace (some engines take one as "back") */
     await page.keyboard.press('Backspace')
     expect(await page.$$('iframe[data-doop-frame]')).toHaveLength(before)
     expect(page.url()).toBe(url)
-    expect(await page.evaluate(() => (window as unknown as { prevented: boolean[] }).prevented)).toEqual([true])
+    expect(await page.evaluate(() => window.prevented)).toEqual([true])
     /* a selected frame goes */
     await page.click('button[aria-label="New frame"]')
     // Selection and paged HTML can arrive in either order. Wait for both
@@ -693,6 +701,6 @@ describe.skipIf(!findBrowserPath())('page list controls and keyboard history', (
     expect((await deleted).ok()).toBe(true)
     await page.waitForFunction((n) => document.querySelectorAll('iframe[data-doop-frame]').length === n, {}, before)
     expect(page.url()).toBe(url)
-    expect(await page.evaluate(() => (window as unknown as { prevented: boolean[] }).prevented)).toEqual([true, true])
+    expect(await page.evaluate(() => window.prevented)).toEqual([true, true])
   }, 20_000)
 })

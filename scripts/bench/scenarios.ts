@@ -1,11 +1,12 @@
 /* The bench's scenarios: what people and agents wait on, timed against a real server over HTTP,
    WebSocket and MCP, the way the browser and agents reach it. Each runs a few warm-up rounds first
    (unrecorded), then enough rounds for a steady median and p95. */
+import { socketText } from '../../server/lib/socketText.ts'
 import WebSocket from 'ws'
 import { COMPOSES_HEADER } from '../../shared/frameCompose.ts'
 import { Client, type Server } from '../../tests/harness.ts'
 import { BENCH_PASSWORD, type Seed } from './seed.ts'
-import { ICON_FRAME, ICON_TITLE, SCREENS, screenHeading, screenName } from './componentCanvas.ts'
+import { ICON_FRAME, ICON_TITLE, SCREENS, screenHeading, screenName } from './component-canvas.ts'
 import { loop, mcpCall, memory, propagationIdle, serverCpu, signedIn, type Row } from './server.ts'
 
 const AGENT = 'Bench Agent'
@@ -52,7 +53,7 @@ function join(server: Server, client: Client, canvasId: string, frameViews = fal
       ),
     )
     const onMessage = (data: WebSocket.RawData) => {
-      const text = String(data)
+      const text = socketText(data)
       if (!text.startsWith('{"type":"init"')) return
       clearTimeout(timer)
       ws.off('message', onMessage)
@@ -196,7 +197,7 @@ export async function scenarios(server: Server, env: Record<string, string>, see
         reject(new Error(`the second client never heard edit ${i} within 10 s`))
       }, 10_000)
       const onMessage = (data: WebSocket.RawData) => {
-        const text = String(data)
+        const text = socketText(data)
         if (!text.startsWith('{"type":"frame:updated"') || !text.includes(frame.id)) return
         clearTimeout(timer)
         viewer.ws.off('message', onMessage)

@@ -13,7 +13,7 @@ import { currentPageCanvas } from '../pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
 import { runViewCommand } from '../viewMenu'
-import { downloadFramesPdf } from '../frameExport'
+import { copyElementPng, copyFramePng, downloadFramesPdf } from '../frameExport'
 import { duplicateSections } from '../sectionClipboard'
 import { duplicateFrames, hasFrameClip, pasteFramesOver, replaceFramesWithClip } from '../frameClipboard'
 import { hasElementClip, pasteLayer, replaceWithClip } from '../elementClipboard'
@@ -28,12 +28,10 @@ import {
 import { enterSelection, exitSelection, reorderSelection, selectAll, selectedParentSection } from '../selectionKeys'
 import { copyElementLink } from '../elementLink'
 import { copySectionLink } from '../sectionLink'
-import { copyElementPng, copyFramePng } from '../frameExport'
 import { getExportSettings } from '../exportSettings'
 import { trackPngCopy } from '../exportEvents'
 import { elementExportTarget, isElementLocked } from '../layers'
-import type { Chord } from './chords'
-import { IS_MAC, matchesChord, type KeyInput } from './chords'
+import { IS_MAC, matchesChord, type Chord, type KeyInput } from './chords'
 import {
   addAutoLayout,
   align,
@@ -78,8 +76,6 @@ export interface ActionHost {
   /** a person looking at the canvas, not an editor's account */
   guest: boolean
   presenting: boolean
-  /** ⌘. has something to hide here (the canvas, not the board) */
-  hideUiActive: boolean
   openPalette(): void
   openAgent(): void
   openShortcuts(): void
@@ -161,6 +157,7 @@ const pasteable = () => hasFrameClip() || hasElementClip()
 /* the frames a PDF export takes: the selection, else the whole page, in reading order */
 function pdfFrames() {
   const branch = sectionExportFrames()
+  if (branch === 'loading') return []
   if (branch) return readingOrder(branch)
   const selected = selectedFrames()
   return selected.length ? selected : readingOrder(currentPageCanvas()?.frames ?? [])
@@ -554,7 +551,10 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [{ key: 'c', shift: true }],
     checked: () => store().viewOptions.comments,
-    run: () => store().toggleViewOption('comments'),
+    run: () => {
+      store().toggleViewOption('comments')
+      store().pushNotice(t(store().viewOptions.comments ? 'canvas.commentsVisible' : 'canvas.commentsHidden'))
+    },
   },
   {
     id: 'outlines',
@@ -571,7 +571,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'view',
     section: 1,
     keys: [mod('.'), mod('\\', { code: 'Backslash' })],
-    enabled: () => !!h()?.hideUiActive,
+    /* PresentMode covers the canvas with controls of its own, which stay */
+    enabled: () => h()?.presenting === false,
     checked: () => !store().uiHidden,
     run: () => h()?.toggleHideUi(),
   },

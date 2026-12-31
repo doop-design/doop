@@ -48,6 +48,14 @@ export const frameScreenshotParameters = z.object({
 
 const pageId = (description: string) => z.string().optional().describe(description)
 
+/** What a call that replaces a frame's whole design says it replaces (server/canvas/frames/frameRewrite.ts). */
+export const replacedVersion = z
+  .string()
+  .optional()
+  .describe(
+    'The `version` you were given with the design you are replacing, when you read the frame or last wrote all of it. Needed once anyone else has worked on the frame. If the design has changed after that version, by your own edit_frame_html too, nothing is written and you are told what changed.',
+  )
+
 const exportScale = (description: string) =>
   z.number().min(MIN_EXPORT_SCALE).max(MAX_EXPORT_SCALE).optional().describe(description)
 
@@ -255,6 +263,7 @@ export const TOOL_SHAPES = {
   set_frame_html: {
     frame_id: z.string(),
     html: z.string(),
+    version: replacedVersion,
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
   },
   export_layer: {
@@ -270,6 +279,12 @@ export const TOOL_SHAPES = {
     scale: exportScale(`pixel density, default ${DEFAULT_EXPORT_SCALE}`),
   },
   upload_font: {
+    family: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe('Expected family for the plan check before upload. The file determines the actual family.'),
     source_url: z.string().optional().describe('Public http(s) URL of the font file'),
     local_file: z
       .boolean()
@@ -327,7 +342,11 @@ export const TOOL_SHAPES = {
   },
   edit_frame_html: {
     frame_id: z.string(),
-    old_str: z.string().describe('Exact text to find in the frame HTML — must occur exactly once'),
+    old_str: z
+      .string()
+      .describe(
+        'Exact text occurring once in the current HTML. Saving a <doop-use> adds an id and sorts props. For a prop edit, a unique substring such as label="Continue" is enough.',
+      ),
     new_str: z.string().describe('Replacement text'),
   },
   update_frame: {

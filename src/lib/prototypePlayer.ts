@@ -68,8 +68,7 @@ export function sanitizeInteraction(raw: unknown): Interaction | null {
       typeof i.section.sectionId !== 'string')
   )
     return null
-  const o: Partial<Record<keyof OverlaySettings, unknown>> =
-    i.overlay && typeof i.overlay === 'object' ? (i.overlay as Partial<Record<keyof OverlaySettings, unknown>>) : {}
+  const o: Partial<Record<keyof OverlaySettings, unknown>> = i.overlay && typeof i.overlay === 'object' ? i.overlay : {}
   const flag = (v: unknown) => (typeof v === 'boolean' ? String(v) : null)
   try {
     const [parsed] = parseInteractions({
@@ -190,9 +189,8 @@ export interface StageLayout extends ScreenLayout {
   scrolls: boolean
 }
 
-/* Use the design's proportions so a window resize cannot switch modes.
-   A 20:9 phone still fits whole. Taller pages scroll if they need to. */
-const LONG_PAGE_ASPECT = 20 / 9
+const DESKTOP_FRAME_WIDTH = 1024
+const TALL_PHONE_ASPECT = 20 / 9
 
 /** `scrollbar`: the width a vertical scrollbar takes from a scrolling
  *  stage, so a long page fitted to the width leaves it room. */
@@ -214,7 +212,8 @@ export function screenLayout(
     case 'fill':
       return { ...size, scale: Math.max(viewport.w / frame.width, viewport.h / frame.height), scrolls: false }
     case 'auto': {
-      if (frame.height / frame.width > LONG_PAGE_ASPECT) {
+      const maxScreenAspect = frame.width >= DESKTOP_FRAME_WIDTH ? 1 : TALL_PHONE_ASPECT
+      if (frame.height / frame.width > maxScreenAspect) {
         const widthScale = Math.min(1, viewport.w / frame.width)
         if (frame.height * widthScale > viewport.h) {
           const available = Math.max(1, viewport.w - scrollbar)

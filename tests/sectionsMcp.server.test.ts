@@ -1,6 +1,9 @@
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import type { prototypeReport } from '../server/agents/prototypeTools.ts'
+import type { RouteAnswer } from '../shared/api'
+import type { CanvasPageInfo, CanvasSection, Frame } from '../shared/types.ts'
 import { Client, sharedServer, startServer, type Server } from './harness.ts'
 import { until } from './support/until.ts'
 
@@ -34,18 +37,34 @@ afterAll(async () => {
   await server?.stop()
 })
 
+type Section = CanvasSection & { parent_section_id: string | null; frame_ids: string[] }
+type Replies = {
+  list_sections: { sections: Section[] }
+  create_section: { section: Section }
+  update_section: { section: Section }
+  get_section_handoff: {
+    expectedVersion: string
+    streaming: boolean
+    status: string | null
+    lastHandoff: { approvedVia?: string; note?: string } | null
+  }
+  set_section_handoff: { handoff: unknown }
+  create_frame: { frame: { id: string } }
+  get_prototype: Awaited<ReturnType<typeof prototypeReport>>
+}
+
 async function setup() {
   const { id, pages, frameStore } = await (await owner.post('/api/canvases', { name: 'Sections' })).json()
   if (actors) expect(frameStore).toBe('actor')
   const base = `/api/canvases/${id}`
-  const call = async (name: string, args: object = {}, client = editor) => {
+  const call = async <Name extends string>(name: Name, args: object = {}, client = editor) => {
     const result = await client.callTool({ name, arguments: { canvas_id: id, agent_name: 'Designer', ...args } })
     const [{ text }] = result.content as [{ text: string }]
     if (result.isError) throw new Error(text)
-    return JSON.parse(text)
+    return JSON.parse(text) as Name extends keyof Replies ? Replies[Name] : unknown
   }
-  const frame = async (x: number) =>
-    (
+  const frame = async (x: number) => {
+    const screen: Frame = await (
       await owner.post(`${base}/frames`, {
         x,
         y: 160,
@@ -54,6 +73,8 @@ async function setup() {
         html: '<p>Keep this screen</p>',
       })
     ).json()
+    return screen
+  }
   return { id, base, pageId: pages[0].id, call, frame }
 }
 
@@ -165,7 +186,7 @@ it('keeps copied sections isolated by page and enforces view-only access', async
     { pageId, name: 'Flow' },
     { pageId: page.id, name: 'Changed' },
   ])
-  const frame_ids = [original.id, sections[1].frame_ids[0]]
+  const frame_ids = [original.id, sections[1]!.frame_ids[0]!]
   await expect(call('create_section', { name: 'Both', frame_ids })).rejects.toThrow('same page')
   await expect(call('create_section', { name: 'Extra', frame_ids: [original.id] }, reader)).rejects.toThrow(
     'can only view',
@@ -180,12 +201,12 @@ it('keeps direct and inherited section links on their own page after a cold read
   const { section: outer } = await call('create_section', { name: 'Access', frame_ids: [screen.id] })
   const { section: child } = await call('create_section', { name: 'Sign in', frame_ids: [screen.id], padding: 10 })
   const { pages } = await call('get_prototype')
-  const target = pages[0].sections[1]
+  const target = pages[0]!.sections[1]!
   expect(target).toMatchObject({
     parentSectionId: outer.id,
     action: 'section:' + pageId + '/' + child.id,
     startFrameId: screen.id,
-    prototype_url: pages[0].prototype_url + '&section=' + child.id,
+    prototype_url: pages[0]!.prototype_url + '&section=' + child.id,
   })
   const jump = (action: string) => `<button data-doop-on="key:Enter" data-doop-action="${action}">Sign in</button>`
   await call('create_component', { name: 'Jump', html: jump(target.action) })
@@ -201,13 +222,15 @@ it('keeps direct and inherited section links on their own page after a cold read
     old_str: '<button>',
     new_str: '<button data-doop-on="click" data-doop-action="' + target.action + '">',
   })
-  const { page, frames } = await (await owner.post(base + '/pages/' + pageId + '/duplicate')).json()
-  const copied = frames.find((f: { name: string }) => f.name === 'Home')
+  const { page, frames }: RouteAnswer<'POST /api/canvases/:id/pages/:pageId/duplicate'> = await (
+    await owner.post(base + '/pages/' + pageId + '/duplicate')
+  ).json()
+  const copied = frames.find((f) => f.name === 'Home')!
   await call('update_section', { pageId: page.id, section_id: child.id, name: 'Sign in again' })
   await server.settleWrites()
   await until(() => server.dropIdle(id))
   const copy = await call('get_prototype')
-  expect(copy.pages[1].sections[1].startFrameId).not.toBe(screen.id)
+  expect(copy.pages[1]!.sections[1]!.startFrameId).not.toBe(screen.id)
   const copiedTarget = {
     frameId: copied.id,
     action: 'section:' + page.id + '/' + child.id,
@@ -221,7 +244,7 @@ it('keeps direct and inherited section links on their own page after a cold read
   }
   for (const link of copy.interactions) expect(link).not.toHaveProperty('problem')
 
-  const parent = pages[0].sections[0]
+  const parent = pages[0]!.sections[0]!
   await call('update_component', { component: 'Jump', html: jump(parent.action) })
   await call('delete_section', { pageId, section_id: child.id })
   await expect
@@ -272,11 +295,13 @@ it('reviews the current nested flow across agent and HTTP handoff, reloads and c
   expect((await owner.put(url, complete)).status).toBe(200)
   const approved = await read()
   expect(approved).toMatchObject({ status: 'completed', lastHandoff: { approvedBy: 'Owner' } })
-  expect(approved.lastHandoff.approvedVia).toBeUndefined()
+  expect(approved.lastHandoff!.approvedVia).toBeUndefined()
   expect((await owner.put(url, complete)).status).toBe(409)
   const copy = await (await owner.post(`${base}/pages/${pageId}/duplicate`)).json()
+  expect(copy.page.sectionHandoffRevisions).toBeUndefined()
   expect((await call('get_section_handoff', { ...target, pageId: copy.page.id })).status).toBeNull()
   const clone = await (await owner.post(base + '/duplicate', {})).json()
+  expect(clone.pages[0].sectionHandoffRevisions).toBeUndefined()
   expect((await call('get_section_handoff', { ...target, canvas_id: clone.id })).status).toBeNull()
   const child = await read(inner.id)
   await call('set_section_handoff', { ...ready, section_id: inner.id, expectedVersion: child.expectedVersion })
@@ -291,8 +316,8 @@ it('reviews the current nested flow across agent and HTTP handoff, reloads and c
   expect((await read(inner.id)).status).toBe('changed')
   const nested = { pageId, section_id: inner.id }
   await expect(call('delete_section', nested)).rejects.toThrow('handoff')
-  const signed = (await (await owner.get(base)).json()).pages
-  const section = signed[0].sections.find((s: { id: string }) => s.id === inner.id)
+  const signed: CanvasPageInfo[] = (await (await owner.get(base)).json()).pages
+  const section = signed[0]!.sections!.find((s) => s.id === inner.id)
   const removal = await owner.put(`${base}/pages/${pageId}/sections`, {
     changes: [{ before: section, after: null }],
     frames: [],
@@ -302,7 +327,7 @@ it('reviews the current nested flow across agent and HTTP handoff, reloads and c
   const drop = await owner.put(base + '/pages', { expectedPages: signed, pages: [copy.page] })
   expect(drop.status).toBe(403)
   const protectedReview = await read(inner.id)
-  expect(protectedReview.lastHandoff.note).toBe(ready.note)
+  expect(protectedReview.lastHandoff!.note).toBe(ready.note)
   await call('set_section_handoff', { ...nested, status: null, expectedVersion: protectedReview.expectedVersion })
   await call('delete_section', nested)
   const pages = (await (await owner.get(base)).json()).pages
@@ -358,8 +383,8 @@ it('requires another review when a shared color used by the signed design change
   expect((await read()).status).toBe('changed')
 })
 
-it('rejects an old unsigned version after sign-off and clear', async () => {
-  const { base, call, frame, pageId } = await setup()
+it('rejects an old unsigned version after sign-off, clear and reload', async () => {
+  const { id, base, call, frame, pageId } = await setup()
   const screen = await frame(100)
   const { section } = await call('create_section', { name: 'Auth', frame_ids: [screen.id] })
   const read = () => call('get_section_handoff', { pageId, section_id: section.id })
@@ -368,7 +393,56 @@ it('rejects an old unsigned version after sign-off and clear', async () => {
   expect((await owner.put(url, draft)).status).toBe(200)
   expect((await owner.put(url, draft)).status).toBe(409)
   expect((await owner.put(url, { status: null, expectedVersion: (await read()).expectedVersion })).status).toBe(200)
-  expect((await read()).status).toBeNull()
+  const cleared = await read()
+  expect(cleared.status).toBeNull()
+  expect(cleared.expectedVersion).not.toBe(draft.expectedVersion)
+  await server.settleWrites()
+  await until(() => server.dropIdle(id))
   const response = await owner.put(url, draft)
-  expect({ response: response.status, handoff: (await read()).status }).toEqual({ response: 409, handoff: null })
+  expect(response.status).toBe(409)
+  expect(await read()).toMatchObject({ status: null, expectedVersion: cleared.expectedVersion })
+  await call('set_section_handoff', {
+    section_id: section.id,
+    status: 'completed',
+    expectedVersion: cleared.expectedVersion,
+  })
+  expect((await read()).status).toBe('completed')
+})
+
+it.each(['section', 'page'])('rejects an old unsigned version after undoing removal of the %s', async (removed) => {
+  const { id, base, call, frame, pageId } = await setup()
+  const screen = await frame(100)
+  const { section } = await call('create_section', { name: 'Auth', frame_ids: [screen.id] })
+  const read = () => call('get_section_handoff', { pageId, section_id: section.id })
+  const sections = `${base}/pages/${pageId}/sections`
+  const url = `${sections}/${section.id}/handoff`
+  const sign = (expectedVersion: string) => owner.put(url, { status: 'completed', expectedVersion })
+  const draft = await read()
+  expect((await sign(draft.expectedVersion)).status).toBe(200)
+  expect((await owner.put(url, { status: null, expectedVersion: (await read()).expectedVersion })).status).toBe(200)
+  const cleared = await read()
+
+  if (removed === 'section') {
+    expect((await owner.put(sections, { changes: [{ before: section, after: null }] })).status).toBe(200)
+    expect((await owner.put(sections, { changes: [{ before: null, after: section }] })).status).toBe(200)
+  } else {
+    const pages: CanvasPageInfo[] = (await (await owner.get(base)).json()).pages
+    const other = { id: 'other', name: 'Other' }
+    const both = [...pages, other]
+    const save = async (expectedPages: CanvasPageInfo[], pages: CanvasPageInfo[]) =>
+      expect((await owner.put(`${base}/pages`, { expectedPages, pages })).status).toBe(200)
+    await save(pages, both)
+    expect((await owner.patch(`/api/frames/${screen.id}`, { pageId: other.id })).ok).toBe(true)
+    await save(both, [other])
+    await save([other], both)
+    expect((await owner.patch(`/api/frames/${screen.id}`, { pageId })).ok).toBe(true)
+  }
+  await server.settleWrites()
+  await until(() => server.dropIdle(id))
+  expect((await sign(draft.expectedVersion)).status).toBe(409)
+  expect((await sign(cleared.expectedVersion)).status).toBe(409)
+  const restored = await read()
+  expect(restored).toMatchObject({ status: null, frames: [{ frame_id: screen.id }] })
+  expect((await sign(restored.expectedVersion)).status).toBe(200)
+  expect((await read()).status).toBe('completed')
 })

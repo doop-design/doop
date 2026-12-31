@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { HTTPRequest, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
+import { pageOpened } from './canvasPageFixture'
 import type { Canvas, CanvasGuide, ElementComment, Frame } from '../shared/types'
 
 declare global {
@@ -108,11 +109,11 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
     frame = FRAME
     page.setDefaultTimeout(10_000)
     page.on('pageerror', (err) => errors.push(String(err)))
-    /* the file's pages share one storage, where the rulers' switch is kept:
-       every test starts with it unset (a sandboxed frame has no storage) */
-    await page.evaluateOnNewDocument(() => {
+    // Reset preferences between tests while keeping them across reloads within a test.
+    const reset = await page.evaluateOnNewDocument(() => {
       try {
         localStorage.removeItem('doop:rulers')
+        localStorage.removeItem('doop:view-options')
       } catch {
         /* a frame's document */
       }
@@ -121,6 +122,7 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
     page.on('request', (req) => void respond(req))
     await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 2 })
     await page.goto(fixtureUrl('rulers.html'))
+    await page.removeScriptToEvaluateOnNewDocument(reset.identifier)
     await page.waitForFunction(() => !!window.rulersHarness)
     await page.evaluate((f) => {
       window.rulersHarness.seed({
@@ -134,6 +136,7 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
     }, FRAME)
     await page.waitForSelector('[aria-label="Canvas tools"]')
     await page.evaluate((vp) => window.rulersHarness.viewport(vp), CAMERA)
+    await pageOpened(page)
   })
 
   afterAll(() => {
@@ -236,6 +239,7 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
     await seedSection()
     await page.waitForSelector('[data-section-title="flow"]')
     await page.evaluate((vp) => window.rulersHarness.viewport(vp), CAMERA)
+    await pageOpened(page)
     await showRulers()
     const at = screen(456, 360)
     await drag([10, at[1]], at)

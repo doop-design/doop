@@ -2,6 +2,7 @@ import { afterAll, beforeEach, expect } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import type { TextFormatCommand } from '../src/lib/richText'
 import { fixtureUrl, pagePerTest, type TestPages } from './browser'
+import { savedElement } from './savedElement'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
 import type { ImportedSvg } from '../src/lib/svgImport'
 
@@ -55,7 +56,7 @@ declare global {
 interface HeldReplies {
   /** the reply held back, e.g. `doop:move-hit-result` */
   type: string
-  events: MessageEvent[]
+  events: MessageEvent<unknown>[]
   /** released: replies of the type go straight on */
   open: boolean
   /** how many of them the app has been handed */
@@ -85,7 +86,7 @@ async function openPage(pages: TestPages): Promise<Page> {
      or not, so one a test adds later only sees what the app already took */
   await page.evaluateOnNewDocument(() => {
     window.heldReplies = null
-    window.addEventListener('message', (event) => {
+    window.addEventListener('message', (event: MessageEvent<{ type?: string }>) => {
       const held = window.heldReplies
       if (!held || event.data?.type !== held.type) return
       if (held.open) {
@@ -108,25 +109,29 @@ async function openPage(pages: TestPages): Promise<Page> {
     const path = new URL(req.url()).pathname
     if (path === '/api/canvases/c/frames' && req.method() === 'POST') {
       const frame = {
-        ...JSON.parse(req.postData()!),
+        ...(JSON.parse(req.postData()!) as Omit<Frame, 'id' | 'canvasId' | 'createdAt' | 'updatedAt'>),
         id: `drawn-${++nextId}`,
         canvasId: 'c',
         createdAt: 0,
         updatedAt: 0,
       }
       saved.push(frame)
+      await savesAnswered
       await req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(frame) })
-    } else if (path.startsWith('/api/frames/') && req.method() === 'PATCH') {
+    } else if (path.startsWith('/api/frames/') && (req.method() === 'PATCH' || req.method() === 'PUT')) {
       patchRequests++
-      const id = path.split('/').at(-1)
-      const frame = { ...saved.find((f) => f.id === id), ...JSON.parse(req.postData()!) }
+      const id = path.split('/')[3]
+      const frame = savedElement(saved, req) ?? {
+        ...saved.find((f) => f.id === id)!,
+        ...(JSON.parse(req.postData()!) as Partial<Frame>),
+      }
       saved = saved.map((f) => (f.id === id ? frame : f))
       await savesAnswered
       await req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(frame) })
     } else if (path.endsWith('/comments') && req.method() === 'POST') {
       await req.respond({ status: 200, contentType: 'application/json', body: req.postData()! })
     } else if (path.startsWith('/api/comments/') && path.endsWith('/anchor') && req.method() === 'PATCH') {
-      commentMoves.push(JSON.parse(req.postData()!))
+      commentMoves.push(JSON.parse(req.postData()!) as Record<string, unknown>)
       await req.respond({ status: 200, contentType: 'application/json', body: req.postData()! })
     } else if (path.startsWith('/api/frames/') && req.method() === 'DELETE') {
       saved = saved.filter((f) => f.id !== path.split('/').at(-1))
@@ -188,7 +193,8 @@ export async function holdReplies(type: `doop:${string}-result` | 'doop:frame-re
   }, type)
 }
 
-/** From now on a frame's save is stored in `saved`, but answered only once the returned function is called. */
+/** From now on a frame's save, a new frame's included, is stored in `saved`, but answered only once the returned
+ *  function is called. */
 export function holdSaves(): () => void {
   let answer = () => {}
   savesAnswered = new Promise((resolve) => {
@@ -223,7 +229,7 @@ export async function seedFrames(frames: Frame[]) {
 
 export async function visibleDrawing(title: string, selector = '[data-doop-drawing]') {
   const handle = await page.waitForSelector(`iframe[title="${title}"]`)
-  const iframe = (await handle!.contentFrame())!
+  const iframe = await handle!.contentFrame()
   await iframe.waitForSelector(selector)
   const readOuter = () =>
     handle!.evaluate((el) => {

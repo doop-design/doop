@@ -1,7 +1,5 @@
-import { z } from 'zod'
 import {
   maxFrameViewBytes as maxSingleBytes,
-  frameViewLimit,
   type FrameView,
   type FrameViewPage,
   type ViewMode,
@@ -11,20 +9,6 @@ import { composeFrameHtml } from '../../../shared/frameCompose.ts'
 import { browserSourceAtHand, mappedBrowserSource } from './browserSource.ts'
 import type { CanvasResources } from './frameCompose.ts'
 import { htmlLoaded, loadedHtmlLength, residentSource, residentDigest } from './frameHtml.ts'
-
-const id = z.string().min(1).max(128)
-export const viewQuery = z.strictObject({
-  frameId: z
-    .union([id.transform((value) => [value]), z.array(id).min(1).max(frameViewLimit)])
-    .refine((ids) => new Set(ids).size === ids.length),
-  mode: z.enum(['composed', 'source']).default('composed'),
-  renderer: z.enum(['worker', 'server']).optional(),
-  version: z
-    .string()
-    .regex(/^[1-9]\d{0,8}$/)
-    .default('1')
-    .transform(Number),
-})
 
 const maxPageBytes = 2 * 1024 * 1024
 
@@ -96,8 +80,15 @@ export function frameView(
 /** Results always form a prefix of the caller's priority order. Continue
  * with the unreturned IDs. One larger frame can travel on its own, up to
  * a hard limit. An over-limit item still advances the cursor. `read` answers
- * nothing for a frame that is not ready to be read: the page ends before it. */
-export function viewPage(ids: readonly string[], read: (id: string) => FrameView | undefined): FrameViewPage {
+ * nothing for a frame that is not ready to be read: the page ends before it.
+ * For a browser worker, budget the uncompressed HTML too. Expanded frames
+ * can still turn into compact sources in compactBrowserPage. */
+export function viewPage(
+  ids: readonly string[],
+  read: (id: string) => FrameView | undefined,
+  expandedLength?: (id: string) => number,
+): FrameViewPage {
+  let expansion = 0
   const views: FrameView[] = []
   let bytes = Buffer.byteLength(JSON.stringify({ version: 1, views }))
   for (const frameId of ids) {
@@ -107,6 +98,10 @@ export function viewPage(ids: readonly string[], read: (id: string) => FrameView
     if (size + 32 > maxSingleBytes) {
       item = { frameId, kind: 'too-large' }
       size = Buffer.byteLength(JSON.stringify(item))
+    }
+    if (expandedLength && (item.kind === 'source' || item.kind === 'expanded')) {
+      expansion += item.kind === 'source' ? expandedLength(frameId) : item.html.length
+      if (views.length && expansion > maxSingleBytes) break
     }
     bytes += size + (views.length ? 1 : 0)
     if (views.length && bytes > maxPageBytes) break

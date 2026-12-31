@@ -1,9 +1,4 @@
-/* What the action registry's entries do to the canvas: the Object,
-   Arrange, Text and Edit commands carried over to frames on the page and to
-   the HTML layers inside them. Frames move through the frame API (one undo
-   step per command); layers change through the frame runtime's live style
-   and geometry edits, or as a rewrite of the frame's HTML. */
-
+import { isRecord } from '../../../shared/isRecord'
 import type { CanvasSection, Frame } from '../../../shared/types'
 import { MAX_SECTION_RADIUS } from '../../../shared/sectionGeometry'
 import { sameSection } from '../../../shared/sectionWrites'
@@ -11,8 +6,10 @@ import { BODY_PATH, elementPath } from '../../../shared/elementPath'
 import { canvasPages } from '../../../shared/pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { normalizeRotation } from '../../../shared/frameRotation'
+import { eyeDropper } from '../eyeDropper'
 import { t } from '../i18n'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../store'
+import { tellEditFailed } from '../tellEditFailed'
 import { currentPageCanvas } from '../pages'
 import { editSections, selectedSection } from '../sectionEdits'
 import { selectedSections } from '../sections'
@@ -164,9 +161,6 @@ const ALIGN_GEOMETRY: Record<AlignEdge, { axis: Axis; edge: 'start' | 'center' |
   bottom: { axis: 'y', edge: 'end' },
 }
 
-/** ⌥A and friends: frames line up with each other; one layer lines up in
- *  its parent (as the Design panel's align buttons do), several with each
- *  other. */
 export function align(edge: AlignEdge): boolean {
   const p = pickedLayers()
   if (p && !p.standalone) {
@@ -275,20 +269,15 @@ export function groupSelection(kind: 'group' | 'frame'): boolean {
   return true
 }
 
-/** The frame as it is now, when it is still the document the pick was made
- *  in; null (with a notice) when an edit landed meanwhile, since positional
- *  layer paths may then name other layers. */
+/** After a concurrent edit a positional path can identify a different layer. */
 function unchangedFrame(picked: Frame): Frame | null {
   const live = useStore.getState().canvas?.frames.find((f) => f.id === picked.id)
   if (live && live.html === picked.html && !live.locked) return live
-  notice(t('actions.frameChanged'))
+  tellEditFailed(t('actions.frameChanged'), { frameId: picked.id, canvasId: picked.canvasId })
   return null
 }
 
-/* Where the layer at `selector` sits: the row holding it (null for a root
-   layer) and the rows beside it, itself included. Walked on the tree rather
-   than read off the selector, since a path anchored on an #id says nothing
-   about the elements above that id. Null when the selector is not a layer. */
+/* An ID-anchored selector need not include the parent. Walk the tree. */
 function placeOf(tree: LayerNode[], selector: string): { parent: LayerNode | null; siblings: LayerNode[] } | null {
   const above = ancestorsOf(tree, selector)
   if (!above) return null
@@ -296,10 +285,7 @@ function placeOf(tree: LayerNode[], selector: string): { parent: LayerNode | nul
   return { parent, siblings: parent ? parent.children : tree }
 }
 
-/** How a new box must lay out what it takes from `parent` so nothing moves:
- *  a flex parent's flow, carried onto the box (the box itself becomes one
- *  flex item); none for a parent in normal flow. Null for a grid, whose
- *  tracks a wrapper cannot keep. */
+/** Carry the parent's flex flow into the wrapper. A grid cannot safely be split this way. */
 async function inheritedLayout(frameId: string, parent: string): Promise<string | null | undefined> {
   const cs = await computedStyles(frameId, parent, [
     'display',
@@ -422,10 +408,7 @@ function planInCss(plan: GroupPlan, scaleX: number, scaleY: number): GroupPlan {
   return { ...plan, gap: Math.max(0, Math.round(plan.gap / (plan.direction === 'row' ? scaleX : scaleY))) }
 }
 
-/** Group layers that all sit absolute (drawn shapes, earlier groups) into
- *  one absolute box where they were: a flex row or column when they run one
- *  after another, else pinned at their spots. False when they are not all
- *  placed that way, for the flow-keeping group to take over. */
+/** Preserve the positions of absolutely placed children relative to their new group. */
 async function groupPlaced(p: Picked, name: string, flex: boolean): Promise<boolean> {
   const placed = await Promise.all(p.selectors.map((s) => placementOf(p.frame.id, s)))
   if (placed.some((item) => !item?.absolute)) return false
@@ -476,7 +459,7 @@ async function groupPlaced(p: Picked, name: string, flex: boolean): Promise<bool
           }),
         })
   if (!grouped) {
-    notice(t('actions.groupFailed'))
+    tellEditFailed(t('actions.groupFailed'), { frameId: live.id })
     return true
   }
   saveFrameHtml(live, grouped.html)
@@ -486,11 +469,7 @@ async function groupPlaced(p: Picked, name: string, flex: boolean): Promise<bool
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-/** Where each layer of an absolute group goes when the group does: absolute
- *  at the spot it shows now, in the group's own containing block. Keyed by
- *  layer path; empty for a group in flow, whose layers flow on in its place.
- *  Null when a group is placed absolute but turned or scaled, which its
- *  layers could not keep once it is gone. */
+/** Translate positions back to the parent when dissolving an absolute group. */
 async function freedPlacements(
   frame: Frame,
   selectors: string[],
@@ -539,7 +518,7 @@ async function groupKeepingLayout(p: Picked, name: string) {
   if (await placed) return
   const style = await flow
   if (style === null) {
-    notice(t('actions.groupGridFailed'))
+    tellEditFailed(t('actions.groupGridFailed'), { frameId: p.frame.id, canvasId: p.frame.canvasId })
     return
   }
   /* the picked paths are positions: if the frame changed while its layout
@@ -548,7 +527,7 @@ async function groupKeepingLayout(p: Picked, name: string) {
   if (!live) return
   const grouped = groupElements(live.html, p.selectors, { name, style })
   if (!grouped) {
-    notice(t('actions.groupFailed'))
+    tellEditFailed(t('actions.groupFailed'), { frameId: live.id })
     return
   }
   saveFrameHtml(live, grouped.html)
@@ -571,7 +550,7 @@ export function ungroupSelection(): boolean {
 async function ungroupKeepingPlaces(p: Picked) {
   const placements = await freedPlacements(p.frame, p.selectors)
   if (!placements) {
-    notice(t('actions.ungroupFailed'))
+    tellEditFailed(t('actions.ungroupFailed'), { frameId: p.frame.id, canvasId: p.frame.canvasId })
     return
   }
   /* the layers were measured while the frame could change */
@@ -579,7 +558,7 @@ async function ungroupKeepingPlaces(p: Picked) {
   if (!live) return
   const freed = ungroupElements(live.html, p.selectors, placements)
   if (!freed) {
-    notice(t('actions.ungroupFailed'))
+    tellEditFailed(t('actions.ungroupFailed'), { frameId: p.frame.id, canvasId: p.frame.canvasId })
     return
   }
   saveFrameHtml(live, freed.html)
@@ -609,11 +588,6 @@ async function rectsOf(frameId: string, selectors: string[]): Promise<Box[]> {
   return infos.flatMap((info) => (info ? [info.rect] : []))
 }
 
-/** ⇧A: a box holding layers becomes a flex container laid out the way its
- *  children already run; anything else (a leaf, several siblings, a box
- *  already in auto layout) is wrapped in a new auto layout box. The space
- *  between the layers becomes the gap and their margins along the flow go,
- *  so nothing moves. */
 export async function addAutoLayout(): Promise<boolean> {
   const p = pickedLayers()
   if (!p || p.standalone || p.frame.locked) return false
@@ -664,7 +638,7 @@ export async function addAutoLayout(): Promise<boolean> {
     childStyle: { [lead]: '0px', [trail]: '0px' },
   })
   if (!grouped) {
-    notice(t('actions.groupFailed'))
+    tellEditFailed(t('actions.groupFailed'), { frameId: live.id })
     return true
   }
   saveFrameHtml(live, grouped.html)
@@ -787,12 +761,8 @@ export async function copyProperties(): Promise<boolean> {
   return writeStyleClip({ visual: Object.fromEntries(VISUAL_PROPERTIES.map((k) => [k, visual[k] ?? ''])), text })
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
-
 function validSectionStyle(style: unknown): style is SectionStyle {
-  if (!record(style)) return false
+  if (!isRecord(style)) return false
   return Object.entries(style).every(([key, value]) => {
     if (key === 'color' || key === 'stroke') return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
     if (typeof value !== 'number' || value < 0) return false
@@ -804,7 +774,7 @@ function validSectionStyle(style: unknown): style is SectionStyle {
 
 function cssProperties(style: unknown, names: readonly string[]): style is Record<string, string> {
   return (
-    record(style) && Object.entries(style).every(([name, value]) => names.includes(name) && typeof value === 'string')
+    isRecord(style) && Object.entries(style).every(([name, value]) => names.includes(name) && typeof value === 'string')
   )
 }
 
@@ -813,7 +783,7 @@ function matchingStyleClip(): StyleClip | null {
   if (!selectedSectionId && !pickedLayers()) return null
   try {
     const clip: unknown = JSON.parse(localStorage.getItem(STYLE_CLIP_KEY) ?? 'null')
-    if (!record(clip)) return null
+    if (!isRecord(clip)) return null
     if (selectedSectionId) {
       if ('visual' in clip || !validSectionStyle(clip.section)) return null
       return { section: sectionStyle(clip.section) }
@@ -854,14 +824,12 @@ export function pasteProperties(): boolean {
 
 /* ---- pick a color from anywhere on screen ---- */
 
-type EyeDropperCtor = new () => { open(): Promise<{ sRGBHex: string }> }
-
-export const canPickColor = () => typeof (window as { EyeDropper?: EyeDropperCtor }).EyeDropper === 'function'
+export const canPickColor = () => !!eyeDropper()
 
 /** ⌃C: the eyedropper. The color fills the picked layers (text layers take
  *  it as their ink) and lands on the clipboard either way. */
 export async function pickColor(): Promise<void> {
-  const Dropper = (window as { EyeDropper?: EyeDropperCtor }).EyeDropper
+  const Dropper = eyeDropper()
   if (!Dropper) return
   let hex: string
   try {

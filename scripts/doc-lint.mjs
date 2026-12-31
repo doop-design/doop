@@ -1,47 +1,4 @@
 #!/usr/bin/env node
-// scripts/doc-lint.mjs
-//
-// Enforces the CLAUDE.md + .context/ convention in CI so the project's context
-// docs cannot silently rot. Zero dependencies; Node 18+.
-//
-// Installed by the `context-pattern` skill. ADAPT THE CONFIG BLOCK BELOW to the
-// repo -- at minimum REQUIRED_CONTEXT_DOCS and ALWAYS_LOADED_BUDGETS. Everything under
-// "Rules" is generic and should not need editing.
-//
-// Errors fail the build (exit 1). Warnings are printed and pass.
-//
-// Escape hatches, for when the guard is in the way but you do not want to
-// unwire it:
-//   DOCLINT_SKIP=1                 exit 0 immediately, check nothing
-//   --warn-only | DOCLINT_WARN_ONLY=1
-//                                  run every rule, print errors, still exit 0
-// Prefer --warn-only while a repo is being brought up to the convention: it
-// keeps the findings visible. DOCLINT_SKIP hides them, so treat it as
-// temporary. To remove the guard for good, unwire it (drop the npm script, CI
-// step, or hook) and delete this file.
-//
-// Design note on index symmetry -- the invariant is narrow, not absolute. In
-// EVERY index, an entry pointing at a missing file is an ERROR. The reverse
-// direction depends on what reading the index costs:
-//
-//   .context/INDEX.md      @-imported by CLAUDE.md, so it loads on every agent
-//   (Rule 4, WARNING)      session. A repo with years of accumulated specs/ and
-//                          plans/ is right to let finished work age out of it.
-//                          Erroring here fails healthy repos and "fixes" them
-//                          by bloating the one file the convention exists to
-//                          keep small.
-//   .context/<dir>/INDEX.md  reached only by a link, so it costs nothing until
-//   (Rule 9, ERROR)          something reads it. Completeness is free, and
-//                            therefore enforceable: these files are the full
-//                            record of their folder.
-//
-// The repo that motivated the original one-way rule -- 161 files under
-// .context/ behind a 72-line INDEX.md, where a symmetric root rule produced 122
-// false findings -- becomes conformant under this split by gaining a complete
-// specs/INDEX.md, not by growing its root index. Rule 4 therefore skips
-// anything inside a CHILD_INDEX_DIRS folder: Rule 9 owns those entries, and
-// double-reporting them would re-create the noise.
-
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve, dirname, relative, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -50,70 +7,38 @@ const __filename = fileURLToPath(import.meta.url)
 const ROOT = resolve(dirname(__filename), '..')
 const CONTEXT_DIR = join(ROOT, '.context')
 
-// Checked before any rule runs, so a skipped run costs nothing.
 if (process.env.DOCLINT_SKIP) {
   console.log('doc-lint skipped (DOCLINT_SKIP is set)')
   process.exit(0)
 }
 
-// Downgrades errors to a non-fatal report. Every rule still runs and every
-// finding is still printed -- only the exit code changes.
 const WARN_ONLY = process.argv.includes('--warn-only') || !!process.env.DOCLINT_WARN_ONLY
 
-// ============================ CONFIG - ADAPT ME ============================
-
-// Root-level files that must exist.
 const REQUIRED_ROOT_FILES = ['CLAUDE.md', 'README.md']
-
-// Standing docs under .context/ that must exist. Add CODESTYLE.md, DESIGN.md,
-// RELEASE.md, ARCHITECTURE.md etc. only if this repo actually has them -- the
-// convention says never require a doc the repo cannot fill with real content.
 const REQUIRED_CONTEXT_DOCS = ['INDEX.md', 'TECHSTACK.md', 'DESIGN.md', 'CODESTYLE.md', 'RELEASE.md']
-
-// Subfolders of .context/ that own their own complete INDEX.md. These grow one
-// file per unit of work forever, so their index is a link (never @-imported)
-// and completeness in it is free -- which is why symmetry is an ERROR here but
-// only a warning for the root index. Folders NOT listed here keep their entries
-// inline in the root index. reference/ is listed: it holds one page of feature
-// behaviour per area, and its INDEX.md (auto-imported) names every page.
-const CHILD_INDEX_DIRS = ['specs', 'plans', 'reference']
-
-// Max lines for CLAUDE.md before warning. The convention's guidance is 200.
+const CHILD_INDEX_DIRS = ['plans', 'reference']
 const CLAUDE_MD_MAX_LINES = 200
-
-// Strings that mark a doc as still-unfilled scaffolding.
 const PLACEHOLDER_MARKERS = ['_(populate)_', '<!-- SCAFFOLD:', '[Placeholder]']
 
-// Byte budgets for what every agent session loads: CLAUDE.md and every file it
-// @-imports, followed through the imported files. Over budget is an ERROR, since
-// a warning is what let TECHSTACK.md reach 230 KB. Each file has its own budget
-// and its own advice, so a file that grows is the one that gets trimmed: under
-// one shared total, sessions that went a few bytes over reworded whichever file
-// was easiest. An always-loaded file with no budget here is an ERROR too.
-// Together these stay under the 55 KB the docs were once capped at as a whole.
+// Separate byte limits keep one growing document from forcing cuts to unrelated files.
 const ALWAYS_LOADED_BUDGETS = {
   'CLAUDE.md': { max: 4_000, advice: 'Project facts belong in .context/.' },
-  '.context/INDEX.md': { max: 4_000, advice: 'It lists docs and says where new text goes.' },
+  '.context/INDEX.md': { max: 3_500, advice: 'It lists docs and says where new text goes.' },
   '.context/TECHSTACK.md': {
-    max: 16_000,
+    max: 7_000,
     advice:
-      'It lists the stack only: feature behaviour goes in .context/reference/, how tests run in .context/TESTING.md.',
-  },
-  '.context/DESIGN.md': {
-    max: 11_000,
-    advice: 'What a primitive is for, its variants and sizes go in .context/COMPONENTS.md; DESIGN.md lists its name.',
+      'It says what package.json cannot, never versions: feature behaviour goes in .context/reference/, how tests run ' +
+      'in .context/TESTING.md.',
   },
   '.context/CODESTYLE.md': {
-    max: 10_500,
+    max: 9_500,
     advice: 'How lint is built and tested goes in .context/LINT.md; a rule for one feature, on its reference page.',
   },
   '.context/reference/INDEX.md': {
-    max: 2_500,
+    max: 3_000,
     advice: 'It names pages, not entries: a new entry goes on its page only.',
   },
 }
-
-// ========================== END CONFIG - ADAPT ME ==========================
 
 const errors = []
 const warnings = []
@@ -179,13 +104,11 @@ if (claudeMd === null) {
     )
   }
 
-  // Over-importing: specs/plans/reference should be INDEX links, not @-imports,
+  // Over-importing: plans/reference should be INDEX links, not @-imports,
   // because every @-import is paid for on every session.
-  const overImports = [...claudeMd.matchAll(/^@(\.context\/(?:specs|plans|reference)\/\S+)/gm)]
+  const overImports = [...claudeMd.matchAll(/^@(\.context\/(?:plans|reference)\/\S+)/gm)]
   for (const m of overImports) {
-    warn(
-      `CLAUDE.md @-imports "${m[1]}"; specs/plans/reference belong in INDEX.md as links, not as always-loaded imports`,
-    )
+    warn(`CLAUDE.md @-imports "${m[1]}"; plans/reference belong in INDEX.md as links, not as always-loaded imports`)
   }
 }
 
@@ -238,8 +161,8 @@ if (indexSrc === null) {
   // A DIRECT child of a child-index folder is Rule 9's business, not this
   // warning's. Anything nested DEEPER than that is nobody's otherwise -- Rule 9
   // only reads the folder's top level -- so it stays here rather than falling
-  // through both rules unchecked. It is also off-convention: specs/ and plans/
-  // are flat, and only reference/ nests by topic.
+  // through both rules unchecked. It is also off-convention: plans/ is flat,
+  // and only reference/ nests by topic.
   const isDirectChildOf = (rel, dir) => {
     const prefix = `${dir}/`
     return rel.startsWith(prefix) && !rel.slice(prefix.length).includes('/')
@@ -271,10 +194,6 @@ for (const f of REQUIRED_CONTEXT_DOCS) {
 }
 
 // ------- Rules 7-12: hierarchical child indexes (.context/<dir>/INDEX.md) -------
-// Each folder in CHILD_INDEX_DIRS is the complete record of itself. Its index is
-// reached by a link rather than @-imported, so nothing is paid for until
-// something reads it. That is what makes it fair to demand completeness here --
-// and to demand that an entry marked archived really is gone from the tree.
 
 const HEADING_RE = /^(#{1,6})\s+/
 const ARCHIVED_HEADING_RE = /^(#{1,6})\s+Archived\b/i
@@ -391,8 +310,8 @@ for (const dir of CHILD_INDEX_DIRS) {
       // Resolve against every base the convention plausibly means, because a
       // form that silently matches nothing would turn this error into a
       // guarantee it is not making. Bare name -> this folder; a path -> either
-      // repo-root-relative (.context/specs/x.md) or .context-relative
-      // (specs/x.md), both of which people write.
+      // repo-root-relative (.context/plans/x.md) or .context-relative
+      // (plans/x.md), both of which people write.
       const bases = name.includes('/') ? [ROOT, CONTEXT_DIR] : [childDir]
       if (bases.some((base) => existsSync(join(base, name)))) {
         err(`.context/${dir}/INDEX.md lists "${name}" as archived, but the file still exists`)

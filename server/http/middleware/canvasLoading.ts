@@ -1,8 +1,9 @@
+import { recordOf } from '../../../shared/isRecord.ts'
 import { canvasPages } from '../../../shared/pages.ts'
 import type { Canvas } from '../../../shared/types.ts'
 import type express from 'express'
 import { NO_PAGES, store, type HoldScope } from '../../canvas/store.ts'
-import * as actions from '../../canvas/actions.ts'
+import * as persist from '../../db/persist.ts'
 
 /* Each canvas route declares what it needs after the session gate. The loader holds
    the pages until the response closes, including while a handler awaits a slow operation.
@@ -42,7 +43,7 @@ export function holdForResponse(res: express.Response, canvasId: string, scope: 
   else res.once('close', release)
 }
 
-type RouteParams = { id: string; canvasId?: string }
+type RouteParams = { id: string }
 
 function loadFirst(
   target: (req: express.Request<RouteParams>) => LoadTarget | undefined | Promise<LoadTarget | undefined>,
@@ -55,9 +56,9 @@ function loadFirst(
   }
 }
 
-/* Card actions name the card :id and the canvas :canvasId. */
-export const loadCanvas = loadFirst((req) => wholeCanvas(req.params.canvasId ?? req.params.id))
-export const loadCanvasContent = loadFirst((req) => contentOf(req.params.id))
+/** Every frame's HTML: seconds of work on a large canvas that is not in memory. Only for a route that reads it, as
+ *  `canvas` (gates.ts) opens the canvas without. */
+export const loadWholeCanvas = loadFirst((req) => wholeCanvas(req.params.id))
 
 /** A ticket for an edit needs the frame's page. Actor reads need no HTML here.
  *  Older clients ask for neither and expect the whole canvas. */
@@ -75,7 +76,7 @@ export const loadNewFramePage = loadFirst(async (req) => {
   const canvasId = req.params.id
   const canvas = await store.open(canvasId)
   if (!canvas) return
-  const named = req.body?.pageId
+  const named = recordOf(req.body).pageId
   const pageId = typeof named === 'string' ? named : canvasPages(canvas)[0]!.id
   return {
     canvasId,
@@ -85,7 +86,7 @@ export const loadNewFramePage = loadFirst(async (req) => {
 })
 
 export const loadStackFrames = loadFirst((req) => {
-  const writes: unknown = req.body?.frames
+  const writes: unknown = recordOf(req.body).frames
   const ids = Array.isArray(writes)
     ? writes.flatMap((w: { id?: unknown }) => (typeof w?.id === 'string' ? [w.id] : []))
     : []
@@ -112,10 +113,9 @@ async function frameRouteTarget(req: express.Request): Promise<LoadTarget | unde
 }
 
 /** What a comment route reads: the frame it is pinned to and the frame a
- *  move takes it to (an element's id is stamped there). A canvas comment reads none.
- *  Finding the comment reads its canvas's comments when they are not in memory. */
+ *  move takes it to (an element's id is stamped there). A canvas comment reads none. */
 async function commentRouteTarget(req: express.Request): Promise<LoadTarget | undefined> {
-  const comment = await actions.comment(String(req.params.id))
+  const comment = await persist.readComment(String(req.params.id))
   if (!comment) return undefined
   const canvasId = comment.canvasId
   if (!(await store.open(canvasId))) return undefined

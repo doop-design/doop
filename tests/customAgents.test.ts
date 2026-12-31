@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ElementComment, TaskFeedback } from '../shared/types.ts'
+import { storedComments } from './support/persistStandIn.ts'
+import type { ElementComment } from '../shared/types.ts'
 import { optionalJobWorkers } from '../shared/optionalExtensions.ts'
 import type { CustomAgent } from '../shared/customAgents.ts'
 
@@ -17,8 +18,9 @@ const {
   rosterWith,
   withoutMentions,
 } = await import('../shared/agents.ts')
-const { handleFor, isAgentHandle, parseCustomAgentInput, parseCustomAgentPatch } =
-  await import('../shared/customAgents.ts')
+const { handleFor, isAgentHandle } = await import('../shared/customAgents.ts')
+const { agentRoutes } = await import('../shared/api/agents.ts')
+const newAgent = agentRoutes['POST /api/agents'].body
 const { normalizeSteps } = await import('../shared/automations.ts')
 const actions = await import('../server/canvas/actions.ts')
 const { systemFor } = await import('../server/agents/resident.ts')
@@ -43,35 +45,38 @@ const valid = {
   reviewer: true,
 }
 
-describe('parseCustomAgentInput', () => {
+describe('a custom agent the editor sends', () => {
   it('normalises what the editor sends', () => {
-    expect(parseCustomAgentInput(valid)).toEqual({
-      ok: true,
-      value: { ...valid, handle: 'seo', color: '#DB2777', blurb: 'Titles, headings' },
+    expect(newAgent.parse(valid)).toEqual({
+      ...valid,
+      handle: 'seo',
+      color: '#DB2777',
+      blurb: 'Titles, headings',
     })
   })
 
   it('refuses handles and names the built-in team answers to', () => {
     for (const handle of ['doop', 'copy', 'uxlead', 'usability', 'a11y'])
-      expect(parseCustomAgentInput({ ...valid, handle })).toMatchObject({ ok: false })
-    expect(parseCustomAgentInput({ ...valid, name: 'copywriter' })).toMatchObject({ ok: false })
+      expect(newAgent.safeParse({ ...valid, handle }).success).toBe(false)
+    expect(newAgent.safeParse({ ...valid, name: 'copywriter' }).success).toBe(false)
     for (const name of ['Storybook import', ...optionalJobWorkers])
-      expect(parseCustomAgentInput({ ...valid, name: name.toLowerCase() })).toMatchObject({ ok: false })
+      expect(newAgent.safeParse({ ...valid, name: name.toLowerCase() }).success).toBe(false)
   })
 
   it('refuses malformed fields', () => {
-    expect(parseCustomAgentInput({ ...valid, handle: '9lives' })).toMatchObject({ ok: false })
-    expect(parseCustomAgentInput({ ...valid, handle: 'seo-lead' })).toMatchObject({ ok: false })
-    expect(parseCustomAgentInput({ ...valid, name: '@seo' })).toMatchObject({ ok: false })
-    expect(parseCustomAgentInput({ ...valid, brief: 'too short' })).toMatchObject({ ok: false })
-    expect(parseCustomAgentInput({ ...valid, blurb: '' })).toMatchObject({ ok: false })
-    expect(parseCustomAgentInput({ ...valid, color: 'red' })).toMatchObject({ ok: false })
+    expect(newAgent.safeParse({ ...valid, handle: '9lives' }).success).toBe(false)
+    expect(newAgent.safeParse({ ...valid, handle: 'seo-lead' }).success).toBe(false)
+    expect(newAgent.safeParse({ ...valid, name: '@seo' }).success).toBe(false)
+    expect(newAgent.safeParse({ ...valid, brief: 'too short' }).success).toBe(false)
+    expect(newAgent.safeParse({ ...valid, blurb: '' }).success).toBe(false)
+    expect(newAgent.safeParse({ ...valid, color: 'red' }).success).toBe(false)
   })
 
   it('patches only what may change', () => {
-    expect(parseCustomAgentPatch({ name: 'New', handle: 'new', blurb: 'B', reviewer: 1 })).toEqual({
-      ok: true,
-      value: { blurb: 'B', reviewer: false },
+    const changes = agentRoutes['PATCH /api/agents/:handle'].body
+    expect(changes.safeParse({ name: 'New', handle: 'new', blurb: 'B', reviewer: 1 }).data).toEqual({
+      blurb: 'B',
+      reviewer: false,
     })
   })
 
@@ -151,50 +156,9 @@ describe('work addressed to an agent the canvas no longer has', () => {
     forAgent: true,
     targetAgent: 'SEO Reviewer',
   }
-  const reply: TaskFeedback = {
-    id: 'f1',
-    taskId: 't1',
-    canvasId: CANVAS,
-    agentName: 'SEO Reviewer',
-    targetAgent: 'SEO Reviewer',
-    from: 'Ana',
-    fromUserId: 'u1',
-    text: 'again',
-    at: 2,
-  }
-
   it('goes to the default agent instead of waiting forever', async () => {
-    actions.hydrateLogs({
-      tasks: new Map(),
-      feedback: new Map([[CANVAS, [{ ...reply }]]]),
-      decisions: new Map(),
-      proposals: new Map(),
-    })
-    actions.setComments(CANVAS, [{ ...comment }])
+    storedComments.push({ ...comment })
     expect(await actions.pendingWorkAgents(CANVAS)).toEqual([DEFAULT_ROLE_NAME])
     expect((await actions.takeAgentCommentsFor(CANVAS, DEFAULT_ROLE_NAME)).map((c) => c.id)).toEqual(['c1'])
-    expect((await actions.takeFeedbackFor(CANVAS, { name: DEFAULT_ROLE_NAME })).map((f) => f.id)).toEqual(['f1'])
-  })
-
-  it('marks which claims were a resident run’s, so a restart fails only those', async () => {
-    const open = (id: string): TaskFeedback => ({ ...reply, id, targetAgent: undefined, agentName: 'Claude' })
-    actions.hydrateLogs({
-      tasks: new Map(),
-      feedback: new Map([[CANVAS, [open('outside')]]]),
-      decisions: new Map(),
-      proposals: new Map(),
-    })
-    /* an outside MCP agent named like a custom agent: not the resident */
-    expect((await actions.takeFeedbackFor(CANVAS, { name: 'Claude' }))[0]).toMatchObject({
-      claimedBy: 'Claude',
-      claimedByResident: false,
-    })
-    actions.hydrateLogs({
-      tasks: new Map(),
-      feedback: new Map([[CANVAS, [open('resident')]]]),
-      decisions: new Map(),
-      proposals: new Map(),
-    })
-    expect((await actions.takeResidentFeedbackFor(CANVAS, 'Claude'))[0]).toMatchObject({ claimedByResident: true })
   })
 })

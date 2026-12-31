@@ -5,7 +5,7 @@ import { noteAppliedBaseline } from './actorWriters.ts'
 import type { CanvasMemory } from '../canvasBackend.ts'
 import { alignActorFrameRows, openActorFrames, readActorFrameHtml } from '../../db/writes/actorFrameRows.ts'
 import { htmlLoaded, setHtml, unloadHtml } from '../frames/frameHtml.ts'
-import { afterCommit, recordUndo, detached, transaction } from '../../db/writes/journal.ts'
+import { afterCommit, recordUndo, detached, stand, transaction } from '../../db/writes/journal.ts'
 import { readSectionMove, sectionCursors } from './actorSections.ts'
 
 /**
@@ -137,6 +137,8 @@ async function fill(before: Canvas, asked: readonly Frame[] | undefined, memory:
   if (moves?.length)
     detached(() =>
       transaction(() => {
+        // The actor has already committed both halves. Retry a refused page save with the frames still in place.
+        stand()
         for (const { pageId, sections, revision } of moves.map(readSectionMove))
           memory.setSections(canvasId, pageId, sections, revision)
       }),

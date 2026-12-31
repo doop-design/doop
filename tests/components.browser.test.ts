@@ -308,7 +308,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
 
   it('keeps a typed width in its field while it is being saved, and the layer’s own once that is undone', async () => {
     const field = 'input[aria-label="Width"]'
-    const shown = () => page.$eval(field, (input) => (input as HTMLInputElement).value)
+    const shown = () => page.$eval(field, (input) => input.value)
     await page.waitForSelector('button[aria-label="Reset width"]', { hidden: true })
     await until(async () => (await shown()) !== '160', 'the width without the last edit')
     const own = await shown()
@@ -625,16 +625,16 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
 
   it('renames a standalone main’s component and its frame from the Layers row', async () => {
     const made = await page.evaluate(async (id) => {
-      const post = async (url: string, body: unknown) => {
+      const post = async <T>(url: string, body: unknown) => {
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         })
         if (!res.ok) throw new Error(await res.text())
-        return res.json()
+        return res.json() as Promise<T>
       }
-      const frame = await post(`/api/canvases/${id}/frames`, {
+      const frame = await post<{ id: string }>(`/api/canvases/${id}/frames`, {
         name: 'Shape',
         x: 700,
         y: 100,
@@ -642,12 +642,12 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         height: 80,
         html: '<!doctype html><html><head></head><body data-doop-canvas-element="true"><div data-doop-id="dotdot" data-doop-drawing="rect" style="width:80px;height:80px;background:#0177d3"></div></body></html>',
       })
-      const { component } = await post(`/api/canvases/${id}/components`, {
+      const { component } = await post<{ component: { id: string } }>(`/api/canvases/${id}/components`, {
         name: 'Dot',
         frameId: frame.id,
         element: 'dotdot',
       })
-      return { frameId: frame.id as string, componentId: component.id as string }
+      return { frameId: frame.id, componentId: component.id }
     }, canvasId)
     const state = async () => {
       const data = await canvas()
@@ -754,7 +754,9 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     const fit = async (name: string) => {
       const frame = await readyPreview(name)
       /* the sheet is in an iframe of its own origin, read from inside it */
-      const sheet = await (await frame.contentFrame())!.evaluate(() => {
+      const sheet = await (
+        await frame.contentFrame()
+      ).evaluate(() => {
         const root = document.documentElement
         return { size: [root.scrollWidth, root.scrollHeight], scrolls: getComputedStyle(root).overflow !== 'hidden' }
       })
@@ -763,7 +765,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         const box = el.getBoundingClientRect()
         return {
           sandbox: el.getAttribute('sandbox'),
-          frame: [(el as HTMLIFrameElement).offsetWidth, (el as HTMLIFrameElement).offsetHeight],
+          frame: [el.offsetWidth, el.offsetHeight],
           inside:
             box.top >= well.top - 0.5 &&
             box.bottom <= well.bottom + 0.5 &&
@@ -794,9 +796,9 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       })
       await switchTab('Components')
       const frame = await readyPreview('Photo Card')
-      expect(await frame.evaluate((el) => [(el as HTMLIFrameElement).offsetWidth, el.offsetHeight])).toEqual([720, 940])
+      expect(await frame.evaluate((el) => [el.offsetWidth, el.offsetHeight])).toEqual([720, 940])
       /* fitted while the image is still on its way */
-      expect(await (await frame.contentFrame())!.evaluate(() => document.readyState)).not.toBe('complete')
+      expect(await (await frame.contentFrame()).evaluate(() => document.readyState)).not.toBe('complete')
     } finally {
       hang.closeAllConnections()
       hang.close()
@@ -872,7 +874,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     const image = await page.waitForSelector(`${last} img`)
     expect(
       await image!.evaluate(async (el) => {
-        const img = el as HTMLImageElement
+        const img = el
         await img.decode()
         return [img.naturalWidth, img.naturalHeight]
       }),
@@ -922,7 +924,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await clickByText('Copy 2 components')
     await page.waitForSelector('[data-component-card="Checkout"]')
     const preview = await (await readyPreview('Buy')).contentFrame()
-    const colors = await preview!.evaluate(() => {
+    const colors = await preview.evaluate(() => {
       const button = document.querySelector('button')!
       const themed = getComputedStyle(button).color
       button.removeAttribute('data-doop-theme')
@@ -1015,6 +1017,72 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     },
   )
 
+  it.skipIf(!process.env.DURABLE_ACTORS_CONTROL_PLANE_URL)(
+    'shows a changed frame from its actor, without its HTML passing through the server',
+    async () => {
+      await enableActors()
+      const ids = await page.evaluate(async () => {
+        const post = async (url: string, data: unknown) => {
+          const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data),
+          })
+          if (!response.ok) throw new Error(await response.text())
+          return (await response.json()) as { id: string }
+        }
+        const { id } = await post('/api/canvases', { name: 'Read from the actor' })
+        await post('/api/canvases/' + id + '/components', { name: 'Tag', html: '<b data-doop-prop="label">Tag</b>' })
+        const html = '<main><doop-use component="Tag" label="Before"></doop-use></main>'
+        const frame = await post('/api/canvases/' + id + '/frames', { name: 'Card', x: 100, y: 100, html })
+        return { canvas: id, frame: frame.id }
+      })
+      const network = await page.createCDPSession()
+      await network.send('Network.enable')
+      const actorSockets = new Set<string>()
+      let opened = false
+      let answers = 0
+      let reads = 0
+      network.on('Network.webSocketCreated', ({ requestId, url }) => {
+        if (!url.endsWith('/ws')) actorSockets.add(requestId)
+      })
+      network.on('Network.webSocketHandshakeResponseReceived', ({ requestId }) => {
+        opened ||= actorSockets.has(requestId)
+      })
+      network.on('Network.webSocketFrameReceived', ({ requestId, response }) => {
+        if (actorSockets.has(requestId) && response.payloadData.includes('"views-read"')) answers++
+      })
+      network.on('Network.requestWillBeSent', ({ request }) => {
+        if (request.url.includes('/frame-views?')) reads++
+      })
+      const shown = (label: string) =>
+        poll(async () => {
+          for (const child of page.frames())
+            if (
+              await child.evaluate((t) => document.querySelector('main b')?.textContent === t, label).catch(() => false)
+            )
+              return true
+          return false
+        })
+      await page.goto(web.origin + '/c/' + ids.canvas)
+      await shown('Before')
+      await poll(() => opened)
+      const before = reads
+      await page.evaluate(async (id) => {
+        const response = await fetch('/api/frames/' + id, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ html: '<main><doop-use component="Tag" label="After"></doop-use></main>' }),
+        })
+        if (!response.ok) throw new Error(await response.text())
+      }, ids.frame)
+      await shown('After')
+      expect(answers).toBeGreaterThan(0)
+      expect(reads).toBe(before)
+      await network.detach()
+    },
+  )
+
   it('paints linked SVG shapes and commits only the final gradient stop color', async () => {
     const created = await page.evaluate(async () => {
       const post = async (url: string, data: unknown) => {
@@ -1077,7 +1145,10 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       const saved = await pending
       await page.keyboard.press('Escape')
       await page.waitForSelector('.react-colorful', { hidden: true })
-      return JSON.parse(saved.request().postData()!).command
+      const { command: savedCommand }: { command: { type: string; changes: { part: string }[] } } = JSON.parse(
+        saved.request().postData()!,
+      )
+      return savedCommand
     }
     await pick(0)
     const render = async (field: 'fill' | 'stroke', value: string) => {
@@ -1102,10 +1173,10 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     }
     const fill = await color('fill color', 'black')
     expect(fill.type).toBe('edit-component-batch')
-    expect(fill.changes.map((change: { part: string }) => change.part).sort()).toEqual(['disc', 'disc', 'line', 'line'])
+    expect(fill.changes.map((change) => change.part).sort()).toEqual(['disc', 'disc', 'line', 'line'])
     await render('fill', 'rgb(0, 0, 0)')
     const stroke = await color('border color', 'white')
-    expect(stroke.changes.map((change: { part: string }) => change.part).sort()).toEqual(['disc', 'line'])
+    expect(stroke.changes.map((change) => change.part).sort()).toEqual(['disc', 'line'])
     await render('stroke', 'rgb(255, 255, 255)')
     await page.click('button[aria-label="Reset fill"]')
     await render('fill', 'rgb(255, 0, 0)')
@@ -1135,9 +1206,11 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     const url = new URL('/logo.png', web.origin).href
     await page.type('[aria-label="Image URL"]', url)
     const [image] = await Promise.all([command(), page.keyboard.press('Enter')])
-    const batch = JSON.parse(image.request().postData()!).command
+    const batch: { type: string; changes: { field: { style: string } }[] } = JSON.parse(
+      image.request().postData()!,
+    ).command
     expect(batch.type).toBe('edit-component-batch')
-    expect(batch.changes.map((item: { field: { style: string } }) => item.field.style).sort()).toEqual([
+    expect(batch.changes.map((item) => item.field.style).sort()).toEqual([
       'background-color',
       'background-image',
       'background-position',
@@ -1365,7 +1438,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         await action()
         const response = await answer
         expect(response.status()).toBe(200)
-        return response.json()
+        return response.json() as Promise<unknown>
       }
       const reverse = (redo = false) => editAndWait(() => shortcut('z', redo))
       await reverse()
@@ -2023,7 +2096,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
           const png = await new Promise<Blob>((done) => document.createElement('canvas').toBlob((blob) => done(blob!)))
           const transfer = new DataTransfer()
           transfer.items.add(new File([png], 'image.png', { type: 'image/png' }))
-          ;(input as HTMLInputElement).files = transfer.files
+          input.files = transfer.files
           input.dispatchEvent(new Event('change', { bubbles: true }))
         })
       }
@@ -2111,7 +2184,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       )
       expect(await frameHtml()).toContain('src="/other.png"')
       expect(await page.$eval(image + ' img', (el) => el.getAttribute('src'))).toBe(draftUrl)
-      expect(await page.$eval(selector, (el) => (el as HTMLInputElement).value)).toBe('My draft')
+      expect(await page.$eval(selector, (el) => el.value)).toBe('My draft')
       expect(await frameHtml()).toContain('>Theirs</span>')
       await clickByText('Discard draft', section)
       await clickByText('Discard draft', section)

@@ -1,7 +1,8 @@
 import { connectIntegration } from '../../lib/integrationConnect'
 import { useState } from 'react'
 import type { ClientIntegration, SettingsCardProps } from '../index'
-import { ApiError, req, type IntegrationsStatus } from '../../lib/api'
+import type { IntegrationsStatus } from '../../../shared/api/integrations'
+import { call, errorMessage } from '../../lib/api'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Modal, ModalActions, ModalLede, ModalTitle } from '../../components/ui/modal'
@@ -51,11 +52,7 @@ function LinearSettingsCard({ status, busy, setBusy, setStatus, requestDisconnec
     try {
       if ((await connectIntegration('linear')) === 'browser') setBusy(false)
     } catch (error) {
-      setError(
-        error instanceof ApiError
-          ? String(error.body.error ?? t('automations.installFailed'))
-          : t('automations.installFailed'),
-      )
+      setError(errorMessage(error, t('automations.installFailed')))
       setBusy(false)
     }
   }
@@ -65,22 +62,13 @@ function LinearSettingsCard({ status, busy, setBusy, setStatus, requestDisconnec
     setBusy(true)
     setError(null)
     try {
-      setStatus(
-        await req<IntegrationsStatus>('/api/integrations/linear/token', {
-          method: 'POST',
-          body: JSON.stringify({ token: token.trim() }),
-        }),
-      )
+      setStatus(await call('POST /api/integrations/linear/token', { body: { token: token.trim() } }))
       setToken('')
       setReplacing(false)
       setOpen(false)
       showToast(hasKey ? t('automations.linearKeyReplaced') : t('automations.linearConnected'))
     } catch (error) {
-      setError(
-        error instanceof ApiError
-          ? String(error.body.error ?? t('automations.linearConnectFailed'))
-          : t('automations.linearConnectFailed'),
-      )
+      setError(errorMessage(error, t('automations.linearConnectFailed')))
     } finally {
       setBusy(false)
     }
@@ -222,6 +210,6 @@ export const linearIntegration = {
   Tile: LinearTile,
   SettingsCard: LinearSettingsCard,
   isConnected: (status) => statusOf(status).connected,
-  disconnect: () => req<IntegrationsStatus>('/api/integrations/linear', { method: 'DELETE' }),
+  disconnect: () => call('DELETE /api/integrations/linear'),
   disconnectCopy: 'automations.linearDisconnectCopy',
 } satisfies ClientIntegration

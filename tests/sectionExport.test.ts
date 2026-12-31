@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { useCanvasDialogs, type CanvasDialogsState } from '../src/components/canvas/useCanvasDialogs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Frame } from '../shared/types'
 import { actionById, isEnabled, runAction, setActionHost, type ActionHost } from '../src/lib/actions/registry'
@@ -86,10 +89,34 @@ it('disables direct PDF while the selected section’s page is stale', () => {
   expect(isEnabled(pdf)).toBe(false)
 })
 
-it('pauses PDF for a selected member with pending HTML', () => {
+it('waits for a pending member before exporting a section to PDF or opening the export dialog', () => {
   const download = vi.spyOn(frameExport, 'downloadFramesPdf').mockResolvedValue()
   state().selectSection(child.id)
   useStore.setState({ pendingFrames: { first: true } })
-  runAction(pdf)
-  expect(download).not.toHaveBeenCalled()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const root = createRoot(document.createElement('div'))
+  let dialogs!: CanvasDialogsState
+  function Host() {
+    dialogs = useCanvasDialogs()
+    return null
+  }
+  try {
+    act(() => root.render(createElement(Host)))
+    expect(isEnabled(pdf)).toBe(false)
+    runAction(pdf)
+    act(() => dialogs.openExport())
+    expect(download).not.toHaveBeenCalled()
+    expect(dialogs.open.exporting).toBeNull()
+
+    state().upsertFrame({ ...first, html: '<p>Ready</p>' })
+    expect(isEnabled(pdf)).toBe(true)
+    runAction(pdf)
+    act(() => dialogs.openExport())
+    const expected = [expect.objectContaining({ id: first.id, html: '<p>Ready</p>' })]
+    expect(download).toHaveBeenCalledWith('c', expected)
+    expect(dialogs.open.exporting?.frames).toEqual(expected)
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
 })

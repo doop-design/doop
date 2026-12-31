@@ -1,3 +1,10 @@
+/* What the canvas draws over the frames, each switched from the zoom pill's
+   menu or its shortcut (bound in the action registry), and remembered per
+   browser:
+   - pixelGrid (⇧'): the hairline grid that fades in from 300%
+   - cursors (⌘⌥\ / Ctrl+Alt+\): everyone else's pointer
+   - comments (⇧C): the comment pins; the Comment tool switches them back on, and hiding them puts it away */
+
 export interface ViewOptions {
   canvasSnapping: boolean
   printGuides: boolean

@@ -16,7 +16,8 @@ vi.mock('../server/db/index.ts', async () => {
 const { RowBatch } = await import('../server/db/writes/rowBatch.ts')
 const { db } = await import('../server/db/index.ts')
 const { recordUndo, storeRow, transaction } = await import('../server/db/writes/journal.ts')
-const { listGuidelineVersions, saveGuidelineVersion, saveFrameNow, saveFramePositions } =
+const { pendingFrameWrites, queueFrameWrite } = await import('../server/db/writes/frameWrites.ts')
+const { listGuidelineVersions, saveGuidelineVersion, saveFrameNow, saveFramePositions, deleteFrame } =
   await import('../server/db/persist.ts')
 const t = await import('../server/db/schema.ts')
 
@@ -243,6 +244,28 @@ it('keeps a newer frame save that landed ahead of its section move, but refuses 
 
   await db.delete(t.frames).where(eq(t.frames.id, frame.id))
   await expect(rows.store()).rejects.toThrow('Could not store every frame')
+})
+
+it('orders a move after a pending save on one member and before a delete on another', async () => {
+  const first = member('queued')
+  const second = member('deleted')
+  await saveFrameNow(second)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const holding = queueFrameWrite(first.id, first.canvasId, () => gate)
+  const saving = saveFrameNow(first)
+  const rows = new RowBatch()
+  saveFramePositions(rows, first.canvasId, [
+    { ...first, x: 40 },
+    { ...second, x: 50 },
+  ])
+  const moving = rows.store()
+  deleteFrame(second.id, second.canvasId)
+  release()
+  await Promise.all([holding, saving, moving, pendingFrameWrites((id) => id === second.id)])
+  const [stored] = await db.select().from(t.frames).where(eq(t.frames.id, first.id))
+  expect(stored).toMatchObject({ x: 40, html: first.html })
+  expect(await db.select().from(t.frames).where(eq(t.frames.id, second.id))).toEqual([])
 })
 
 it('stores a waiting HTML save at the restored position after a refused section move', async () => {

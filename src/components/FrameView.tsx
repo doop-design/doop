@@ -1,9 +1,9 @@
-import { memo, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { isCanvasElement } from '../lib/drawing'
 import { cn } from '../lib/utils'
-import { useElementMove } from './ElementMove'
+import { useElementMove } from './frame/useElementMove'
 import { useFrameEditors } from './frame/useFrameEditors'
 import { useFrameSession } from './frame/useFrameSession'
 import { DUP_CURSOR } from './frame/frameDuplicate'
@@ -48,7 +48,9 @@ export const FrameView = memo(function FrameView({
   const tool = useStore((s) => s.tool)
   /* a view or comment link: the frame can be selected and looked at, never
      moved, resized or edited — the server refuses those writes anyway */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s) || !!s.pendingFrames[frame.id])
+  const viewOnly = useStore((s) => !canEditOpenCanvas(s))
+  /* nor is anything begun on a frame whose HTML is on its way */
+  const readOnly = useStore((s) => viewOnly || !!s.pendingFrames[frame.id])
   const flash = useStore((s) => s.flashes[frame.id])
   const stream = useStore((s) => s.streams[frame.id])
   const editors = useFrameEditors(frame.id)
@@ -77,6 +79,7 @@ export const FrameView = memo(function FrameView({
     session,
     iframeRef,
     selected,
+    viewOnly,
     readOnly,
     tool,
     streaming: !!stream,
@@ -85,6 +88,12 @@ export const FrameView = memo(function FrameView({
     clearHover: () => clearHover(),
   })
   const { editing, shape } = edit
+  const isWriting = editing || !!composer
+  useEffect(() => {
+    if (!isWriting) return
+    useStore.setState({ writingIn: frame.id })
+    return () => useStore.setState((s) => (s.writingIn === frame.id ? { writingIn: null } : s))
+  }, [isWriting, frame.id])
   const inspection = useFrameHover({
     frame,
     session,

@@ -4,13 +4,14 @@ import { store } from '../../canvas/store.ts'
 import { layerExport } from '../../render/layerExport.ts'
 import { fontsForCanvas } from '../../assets/fonts.ts'
 import { describeLibrary, MAX_FONT_BYTES } from '../../../shared/fonts.ts'
-import { addCanvasFont, uploadedFontResult } from '../../assets/canvasFontUpload.ts'
+import { addCanvasFont, checkCanvasFont, uploadedFontResult } from '../../assets/canvasFontUpload.ts'
 import type { Frame } from '../../../shared/types.ts'
 import { rendersOnRead } from '../../canvas/frames/frameHtml.ts'
-import { inspectFrameInstances, readFrame } from '../../canvas/frames/frameRead.ts'
+import { inspectFrameInstances } from '../../canvas/frames/frameRead.ts'
 import { inlineDataRefusal, storedHtmlOf } from '../../canvas/frames/inlineData.ts'
 import { webFontFamilies } from '../../../shared/webFonts.ts'
 import * as actions from '../../canvas/actions.ts'
+import { readComment } from '../../db/persist.ts'
 import { captureFeature } from '../../ops/featureEvents.ts'
 import { inspectFrame } from '../../render/screenshot.ts'
 import { fitNotes, readFitAxes, updateFrameMetaWithFit } from '../frameFit.ts'
@@ -20,6 +21,7 @@ import * as imageGen from '../imageGen.ts'
 import * as assets from '../../assets/assets.ts'
 import { imagesForFrames, isStandaloneImage } from '../../assets/assets.ts'
 import { frameListParameters, listResidentFrames } from '../residentFrames.ts'
+import { type frameHtmlParameters, hasHtmlRange, htmlPortion, INSPECTION_CONFLICT } from '../frameHtmlRead.ts'
 import * as backgrounds from '../../assets/backgrounds.ts'
 import { viewWebsite } from '../website.ts'
 import { createImportedWebpageFrame, findImportedWebpageFrame } from '../../imports/webpageImport.ts'
@@ -39,8 +41,9 @@ import {
   noteFrameScreenshot,
   unverifyFrame,
 } from '../changeChecks.ts'
-import { keep, savepoint } from '../../db/writes/journal.ts'
+import { afterCommit, keep, savepoint } from '../../db/writes/journal.ts'
 import { createDocument, saveDocument } from '../agentDocuments.ts'
+import { readDesign, rewriteFrame, versionRead } from '../../canvas/frames/frameRewrite.ts'
 import { COMPONENT_TOOL_NAMES, componentWriteNotes, libraryFeatureEvent, runComponentTool } from '../componentTools.ts'
 import { canApproveCanvas, canvasesFor } from '../../workspaces/access.ts'
 import { PreviewQueryError, previewCombinations, previewProps } from '../../render/componentPreview.ts'
@@ -78,8 +81,6 @@ import {
 } from './frameHtml.ts'
 import { canReadCanvas, canEditCanvas, readerOf, FRAME_NOT_READABLE } from './toolAccess.ts'
 import { frameImageBlocks, previewImageBlocks } from './images.ts'
-
-const MAX_HTML_READ_CHARS = 30_000
 
 /* enough for a hero plus a retry or two; a run that wants more is looping */
 const MAX_IMAGES_PER_RUN = 4
@@ -158,7 +159,7 @@ export async function runResidentTool(
         if (!canvas) return fail('canvas not found')
         const pageId = typeof raw.pageId === 'string' && raw.pageId.trim() ? raw.pageId.trim() : undefined
         if (pageId && !canvasPages(canvas).some((page) => page.id === pageId))
-          return fail(frameMetaError({ unknownPage: pageId }, canvas))
+          return fail(frameMetaError({ kind: 'unknown_page', pageId }, canvas))
         const html = completeHtml(raw.html)
         if (!html) return fail(`Invalid create_frame HTML. ${DOCUMENT_HINT}`)
         /* the inline-data guidance before the size refusal, as this tool always answered: the
@@ -193,10 +194,12 @@ export async function runResidentTool(
         if (!f) return fail(FRAME_NOT_READABLE)
         const asked = (input as Record<string, unknown>).selectors
         const selectors = Array.isArray(asked) ? asked.filter((x): x is string => typeof x === 'string') : undefined
-        const inspection = await inspectFrame(f, { selectors })
+        const version = versionRead(f)
+        const inspection = await inspectFrame({ ...f }, { selectors })
         return ok(
           JSON.stringify({
             ...inspection,
+            version,
             ...actions.frameStatusView(f),
             approval: f.approval ?? null,
           }),
@@ -206,47 +209,34 @@ export async function runResidentTool(
         const f = readableFrame(input.frame_id)
         if (!f) return fail(FRAME_NOT_READABLE)
         if (htmlMissing(f)) return fail('frame HTML is unavailable; retry after the frame reloads')
-        const raw = block.input as { query?: string; offset?: number; limit?: number; inspect_instances?: unknown }
+        const raw = block.input as z.infer<typeof frameHtmlParameters>
         if (raw.inspect_instances !== undefined) {
+          if (hasHtmlRange(raw)) return fail(INSPECTION_CONFLICT)
           const read = await inspectFrameInstances(f, raw.inspect_instances)
           return read.error ? fail(read.error) : ok(JSON.stringify(read))
         }
-        const approval = `Status: ${JSON.stringify({ ...actions.frameStatusView(f), approval: f.approval ?? null })}`
+        const status = JSON.stringify({ ...actions.frameStatusView(f), approval: f.approval ?? null })
         /* instances read as <doop-use>: a long way down from their full markup */
-        const { html: source } = await readFrame(f)
-        const query = String(raw.query || '').trim()
-        const limit = Math.max(1000, Math.min(Number(raw.limit) || 20_000, MAX_HTML_READ_CHARS))
-        if (query) {
-          const haystack = source.toLowerCase()
-          const needle = query.toLowerCase()
-          const matches: number[] = []
-          let cursor = 0
-          while (matches.length < 5) {
-            const index = haystack.indexOf(needle, cursor)
-            if (index < 0) break
-            matches.push(index)
-            cursor = index + Math.max(needle.length, 1)
-          }
-          if (matches.length === 0) {
-            /* the search worked and found nothing: the model reads it as an
-               error and looks elsewhere, but it is not a failure to report */
-            runState.signals?.searchMisses.add(block.id)
-            return fail(`query not found in frame HTML: ${query}`)
-          }
-          const perMatch = Math.max(1000, Math.floor(limit / matches.length))
-          const snippets = matches.map((index, match) => {
-            const start = Math.max(0, index - Math.floor(perMatch / 2))
-            const end = Math.min(source.length, start + perMatch)
-            return `--- match ${match + 1} at ${index}, chars ${start}-${end} ---\n${source.slice(start, end)}`
-          })
+        const { version, html: source } = await readDesign(f)
+        const state = `Status: ${status}\nVersion: ${version}`
+        const part = htmlPortion(source, raw)
+        if (part.error !== undefined) return fail(part.error)
+        if (part.matches) {
+          const { matches, next_offset } = part
+          if (matches.length === 0) return fail(`query not found in frame HTML: ${raw.query}`)
+          const snippets = matches.map(
+            ({ index, offset, html }, match) =>
+              `--- match ${match + 1} at ${index}, chars ${offset}-${offset + html.length} ---\n${html}`,
+          )
+          const more = next_offset === null ? '' : ` Repeat the query with offset=${next_offset} for more.`
           return ok(
-            `Frame HTML: ${source.length} characters; ${matches.length} match(es) for "${query}".\n${approval}\n${snippets.join('\n')}`,
+            `Frame HTML: ${source.length} characters; ${matches.length} match(es) for "${raw.query}".${more}\n${state}\n${snippets.join('\n')}`,
           )
         }
-        const offset = Math.max(0, Math.min(Number(raw.offset) || 0, source.length))
-        const end = Math.min(source.length, offset + limit)
+        const { offset, html } = part
+        const end = offset + html.length
         return ok(
-          `Frame HTML: ${source.length} characters. Returning chars ${offset}-${end}.${end < source.length ? ` Continue with offset=${end}, or use query for a targeted snippet.` : ''}\n${approval}\n\n${source.slice(offset, end)}`,
+          `Frame HTML: ${source.length} characters. Returning chars ${offset}-${end}.${end < source.length ? ` Continue with offset=${end}, or use query for a targeted snippet.` : ''}\n${state}\n\n${html}`,
         )
       }
       case 'edit_frame_html': {
@@ -271,9 +261,7 @@ export async function runResidentTool(
         if (!edited.ok) {
           if ('missing' in edited) return fail('frame not found on this canvas')
           if ('unbalanced' in edited) return fail(unbalancedProblem(edited.unbalanced, 'old_str', 'new_str'))
-          return fail(
-            'inline' in edited ? edited.inline : frameEditProblem(edited.problem, 'old_str', 'get_frame_html'),
-          )
+          return fail('inline' in edited ? edited.inline : frameEditProblem(edited.problem, find, 'get_frame_html'))
         }
         noteFrameChange(runState, input.frame_id)
         const notes = componentWriteNotes(store.getFrame(input.frame_id)!)
@@ -296,12 +284,14 @@ export async function runResidentTool(
           )
         }
         /* refused there if it adds inline data the frame's stored HTML does not hold */
-        const saved = await saveDocument(f, { html, actor, surface: 'resident', fit: fitAxes.value })
+        const saved = await rewriteFrame(f, { actor, surface: 'resident', version: input.version }, (ifUpdatedAt) =>
+          saveDocument(f, { html, actor, surface: 'resident', fit: fitAxes.value, ifUpdatedAt }),
+        )
         if (!saved.ok) return fail('inline' in saved ? saved.inline : 'frame not found on this canvas')
         noteFrameChange(runState, input.frame_id)
         return ok(
           [
-            'applied — the new design is revealing to viewers now',
+            `applied as version ${saved.version} — the new design is revealing to viewers now`,
             ...fitNotes(saved.fit),
             ...(await saved.review).notes,
           ].join('\n'),
@@ -345,24 +335,27 @@ export async function runResidentTool(
           return fail('rewrite draft is not a complete HTML document ending in </html>; append the missing content')
         /* again at the commit, where the write runs: the frame may have changed since the
            chunks were checked */
-        const committed = await saveDocument(f, { html, actor, surface: 'resident' })
-        /* the draft stays for another try */
+        const committed = await rewriteFrame(f, { actor, surface: 'resident', version: input.version }, (ifUpdatedAt) =>
+          saveDocument(f, { html, actor, surface: 'resident', ifUpdatedAt }),
+        )
+        /* the draft stays for another try, also when the new design is not stored */
         if (!committed.ok) return fail('inline' in committed ? committed.inline : 'frame not found on this canvas')
-        runState.rewriteDrafts.delete(input.frame_id)
+        afterCommit(() => runState.rewriteDrafts.delete(input.frame_id))
         noteFrameChange(runState, input.frame_id)
         return ok(
           [
-            `committed ${html.length} characters — the new design is revealing to viewers now`,
+            `committed ${html.length} characters as version ${committed.version} — the new design is revealing to viewers now`,
             ...(await committed.review).notes,
           ].join('\n'),
         )
       }
       case 'upload_font': {
-        const raw = block.input as { source_url?: unknown; file_name?: unknown }
+        const raw = block.input as { source_url?: unknown; file_name?: unknown; family?: unknown }
         if (typeof raw.source_url !== 'string' || !raw.source_url)
           return fail('source_url must be the public URL of a font file')
         /* the library the font joins is the asker's to change: a run nobody asked for adds none */
         if (!runState.requesterId) return fail('fonts are added for the person who asked; this run has none')
+        if (typeof raw.family === 'string') await checkCanvasFont(canvasId, runState.requesterId, raw.family.trim())
         const buf = await assets.fetchRemote(raw.source_url, MAX_FONT_BYTES)
         const name =
           typeof raw.file_name === 'string' && raw.file_name
@@ -439,15 +432,11 @@ export async function runResidentTool(
         ])
       }
       case 'list_backgrounds': {
-        if (!backgrounds.backgroundsEnabled())
-          return fail(
-            'the background library is empty on this server — draw the background as layered CSS gradients instead',
-          )
         const raw = block.input as { query?: string; tone?: string; style?: string; slot?: string; count?: number }
         const query = String(raw.query || '').trim() || undefined
         const pick = <T extends string>(list: readonly T[], v: unknown): T | undefined =>
           list.includes(v as T) ? (v as T) : undefined
-        const listing = backgrounds.browseBackgrounds(
+        const listing = await backgrounds.browseBackgrounds(
           {
             query,
             tone: pick(backgrounds.BACKGROUND_TONES, raw.tone),
@@ -457,6 +446,10 @@ export async function runResidentTool(
           },
           env.BETTER_AUTH_URL,
         )
+        if (!listing)
+          return fail(
+            'the background library is empty on this server — draw the background as layered CSS gradients instead',
+          )
         const { results } = listing
         if (results.length === 0)
           return ok('no backgrounds match the tone/style/slot filters you set — drop one and call again')
@@ -628,10 +621,9 @@ export async function runResidentTool(
       case 'reply_to_comment': {
         const awaiting = (block.input as { awaiting_answer?: unknown }).awaiting_answer === true
         const commentId = String(input.comment_id ?? '')
-        /* a run about a card may answer a thread whose comments are not in memory yet: read here */
-        const thread = await actions.comment(commentId)
+        const thread = await readComment(commentId)
         const canvas = store.getCanvas(canvasId)
-        const people = canvas && thread ? await commentPeople(canvas, threadAuthorIds(thread)) : []
+        const people = canvas && thread ? await commentPeople(canvas, await threadAuthorIds(thread)) : []
         const posted = await replyInThread(
           canvasId,
           commentId,
@@ -676,14 +668,6 @@ export async function runResidentTool(
         runState.arrangeWrites += 1
         return ok(`moved to ${result.status.name} for ${name}`)
       }
-      case 'mark_correction': {
-        if (!runState.signals) return fail('Correction reporting is disabled')
-        const n = (block.input as { feedback?: unknown } | null)?.feedback
-        if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > runState.signals.feedbackCount)
-          return fail('feedback must be the number of a feedback in the kickoff list')
-        runState.signals.corrections.add(n)
-        return ok('noted — carry on with the task')
-      }
       case 'report_issue':
       case 'share_feedback': {
         const issue = block.name === 'report_issue'
@@ -708,7 +692,7 @@ export async function runResidentTool(
         const days = typeof raw.days === 'number' ? raw.days : undefined
         const result = await withPostHog<unknown>(runState.requesterId, (connection) =>
           block.name === 'get_page_insights'
-            ? pageInsights(connection, { url: String(raw.url ?? ''), days })
+            ? pageInsights(connection, { url: typeof raw.url === 'string' ? raw.url : '', days })
             : topPages(connection, { days, limit: typeof raw.limit === 'number' ? raw.limit : undefined }),
         )
         return result.ok ? ok(JSON.stringify(result.data)) : fail(result.error)

@@ -1,3 +1,5 @@
+import { room } from './realtime/rooms.ts'
+import { createSafetyRouter, requireAndroidTerms } from './accounts/routes/contentSafety.ts'
 import { localAgentRouter } from './models/routes/localAgent.ts'
 import express from 'express'
 import { emptyBodyByDefault, routeErrorAnswer, storableBody } from './http/http.ts'
@@ -14,6 +16,7 @@ import * as workspaces from './workspaces/workspaces.ts'
 import { folderRouter } from './workspaces/routes/folders.ts'
 import * as billing from './workspaces/billing.ts'
 import { mountAgentApi } from './agents/routes/agentApi.ts'
+import { observeMcpRequest } from './agents/mcp/diagnostics.ts'
 import { mountEditorPublicRoutes, mountEditorSessionRoutes } from './accounts/routes/editorConnect.ts'
 import { mountCliPublicRoutes, mountCliSessionRoutes } from './accounts/routes/cliConnect.ts'
 import { customAgentsRouter } from './workspaces/routes/customAgents.ts'
@@ -38,6 +41,7 @@ import { mountCanvasMemberRoutes } from './workspaces/routes/canvasMembers.ts'
 import { mountGithubRoutes } from './integrations/routes/github.ts'
 import { mountDesignRoutes } from './canvas/routes/designTokens.ts'
 import { mountPageRoutes } from './canvas/routes/pages.ts'
+import { mountFrameElementRoutes } from './canvas/routes/frameElements.ts'
 import { mountFrameEditRoutes, mountFrameHistoryRoutes } from './canvas/routes/frames.ts'
 import { mountComponentRoutes } from './canvas/routes/components.ts'
 import { mountCommentRoutes } from './canvas/routes/comments.ts'
@@ -70,6 +74,10 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountAuthRoutes(app)
   mountWebhookRoutes(app)
 
+  app.all('/mcp', (req, res, next) => {
+    observeMcpRequest(req, res)
+    next()
+  })
   app.use(express.json({ limit: '10mb' }))
   app.use(emptyBodyByDefault, storableBody)
   mountEditorPublicRoutes(app)
@@ -83,7 +91,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   /* an OAuth redirect begun in the desktop app lands in the system browser,
      whose session (if any) is not the app's: relay it back to the app before
      the gate looks at that session (shared/desktopConnect.ts) */
-  app.get('/api/integrations/:provider/callback', relayDesktopCallback)
+  app.use('/api/integrations/:provider/callback', relayDesktopCallback)
   app.use('/api/live-activities', logLiveActivityRequests)
   mountFrameViewRoutes(app)
   app.use('/api', requireSession)
@@ -91,7 +99,14 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountCliSessionRoutes(app)
 
   app.use('/api', composeFrames)
+  app.use(['/api/canvases', '/api/frames', '/api/comments'], requireAndroidTerms)
   mountCanvasLoading(app)
+  app.use(
+    '/api/safety',
+    createSafetyRouter((canvasId, userId) =>
+      [...room(canvasId)].some((conn) => !conn.silent && conn.userId === userId),
+    ),
+  )
 
   mountMeRoutes(app)
   mountMcpConsentRoutes(app)
@@ -123,6 +138,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountCanvasAssetRoutes(app)
   mountPageRoutes(app)
   mountFrameEditRoutes(app)
+  mountFrameElementRoutes(app)
 
   mountComponentRoutes(app)
   mountFrameHistoryRoutes(app)

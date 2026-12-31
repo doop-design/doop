@@ -10,7 +10,10 @@ import * as schema from '../server/db/schema.ts'
 const rig = vi.hoisted(() => ({
   db: undefined as unknown as NodePgDatabase<typeof schema>,
   getCanvas: vi.fn(),
-  getTasks: vi.fn(),
+  getTasks:
+    vi.fn<
+      (canvasId: string) => { id: string; agentName: string; status: string; startedAt: number; endedAt?: number }[]
+    >(),
   allowed: vi.fn(),
   allCanvases: vi.fn((): { id: string; name: string }[] => []),
 }))
@@ -38,8 +41,8 @@ vi.mock('../server/workspaces/accessReads.ts', () => ({
       }),
     ),
 }))
-vi.mock('../server/canvas/actions.ts', () => ({
-  tasksOf: async (canvasId: string) => rig.getTasks(canvasId),
+vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async (canvasId: string) => rig.getTasks(canvasId),
   canvasesWithOpenTasks: async () => new Set(rig.allCanvases().map((c) => c.id)),
 }))
 vi.mock('../server/workspaces/access.ts', () => ({

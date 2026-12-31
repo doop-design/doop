@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { MAX_STACK_WRITES } from '../../shared/frameStack.ts'
 import { DEFAULT_SECTION_PADDING, DEFAULT_SECTION_RADIUS } from '../../shared/sectionGeometry.ts'
-import { section, handoffEdit } from '../canvas/sectionSchemas.ts'
+import { section, handoffEdit } from '../../shared/sectionSchemas.ts'
 
 const { id, name, x, y, width, height, color, fillOpacity, stroke, strokeWidth, borderRadius, padding } = section.shape
 const pageId = z.string().min(1).optional().describe('Page ID from get_canvas')

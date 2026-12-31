@@ -17,13 +17,13 @@ export const SectionMarker = memo(function SectionMarker({ section }: { section:
 export function useSectionMenuRename(rename: () => void) {
   const pending = useRef(false)
   return {
-    requestRename() {
+    requestRename: () => {
       pending.current = true
     },
-    onOpenChange(open: boolean) {
+    onOpenChange: (open: boolean) => {
       if (!open && pending.current) queueMicrotask(() => flushSync(rename))
     },
-    onCloseAutoFocus(event: Event) {
+    onCloseAutoFocus: (event: Event) => {
       if (!pending.current) return
       pending.current = false
       event.preventDefault()
