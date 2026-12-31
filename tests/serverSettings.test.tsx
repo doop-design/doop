@@ -136,4 +136,29 @@ describe('the sign-in screen’s server settings', () => {
     /* a cancelled dialog leaves the form as it was */
     expect(button('Connect')?.disabled).toBe(false)
   })
+
+  it('applies parent status when it resolves after the dialog is opened without overwriting typed text', async () => {
+    let resolveParent: (value: unknown) => void = () => {}
+    let calls = 0
+    const invoke = vi.fn((command: string) => {
+      if (command === 'server_status') {
+        calls += 1
+        if (calls === 1) return new Promise((resolve) => (resolveParent = resolve))
+        return new Promise(() => {})
+      }
+      return Promise.resolve(false)
+    })
+    g.__DOOP_SERVER_CHOOSE__ = true
+    g.__TAURI__ = { core: { invoke } }
+    await act(async () => root.render(<ServerSettings />))
+    await act(async () => button('Use a self-hosted server')!.click())
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!
+    expect(input.value).toBe('')
+    await act(async () => {
+      resolveParent({ url: 'https://doop.example.com', defaultUrl: 'https://doop.design', custom: true })
+      await Promise.resolve()
+    })
+    expect(input.value).toBe('https://doop.example.com')
+    expect(button('Use doop.design')).toBeDefined()
+  })
 })

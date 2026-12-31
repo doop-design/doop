@@ -56,19 +56,19 @@ export function ServerSettings() {
 
 function ServerModal({ initialStatus, onClose }: { initialStatus: ServerStatus | null; onClose: () => void }) {
   const t = useT()
-  const [status, setStatus] = useState<ServerStatus | null>(initialStatus)
-  const [address, setAddress] = useState(initialStatus?.url ?? '')
+  const [fetchedStatus, setFetchedStatus] = useState<ServerStatus | null>(null)
+  const [typedAddress, setTypedAddress] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const status = initialStatus ?? fetchedStatus
+  const address = typedAddress ?? status?.url ?? ''
 
   useEffect(() => {
     if (initialStatus) return
     let live = true
     serverStatus()
       .then((current) => {
-        if (!live) return
-        setStatus(current)
-        setAddress((typed) => typed || current.url)
+        if (live) setFetchedStatus(current)
       })
       .catch((err: unknown) => live && setError(serverErrorMessage(err, t('auth.serverFailed'))))
     return () => {
@@ -111,7 +111,7 @@ function ServerModal({ initialStatus, onClose }: { initialStatus: ServerStatus |
           placeholder="https://doop.example.com"
           value={address}
           disabled={busy}
-          onChange={(event) => setAddress(event.target.value)}
+          onChange={(event) => setTypedAddress(event.target.value)}
           aria-label={t('auth.serverAddress')}
         />
         <p className="mt-2 text-caption text-ink-faint">{t('auth.serverHint')}</p>
