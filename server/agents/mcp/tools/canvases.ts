@@ -48,6 +48,31 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
   )
 
   server.registerTool(
+    'list_workspaces',
+    {
+      title: 'List workspaces',
+      description:
+        'List every shared workspace the connected user belongs to — including empty ones with no canvases or folders yet: id, name, role (owner, admin or member), whether canvases can be added (active), canvas_count, and personal_canvases policy. Pass id as workspace_id to create_canvas, create_folder, move_canvas or list_folders.',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {},
+    },
+    async () => {
+      if (!ownerId) return text([])
+      const list = await workspaces.listFor(ownerId)
+      return text(
+        list.map((ws) => ({
+          id: ws.id,
+          name: ws.name,
+          role: ws.role,
+          active: ws.active,
+          canvas_count: ws.canvasCount,
+          personal_canvases: ws.personalCanvases,
+        })),
+      )
+    },
+  )
+
+  server.registerTool(
     'list_folders',
     {
       title: 'List workspace folders',
@@ -55,7 +80,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
         "List the folders of the connected user's workspaces that they may open: id, name, workspace, parent folder, and their role in it (view, comment, edit or approve). A new canvas goes in a folder with create_canvas's folder_id, which needs edit or approve, and an existing one with move_canvas; create_folder, update_folder and delete_folder add, rename and remove folders. What a folder holds is visible only to the people it is shared with.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
-        workspace_id: z.string().optional().describe('Only this workspace’s folders'),
+        workspace_id: z.string().optional().describe('Only this workspace’s folders (list_workspaces)'),
       },
     },
     async ({ workspace_id }) => {
@@ -116,11 +141,11 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Create a canvas',
       description:
-        'Create a new design canvas. Returns the canvas id, which is part of the shareable URL (/c/<id>). Pass workspace_id (from list_canvases) to create it inside a shared workspace, and folder_id (from list_folders) to file it in one of its folders, where only the people the folder is shared with see it. A workspace that keeps every canvas (no personal canvases) takes it when you pass neither.',
+        'Create a new design canvas. Returns the canvas id, which is part of the shareable URL (/c/<id>). Pass workspace_id (from list_workspaces or list_canvases) to create it inside a shared workspace, and folder_id (from list_folders) to file it in one of its folders, where only the people the folder is shared with see it. A workspace that keeps every canvas (no personal canvases) takes it when you pass neither.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         name: z.string().trim().min(1).max(MAX_CANVAS_NAME).describe('Canvas name'),
-        workspace_id: z.string().optional().describe('Create inside this shared workspace'),
+        workspace_id: z.string().optional().describe('Create inside this shared workspace (list_workspaces)'),
         folder_id: z.string().optional().describe('File it in this folder of the workspace (list_folders)'),
         agent_name: agentName.optional(),
       },
@@ -138,7 +163,7 @@ export function registerCanvasTools(server: McpServer, ctx: ToolContext): void {
       const home = workspace_id || folder ? null : await workspaces.personalCanvasHome(ownerId ?? '')
       if (home === 'ambiguous')
         return err(
-          'your workspaces keep every canvas (no personal canvases): pass workspace_id to say which one this goes in (list_canvases shows them)',
+          'your workspaces keep every canvas (no personal canvases): pass workspace_id to say which one this goes in (list_workspaces shows them)',
         )
       const workspaceId = workspace_id ?? folder?.workspaceId ?? home?.workspaceId
       if (workspaceId) {

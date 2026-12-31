@@ -584,4 +584,65 @@ describe('folders and groups', () => {
     expect((await admin.delete(ws(`/groups/${groupId}`))).status).toBe(200)
     expect(await roleOn(marketer, marketingCanvas)).toBe('view')
   })
+
+  it('list_workspaces exposes empty workspaces over MCP so agents can discover and populate them', async () => {
+    const ownerKey = (await (await owner.post('/api/agent-keys', { name: 'ws-list-owner' })).json()).secret
+    const outsiderKey = (await (await outsider.post('/api/agent-keys', { name: 'ws-list-outsider' })).json()).secret
+    const emptyId = (await (await owner.post('/api/workspaces', { name: 'Empty Space' })).json()).id as string
+
+    const ownerList = await mcpCall(ownerKey, 'list_workspaces', {})
+    expect(ownerList.isError, ownerList.text).toBe(false)
+    const ownerWorkspaces = JSON.parse(ownerList.text) as Record<string, unknown>[]
+    expect(ownerWorkspaces).toEqual(
+      expect.arrayContaining([
+        {
+          id: emptyId,
+          name: 'Empty Space',
+          role: 'owner',
+          active: true,
+          canvas_count: 0,
+          personal_canvases: 'allowed',
+        },
+        expect.objectContaining({ id: workspaceId, role: 'owner' }),
+      ]),
+    )
+
+    const canvases = await mcpCall(ownerKey, 'list_canvases', {})
+    const folders = await mcpCall(ownerKey, 'list_folders', {})
+    expect(canvases.isError, canvases.text).toBe(false)
+    expect(folders.isError, folders.text).toBe(false)
+    expect(canvases.text).not.toContain(emptyId)
+    expect(folders.text).not.toContain(emptyId)
+
+    const outsiderList = await mcpCall(outsiderKey, 'list_workspaces', {})
+    expect(outsiderList.isError, outsiderList.text).toBe(false)
+    expect(JSON.parse(outsiderList.text)).toEqual([])
+
+    const marketerList = await mcpCall(marketerKey, 'list_workspaces', {})
+    expect(marketerList.isError, marketerList.text).toBe(false)
+    const marketerWorkspaces = JSON.parse(marketerList.text) as { id: string; role: string }[]
+    expect(marketerWorkspaces).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: workspaceId, role: 'member' })]),
+    )
+    expect(marketerWorkspaces.map((w) => w.id)).not.toContain(emptyId)
+
+    const folderRes = await mcpCall(ownerKey, 'create_folder', { name: 'First folder', workspace_id: emptyId })
+    expect(folderRes.isError, folderRes.text).toBe(false)
+    const folder = JSON.parse(folderRes.text) as { id: string; workspace_id: string }
+    expect(folder.workspace_id).toBe(emptyId)
+
+    const canvasRes = await mcpCall(ownerKey, 'create_canvas', {
+      name: 'First canvas',
+      workspace_id: emptyId,
+      folder_id: folder.id,
+    })
+    expect(canvasRes.isError, canvasRes.text).toBe(false)
+    expect(JSON.parse(canvasRes.text)).toMatchObject({ workspace_id: emptyId, folder_id: folder.id })
+
+    const afterList = await mcpCall(ownerKey, 'list_workspaces', {})
+    expect(afterList.isError, afterList.text).toBe(false)
+    expect(JSON.parse(afterList.text)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: emptyId, canvas_count: 1 })]),
+    )
+  })
 })

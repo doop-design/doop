@@ -144,26 +144,27 @@ state, **X** reaches outside Doop (a third-party service, the person's connected
 | `report_issue`   | Tells the Doop team where Doop got in the way                  | X    |
 | `share_feedback` | Ideas, improvements and praise for the Doop team               | X    |
 
-### Canvases and pages (16)
+### Canvases and pages (17)
 
-| Tool                   | What it does                                                                   | Kind |
-| ---------------------- | ------------------------------------------------------------------------------ | ---- |
-| `list_canvases`        | Canvases this account can open                                                 | R    |
-| `get_profile`          | The connected account's id and name                                            | R    |
-| `list_folders`         | Workspace folders this account can open, with its role in each                 | R    |
-| `create_canvas`        | Makes a canvas, personal, in a workspace, or in one of its folders             | W    |
-| `update_canvas`        | Renames the canvas                                                             | W    |
-| `duplicate_canvas`     | Copies a design using the dashboard’s access and placement rules               | W    |
-| `move_canvas`          | Files a canvas in a folder or transfers it to a workspace or personal space    | W    |
-| `delete_canvas`        | Deletes a canvas for good; takes its exact name as well as its id              | W    |
-| `create_folder`        | Adds a workspace folder, or a subfolder under `parent_id`                      | W    |
-| `update_folder`        | Renames a folder                                                               | W    |
-| `delete_folder`        | Deletes a folder that holds no canvases or subfolders                          | W    |
-| `get_canvas`           | Pages, frame summaries, components, tokens, fonts, guidelines, notes (no HTML) | R    |
-| `set_canvas_pages`     | Saves the ordered page list: rename, reorder, delete                           | W    |
-| `create_canvas_page`   | Adds an empty page                                                             | W    |
-| `set_page_background`  | Sets or clears a page's paper colour                                           | W    |
-| `set_canvas_thumbnail` | Picks the frame that previews the canvas                                       | W    |
+| Tool                   | What it does                                                                    | Kind |
+| ---------------------- | ------------------------------------------------------------------------------- | ---- |
+| `list_canvases`        | Canvases this account can open                                                  | R    |
+| `list_workspaces`      | Workspaces this account belongs to (including empty ones), with role and policy | R    |
+| `get_profile`          | The connected account's id and name                                             | R    |
+| `list_folders`         | Workspace folders this account can open, with its role in each                  | R    |
+| `create_canvas`        | Makes a canvas, personal, in a workspace, or in one of its folders              | W    |
+| `update_canvas`        | Renames the canvas                                                              | W    |
+| `duplicate_canvas`     | Copies a design using the dashboard’s access and placement rules                | W    |
+| `move_canvas`          | Files a canvas in a folder or transfers it to a workspace or personal space     | W    |
+| `delete_canvas`        | Deletes a canvas for good; takes its exact name as well as its id               | W    |
+| `create_folder`        | Adds a workspace folder, or a subfolder under `parent_id`                       | W    |
+| `update_folder`        | Renames a folder                                                                | W    |
+| `delete_folder`        | Deletes a folder that holds no canvases or subfolders                           | W    |
+| `get_canvas`           | Pages, frame summaries, components, tokens, fonts, guidelines, notes (no HTML)  | R    |
+| `set_canvas_pages`     | Saves the ordered page list: rename, reorder, delete                            | W    |
+| `create_canvas_page`   | Adds an empty page                                                              | W    |
+| `set_page_background`  | Sets or clears a page's paper colour                                            | W    |
+| `set_canvas_thumbnail` | Picks the frame that previews the canvas                                        | W    |
 
 ### Frames (12)
 
