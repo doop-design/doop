@@ -38,8 +38,8 @@ function shell(status: { url: string; defaultUrl: string; custom: boolean }, cho
 
 async function openSettings() {
   await act(async () => root.render(<ServerSettings />))
-  const cog = document.querySelector<HTMLButtonElement>('button[aria-label="Server settings"]')!
-  await act(async () => cog.click())
+  const trigger = container.querySelector<HTMLButtonElement>('button')!
+  await act(async () => trigger.click())
   return document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!
 }
 
@@ -73,9 +73,31 @@ describe('the desktop server bridge', () => {
 })
 
 describe('the sign-in screen’s server settings', () => {
-  it('draws no cog in a browser', async () => {
+  it('draws no server control in a browser', async () => {
     await act(async () => root.render(<ServerSettings />))
     expect(container.innerHTML).toBe('')
+  })
+
+  it('labels the server switcher clearly on default and custom servers', async () => {
+    shell({ url: 'https://doop.design', defaultUrl: 'https://doop.design', custom: false }, () => false)
+    await act(async () => root.render(<ServerSettings />))
+    expect(container.textContent).toContain('Use a self-hosted server')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    shell({ url: 'https://doop.example.com', defaultUrl: 'https://doop.design', custom: true }, () => false)
+    await act(async () => root.render(<ServerSettings />))
+    expect(container.textContent).toContain('Server: doop.example.com')
+  })
+
+  it('keeps the server switcher visible even if reading the current server fails', async () => {
+    const invoke = vi.fn(async () => {
+      throw new Error('bridge error')
+    })
+    g.__DOOP_SERVER_CHOOSE__ = true
+    g.__TAURI__ = { core: { invoke } }
+    await act(async () => root.render(<ServerSettings />))
+    expect(container.textContent).toContain('Use a self-hosted server')
   })
 
   it('opens on the current server and hands the typed address to the shell', async () => {

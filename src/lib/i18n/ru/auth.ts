@@ -78,6 +78,8 @@ export const auth: Catalog['auth'] = {
     'Doop завершит подключение для аккаунта, открытого в приложении. После этого вкладку можно закрыть.',
   desktopConnectFailed: 'Не удалось передать подключение в Doop. Вернитесь в приложение и попробуйте снова.',
   serverSettings: 'Настройки сервера',
+  serverConnectSelfHosted: 'Использовать свой сервер',
+  serverCurrent: 'Сервер: {host}',
   serverTitle: 'Сервер Doop',
   serverLede: 'Приложение подключено к {host}. Для своего сервера Doop укажите другой адрес.',
   serverLedeLoading: 'Введите адрес сервера Doop для этого приложения.',

@@ -232,3 +232,53 @@ describe('sign-in policy', () => {
     expect(oauthStarts).toHaveLength(0)
   })
 })
+
+describe('desktop server switcher on the sign-in screen', () => {
+  type Bridge = { __DOOP_SERVER_CHOOSE__?: boolean; __TAURI__?: unknown }
+  const g = globalThis as Bridge
+
+  afterEach(() => {
+    delete g.__DOOP_SERVER_CHOOSE__
+    delete g.__TAURI__
+  })
+
+  it('shows the self-hosted server control in the desktop shell and hides it in browsers', async () => {
+    await open()
+    expect(buttonLabels()).not.toContain('Use a self-hosted server')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    g.__DOOP_SERVER_CHOOSE__ = true
+    g.__TAURI__ = {
+      core: {
+        invoke: vi.fn(async (command: string) => {
+          if (command === 'server_status') {
+            return { url: 'https://doop.design', defaultUrl: 'https://doop.design', custom: false }
+          }
+          return false
+        }),
+      },
+    }
+    await open()
+    expect(buttonLabels()).toContain('Use a self-hosted server')
+  })
+
+  it('keeps the server switcher visible during SSO auto-redirect', async () => {
+    g.__DOOP_SERVER_CHOOSE__ = true
+    g.__TAURI__ = {
+      core: {
+        invoke: vi.fn(async (command: string) => {
+          if (command === 'server_status') {
+            return { url: 'https://doop.design', defaultUrl: 'https://doop.design', custom: false }
+          }
+          return false
+        }),
+      },
+    }
+    vi.spyOn(location, 'assign').mockImplementation(() => {})
+    loginConfig = { ...DEFAULT_LOGIN, enabled: true, displayName: 'Zitadel', ssoAutoRedirect: true }
+    await open()
+    await settle(() => buttonLabels().includes('Sign in another way'))
+    expect(buttonLabels()).toContain('Use a self-hosted server')
+  })
+})
