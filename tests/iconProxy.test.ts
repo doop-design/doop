@@ -124,7 +124,7 @@ describe('icons from Doop', () => {
 
   it('reads a Doop icon URL in-process for exports, and ignores other addresses', async () => {
     vi.stubGlobal('fetch', async () => svgResponse())
-    const svg = await hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/lucide/star.svg?color=%23111`))
+    const svg = await hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/tabler/star.svg?color=%23111`))
     expect(svg?.toString()).toBe(SVG)
     expect(hostedIconSvg(new URL('https://example.com/icons/lucide/star.svg'))).toBeUndefined()
     expect(hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/a/abc.png`))).toBeUndefined()
@@ -162,13 +162,40 @@ describe('icons from Doop', () => {
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 12h16"/></svg>'
     const fetch = vi.fn(async () => svgResponse(strokedSvg))
     vi.stubGlobal('fetch', fetch)
-    expect(upstreamFor('lucide', 'wallet.svg', { stroke: '1.75' })).toBe('https://api.iconify.design/lucide/wallet.svg')
-    const res = await call('lucide', 'wallet.svg', { stroke: '1.75' })
+    expect(upstreamFor('tabler', 'wallet.svg', { stroke: '1.75' })).toBe('https://api.iconify.design/tabler/wallet.svg')
+    const res = await call('tabler', 'wallet.svg', { stroke: '1.75' })
     expect(res.status).toBe(200)
     expect(res.body?.toString()).toContain('stroke-width="1.75"')
-    const inProcess = await hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/lucide/wallet.svg?stroke=1.5`))
+    const inProcess = await hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/tabler/wallet.svg?stroke=1.5`))
     expect(inProcess?.toString()).toContain('stroke-width="1.5"')
     /* single cached upstream fetch regardless of stroke overrides */
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('serves lucide icons locally from lucide-react with zero upstream fetches', async () => {
+    const fetch = vi.fn(async () => svgResponse())
+    vi.stubGlobal('fetch', fetch)
+    const names = [
+      'plus',
+      'search',
+      'folder-open',
+      'archive',
+      'file-text',
+      'wallet',
+      'chevrons-up-down',
+      'panel-left-close',
+    ]
+    for (const name of names) {
+      const res = await call('lucide', `${name}.svg`, { stroke: '1.75' })
+      expect(res.status).toBe(200)
+      const body = res.body?.toString() ?? ''
+      expect(body).toContain('<svg xmlns="http://www.w3.org/2000/svg"')
+      expect(body).toContain('stroke-width="1.75"')
+    }
+    const inProcess = await hostedIconSvg(
+      new URL(`${env.BETTER_AUTH_URL}/icons/iconify/lucide/panel-left-close.svg?stroke=1.5`),
+    )
+    expect(inProcess?.toString()).toContain('stroke-width="1.5"')
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

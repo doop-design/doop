@@ -66,15 +66,15 @@ const settle = () => vi.advanceTimersByTimeAsync(1)
 describe('icons on frame writes', () => {
   it('points a created frame at Doop’s copies, slash and colon forms, and starts fetching them', async () => {
     const canvasId = store.createCanvas('icons', 'kevin').id
-    const html = `<img src="${HOTLINK}"><i style="mask:url(https://api.iconify.design/lucide:x.svg)"></i>`
+    const html = `<img src="${HOTLINK}"><i style="mask:url(https://api.iconify.design/tabler:x.svg)"></i>`
     const frame = actions.createFrame(canvasId, { name: 'Hero', html }, agent)!
     expect(store.getFrame(frame.id)!.html).toBe(
-      `<img src="${HOSTED}"><i style="mask:url(${env.BETTER_AUTH_URL}/icons/iconify/lucide/x.svg)"></i>`,
+      `<img src="${HOSTED}"><i style="mask:url(${env.BETTER_AUTH_URL}/icons/iconify/tabler/x.svg)"></i>`,
     )
     await settle()
     expect(fetched.sort()).toEqual([
-      'https://api.iconify.design/lucide/x.svg',
       'https://api.iconify.design/mdi/home.svg?color=%23ff0000&height=24',
+      'https://api.iconify.design/tabler/x.svg',
     ])
   })
 

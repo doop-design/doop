@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express'
 import { env } from '../env.ts'
 import { hostedCopies, sendCopy } from './hostedCopies.ts'
+import { hasLocalLucide, localLucideSvg } from './localLucide.ts'
 import { hostIconLinks } from '../../shared/hostedIcons.ts'
 import { ICON_STROKE_RE, parseDoopIcons } from '../../shared/iconTag.ts'
 
@@ -108,6 +109,10 @@ export function hostedIconSvg(src: URL): Promise<Buffer | null> | undefined {
   const query = Object.fromEntries(src.searchParams)
   const upstream = upstreamFor(match[1]!, match[2]!, query)
   if (!upstream) return Promise.resolve(null)
+  if (match[1] === 'lucide') {
+    const local = localLucideSvg(match[2]!.slice(0, -4), query)
+    if (local) return Promise.resolve(local)
+  }
   const stroke = strokeParam(query)
   return iconSvg(upstream).then((buf) => (buf && stroke ? applyStrokeWidth(buf, stroke) : buf))
 }
@@ -117,6 +122,13 @@ export async function serveIcon(req: Request, res: Response) {
   const query = req.query as Record<string, unknown>
   const upstream = upstreamFor(prefix, file, query)
   if (!upstream) return res.status(404).end()
+  if (prefix === 'lucide') {
+    const local = localLucideSvg(file.slice(0, -4), query)
+    if (local) {
+      await sendCopy(res, Promise.resolve({ body: local, mime: 'image/svg+xml' }), 'public, max-age=604800')
+      return
+    }
+  }
   const stroke = strokeParam(query)
   const fetched = stroke
     ? icons.get(upstream).then((entry) => (entry ? { ...entry, body: applyStrokeWidth(entry.body, stroke) } : null))
@@ -161,6 +173,7 @@ export function warmHostedIcons(html: string, iconPack?: string | null): void {
   if (hasLinks) {
     for (const [, prefix, file, query] of html.matchAll(HOSTED_LINK)) {
       if (warmQueue.size >= MAX_WARM_QUEUE) break
+      if (prefix === 'lucide' && hasLocalLucide(file!.slice(0, -4))) continue
       const params = new URLSearchParams((query ?? '').slice(1).replace(/&amp;/gi, '&'))
       const upstream = upstreamFor(prefix!, file!, Object.fromEntries(params))
       if (upstream) warmQueue.add(upstream)
@@ -169,6 +182,7 @@ export function warmHostedIcons(html: string, iconPack?: string | null): void {
   if (hasTags) {
     for (const item of parseDoopIcons(html, iconPack)) {
       if (warmQueue.size >= MAX_WARM_QUEUE) break
+      if (item.prefix === 'lucide' && hasLocalLucide(item.icon)) continue
       const upstream = upstreamFor(item.prefix, `${item.icon}.svg`, {})
       if (upstream) warmQueue.add(upstream)
     }
