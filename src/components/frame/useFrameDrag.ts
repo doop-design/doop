@@ -28,6 +28,7 @@ import { replayWithKeys, snapBypassHeld, swallowAltKeyupOnce } from '../../lib/k
 import { standaloneSelector } from '../../lib/layerEdits'
 import { framePageId } from '../../../shared/pages'
 import { currentPageCanvas } from '../../lib/pages'
+import { expandDragSelectionWithSections } from '../../lib/sections'
 import { snapFrame } from '../../lib/snap'
 import { useStore } from '../../lib/store'
 import { tellEditFailed } from '../../lib/tellEditFailed'
@@ -166,12 +167,14 @@ export function useFrameDrag({
     let last = { x: start.x, y: start.y }
     const stage = e.currentTarget.closest('.stage')
     if (altHeld) setDuping(true)
-    /* a move carries every selected frame along (locked ones stay put — a
-       Layers-panel selection may hold one); a resize is this frame only */
+    /* a move carries every selected frame along, plus unlocked frames inside
+       selected unlocked sections (locked ones stay put — a Layers-panel
+       selection may hold one); a resize is this frame only */
     const frames = currentPageCanvas()?.frames ?? []
     const selectedIds = mode === 'move' ? useStore.getState().selectedIds : [frame.id]
+    const dragIds = new Set(mode === 'move' ? expandDragSelectionWithSections(frames, selectedIds) : selectedIds)
     const group = frames
-      .filter((f) => selectedIds.includes(f.id) && !f.locked)
+      .filter((f) => dragIds.has(f.id) && !f.locked)
       .map((f) => ({ id: f.id, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
     const groupIds = new Set(group.map((g) => g.id))
     const world = stage?.querySelector('.world') ?? null

@@ -18,6 +18,7 @@ import { FollowFrame } from './FollowFrame'
 import { CommentThreadLayer, FrameLabelLayer, FramePopoverLayer } from './FrameLabelLayer'
 import { GhostFrames } from './GhostFrames'
 import { MeasureOverlay } from './MeasureOverlay'
+import { MultiSelectBar } from './MultiSelectBar'
 import { pixelGridLines } from './PixelGrid'
 import { PrototypeAnchorPreview } from './PrototypeAnchorPreview'
 import { PrototypeOverlay } from './PrototypeOverlay'
@@ -223,6 +224,7 @@ export function Stage({
         hidden={uiHidden || hideTools}
         panelShortcuts={panelShortcuts}
       />
+      <MultiSelectBar hidden={uiHidden || hideTools} />
       <ZoomControls
         labelRef={zoomLabelRef}
         hidden={uiHidden || hideTools}

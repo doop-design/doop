@@ -184,4 +184,26 @@ export const stage: Catalog['stage'] = {
   posthogNoRageClicks:
     'За {days} дн. PostHog не зафиксировал раздражённых кликов на странице {page} при близкой ширине экрана',
   posthogHeatmapFailed: 'Не удалось загрузить тепловую карту PostHog',
+
+  /* панель множественного выбора, секции и быстрое переключение темы */
+  multiSelectToolbar: 'Действия с выделением',
+  multiSelectCount: 'Выбрано: {count}',
+  alignLeft: 'Выровнять по левому краю',
+  alignCenter: 'Выровнять по центру по горизонтали',
+  alignRight: 'Выровнять по правому краю',
+  alignTop: 'Выровнять по верхнему краю',
+  alignMiddle: 'Выровнять по центру по вертикали',
+  alignBottom: 'Выровнять по нижнему краю',
+  distributeHorizontal: 'Распределить по горизонтали',
+  distributeVertical: 'Распределить по вертикали',
+  distributeHint: 'Выберите 3 или более фреймов для распределения',
+  tidyGrid: 'Упорядочить сеткой',
+  wrapInSection: 'Обернуть в секцию',
+  sectionName: 'Секция',
+  sectionCreateFailed: 'Не удалось создать секцию. Попробуйте снова.',
+  quickThemeToggle: 'Переключить тему выбранного фрейма ({next})',
+  quickThemeDefault: 'по умолчанию',
+  quickThemeDark: 'тёмная',
+  quickThemeLight: 'светлая',
+  quickThemeNoFrames: 'Выберите фрейм, чтобы переключить тему',
 }

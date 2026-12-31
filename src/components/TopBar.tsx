@@ -7,6 +7,7 @@ import { Input } from './ui/input'
 import { Tooltip } from './ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
+import { QuickThemeToggle } from './QuickThemeToggle'
 
 const topBarVariants = cva('z-40 flex flex-none items-center', {
   variants: {
@@ -40,9 +41,21 @@ const topBarVariants = cva('z-40 flex flex-none items-center', {
 export function TopBar({
   className,
   variant,
+  children,
   ...props
 }: React.ComponentProps<'div'> & VariantProps<typeof topBarVariants>) {
-  return <div data-slot="top-bar" className={cn(topBarVariants({ variant, className }))} {...props} />
+  const showQuickTheme = variant === 'canvas' || variant === 'docked'
+  return (
+    <div data-slot="top-bar" className={cn(topBarVariants({ variant, className }))} {...props}>
+      {children}
+      {showQuickTheme && (
+        <QuickThemeToggle
+          docked={variant === 'docked'}
+          className={variant === 'docked' ? barPillIconBtn : barIconBtn}
+        />
+      )}
+    </div>
+  )
 }
 
 /** The Doop mark at the left edge: the way back to the level above. */
