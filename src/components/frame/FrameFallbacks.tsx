@@ -1,4 +1,5 @@
 import type { Frame } from '../../../shared/types'
+import { useCamera } from '../../lib/camera'
 import { useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
 import { ErrorFallback } from '../ui/error-boundary'
@@ -19,8 +20,18 @@ export function HiddenFrameView({ frame, stack }: { frame: Frame; stack?: number
   if (!selected) return null
   return (
     <div
+      data-frame-fallback=""
       className="pointer-events-none absolute"
-      style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, zIndex: stack }}
+      style={
+        {
+          '--zoom': useCamera.getState().viewport.zoom,
+          left: frame.x,
+          top: frame.y,
+          width: frame.width,
+          height: frame.height,
+          zIndex: stack,
+        } as React.CSSProperties
+      }
     >
       <div
         className={cn(
@@ -43,8 +54,18 @@ export function FrameFailed({ frame, stack, retry }: { frame: Frame; stack?: num
   return (
     <div
       data-frame-failed
+      data-frame-fallback=""
       className="absolute grid place-items-center border border-dashed border-line bg-surface"
-      style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, zIndex: stack }}
+      style={
+        {
+          '--zoom': useCamera.getState().viewport.zoom,
+          left: frame.x,
+          top: frame.y,
+          width: frame.width,
+          height: frame.height,
+          zIndex: stack,
+        } as React.CSSProperties
+      }
     >
       <div className={cn('w-max', COUNTER_SCALE)} onPointerDown={(e) => e.stopPropagation()}>
         <ErrorFallback retry={retry} />

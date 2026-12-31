@@ -285,7 +285,12 @@ export async function waitForFrameZoom(page: Page, frameCount: number): Promise<
   await page.waitForFunction(
     (count) => {
       const stage = document.querySelector<HTMLElement>('.stage')!
-      const density = Math.ceil(Number(stage.style.getPropertyValue('--zoom')))
+      const density = Math.max(
+        1,
+        Math.ceil(
+          Number(document.querySelector<HTMLElement>('[data-zoom-root]')?.style.getPropertyValue('--zoom') || 1),
+        ),
+      )
       const docs = [...document.querySelectorAll<HTMLIFrameElement>('iframe[data-doop-frame]')]
       return (
         docs.length === count &&

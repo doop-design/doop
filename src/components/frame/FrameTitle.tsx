@@ -4,6 +4,7 @@ import { rotatedBounds } from '../../../shared/frameRotation'
 import type { Frame, Presence } from '../../../shared/types'
 import { sizeLabel } from '../../lib/elementResize'
 import { isGithubFrame, isGithubPlaceholder } from '../../lib/github'
+import { useCamera } from '../../lib/camera'
 import { useT } from '../../lib/i18n'
 import type { State } from '../../lib/store'
 import { isSyncedFrame } from '../../lib/sync'
@@ -78,13 +79,16 @@ export function FrameTitle({ frame, editors, stream, stack, cursor, onPointerDow
                editor chips drop their words and move to the front, so on a
                zoomed-out canvas it is the name and badges that get cut off */
       className="@container/title pointer-events-auto absolute bottom-full left-0 flex origin-bottom-left cursor-default select-none items-center gap-2 overflow-hidden whitespace-nowrap text-label/4.5 font-semibold text-ink-soft"
-      style={{
-        width: 'calc(100% * var(--zoom, 1))',
-        transform: `scale(calc(1 / var(--zoom, 1))) translateY(-${LABEL_GAP}px)`,
-        cursor,
-        /* the frame's place in the stack, while its wrapper gives it up */
-        zIndex: stack,
-      }}
+      style={
+        {
+          width: 'calc(100% * var(--frame-zoom, 1))',
+          transform: `scale(calc(1 / var(--frame-zoom, 1))) translateY(-${LABEL_GAP}px)`,
+          '--frame-zoom': useCamera.getState().viewport.zoom,
+          cursor,
+          /* the frame's place in the stack, while its wrapper gives it up */
+          zIndex: stack,
+        } as React.CSSProperties
+      }
       onPointerDown={onPointerDown}
       onPointerEnter={() => onHover(true)}
       onPointerLeave={() => onHover(false)}

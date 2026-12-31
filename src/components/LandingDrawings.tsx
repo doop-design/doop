@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef } from 'react'
 import { drawingElement, drawingInk } from '../lib/drawing'
 import { useLandings, type Landing } from '../lib/landings'
+import { useCamera } from '../lib/camera'
 import { usePaper } from '../lib/paper'
 import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
@@ -48,5 +49,12 @@ export function FrameLandings({ frameId }: { frameId: string }) {
 
 /** Their outlines, which the frame's edges do not cut off, as those of picked layers (`className`). */
 export function FrameLandingOutlines({ frameId, className }: { frameId: string; className: string }) {
-  return useLandings(frameId).map(({ id, box }) => <div key={id} className={className} style={box} />)
+  return useLandings(frameId).map(({ id, box }) => (
+    <div
+      key={id}
+      data-frame-landing-outline=""
+      className={className}
+      style={{ ...box, '--zoom': useCamera.getState().viewport.zoom } as React.CSSProperties}
+    />
+  ))
 }

@@ -1,4 +1,5 @@
 import { DEFAULT_BLEED_MM, printGuideInsets } from '../../../shared/printSizes'
+import { useCamera } from '../../lib/camera'
 import { useStore } from '../../lib/store'
 
 /** On a frame drawn at a paper size plus bleed: the trim line where the
@@ -15,12 +16,24 @@ export function PrintGuides({ width, height }: { width: number; height: number }
       <div
         data-print-trim=""
         className="pointer-events-none absolute"
-        style={{ inset: insets.trim, outline: `${line} dashed rgba(236, 0, 140, 0.8)` }}
+        style={
+          {
+            '--zoom': useCamera.getState().viewport.zoom,
+            inset: insets.trim,
+            outline: `${line} dashed rgba(236, 0, 140, 0.8)`,
+          } as React.CSSProperties
+        }
       />
       <div
         data-print-safe=""
         className="pointer-events-none absolute"
-        style={{ inset: insets.safe, outline: `${line} dashed rgba(0, 174, 239, 0.55)` }}
+        style={
+          {
+            '--zoom': useCamera.getState().viewport.zoom,
+            inset: insets.safe,
+            outline: `${line} dashed rgba(0, 174, 239, 0.55)`,
+          } as React.CSSProperties
+        }
       />
     </>
   )

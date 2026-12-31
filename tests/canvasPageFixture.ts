@@ -127,7 +127,10 @@ export async function pageOpened(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     const stage = document.querySelector<HTMLElement>('.stage')
     if (!stage || document.querySelector('[data-page-cover]') || stage.matches(':active-view-transition')) return false
-    const density = Math.max(1, Math.ceil(Number(stage.style.getPropertyValue('--zoom'))))
+    const density = Math.max(
+      1,
+      Math.ceil(Number(document.querySelector<HTMLElement>('[data-zoom-root]')?.style.getPropertyValue('--zoom') || 1)),
+    )
     const inView = [...document.querySelectorAll<HTMLIFrameElement>('.world iframe[data-doop-frame]')]
     return inView.every((el) => Number(el.style.zoom || 1) === density)
   })

@@ -2,6 +2,7 @@ import { partSelection } from '../../lib/partStyles'
 import { linkedLayers } from '../../lib/layerTargets'
 import type { FrameLayerProps } from './frameLayerProps'
 import type { ReactNode } from 'react'
+import { useCamera } from '../../lib/camera'
 import type { Frame } from '../../../shared/types'
 import { ImageCropEditor } from '../ImageCropEditor'
 import { PathEditor } from '../PathEditor'
@@ -79,11 +80,18 @@ export function FrameOverlays({
   const hoverRect =
     hover && hover.selector === shellSel ? { x: 0, y: 0, width: frame.width, height: frame.height } : hover?.rect
 
+  /* the chrome that reads --zoom exists only while the frame is picked, hovered, flashing, linked or resized */
+  const chromeNeedsZoom =
+    selected || !!hover || !!flash || frameCommentHover || linkHovered || resizing || elementMove.moving || !!shape
   return (
     <div
       data-frame-chrome=""
+      data-zoom-chrome={chromeNeedsZoom ? '' : undefined}
       className="pointer-events-none absolute inset-0"
-      style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
+      style={{
+        ...(chromeNeedsZoom ? { '--zoom': useCamera.getState().viewport.zoom } : null),
+        zIndex: lifted ? SELECTION_CHROME_Z : undefined,
+      }}
     >
       <PrintGuides width={frame.width} height={frame.height} />
       {/* the frame's selection ring (not over an agent's stream, which has

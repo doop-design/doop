@@ -90,6 +90,7 @@ export function FrameSurface({
       ? imageDrag
       : null
   const surfaceCursor = duping || (dupKeyHeld && !editing) ? DUP_CURSOR : linkHovered ? 'pointer' : undefined
+  const zoom = useCamera.getState().viewport.zoom
   /* The browser may show the frame document's cursor rather than the
      surface's (a link's hand under the shield), so the document wears the
      cursor the surface shows: its own (the hand over a followable link, the
@@ -117,27 +118,27 @@ export function FrameSurface({
             <div
               data-drawing-drop-target={dropTarget.frame.id}
               className="absolute bg-brand/10 [box-shadow:0_0_0_calc(2px/var(--zoom,1))_var(--brand)]"
-              style={{
-                left: dropTarget.frame.x,
-                top: dropTarget.frame.y,
-                width: dropTarget.frame.width,
-                height: dropTarget.frame.height,
-              }}
+              style={
+                {
+                  '--zoom': useCamera.getState().viewport.zoom,
+                  left: dropTarget.frame.x,
+                  top: dropTarget.frame.y,
+                  width: dropTarget.frame.width,
+                  height: dropTarget.frame.height,
+                } as React.CSSProperties
+              }
             />
           </div>,
           dropTarget.world,
         )}
       <div
         data-frame-surface=""
+        data-frame-editor={remoteEditor ? '' : undefined}
         ref={surfaceRef}
         className={cn(
           /* a standalone shape's stroke spills past its box */
           'absolute inset-0',
           (!standalone || imageShown) && 'overflow-hidden',
-          /* the white a design without a background sits on, one screen
-                 pixel in from the edge: painted to the edge, it showed past the
-                 scaled iframe's antialiased edge as a light seam */
-          !standalone && "before:absolute before:inset-[calc(1px/var(--zoom,1))] before:bg-white before:content-['']",
           /* Select keeps the arrow, like Figma: the frame is a thing to
                  point at, not a handle. The Hand tool's grab and the Comment
                  tool's bubble come from the Stage, which overrides every
@@ -150,7 +151,7 @@ export function FrameSurface({
           !standalone &&
             !dragging &&
             !selected &&
-            'hover:shadow-[0_0_0_calc(1px/var(--zoom,1))_color-mix(in_srgb,var(--brand)_55%,transparent)]',
+            'hover:shadow-[0_0_0_calc(1px/var(--frame-zoom,1))_color-mix(in_srgb,var(--brand)_55%,transparent)]',
           editing && 'cursor-text',
           !streaming &&
             remoteEditor &&
@@ -160,8 +161,8 @@ export function FrameSurface({
         /* a remote editor's ring has the selection ring's geometry: two
                screen pixels straddling the frame's edge at every zoom */
         style={{
-          outlineWidth: 'calc(2px / var(--zoom, 1))',
-          outlineOffset: 'calc(-1px / var(--zoom, 1))',
+          outlineWidth: `calc(2px / ${zoom})`,
+          outlineOffset: `calc(-1px / ${zoom})`,
           cursor: surfaceCursor,
           /* only while selected, when the wrapper gives up its place: inside
                  an unselected frame's own stacking context a z-index here would
@@ -178,6 +179,9 @@ export function FrameSurface({
           void enterElementEdit(designPoint(e, e.currentTarget, frame.rotation))
         }}
         onPointerMove={onPointerMove}
+        onPointerEnter={(e) => {
+          e.currentTarget.style.setProperty('--frame-zoom', String(useCamera.getState().viewport.zoom))
+        }}
         onPointerLeave={(event) => {
           cancelLink()
           /* Space and middle-button pans capture the pointer on the stage.
@@ -186,6 +190,16 @@ export function FrameSurface({
           leaveHover()
         }}
       >
+        {/* the white a design without a background sits on, one screen
+                   pixel in from the edge: painted to the edge, it showed past the
+                   scaled iframe's antialiased edge as a light seam */}
+        {!standalone && (
+          <div
+            data-frame-backdrop=""
+            className="pointer-events-none absolute bg-white"
+            style={{ inset: `calc(1px / ${zoom})` }}
+          />
+        )}
         {imageShown && (
           /* a resized image drawn here while its own document waits: the same
                  picture in the same box, laid out by the surface at once */

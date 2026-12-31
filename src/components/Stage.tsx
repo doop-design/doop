@@ -178,27 +178,35 @@ export function Stage({
                   <FrameStack layoutZoom={layoutZoom} onFollowLink={followFrameLink} onDrawn={framesDrawn} />
                 </FramePopoverLayer.Provider>
               </FrameLabelLayer.Provider>
-              <GhostFrames />
-              <FlowOverlay />
-              <GuideLines stage={ref} />
-              <PrototypeOverlay />
-              <PrototypeAnchorPreview />
-              {clientIntegrations.map(({ id, StageOverlay }) => StageOverlay && <StageOverlay key={id} />)}
-              <SnapGuides />
-              <MeasureOverlay />
-              <CanvasComments composeAt={composeAt} onComposeDone={dismissCompose} />
-              {/* a frame's comment composer and text formatting bar, in world
+              {/* the camera zoom for every overlay, inherited once here instead of
+                    from the stage, so a zoom step never restyles the frames */}
+              <div className="contents" data-zoom-root>
+                <GhostFrames />
+                <FlowOverlay />
+                <GuideLines stage={ref} />
+                <PrototypeOverlay />
+                <PrototypeAnchorPreview />
+                {clientIntegrations.map(({ id, StageOverlay }) => StageOverlay && <StageOverlay key={id} />)}
+                <SnapGuides />
+                <MeasureOverlay />
+                <CanvasComments composeAt={composeAt} onComposeDone={dismissCompose} />
+                {/* a frame's comment composer and text formatting bar, in world
                     coords (FramePopoverLayer): above the overlays before it, so a
                     prototype connector never runs across the field being typed in */}
-              <div data-comment-ui className="pointer-events-none absolute top-0 left-0 z-[9]" ref={setPopoverLayer} />
-              {showCursors && <Cursors />}
-              {drawing.preview}
-              {marquee && (
                 <div
-                  className="pointer-events-none absolute bg-brand/10 [box-shadow:inset_0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
-                  style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }}
+                  data-comment-ui
+                  className="pointer-events-none absolute top-0 left-0 z-[9]"
+                  ref={setPopoverLayer}
                 />
-              )}
+                {showCursors && <Cursors />}
+                {drawing.preview}
+                {marquee && (
+                  <div
+                    className="pointer-events-none absolute bg-brand/10 [box-shadow:inset_0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
+                    style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }}
+                  />
+                )}
+              </div>
             </CommentThreadLayer.Provider>
           </div>
           {/* the selected frame's size badge, in screen px (FrameLabelLayer); after
@@ -206,7 +214,7 @@ export function Stage({
           <div className="pointer-events-none absolute inset-0" ref={bindLabelLayer} />
           {/* an open comment thread, in screen px above the badges, so no
                 badge covers it; CommentPin keeps it on its pin */}
-          <div data-comment-ui className="pointer-events-none absolute inset-0" ref={setThreadLayer} />
+          <div data-comment-ui data-zoom-layer className="pointer-events-none absolute inset-0" ref={setThreadLayer} />
           {covered && (
             <div data-page-cover className="pointer-events-none absolute inset-0 bg-canvas" style={paperStyle(paper)} />
           )}

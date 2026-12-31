@@ -5,6 +5,7 @@ import { FRAME_COMMENT_SELECTOR, isElementComment, elementCommentPosition } from
 import { elementIdSelector } from '../../../shared/elementId'
 import { api, errorMessage, noticeFailure } from '../../lib/api'
 import type { FrameSession } from '../../lib/frameSession'
+import { useCamera } from '../../lib/camera'
 import { useT } from '../../lib/i18n'
 import { posthog } from '../../lib/posthog'
 import { useStore } from '../../lib/store'
@@ -33,8 +34,15 @@ interface FrameCommentsProps {
 /** Pins live in frame coordinates. The composer and formatting bar share the Stage's popover layer. */
 export function FrameComments({ frame, session, openThread, composer, editing, onComposed }: FrameCommentsProps) {
   const comments = useStore((s) => s.comments).filter((c) => c.frameId === frame.id)
+  const pinned = comments.some((c) => !c.parentId && !c.resolvedAt)
+  const needsZoom = pinned || editing || !!composer
   return (
-    <div data-comment-ui className="pointer-events-none absolute inset-0">
+    <div
+      data-comment-ui
+      data-frame-comments={needsZoom ? '' : undefined}
+      className="pointer-events-none absolute inset-0"
+      style={needsZoom ? ({ '--zoom': useCamera.getState().viewport.zoom } as React.CSSProperties) : undefined}
+    >
       {/* only thread roots get a pin; replies live inside the root's popover */}
       {comments
         .filter((c) => !c.parentId && !c.resolvedAt)

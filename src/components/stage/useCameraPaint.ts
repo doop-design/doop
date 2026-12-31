@@ -3,6 +3,7 @@ import { useParkedFrames } from '../../hooks/use-parked-frames'
 import { useCamera, type Viewport } from '../../lib/camera'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutZoomFor, MAX_ZOOM } from '../../lib/layoutZoom'
 import { useStore } from '../../lib/store'
+import { pixelGridImage } from '../PixelGrid'
 import { visibleFrameZoom } from '../../lib/visibleFrameZoom'
 
 /* Chromium leaves k at 1 and sharpens each visible iframe independently.
@@ -60,6 +61,8 @@ export function useCameraPaint(ref: RefObject<HTMLDivElement | null>, canvasId: 
   /* Update transforms directly to avoid React work on every camera step. */
   useLayoutEffect(() => {
     let appliedZoom = 0
+    let appliedPixelGrid = -1
+    let appliedGridZoom = Number.NaN
     function apply(vp: Viewport) {
       const world = worldRef.current
       const stage = ref.current
@@ -68,8 +71,49 @@ export function useCameraPaint(ref: RefObject<HTMLDivElement | null>, canvasId: 
       /* a custom property inherits into every frame's chrome, so writing one
          on the stage restyles all of it: --zoom only when a zoom changed it */
       if (vp.zoom !== appliedZoom) {
-        stage.style.setProperty('--zoom', String(vp.zoom))
+        /* the camera zoom is not written on the stage: a custom property there
+           inherits into every frame and restyles all of its chrome on each step.
+           Only the elements that read it get it, each where it sits: the frame
+           name through a non-inherited property, the popover/overlay root once,
+           and per-chrome marks only while that chrome exists. */
+        const zoom = String(vp.zoom)
+        const px = Number(zoom)
+        for (const el of world.querySelectorAll<HTMLElement>('[data-frame-title]')) {
+          el.style.setProperty('--frame-zoom', zoom)
+        }
+        /* camera-relative marks are written as plain lengths, not through an
+           inherited custom property: only the element that reads one restyles */
+        for (const el of world.querySelectorAll<HTMLElement>('[data-frame-surface][data-frame-editor]')) {
+          el.style.outlineWidth = `calc(2px / ${px})`
+          el.style.outlineOffset = `calc(-1px / ${px})`
+        }
+        for (const el of world.querySelectorAll<HTMLElement>('[data-frame-surface]:hover')) {
+          el.style.setProperty('--frame-zoom', zoom)
+        }
+        for (const el of world.querySelectorAll<HTMLElement>('[data-frame-backdrop]')) {
+          el.style.inset = `calc(1px / ${px})`
+        }
+        for (const el of world.querySelectorAll<HTMLElement>(
+          '[data-zoom-chrome], [data-frame-comments], [data-print-trim], [data-print-safe], [data-frame-landing-outline], [data-drawing-drop-target], [data-frame-fallback], [data-path-editor]',
+        )) {
+          el.style.setProperty('--zoom', zoom)
+        }
+        world.querySelector<HTMLElement>('[data-zoom-root]')?.style.setProperty('--zoom', zoom)
+        for (const el of stage.querySelectorAll<HTMLElement>('[data-rulers], [data-zoom-layer]')) {
+          el.style.setProperty('--zoom', zoom)
+        }
+        labelLayerRef.current?.style.setProperty('--zoom', zoom)
         appliedZoom = vp.zoom
+      }
+      const showGrid = useStore.getState().viewOptions.pixelGrid && pixelGridOpacity(vp.zoom) > 0
+      if (!showGrid) {
+        appliedGridZoom = Number.NaN
+      } else if (vp.zoom !== appliedGridZoom) {
+        const grid = pixelGridImage(vp.zoom)
+        for (const el of world.querySelectorAll<HTMLElement>('[data-pixel-grid="frame"]')) {
+          el.style.backgroundImage = grid
+        }
+        appliedGridZoom = vp.zoom
       }
       /* Move the shared label layer once per pan instead of updating each label. */
       labelLayerRef.current?.style.setProperty('--vx', `${vp.x}px`)
@@ -77,14 +121,20 @@ export function useCameraPaint(ref: RefObject<HTMLDivElement | null>, canvasId: 
       const pixels = pixelGridRef.current
       if (pixels) {
         const opacity = useStore.getState().viewOptions.pixelGrid ? pixelGridOpacity(vp.zoom) : 0
-        pixels.hidden = opacity === 0
-        pixels.style.opacity = String(opacity)
-        /* the frames' own grids read the same fade */
-        stage.style.setProperty('--pixel-grid', String(opacity))
-        pixels.style.backgroundSize = `${vp.zoom}px ${vp.zoom}px`
-        const px = (((vp.x % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
-        const py = (((vp.y % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
-        pixels.style.transform = `translate(${px}px, ${py}px)`
+        if (pixels.hidden !== (opacity === 0)) pixels.hidden = opacity === 0
+        if (opacity !== appliedPixelGrid) {
+          pixels.style.opacity = String(opacity)
+          /* the frames' own grids read the same fade */
+          stage.style.setProperty('--pixel-grid', String(opacity))
+          appliedPixelGrid = opacity
+        }
+        /* a hidden grid paints nothing, so a camera step need not restyle it */
+        if (opacity > 0) {
+          pixels.style.backgroundSize = `${vp.zoom}px ${vp.zoom}px`
+          const px = (((vp.x % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
+          const py = (((vp.y % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
+          pixels.style.transform = `translate(${px}px, ${py}px)`
+        }
       }
       /* only on a change: rewriting the text replaces its node on every pan
          tick, and a node inserted anywhere re-runs `body:has(…)` rules */

@@ -350,6 +350,7 @@ export function PathEditor({
           className="pointer-events-none absolute top-0 left-0 z-30 overflow-visible"
           width={1}
           height={1}
+          style={{ '--zoom': useCamera.getState().viewport.zoom } as React.CSSProperties}
         >
           <g transform={`matrix(${matrix.join(' ')})`}>
             <path

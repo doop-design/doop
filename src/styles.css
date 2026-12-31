@@ -933,6 +933,12 @@ body[data-panel-resizing] * {
   }
 }
 
+/* the frame name's own zoom: non-inherited so a camera step restyles each name, not its children */
+@property --frame-zoom {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
 @property --beam-hue {
   syntax: '<angle>';
   inherits: true;

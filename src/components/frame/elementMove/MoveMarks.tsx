@@ -20,8 +20,15 @@ export function MoveMarks({ shown, layoutZoom }: { shown: MoveMarksShown; layout
       {drop &&
         createPortal(
           <div
+            data-zoom-chrome=""
             className="pointer-events-none absolute inset-0 z-40"
-            style={{ left: drop.corner.x, top: drop.corner.y }}
+            style={
+              {
+                '--zoom': useCamera.getState().viewport.zoom,
+                left: drop.corner.x,
+                top: drop.corner.y,
+              } as React.CSSProperties
+            }
           >
             {drop.at.reparent && (
               <div
@@ -47,7 +54,11 @@ export function MoveMarks({ shown, layoutZoom }: { shown: MoveMarksShown; layout
         )}
       {preview &&
         createPortal(
-          <div className="pointer-events-none absolute inset-0 z-40">
+          <div
+            data-zoom-chrome=""
+            className="pointer-events-none absolute inset-0 z-40"
+            style={{ '--zoom': useCamera.getState().viewport.zoom } as React.CSSProperties}
+          >
             {preview.target && (
               <div
                 data-drawing-drop-target={preview.target.id}
@@ -69,7 +80,11 @@ export function MoveMarks({ shown, layoutZoom }: { shown: MoveMarksShown; layout
         )}
       {copies &&
         createPortal(
-          <div className="pointer-events-none absolute inset-0 z-30">
+          <div
+            data-zoom-chrome=""
+            className="pointer-events-none absolute inset-0 z-30"
+            style={{ '--zoom': useCamera.getState().viewport.zoom } as React.CSSProperties}
+          >
             {copies.items.map((item, i) => (
               <Box key={i} rect={item.rect}>
                 <CopyDocument
