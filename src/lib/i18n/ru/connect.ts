@@ -5,6 +5,7 @@ export const connect: Catalog['connect'] = {
   blurbClaude: 'Добавить Doop в Claude',
   blurbChatgpt: 'Подключить в браузере',
   blurbCodex: 'ChatGPT для компьютера и Codex CLI',
+  blurbOpenCode: 'OpenCode TUI, веб и десктоп',
   blurbVibe: 'Vibe CLI и Vibe Desktop',
   blurbCursor: 'Добавить Doop в Cursor',
   otherClientName: 'Другой MCP-клиент',
@@ -75,6 +76,16 @@ export const connect: Catalog['connect'] = {
   codexSignInTitle: 'Войдите из Codex',
   codexSignInBody:
     'Откройте новый чат Codex. Если Doop запросит вход, войдите через настройки MCP. Для Codex CLI выполните команду ниже и подтвердите подключение в браузере.',
+  openCodeLede: 'Добавьте Doop из любого терминала, войдите и начните проектировать с OpenCode.',
+  openCodeAddTitle: 'Добавьте Doop в OpenCode',
+  openCodeAddBefore:
+    'Выполните это один раз в любой папке. Команда запишет сервер в глобальную конфигурацию, чтобы он был доступен во всех проектах; уберите ',
+  openCodeAddAfter: ', чтобы ограничить подключение текущим проектом. OpenCode 2 и новее.',
+  openCodeSignInTitle: 'Войдите из OpenCode',
+  openCodeSignInBefore: 'В OpenCode введите ',
+  openCodeSignInPick: ', выберите ',
+  openCodeSignInAfter:
+    '. Откроется вкладка браузера для подтверждения подключения; после этого запись будет показана как подключённая.',
   vibeLede: 'Добавьте Doop из приложения на компьютере и войдите, чтобы начать работу с Vibe.',
   vibeAddTitle: 'Добавить Doop в Vibe',
   vibeAddBody: 'Doop Desktop настроит Vibe автоматически. У Vibe CLI и Vibe Desktop общие настройки.',

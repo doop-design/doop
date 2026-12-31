@@ -5,6 +5,7 @@ export const connect: Catalog['connect'] = {
   blurbClaude: 'Adicione o Doop ao Claude',
   blurbChatgpt: 'Conecte pelo navegador',
   blurbCodex: 'ChatGPT desktop e Codex CLI',
+  blurbOpenCode: 'OpenCode TUI, web e desktop',
   blurbVibe: 'Vibe CLI e Vibe Desktop',
   blurbCursor: 'Adicione o Doop ao Cursor',
   otherClientName: 'Outro cliente MCP',
@@ -89,6 +90,17 @@ export const connect: Catalog['connect'] = {
   codexSignInTitle: 'Entre pelo Codex',
   codexSignInBody:
     'Abra um novo chat no Codex. Se o Doop pedir autenticação, entre pelas configurações de MCP dele. No Codex CLI, execute o comando abaixo e aprove a conexão no navegador.',
+
+  openCodeLede: 'Adicione o Doop por qualquer terminal, entre e comece a desenhar com o OpenCode.',
+  openCodeAddTitle: 'Adicione o Doop ao OpenCode',
+  openCodeAddBefore:
+    'Execute isto uma vez. Ele grava o servidor na sua configuração global, então todo projeto o recebe; remova ',
+  openCodeAddAfter: ' para limitá-lo ao projeto atual. O comando existe no OpenCode 2 e posteriores.',
+  openCodeSignInTitle: 'Entre pelo OpenCode',
+  openCodeSignInBefore: 'Dentro do OpenCode digite ',
+  openCodeSignInPick: ', escolha ',
+  openCodeSignInAfter:
+    '. Uma aba do navegador abre para você aprovar a conexão, e a entrada passa a mostrar conectado.',
 
   vibeLede: 'Adicione o Doop pelo app desktop, entre e comece a desenhar com o Vibe.',
   vibeAddTitle: 'Adicione o Doop ao Vibe',

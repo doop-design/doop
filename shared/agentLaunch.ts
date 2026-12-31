@@ -10,6 +10,7 @@ export type AgentLaunchKind =
   | 'chatgpt'
   | 'cursor'
   | 'codex'
+  | 'opencode'
   | 'vibe'
   | 'other'
 
@@ -25,7 +26,8 @@ export interface AgentLaunch {
 
 /* First match wins: Claude Code's and the desktop extension's names contain
    "Claude" too. Names as they reach Doop: "Claude Code (doop)", "Doop for
-   Claude Desktop", "Claude", "ChatGPT", "Cursor", "Codex", "Mistral Vibe". */
+   Claude Desktop", "Claude", "ChatGPT", "Cursor", "Codex", "OpenCode",
+   "Mistral Vibe". */
 const KINDS: ReadonlyArray<readonly [RegExp, AgentLaunchKind]> = [
   [/claude code/, 'claude-code'],
   [/claude desktop/, 'claude-desktop'],
@@ -33,6 +35,7 @@ const KINDS: ReadonlyArray<readonly [RegExp, AgentLaunchKind]> = [
   [/chatgpt/, 'chatgpt'],
   [/cursor/, 'cursor'],
   [/codex/, 'codex'],
+  [/opencode/, 'opencode'],
   [/mistral|(^|[^a-z])vibe([^a-z]|$)/, 'vibe'],
 ]
 
@@ -48,6 +51,7 @@ const LABELS: Record<AgentLaunchKind, string> = {
   chatgpt: 'ChatGPT',
   cursor: 'Cursor',
   codex: 'Codex',
+  opencode: 'OpenCode',
   vibe: 'Mistral Vibe',
   other: 'your agent',
 }
@@ -77,6 +81,9 @@ export function agentLaunch(clientName: string | undefined, prompt: string): Age
       return { ...base, url: `https://cursor.com/link/prompt?text=${q}` }
     case 'codex':
       return { ...base, command: `codex ${shellQuote(prompt)}` }
+    /* opencode.ai/docs/cli: `opencode run` takes the prompt as its argument */
+    case 'opencode':
+      return { ...base, command: `opencode run ${shellQuote(prompt)}` }
     /* Vibe has no deep link; the CLI takes the prompt as its argument */
     case 'vibe':
       return { ...base, command: `vibe ${shellQuote(prompt)}` }

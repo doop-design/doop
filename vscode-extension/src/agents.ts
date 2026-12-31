@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as vscode from 'vscode'
 import type { Auth } from './auth.ts'
+import { writeJsonEntry } from './mcpConfig.ts'
 import { withoutTable } from './toml.ts'
 import { canvasUrl, serverUrl } from './server.ts'
 
@@ -15,9 +16,9 @@ import { canvasUrl, serverUrl } from './server.ts'
    - This editor's own agent mode (Copilot and anything reading VS Code's MCP
      servers) gets it through the MCP server definition provider, live: it
      follows sign-in, sign-out and the server setting.
-   - Other agents (Claude Code, Codex, Cursor, Gemini CLI, Windsurf) read
-     their own config files. "Connect Coding Agents…" writes the `doop` entry
-     into the ones the person picks, and nothing else in those files. */
+   - Other agents (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, Windsurf)
+     read their own config files. "Connect Coding Agents…" writes the `doop`
+     entry into the ones the person picks, and nothing else in those files. */
 
 const SERVER_NAME = 'doop'
 
@@ -52,27 +53,6 @@ interface AgentTarget {
   /** this agent appears to be installed: its config folder exists */
   present: () => boolean
   write: (url: string, key: string) => Promise<void>
-}
-
-async function readJson(file: string): Promise<Record<string, unknown>> {
-  if (!existsSync(file)) return {}
-  const text = (await readFile(file, 'utf8')).trim()
-  if (!text) return {}
-  const parsed: unknown = JSON.parse(text)
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${file} is not a JSON object`)
-  return parsed as Record<string, unknown>
-}
-
-/** Sets `root[section].doop` and writes the file back, leaving everything else as it was. */
-async function writeJsonEntry(file: string, section: string, entry: Record<string, unknown>): Promise<void> {
-  const config = await readJson(file)
-  const servers = (config[section] && typeof config[section] === 'object' ? config[section] : {}) as Record<
-    string,
-    unknown
-  >
-  config[section] = { ...servers, [SERVER_NAME]: entry }
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
 }
 
 function claudeCli(args: string[]): Promise<void> {
@@ -130,7 +110,11 @@ function targets(): AgentTarget[] {
             () => false,
           )
         if (!viaCli)
-          await writeJsonEntry(join(home, '.claude.json'), 'mcpServers', { type: 'http', url, headers: headers(key) })
+          await writeJsonEntry(join(home, '.claude.json'), ['mcpServers', SERVER_NAME], {
+            type: 'http',
+            url,
+            headers: headers(key),
+          })
       },
     },
     {
@@ -141,12 +125,37 @@ function targets(): AgentTarget[] {
       write: (url, key) => writeCodex(join(home, '.codex', 'config.toml'), url, key),
     },
     {
+      id: 'opencode',
+      label: 'OpenCode',
+      file: join(home, '.config', 'opencode', 'opencode.json'),
+      present: () => existsSync(join(home, '.config', 'opencode')),
+      /* `mcp.servers`, not `mcpServers`: the flat 1.x shape validates on 2.x
+         and configures nothing, so a snippet that looks right silently does
+         nothing */
+      write: async (url, key) => {
+        const dir = join(home, '.config', 'opencode')
+        /* OpenCode takes the first of these that exists, so a file it does not
+           read is not the one to write; when that file is not opencode.json,
+           its CLI is the writer, since anything else we touch is ignored */
+        const winner = ['opencode.json', 'opencode.jsonc', '.opencode/opencode.json', '.opencode/opencode.jsonc'].find(
+          (name) => existsSync(join(dir, name)),
+        )
+        if (winner && winner !== 'opencode.json')
+          throw new Error(`run \`opencode mcp add doop --global --url ${url}\` instead: it edits ${winner}`)
+        await writeJsonEntry(join(dir, 'opencode.json'), ['mcp', 'servers', SERVER_NAME], {
+          type: 'remote',
+          url,
+          headers: headers(key),
+        })
+      },
+    },
+    {
       id: 'cursor',
       label: 'Cursor',
       file: join(home, '.cursor', 'mcp.json'),
       present: () => existsSync(join(home, '.cursor')),
       write: (url, key) =>
-        writeJsonEntry(join(home, '.cursor', 'mcp.json'), 'mcpServers', { url, headers: headers(key) }),
+        writeJsonEntry(join(home, '.cursor', 'mcp.json'), ['mcpServers', SERVER_NAME], { url, headers: headers(key) }),
     },
     {
       id: 'gemini',
@@ -154,7 +163,10 @@ function targets(): AgentTarget[] {
       file: join(home, '.gemini', 'settings.json'),
       present: () => existsSync(join(home, '.gemini')),
       write: (url, key) =>
-        writeJsonEntry(join(home, '.gemini', 'settings.json'), 'mcpServers', { httpUrl: url, headers: headers(key) }),
+        writeJsonEntry(join(home, '.gemini', 'settings.json'), ['mcpServers', SERVER_NAME], {
+          httpUrl: url,
+          headers: headers(key),
+        }),
     },
     {
       id: 'windsurf',
@@ -162,7 +174,7 @@ function targets(): AgentTarget[] {
       file: join(home, '.codeium', 'windsurf', 'mcp_config.json'),
       present: () => existsSync(join(home, '.codeium', 'windsurf')),
       write: (url, key) =>
-        writeJsonEntry(join(home, '.codeium', 'windsurf', 'mcp_config.json'), 'mcpServers', {
+        writeJsonEntry(join(home, '.codeium', 'windsurf', 'mcp_config.json'), ['mcpServers', SERVER_NAME], {
           serverUrl: url,
           headers: headers(key),
         }),

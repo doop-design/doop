@@ -5,6 +5,7 @@ export const connect: Catalog['connect'] = {
   blurbClaude: '将 Doop 添加到 Claude',
   blurbChatgpt: '在浏览器中连接',
   blurbCodex: 'ChatGPT 桌面端与 Codex CLI',
+  blurbOpenCode: 'OpenCode TUI、网页端与桌面端',
   blurbVibe: 'Vibe CLI 与 Vibe Desktop',
   blurbCursor: '将 Doop 添加到 Cursor',
   otherClientName: '其他 MCP 客户端',
@@ -78,6 +79,15 @@ export const connect: Catalog['connect'] = {
   codexSignInTitle: '在 Codex 中登录',
   codexSignInBody:
     '打开一个新的 Codex 对话。如果 Doop 需要认证，请在 MCP 设置中登录。若使用 Codex CLI，请运行下方命令并在浏览器中批准连接。',
+
+  openCodeLede: '在任意终端中添加 Doop，登录后即可开始使用 OpenCode 设计。',
+  openCodeAddTitle: '将 Doop 添加到 OpenCode',
+  openCodeAddBefore: '在任意目录中运行一次。它会把服务器写入全局配置，因此所有项目都能使用；去掉 ',
+  openCodeAddAfter: ' 即可仅对当前项目生效。需要 OpenCode 2 或更高版本。',
+  openCodeSignInTitle: '在 OpenCode 中登录',
+  openCodeSignInBefore: '在 OpenCode 中输入 ',
+  openCodeSignInPick: '，选择 ',
+  openCodeSignInAfter: '。浏览器会打开标签页供你批准连接，完成后该条目会显示为已连接。',
 
   vibeLede: '从桌面端应用添加 Doop，完成登录即可开始用 Vibe 设计。',
   vibeAddTitle: '将 Doop 添加到 Vibe',

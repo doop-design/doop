@@ -70,7 +70,7 @@ it('opens on the agent picker and walks to an agent’s own steps and back', asy
   await mount('c1')
   expect(text()).toContain('Choose your agent')
   expect(text()).not.toContain('Connect your plan')
-  expect(buttons().filter((b) => b.dataset.slot === 'choice-row')).toHaveLength(8)
+  expect(buttons().filter((b) => b.dataset.slot === 'choice-row')).toHaveLength(9)
 
   await pickAgent('Codex')
   expect(mocks.capture).toHaveBeenCalledWith('connect_ai_agent_chosen', { agent: 'codex' })
@@ -78,6 +78,16 @@ it('opens on the agent picker and walks to an agent’s own steps and back', asy
   expect(text()).toContain(`codex mcp add doop --url ${location.origin}/mcp`)
   expect(text()).toContain('Work on Doop canvas c1.')
   expect(text()).toContain('listening for Codex')
+
+  await click('Back')
+  expect(text()).toContain('Choose your agent')
+
+  await pickAgent('OpenCode')
+  expect(mocks.capture).toHaveBeenCalledWith('connect_ai_agent_chosen', { agent: 'opencode' })
+  expect(text()).toContain('Connect OpenCode')
+  expect(text()).toContain(`opencode mcp add doop --global --url "${location.origin}/mcp"`)
+  expect(text()).toContain('/mcps')
+  expect(text()).toContain('Work on Doop canvas c1.')
 
   await click('Back')
   expect(text()).toContain('Choose your agent')

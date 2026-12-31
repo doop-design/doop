@@ -28,6 +28,7 @@ const LAUNCH_ICONS: Record<AgentLaunchKind, AppIconBrand> = {
   chatgpt: 'openai',
   cursor: 'cursor',
   codex: 'codex',
+  opencode: 'opencode',
   vibe: 'mistral',
   other: 'mcp',
 }
