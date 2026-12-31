@@ -87,6 +87,7 @@ page: [INDEX.md](INDEX.md).
   The worker queues independent workflows with concurrency four and keeps discovering work
   while integrations await I/O. Receipt lookup is batched. Later agent briefs include earlier
   draft-result links and completion summaries, so localization can build on generated sizes.
+  The editor is `src/pages/AutomationEditor.tsx`; its nodes, runs panel and hooks are in `src/components/automation/`.
 
 ## Slack
 
