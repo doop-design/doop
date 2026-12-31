@@ -189,13 +189,13 @@ function useNeedsConnectAi({
     wasConnectOpen.current = connectOpen
   }, [connectOpen, canConnect, hasAllowanceConnection, recheck])
   useEffect(() => {
-    if (!showConnectAi) return
+    if (!canConnect) return
     const onVisible = () => {
       if (document.visibilityState === 'visible') recheck()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [showConnectAi, recheck])
+  }, [canConnect, recheck])
   return showConnectAi
 }
 

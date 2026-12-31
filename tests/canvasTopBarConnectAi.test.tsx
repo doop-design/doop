@@ -286,5 +286,14 @@ describe('CanvasTopBar Connect AI visibility', () => {
     })
     expect(queryClient.getQueryData(routeQuery('GET /api/agent-allowance').queryKey)).toEqual(allowanceOf(true))
     expect(connectButton()).toBeNull()
+
+    connected = false
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(connectButton()).not.toBeNull()
   })
 })

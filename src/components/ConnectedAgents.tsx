@@ -33,6 +33,24 @@ export function ConnectedAgents() {
     })
   }, [])
 
+  const closeConnect = useCallback(() => {
+    setConnecting(false)
+    load()
+    void queryClient.invalidateQueries({ queryKey: routeQuery('GET /api/agent-allowance').queryKey })
+    void queryClient.invalidateQueries({ queryKey: routeQuery('GET /api/agent-keys').queryKey })
+  }, [load, queryClient])
+
+  useEffect(() => {
+    if (!connecting) return
+    const onPopState = () => {
+      if (location.pathname === '/settings' && new URLSearchParams(location.search).get('pane') === 'keys') {
+        closeConnect()
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [connecting, closeConnect])
+
   useEffect(() => {
     load()
   }, [load])
@@ -108,16 +126,7 @@ export function ConnectedAgents() {
           if (target) void disconnect(target)
         }}
       />
-      {connecting && (
-        <ConnectModal
-          onClose={() => {
-            setConnecting(false)
-            load()
-            void queryClient.invalidateQueries({ queryKey: routeQuery('GET /api/agent-allowance').queryKey })
-            void queryClient.invalidateQueries({ queryKey: routeQuery('GET /api/agent-keys').queryKey })
-          }}
-        />
-      )}
+      {connecting && <ConnectModal onClose={closeConnect} />}
     </SettingsCard>
   )
 }
