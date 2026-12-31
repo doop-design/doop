@@ -546,7 +546,7 @@ function handle(msg: ServerMessage) {
       if (!s.streams[msg.frame.id]) s.flash(msg.frame.id, msg.actor.color)
       break
     case 'frame:streaming':
-      s.setStream(msg.frameId, msg.active ? msg.actor : null)
+      s.setStream(msg.frameId, msg.active ? { ...msg.actor, playback: msg.playback } : null)
       views?.invalidate([msg.frameId])
       /* the stream's chunks came from the room; its end is read as the actor holds it */
       if (!msg.active) rereadFrames([msg.frameId])

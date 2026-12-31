@@ -142,15 +142,15 @@ export function saveText(
   return { from: frame.html, to: html }
 }
 
-/** Whether a document made in the runtime from `before` may be saved whole. The frame can say more by now, or the runtime
- *  show a newer one already, and saving it would take that out again. */
-export function takesDocument(frameId: string, before: string | undefined): boolean {
+/** Whether a document made in the runtime on the canvas's `madeOn` may be saved whole. The frame can say more by now, or
+ *  the runtime show a newer one already, and saving it would take that out again. */
+export function takesDocument(frameId: string, madeOn: string | undefined): boolean {
   const frame = heldFrame(frameId)
   if (!frame) return true
   if (edits.has(frameId)) sayTyping(frameId)
   /* a font just chosen is linked in the frame before it is in the document shown */
   const isFrame = (html: string) => sameDocument(html, frame.html) || sameDocument(withUsedFonts(html), frame.html)
-  if (before !== undefined && frameHtmlWhole(useStore.getState(), frameId) && isFrame(before)) return true
+  if (madeOn !== undefined && frameHtmlWhole(useStore.getState(), frameId) && isFrame(madeOn)) return true
   tellOvertaken(frameId)
   return false
 }

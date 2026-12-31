@@ -313,7 +313,10 @@ page: [INDEX.md](INDEX.md).
   restart the HTML counts as somebody's work of the version it is at. A save that names no version, from an editor of
   before `madeOn`, counts as made on the frame as it was when the save came in.
   The editor asks the same before it sends one (`takesDocument`, `src/lib/textEdits.ts`): the frame's runtime made its
-  document from the one it showed, and if that is not the frame as it is here by now, nothing is saved. Either way the
+  document on the one it was given, and if that is not the frame as it is here by now, nothing is saved. A temporary one,
+  as a ⌥ drag's with the copies in it, stands for the frame's own (`source` in `src/lib/frameSession.ts`). Nor is one
+  saved while a finished design is played back (`playback` on `frame:streaming`), since each part shown has the version
+  of all of it; what an agent has written so far has its own, and can be saved. Either way the
   person is told that somebody else changed the frame, the frame is read again, and the edit leaves the undo history,
   since undoing it would write an older document too. Tests: `frameConcurrentSave.server.test.ts`,
   `actorBrowserEdits.test.ts`, `textEdits.test.ts`, `frameMutations.test.ts`, and moves with the mouse and the arrow

@@ -23,10 +23,10 @@ export function frameHtmlReady(
   return !frame || (pageReady(state, framePageId(state.canvas!, frame)) && !state.pendingFrames?.[frameId])
 }
 
-/** A document can be made from the frame's HTML here and saved whole: it is current, and not the part so far of what an
- *  agent is writing, which has the version of all of it while it is played back. */
+/** A document can be made from the frame's HTML here and saved whole: it is current, and not a part of a finished design
+ *  that is played back, which has the version of all of it. */
 export function frameHtmlWhole(state: Parameters<typeof frameHtmlReady>[0] & Pick<State, 'streams'>, frameId: string) {
-  return frameHtmlReady(state, frameId) && !state.streams[frameId]
+  return frameHtmlReady(state, frameId) && !state.streams[frameId]?.playback
 }
 
 /** The page is ready and none of its frames waits for its HTML from the canvas's actor

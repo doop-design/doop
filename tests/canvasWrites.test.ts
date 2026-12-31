@@ -1248,6 +1248,18 @@ describe('streams through the canvas write entry', () => {
     expect(sent).toEqual([])
   })
 
+  it('tells a finished design that is played back from one still being written', async () => {
+    const frame = actions.createFrame(canvasId, { name: 'Page', html: '<p>before</p>' }, user)!
+    const begun = () => sent.filter((message) => message.type === 'frame:streaming' && message.active)
+    sent = []
+    const patch = { html: '<!doctype html><html><body><p>rewritten</p></body></html>' }
+    await runCanvasWrite(canvasId, { type: 'write-frame', frameId: frame.id, actor: agent, patch, replace: true })
+    expect(begun()).toEqual([expect.objectContaining({ frameId: frame.id, playback: true })])
+    sent = []
+    await streamChunk(frame.id, '<!doctype html><html><body><p>half', agent, { start: true })
+    expect(begun()).toEqual([expect.not.objectContaining({ playback: true })])
+  })
+
   it('settles an idle stream through the entry, and closes one whose settling is refused', async () => {
     const settledFrame = actions.createFrame(canvasId, { name: 'Idle' }, agent)!
     await streamChunk(settledFrame.id, '<!doctype html><html><head></head><body><p>half', agent, { start: true })

@@ -503,7 +503,7 @@ it.each([
   [
     'and is still played back',
     () => theyChange('$10', '$20'),
-    () => useStore.getState().setStream('frame-1', { name: 'Designer', color: '#000' }),
+    () => useStore.getState().setStream('frame-1', { name: 'Designer', color: '#000', playback: true }),
   ],
 ])('refuses a whole document that lacks what somebody else has changed %s', (_where, change, reach) => {
   change()
@@ -518,6 +518,15 @@ it.each([
   delivered()
   show()
   expect(takesDocument('frame-1', shown)).toBe(true)
+})
+
+it('takes a whole document made on what an agent has written so far', () => {
+  theyChange('$10', '$20')
+  delivered()
+  show()
+  useStore.getState().setStream('frame-1', { name: 'Designer', color: '#000' })
+  expect(takesDocument('frame-1', shown)).toBe(true)
+  useStore.setState({ streams: {} })
 })
 
 it('tells the server that somebody types until the last save is answered', async () => {

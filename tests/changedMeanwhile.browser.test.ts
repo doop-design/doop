@@ -4,8 +4,8 @@ import type { Frame } from '../shared/types'
 import { frameBarrier } from './browser'
 import { drawingPage, holdReplies, holdSaves, layerFrame, page, saved, seedFrames, visibleDrawing } from './drawingPage'
 
-/* Somebody works in a frame that others change: an agent whose rewrite the server plays back a chunk at a time, or
-   another person. The test plays the room. */
+/* Somebody works in a frame that others change: an agent that writes it a chunk at a time, or another
+   person. The test plays the room. */
 
 const shape = (id: string) =>
   `<div id="${id}" class="shape" style="position:absolute;left:40px;top:40px;width:80px;height:60px;background:coral"></div>`
@@ -32,7 +32,7 @@ describe.skipIf(!findBrowserPath())('a pick in a frame that others change', { ti
     )
     await expect.poll(() => saved[0]!.html).toContain('id="shape-copy"')
   }
-  /** The server ends the playback for a person's save, and sends everybody the frame as they saved it. */
+  /** The agent stops, and everybody gets the frame as the person saved it. */
   async function takeOver() {
     await stream(false)
     await room(saved[0]!)
