@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stubEnv, unstubAllEnvs } from './envStub.ts'
 const mocks = vi.hoisted(() => ({
   preference: vi.fn(),
   accounts: vi.fn(),
@@ -29,6 +30,7 @@ const cliOff = { opencode: { enabled: false, model: 'default', models: [] } }
 mocks.cli.mockResolvedValue(cliOff)
 
 afterEach(() => {
+  unstubAllEnvs()
   vi.clearAllMocks()
   mocks.online.mockReset()
   mocks.cli.mockResolvedValue(cliOff)

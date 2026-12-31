@@ -112,7 +112,7 @@ describe('Antigravity cloud dispatch, scoped MCP, and image generation', () => {
           await client.close()
         }
         res.json({ success: true, text: 'Verified' })
-      })().catch((error) => {
+      })().catch((error: unknown) => {
         workerError = error
         res.status(500).end()
       })
@@ -147,9 +147,11 @@ describe('Antigravity cloud dispatch, scoped MCP, and image generation', () => {
     expect(buf.toString()).toBe('img-bytes')
 
     const availability = await imageModelAvailability('alice')
-    expect(availability.find((m) => m.id === 'gemini-3.1-flash-image')).toMatchObject({
-      available: true,
-      via: 'Antigravity',
-    })
+    for (const id of ['gemini-nano-banana-3', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image']) {
+      expect(availability.find((m) => m.id === id)).toMatchObject({
+        available: true,
+        via: 'Antigravity',
+      })
+    }
   })
 })
