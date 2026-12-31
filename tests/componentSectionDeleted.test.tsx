@@ -53,6 +53,8 @@ import { ApiError } from '../src/lib/api'
 import { editorSession } from '../src/lib/editorSession'
 import {
   componentContextOf,
+  countInstanceOverrides,
+  hasInstanceOverrides,
   isOuterInstance,
   instanceResetTarget,
   simplePropertyTarget,
@@ -651,4 +653,315 @@ it('retains the slot gesture and empty draft when a collaborator inserts rich ch
   expect(mocks.changeInstances).not.toHaveBeenCalled()
   act(() => button('Discard draft')!.click())
   expect(field()).toBeNull()
+})
+
+it('counts instance overrides across props, part fields, nested uses, and skips editor-only marks', () => {
+  expect(countInstanceOverrides('{}')).toBe(0)
+  expect(countInstanceOverrides('{"props":{"label":"Hi"}}')).toBe(1)
+  expect(
+    countInstanceOverrides(
+      '{"parts":{"root":{"style":{"color":"red","opacity":"0.5"},"text":"Hi","attrs":{"data-doop-text":"1","title":"Tip"}}}}',
+    ),
+  ).toBe(4)
+  expect(countInstanceOverrides('{"parts":{"icon":{"inheritProps":true,"use":{"props":{"label":"Fixed"}}}}}')).toBe(1)
+  expect(countInstanceOverrides('{"parts":{"badge":{"swap":"seal","use":{"props":{"label":"Hi"}}}}}')).toBe(2)
+  expect(countInstanceOverrides('{"parts":{"badge":{"swap":"seal","use":{}}}}')).toBe(1)
+})
+
+it('shows Reset all with the override count and sends reset-component-instance', async () => {
+  mocks.writer = 'server'
+  const current = def()
+  mocks.components = [current]
+  const session = editorSession()
+
+  const clean = frame
+  mocks.frames = [clean]
+  act(() =>
+    root.render(
+      <ComponentSection frame={clean} context={componentContextOf(clean.html, "[data-doop-id='inst01']", [current])} />,
+    ),
+  )
+  expect(button('Reset all')).toBeUndefined()
+  expect(container.textContent).not.toContain('Reset all')
+
+  const overridden = {
+    ...frame,
+    updatedAt: 5,
+    html: frame.html
+      .replace(
+        'data-doop-id="inst01"',
+        `data-doop-id="inst01" data-doop-props='{"label":"Sale"}' data-doop-overrides='{"r":{"style":{"color":"red","opacity":"0.8"}}}'`,
+      )
+      .replace('Buy', 'Sale'),
+  }
+  mocks.frames = [overridden]
+  mocks.editProperty.mockResolvedValue({ version: 6, changed: true, frame: { ...frame, updatedAt: 6 } })
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={overridden}
+        context={componentContextOf(overridden.html, "[data-doop-id='inst01']", [current])}
+      />,
+    ),
+  )
+  const reset = button('Reset all (3)')
+  expect(reset).toBeDefined()
+  expect(reset!.disabled).toBe(false)
+
+  await act(async () => {
+    reset!.click()
+    await Promise.all(session.saves)
+  })
+  expect(mocks.editProperty).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'reset-component-instance',
+      instanceId: 'inst01',
+      componentId: 'cbutton',
+      revision: 1,
+      expectedInstance: '{"parts":{"r":{"style":{"color":"red","opacity":"0.8"}}},"props":{"label":"Sale"}}',
+    }),
+  )
+})
+
+it('shows Reset all for an outer slot owner only when overridden and sends reset-component-slot-owner', async () => {
+  mocks.writer = 'server'
+  const template = '<section data-doop-part="r"><div data-doop-part="s" data-doop-slot="body">Default</div></section>'
+  const card = def({ id: 'ccard', name: 'Card', props: [], slots: [{ name: 'body', suggested: [] }], template })
+  mocks.components = [card]
+  const session = editorSession()
+
+  const clean = {
+    ...frame,
+    updatedAt: 2,
+    html: '<!doctype html><html><head></head><body><section data-doop-instance="ccard" data-doop-rev="1" data-doop-id="slot01"><div data-doop-part="s" data-doop-slot="body">Default</div></section></body></html>',
+  }
+  mocks.frames = [clean]
+  expect(hasInstanceOverrides(clean.html, [card], card, 'slot01')).toBe(false)
+  act(() =>
+    root.render(
+      <ComponentSection frame={clean} context={componentContextOf(clean.html, "[data-doop-id='slot01']", [card])} />,
+    ),
+  )
+  expect(button('Reset all')).toBeUndefined()
+
+  const dirty = {
+    ...clean,
+    updatedAt: 3,
+    html: clean.html.replace('Default', '<p>Custom slot</p>'),
+  }
+  mocks.frames = [dirty]
+  mocks.editProperty.mockResolvedValue({ version: 4, changed: true, frame: { ...clean, updatedAt: 4 } })
+  act(() =>
+    root.render(
+      <ComponentSection frame={dirty} context={componentContextOf(dirty.html, "[data-doop-id='slot01']", [card])} />,
+    ),
+  )
+  const reset = button('Reset all')
+  expect(reset).toBeDefined()
+  await act(async () => {
+    reset!.click()
+    await Promise.all(session.saves)
+  })
+  expect(mocks.editProperty).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'reset-component-slot-owner',
+      instanceId: 'slot01',
+      componentId: 'ccard',
+      revision: 1,
+    }),
+  )
+})
+
+it('hides Reset all for viewers and disables it when a descendant is locked or a draft exists', () => {
+  mocks.writer = 'server'
+  const current = def()
+  mocks.components = [current]
+  const overridden = {
+    ...frame,
+    html: frame.html
+      .replace('data-doop-id="inst01"', `data-doop-id="inst01" data-doop-props='{"label":"Sale"}'`)
+      .replace('<span ', '<span data-doop-locked="true" '),
+  }
+  mocks.frames = [overridden]
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={overridden}
+        context={componentContextOf(overridden.html, "[data-doop-id='inst01']", [current])}
+      />,
+    ),
+  )
+  expect(button('Reset all (1)')!.disabled).toBe(true)
+
+  mocks.canEdit = false
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={overridden}
+        context={componentContextOf(overridden.html, "[data-doop-id='inst01']", [current])}
+      />,
+    ),
+  )
+  expect(button('Reset all (1)')).toBeUndefined()
+
+  mocks.canEdit = true
+  const unlocked = {
+    ...frame,
+    html: frame.html.replace('data-doop-id="inst01"', `data-doop-id="inst01" data-doop-props='{"label":"Sale"}'`),
+  }
+  mocks.frames = [unlocked]
+  editorSession().propertyDrafts.setState({
+    draft1: {
+      state: 'retry',
+      command: {
+        type: 'set-component-property',
+        canvasId: 'canvas1',
+        frameId: 'frame1',
+        instanceId: 'inst01',
+        componentId: 'cbutton',
+        revision: 1,
+        baseVersion: 1,
+        requestId: 'server:1700000000000:abc',
+        property: 'label',
+        expected: { kind: 'literal', value: 'Sale' },
+        expectedValue: 'Sale',
+        next: { kind: 'literal', value: 'New' },
+      },
+    },
+  })
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={unlocked}
+        context={componentContextOf(unlocked.html, "[data-doop-id='inst01']", [current])}
+      />,
+    ),
+  )
+  expect(button('Reset all (1)')!.disabled).toBe(true)
+})
+
+it('uses changeInstance reset fallback when no property writer is present', async () => {
+  mocks.writer = undefined
+  const current = def()
+  mocks.components = [current]
+  const overridden = {
+    ...frame,
+    html: frame.html.replace('data-doop-id="inst01"', `data-doop-id="inst01" data-doop-props='{"label":"Sale"}'`),
+  }
+  mocks.frames = [overridden]
+  mocks.changeInstances.mockResolvedValue({ frame, missing: [] })
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={overridden}
+        context={componentContextOf(overridden.html, "[data-doop-id='inst01']", [current])}
+      />,
+    ),
+  )
+  await act(async () => {
+    button('Reset all')!.click()
+    await Promise.resolve()
+  })
+  expect(mocks.changeInstances).toHaveBeenCalledWith('frame1', [{ instanceId: 'inst01', reset: true }])
+})
+
+it('does not show Reset all for data-doop-text-only marks or clean root/wrapped slots, and guards double-click', async () => {
+  mocks.writer = 'server'
+  const current = def()
+  const textMarked = {
+    ...frame,
+    html: frame.html.replace(' data-doop-part="r"', ` data-doop-overrides='{"l":{"attrs":{"data-doop-text":""}}}'`),
+  }
+  mocks.components = [current]
+  mocks.frames = [textMarked]
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={textMarked}
+        context={componentContextOf(textMarked.html, "[data-doop-id='inst01']", [current])}
+      />,
+    ),
+  )
+  expect(button('Reset all')).toBeUndefined()
+
+  const rootSlot = def({
+    id: 'croot',
+    name: 'Box',
+    props: [],
+    slots: [{ name: 'content', suggested: [] }],
+    template:
+      '<div data-doop-part="r" data-doop-slot="content" data-doop-slot-suggest="Button"><span class="wrap" data-doop-part="w"><doop-use component="cbutton" data-doop-part="b" label="Go"></doop-use></span></div>',
+  })
+  const cleanRootSlot = {
+    ...frame,
+    html:
+      '<div data-doop-instance="croot" data-doop-id="root01" data-doop-rev="1" data-doop-slot="content">' +
+      '<span class="wrap" data-doop-part="w" data-doop-id="wrp001">' +
+      `<button data-doop-instance="cbutton" data-doop-id="btn001" data-doop-rev="1" data-doop-part="b" data-doop-props='{"label":"Go"}'><span data-doop-part="l">Go</span></button>` +
+      '</span></div>',
+  }
+  mocks.components = [current, rootSlot]
+  mocks.frames = [cleanRootSlot]
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={cleanRootSlot}
+        context={componentContextOf(cleanRootSlot.html, "[data-doop-id='root01']", [current, rootSlot])}
+      />,
+    ),
+  )
+  expect(button('Reset all')).toBeUndefined()
+
+  const whitespaceSlot = def({
+    id: 'cws',
+    name: 'Ws',
+    props: [],
+    slots: [{ name: 'body', suggested: [] }],
+    template: '<div data-doop-part="r"><span data-doop-part="s" data-doop-slot="body">  Hello  </span></div>',
+  })
+  const editedWs = {
+    ...frame,
+    html: '<div data-doop-instance="cws" data-doop-id="ws0001" data-doop-rev="1"><span data-doop-part="s" data-doop-slot="body">Hello</span></div>',
+  }
+  mocks.components = [whitespaceSlot]
+  mocks.frames = [editedWs]
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={editedWs}
+        context={componentContextOf(editedWs.html, "[data-doop-id='ws0001']", [whitespaceSlot])}
+      />,
+    ),
+  )
+  expect(button('Reset all')).toBeDefined()
+
+  const overridden = {
+    ...frame,
+    html: frame.html.replace('data-doop-id="inst01"', `data-doop-id="inst01" data-doop-props='{"label":"Sale"}'`),
+  }
+  mocks.components = [current]
+  mocks.frames = [overridden]
+  let finishReset: () => void = () => {}
+  mocks.editProperty.mockReturnValue(
+    new Promise((resolve) => {
+      finishReset = () => resolve({ version: 2, changed: true, frame })
+    }),
+  )
+  act(() =>
+    root.render(
+      <ComponentSection
+        frame={overridden}
+        context={componentContextOf(overridden.html, "[data-doop-id='inst01']", [current])}
+      />,
+    ),
+  )
+  const reset = button('Reset all (1)')!
+  act(() => reset.click())
+  expect(button('Reset all (1)')!.disabled).toBe(true)
+  act(() => button('Reset all (1)')!.click())
+  expect(mocks.editProperty).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    finishReset()
+    await Promise.resolve()
+  })
 })
