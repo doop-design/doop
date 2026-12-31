@@ -109,7 +109,7 @@ describe.skipIf(!findBrowserPath())('desktop canvas tools', () => {
     const card = 'aside[aria-label="Getting started"]'
     const stacked = await box(tools)
     expect((await box(card)).left).toBe(stacked.left)
-    await page.setViewport({ width: 1440, height: 670 })
+    await page.setViewport({ width: 1440, height: 790 })
     await expect.poll(async () => (await box(card)).left).toBeGreaterThan(stacked.right)
     await page.click(shortcuts + ' button[aria-label^="Layers"]')
     await page.waitForSelector(panel)

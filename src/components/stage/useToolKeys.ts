@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { isMenuTarget, isTypingTarget, pressedKey } from '../../lib/keys'
 import { useStore } from '../../lib/store'
-import { toolForKey, type Tool } from '../../lib/tools'
+import { toolForKeyEvent, type Tool } from '../../lib/tools'
 
 /** The tools' letters, Esc back to Select, and Z, which is the Zoom tool only while held. */
 export function useToolKeys(pageLoading: boolean) {
@@ -19,10 +19,10 @@ export function useToolKeys(pageLoading: boolean) {
       if (e.code === 'KeyZ' || pressedKey(e) === 'z') release()
     }
     function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat) return
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
       /* an open menu's typeahead keeps its letters, and its Esc only closes it */
       if (isMenuTarget(e.target)) return
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.shiftKey) {
         if (isTypingTarget(e.target) && !e.target.closest('[data-comment-ui], [data-drawing-input]')) return
         if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('[data-slot=modal]'))) return
         const state = useStore.getState()
@@ -31,7 +31,7 @@ export function useToolKeys(pageLoading: boolean) {
         return
       }
       if (pageLoading || isTypingTarget(e.target)) return
-      const next = toolForKey(pressedKey(e))
+      const next = toolForKeyEvent(pressedKey(e), e.shiftKey)
       if (!next) return
       e.preventDefault()
       const previous = useStore.getState().tool

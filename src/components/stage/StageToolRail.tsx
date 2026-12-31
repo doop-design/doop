@@ -6,6 +6,7 @@ import { roleOf, toolAllowed, useStore } from '../../lib/store'
 import { isDrawingTool, TOOLS, type Tool } from '../../lib/tools'
 import { cn } from '../../lib/utils'
 import type { useCanvasDrawing } from '../CanvasDrawing'
+import { MoveUpRight, Pentagon } from 'lucide-react'
 import {
   BoxIcon,
   CircleIcon,
@@ -14,7 +15,10 @@ import {
   EditModeIcon,
   FrameIcon,
   HandIcon,
+  ICON_STROKE,
+  MinusIcon,
   PrototypeModeIcon,
+  StarIcon,
   TextIcon,
   VectorIcon,
   ZoomInIcon,
@@ -32,6 +36,10 @@ const TOOL_ICONS: Record<Tool, ReactNode> = {
   comment: <CommentIcon />,
   rectangle: <BoxIcon />,
   circle: <CircleIcon />,
+  line: <MinusIcon />,
+  arrow: <MoveUpRight width={16} height={16} strokeWidth={ICON_STROKE} aria-hidden />,
+  polygon: <Pentagon width={16} height={16} strokeWidth={ICON_STROKE} aria-hidden />,
+  star: <StarIcon />,
   path: <VectorIcon />,
   text: <TextIcon />,
   frame: <FrameIcon />,
