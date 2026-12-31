@@ -78,6 +78,32 @@ async function setup() {
   return { id, base, pageId: pages[0].id, call, frame }
 }
 
+it('keeps the current token opacity when replacing a section fill with a literal', async () => {
+  const { base, pageId, call } = await setup()
+  const after = {
+    id: 'flow',
+    name: 'Flow',
+    x: 0,
+    y: 0,
+    width: 600,
+    height: 400,
+    color: '#112233',
+    colorToken: '--brand',
+    colorTokenOpacity: 50,
+  }
+  const tokens = [
+    { name: '--accent', type: 'color', value: '#11223340' },
+    { name: '--brand', type: 'color', value: 'var(--accent)' },
+  ]
+  expect((await owner.post(base + '/tokens', { tokens })).status).toBe(200)
+  const added = await owner.put(base + '/pages/' + pageId + '/sections', { changes: [{ before: null, after }] })
+  expect(added.status).toBe(200)
+  const { section } = await call('update_section', { section_id: after.id, color: '#abcdef' })
+  expect(section).toMatchObject({ color: '#abcdef', fillOpacity: 25 })
+  expect(section.colorToken).toBeUndefined()
+  expect(section.colorTokenOpacity).toBeUndefined()
+})
+
 it('wraps a flow, moves nested screens from cold storage, aligns and fits them, then removes just the section', async () => {
   const { id, base, pageId, call, frame } = await setup()
   const first = await frame(100)

@@ -120,8 +120,20 @@ describe.skipIf(!findBrowserPath())('section navigation', { timeout: 25_000 }, (
     await expect.poll(opacity).toBe('50')
   })
 
+  it('offers the current translucent fill when creating a token from a bound section', async () => {
+    const tokens = [
+      { name: '--sky', type: 'color' as const, value: '#11223380', order: 0, updatedAt: 0, updatedBy: 'Tester' },
+    ]
+    const styled = { ...checkout, color: '#112233', colorToken: '--sky' }
+    await openCanvasPage(page, [screen], '', { pages: [{ ...main, sections: [flow, styled] }], tokens })
+    await page.locator('[data-section-title=checkout]').click()
+    await page.locator('[data-token-chip]').click()
+    await page.locator('[aria-label="Create a token from this value"]').click()
+    await expect.poll(() => page.$eval('input[aria-label="Value"]', (el) => el.value)).toBe('#11223380')
+  })
+
   it('lists active section colors, applies a translucent page swatch and follows a library binding', async () => {
-    const styled = { ...checkout, color: '#29b1cc', stroke: '#75ade1' }
+    const styled = { ...checkout, color: '#29b1cc', fillOpacity: 37, stroke: '#75ade1' }
     const other = { id: 'other', name: 'Other', sections: [{ ...complete, color: '#815533' }] }
     const brand = {
       name: '--brand',
@@ -137,8 +149,8 @@ describe.skipIf(!findBrowserPath())('section navigation', { timeout: 25_000 }, (
     })
     await page.locator('[data-section-title=checkout]').click()
     await page.locator('[aria-label="Pick fill color"]').click()
-    await page.waitForSelector('[aria-label="#29B1CC"]')
-    expect(await page.$('[aria-label="#75ADE1"]')).toBeTruthy()
+    await page.waitForSelector('[aria-label="#75ADE1"]')
+    expect(await page.$('[aria-label="#29B1CC5E"]')).toBeTruthy()
     expect(await page.$('[aria-label="#815533"]')).toBeNull()
     await page.locator('[aria-label="#FA14B4B3"]').click()
     await expect.poll(() => page.$eval('input[aria-label="Fill opacity"]', (el) => el.value)).toBe('70')

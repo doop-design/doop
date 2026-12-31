@@ -1,6 +1,6 @@
 import { parseColor, swatchValue } from './colorModel'
 import { pageSections } from './sectionEdits'
-import { sectionPaint } from './sectionPaint'
+import { sectionPaint, sectionSwatch } from './sectionPaint'
 import { useStore } from './store'
 import { currentPageCanvas } from './pages'
 
@@ -77,8 +77,8 @@ export function loadPageColors(show: (colors: string[]) => void) {
     }
     const paints: Counts = new Map()
     for (const section of sections) {
-      const { color, stroke } = sectionPaint(section, canvas?.tokens)
-      for (const hex of [color, stroke]) {
+      const { color, stroke, fillOpacity } = sectionPaint(section, canvas?.tokens)
+      for (const hex of [sectionSwatch(color, fillOpacity), stroke]) {
         if (!hex) continue
         const key = hex.toLowerCase()
         paints.set(key, (paints.get(key) ?? 0) + 1)

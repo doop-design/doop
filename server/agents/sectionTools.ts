@@ -1,4 +1,6 @@
 import { nanoid } from 'nanoid'
+import { colorAlpha } from '../../shared/color.ts'
+import { resolveColorToken } from '../../shared/designTokens.ts'
 import { canvasPages, framePageId, pageFrames } from '../../shared/pages.ts'
 import {
   alignSectionContents,
@@ -50,10 +52,17 @@ function findSection(canvas: Canvas, { pageId, section_id }: Input<'delete_secti
   return matches[0] ?? `No section ${section_id} on the requested page or canvas.`
 }
 
-function styled(section: CanvasSection, input: Input<'create_section'> | Input<'update_section'>) {
+function styled(canvas: Canvas, section: CanvasSection, input: Input<'create_section'> | Input<'update_section'>) {
   const next = { ...section }
   if (input.color !== undefined) {
-    if (input.color && next.colorToken) next.fillOpacity ??= next.colorTokenOpacity
+    if (input.color && next.colorToken && next.fillOpacity === undefined) {
+      const value = resolveColorToken(canvas.tokens, next.colorToken)
+      if (value === null) next.fillOpacity = next.colorTokenOpacity
+      else {
+        const alpha = colorAlpha(value)
+        if (alpha < 1) next.fillOpacity = Math.round(alpha * 100)
+      }
+    }
     delete next.colorToken
     delete next.colorTokenOpacity
   }
@@ -84,7 +93,7 @@ function createSection(canvas: Canvas, input: Input<'create_section'>): Plan | s
     bounds = { x, y, width, height }
   }
   if (!bounds) return 'Provide frame_ids or all four bounds (x, y, width, height).'
-  const after = styled({ id: nanoid(10), name, ...bounds }, input)
+  const after = styled(canvas, { id: nanoid(10), name, ...bounds }, input)
   pageId ??= canvasPages(canvas)[0]!.id
   const sections = canvasPages(canvas).find((page) => page.id === pageId)?.sections ?? []
   const changes = insertSection(after, sections, frames && { selected: frames, pageFrames: pageFrames(canvas, pageId) })
@@ -99,7 +108,7 @@ function updateSection(canvas: Canvas, input: Input<'update_section'>): Plan | s
   const bounds = [x, y, width, height].some((v) => v !== undefined)
   if ((bounds && (align || fit_to_content)) || (align && fit_to_content))
     return 'Use only one of explicit bounds, fit_to_content or align.'
-  const after = styled(before, input)
+  const after = styled(canvas, before, input)
   after.name = input.name ?? before.name
   after.x = x ?? before.x
   after.y = y ?? before.y

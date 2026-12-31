@@ -1,10 +1,14 @@
-import { resolveToken, type DesignToken } from '../../shared/designTokens'
+import { resolveColorToken, type DesignToken } from '../../shared/designTokens'
 import type { CanvasSection } from '../../shared/types'
-import { parseColor, toHex } from './colorModel'
+import { parseColor, parseHex, swatchValue, toHex } from './colorModel'
+
+export function sectionSwatch(hex: string | undefined, opacity: number) {
+  const rgb = hex && parseHex(hex)
+  return rgb ? swatchValue({ ...rgb, a: opacity / 100 }) : null
+}
 
 export function sectionToken(tokens: readonly DesignToken[] | undefined, name: string | undefined) {
-  if (!name || !tokens?.some((token) => token.name === name && token.type === 'color')) return null
-  const paint = parseColor(resolveToken(tokens, name))
+  const paint = parseColor(resolveColorToken(tokens, name))
   if (!paint) return null
   return { hex: toHex(paint), opacity: paint.a < 1 ? Math.round(paint.a * 100) : undefined }
 }

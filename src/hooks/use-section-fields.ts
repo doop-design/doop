@@ -3,7 +3,7 @@ import { fitSectionContents, translateSection } from '../../shared/sectionGeomet
 import { sameSection } from '../../shared/sectionWrites'
 import type { CanvasSection } from '../../shared/types'
 import { colorLibrary, NO_TOKENS } from '../components/element/useTokenFields'
-import { sectionPaint, sectionToken } from '../lib/sectionPaint'
+import { sectionPaint, sectionSwatch, sectionToken } from '../lib/sectionPaint'
 import { beginSectionPreview, selectedSection } from '../lib/sectionEdits'
 import { changeSection, commitSectionMove, type contentsOf } from '../lib/sections'
 import { useStore } from '../lib/store'
@@ -105,7 +105,7 @@ export function useSectionFields(section: CanvasSection, pageId: string, content
               { canvasId },
               tokens,
               section[binding],
-              value,
+              key === 'color' ? sectionSwatch(paint.color, section.fillOpacity ?? paint.tokenOpacity ?? 100) : value,
               (name) => {
                 const resolved = sectionToken(useStore.getState().canvas?.tokens, name)
                 if (!resolved) return
