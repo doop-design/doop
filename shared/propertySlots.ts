@@ -1,5 +1,6 @@
 import { parseBindings, USE_TAG, type ComponentSlot, type WireComponentDef } from './components.ts'
 import { DOOP_ATTR, DOOP_ATTR_PREFIX } from './doopAttrs.ts'
+import { isSlotFill } from './slotKeys.ts'
 
 // The browser and parse5 both keep a template's children in a separate fragment.
 interface FillNode {
@@ -20,13 +21,11 @@ export function staticTemplateFills(use: FillNode, slots: readonly ComponentSlot
   for (const child of Array.from(use.childNodes ?? [])) {
     if (child.nodeName === '#text' && !(child.nodeValue ?? child.value)?.trim()) continue
     const attrs = child.attrs ?? child.attributes
-    const slot = attrs?.[0]
+    const slot = attrs && isSlotFill(attrs) ? attrs[0] : undefined
     if (
       child.nodeName.toLowerCase() !== 'template' ||
       !child.content ||
-      attrs?.length !== 1 ||
-      slot?.name !== 'slot' ||
-      !slot.value ||
+      !slot?.value ||
       names.has(slot.value) ||
       (slots && !slots.some((s) => s.name === slot.value))
     )

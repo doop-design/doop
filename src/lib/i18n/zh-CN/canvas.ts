@@ -48,8 +48,6 @@ export const canvas: Catalog['canvas'] = {
   pasteImageFailed: '无法粘贴图片——{error}',
   dropImageFailed: '无法添加拖入的图片——{error}',
   uiHidden: '界面已隐藏 · 按 {key}. 显示',
-  memorySuggestionReview: '设计记忆建议——待审阅',
-  hideForNow: '暂时隐藏',
   openMemory: '打开记忆',
   savedToMemory: '已保存到记忆',
   linkCopied: '画布链接已复制',
@@ -83,8 +81,6 @@ export const canvas: Catalog['canvas'] = {
   resizeAgents: '调整 Agent 面板宽度',
   canvasActionsDescription: '图层、导入、导出、分享、原型模式或账号设置。',
   layers: '图层',
-  importWebsite: '导入网站',
-  shareCanvas: '分享画布',
   prototypeMode: '原型模式',
   leavePrototypeMode: '退出原型模式',
   frameInspector: '画框检查器',
@@ -105,7 +101,6 @@ export const canvas: Catalog['canvas'] = {
   commentsOpen: '评论 · {open} 条未解决',
   activity: '动态',
   memory: '记忆',
-  memorySuggestion: '记忆 · 有待审阅的建议',
 
   /* desktop tab strip */
   openCanvases: '已打开的画布',
@@ -131,6 +126,8 @@ export const canvas: Catalog['canvas'] = {
   hideCursors: '隐藏多人光标',
   showComments: '显示评论',
   hideComments: '隐藏评论',
+  commentsVisible: '评论已显示',
+  commentsHidden: '评论已隐藏',
 
   /* onboarding */
   gettingStarted: '快速上手',
@@ -141,8 +138,7 @@ export const canvas: Catalog['canvas'] = {
   copiedLower: '已复制',
   copyStarterPrompt: '复制入门提示词',
   stepTaskHint: '粘贴到你的 Agent 对话框中，实时观看画框生成。',
-  loopDone:
-    '流程就这么简单。再分享一个小技巧：悬停在面板中的任务上并回复，你的留言会成为开放需求，任意 Agent 都能随时接手。',
+  loopDone: '流程就这么简单。再分享一个小技巧：在任意元素上添加评论并 @Doop，即可请它修改。',
   gotIt: '知道了',
   dismiss: '关闭',
   dismissChecklist: '关闭引导清单',
@@ -175,7 +171,7 @@ export const canvas: Catalog['canvas'] = {
   repoTitle: '导入设计系统',
   repoFramework: '一个 {framework} 应用。',
   repoLede:
-    'Doop 会将仓库的设计系统提炼为固定在此画布上的样式指南，之后每个 Agent 都会遵循它。你选择的每个组件或页面都会成为看板上的一张任务卡：Doop 会根据源码绘制草图并生成画框。整页导入为可选项。',
+    'Doop 会将仓库的设计系统提炼为固定在此画布上的样式指南，之后每个 Agent 都会遵循它。接着，Doop 会根据源码为你选择的每个组件或页面绘制草图并生成画框。整页导入为可选项。',
   extractTitle: '将设计系统提取为样式指南',
   extractDescription: '从仓库主题中提取配色、字体与间距——固定在画布上供所有 Agent 遵循。',
   screensToImport: '要导入的界面',
@@ -192,7 +188,7 @@ export const canvas: Catalog['canvas'] = {
   repoPieceComponents: { one: '{count} 个组件', other: '{count} 个组件' },
   repoPieceScreens: { one: '{count} 个界面', other: '{count} 个界面' },
   errScreensGone: '这些界面已不在仓库中——请重新扫描',
-  errAlreadyOnBoard: '你选择的内容已全部在看板上',
+  errAlreadyQueued: '你选择的内容已全部在队列中',
   errRepoImportFailed: '仓库导入失败',
   repoGuideConnectTitle: '由谁来构建这些界面？',
   repoGuideConnectLede: '根据源代码重建界面需要借助 AI。选择一种方式后，导入将从此处继续。',

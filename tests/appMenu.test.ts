@@ -16,8 +16,6 @@ function stubHost(overrides: Partial<ActionHost> = {}): ActionHost {
     canvasId: 'c1',
     guest: false,
     presenting: false,
-    hideUiActive: true,
-    agentsOpen: false,
     openPalette: vi.fn(),
     openAgent: vi.fn(),
     openShortcuts: vi.fn(),
@@ -35,7 +33,6 @@ function stubHost(overrides: Partial<ActionHost> = {}): ActionHost {
     duplicateCanvas: vi.fn(),
     present: vi.fn(),
     toggleHideUi: vi.fn(),
-    toggleAgents: vi.fn(),
     ...overrides,
   }
 }
@@ -151,7 +148,7 @@ describe('nativeStates', () => {
 
   it('keeps standalone placement commands that only change frame fields', async () => {
     const { actionById, isEnabled } = await import('../src/lib/actions/registry')
-    const { standaloneSelector } = await import('../src/lib/layerTargets')
+    const { standaloneSelector } = await import('../src/lib/layers')
     const prior = useStore.getState()
     const shape = {
       id: 'f1',

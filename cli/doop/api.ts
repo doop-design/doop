@@ -2,7 +2,7 @@ import type { Connection } from './client.ts'
 import { CliError, EXIT } from './errors.ts'
 
 /**
- * Doop's agent API (`/api/v1`, server/agentApi.ts): frames as files. The HTML is the request or
+ * Doop's agent API (`/api/v1`, server/agents/routes/agentApi.ts): frames as files. The HTML is the request or
  * response body, a failure is a status code, and a frame's version travels as its `ETag`, so a
  * push with `If-Match` cannot overwrite an edit it has not seen. Everything that is not a
  * document moving (searches, comments, status) stays on the MCP tools (client.ts).
@@ -21,13 +21,6 @@ export interface FrameMeta {
   version: string
 }
 
-interface Feedback {
-  from: string
-  text: string
-  at: string
-  about?: string
-}
-
 export interface Written {
   frame: FrameMeta
   /** the canvas stored the markup differently than it was sent */
@@ -36,7 +29,6 @@ export interface Written {
   warnings: string[]
   /** advice on what to reuse */
   notes: string[]
-  feedback: Feedback[]
 }
 
 /** The frame moved past the version this client last saw: nothing was written. */

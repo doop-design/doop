@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { actors } from '../server/actorClient.ts'
+import { actors } from '../server/canvas/actor/actorClient.ts'
 import type { ActorFrame, DryRunCommand, DryRunSettings, RunResult } from '../actors/actor'
 
 /* A canvas command run for real in its actor (`CanvasActor.run`): committed whole or not at all; a repeated request id answered as
@@ -155,7 +155,7 @@ describe.skipIf(!ACTORS)('a canvas command run for real in its actor', { timeout
           from: { kind: 'html', name: 'Badge', html: '<span class="badge">New</span>' },
           by: 'Ada',
           ids: { components: ['cbadge00001'], frames: ['mainframe1'], page: 'page-comp', seed: 'seed-1' },
-        } as DryRunCommand,
+        },
         SETTINGS,
         { requestId: 'component' },
       ),
@@ -178,7 +178,7 @@ describe.skipIf(!ACTORS)('a canvas command run for real in its actor', { timeout
           from: { kind: 'html', name: 'Badge', html: '<span class="badge">New</span>' },
           by: 'Ada',
           ids: { components: ['cbadge00002'], frames: ['mainframe2'], page: 'page-comp', seed: 'seed-2' },
-        } as DryRunCommand,
+        },
         SETTINGS,
         { requestId: 'component' },
       ),

@@ -70,11 +70,13 @@ shapes they use, are in [DESIGN.md](DESIGN.md#components). Each primitive has a 
   A dropdown is one menu everywhere: `DropdownMenuContent width="sm|md|lg"` (160 / 220 / 260px;
   unset is the 340px reading width) instead of a `w-[…]` or a re-skin, `DropdownMenuCaption` over a
   group, `DropdownMenuRadioGroup` / `DropdownMenuRadioItem` for pick-one rows (the check is drawn
-  for you), and `description` on an item or radio item for the caption sub-line under its label.
+  for you; `check="start"` puts it before the label, for a row that ends in a count or a hint),
+  and `description` on an item or radio item for the caption sub-line under its label.
   `Disclosure` (`collapsible.tsx`) - the fold-away aside in place of a `<details>`: a label with a
   turning chevron, the body kept mounted while folded.
 - `ErrorBoundary` + `ErrorFallback` (`error-boundary.tsx`) - keeps a render error to its area: one quiet line
-  with the failure-red mark, "This couldn't be shown" and Retry. Every `Panel` and `PanelTabPanel` holds one.
+  with the failure-red mark, "This couldn't be shown" (or its `children`) and Retry. Every `Panel` and `PanelTabPanel`
+  holds one. `LoadFailed` (`src/components/LoadFailed.tsx`) is that line for a query that could not be loaded.
 - `AuthScreen` + `AuthCard` (`screen.tsx`) - every signed-out screen (sign-in, OAuth consent, the
   desktop hand-offs, a missing canvas): the wordmark and a `DashTitle` on one card, with
   `AuthCardText` for its prose and `align="center"` for a centred card. `InstallBlock` - an agent's

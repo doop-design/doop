@@ -23,15 +23,6 @@ import { useValueScrub } from '@/hooks/use-value-scrub'
 import { slidePosition, useValueSlide } from '@/hooks/use-value-slide'
 import { ChevronDownIcon, UnlinkIcon } from './icons'
 
-/* The dense property controls of an inspector rail: a 26px row with a label
-   column and one or more 26px fields, each carrying a faint unit at its
-   right edge. Every field keeps a draft while it is being typed into and
-   commits on blur or Enter; a new value from outside replaces the draft,
-   unless keys have been typed into it since: the panel re-reads the layer
-   once an edit is saved, a few hundred ms later, just when the next field
-   is being typed into, and replacing the draft then lost the keys already
-   typed. */
-
 // Inputs and token names share an even line height so centering in a 26px
 // row rounds to the same baseline even at fractional panel positions.
 const fieldCls =
@@ -72,10 +63,6 @@ function editText(input: RefObject<HTMLInputElement | null>) {
   input.current?.select()
 }
 
-/** A field's box (`data-field`, where a token menu finds the field it sits in):
- *  the label of its text input. A field bound to a token holds no text input,
- *  and a label hands every click inside it to the first control it holds, the
- *  token's name, so a bound field is a plain box. */
 function FieldShell({ bound, ...props }: HTMLAttributes<HTMLElement> & { bound: boolean }) {
   return bound ? <div data-field {...props} /> : <label data-field {...props} />
 }
@@ -85,6 +72,9 @@ export const PropertyScrubContext = createContext<{
   onStart: () => void
   onEnd: (cancel: boolean) => void
 } | null>(null)
+
+/** A late read after saving one field must not overwrite text already typed into another. */
+export const PropertyReadContext = createContext<unknown>(null)
 
 /** A read-only field in the same shell, for values the rail reports but does not edit. */
 export function StaticField({ className, children }: { className?: string; children: ReactNode }) {
@@ -126,9 +116,6 @@ export function PropertyRow({ label, children }: { label: string; children: Reac
   )
 }
 
-/** A design token the field's property is bound to (`var(--name)` inline):
- *  the field shows the name in place of the value. A click on the name opens
- *  the field's token picker; the broken chain beside it detaches the token. */
 export interface FieldToken {
   name: string
   value: string | null
@@ -141,12 +128,6 @@ export interface FieldToken {
   picking: boolean
 }
 
-/** A bound field's body, one button from its lead (the field's icon, or a
- *  color's swatch) to the detach control: the token's name in a pill where
- *  the value would be, its text within a pixel of where the value's starts, opening the
- *  token picker. Hovering any of it, or the picker being open, lights the
- *  lead (`tokenLeadCls`) and the pill together. A token picker leaves a press
- *  on it (`data-token-chip`) to its own click. */
 function TokenButton({ token, lead, className }: { token: FieldToken; lead: ReactNode; className: string }) {
   const t = useT()
   return (
@@ -170,10 +151,6 @@ function TokenButton({ token, lead, className }: { token: FieldToken; lead: Reac
 /** The lead of a bound field's `TokenButton`, lit with its pill. */
 const tokenLeadCls = 'group-hover/token:text-ink group-aria-expanded/token:text-ink'
 
-/** The broken chain that detaches a field from its token, in the end mark's
- *  column: centred 14px from the field's edge, where a unit's "px" and a
- *  select's chevron sit, and as faint, so binding never moves or darkens that
- *  corner and the chains line up down the panel; its hover is the pill's. */
 function TokenDetach({ token }: { token: FieldToken }) {
   const t = useT()
   return (
@@ -228,7 +205,8 @@ export function NumberField({
   /* keys typed since the field last committed or took up a value */
   const [typed, setTyped] = useState(false)
   const selection = useWholeSelection(input, draft)
-  const [seen, setSeen] = useState({ value: shown, scrubbing: false })
+  const read = useContext(PropertyReadContext)
+  const [seen, setSeen] = useState({ value: shown, read, scrubbing: false })
   const scrubLifecycle = useContext(PropertyScrubContext)
   const scrub = useValueScrub({
     ...scrubLifecycle,
@@ -259,8 +237,8 @@ export function NumberField({
   const dragging = scrub.scrubbing || slide.sliding
   // A reply received during the drag still needs to replace the draft on
   // release, even when CSS constrained or rounded it back to the old value.
-  if (seen.value !== shown || seen.scrubbing !== dragging) {
-    setSeen({ value: shown, scrubbing: dragging })
+  if (seen.value !== shown || seen.read !== read || seen.scrubbing !== dragging) {
+    setSeen({ value: shown, read, scrubbing: dragging })
     if (!dragging && !typed) setDraft(shown)
   }
   function commit() {
@@ -275,9 +253,6 @@ export function NumberField({
   }
   // Percentage fields show the changing number alone, including during a drag.
   const fill = slide.canSlide && slider && u !== '%' ? slidePosition(Number(draft), slider) : null
-  /* the drag-to-adjust handle: the icon when the field has one, else the unit.
-     The scrub hands a click to the text itself, so the click event, which also
-     ends every drag, is cancelled before the label focuses the text. */
   const handle = scrub.canScrub
     ? {
         'data-scrub': true,
@@ -437,7 +412,8 @@ export function TextField({
   const [draft, setDraft] = useState(value)
   const [typed, setTyped] = useState(false)
   const selection = useWholeSelection(input, draft)
-  const [seen, setSeen] = useState({ value, scrubbing: false })
+  const read = useContext(PropertyReadContext)
+  const [seen, setSeen] = useState({ value, read, scrubbing: false })
   const scrubLifecycle = useContext(PropertyScrubContext)
   const scrub = useValueScrub({
     ...scrubLifecycle,
@@ -451,8 +427,8 @@ export function TextField({
     },
     onClick: () => editText(input),
   })
-  if (seen.value !== value || seen.scrubbing !== scrub.scrubbing) {
-    setSeen({ value, scrubbing: scrub.scrubbing })
+  if (seen.value !== value || seen.read !== read || seen.scrubbing !== scrub.scrubbing) {
+    setSeen({ value, read, scrubbing: scrub.scrubbing })
     if (!scrub.scrubbing && !typed) setDraft(value)
   }
   function commit() {
@@ -664,9 +640,10 @@ export function ColorField({
   const [draft, setDraft] = useState(shown)
   const [typed, setTyped] = useState(false)
   const selection = useWholeSelection(input, draft)
-  const [seen, setSeen] = useState(shown)
-  if (seen !== shown) {
-    setSeen(shown)
+  const read = useContext(PropertyReadContext)
+  const [seen, setSeen] = useState({ value: shown, read })
+  if (seen.value !== shown || seen.read !== read) {
+    setSeen({ value: shown, read })
     if (!typed) setDraft(shown)
   }
   function commit() {
@@ -848,7 +825,8 @@ export function ColorPicker({
     >
       <HexColorPicker
         className="fill-picker"
-        color={shown}
+        /* never the color of the drag: a move late, it would pass for a new one and end the drag unsaved */
+        color={color}
         onChange={(hex) => {
           setEdited(null)
           if (commitOnEnd) {

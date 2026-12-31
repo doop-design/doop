@@ -12,7 +12,7 @@ import { currentPageCanvas } from '../pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
 import { runViewCommand } from '../viewMenu'
-import { downloadFramesPdf } from '../frameExport'
+import { copyElementPng, copyFramePng, downloadFramesPdf } from '../frameExport'
 import { duplicateFrames, hasFrameClip, pasteFramesOver, replaceFramesWithClip } from '../frameClipboard'
 import { hasElementClip, pasteLayer, replaceWithClip } from '../elementClipboard'
 import {
@@ -25,12 +25,10 @@ import {
 } from '../layerEdits'
 import { enterSelection, exitSelection, reorderSelection, selectAll } from '../selectionKeys'
 import { copyElementLink } from '../elementLink'
-import { copyElementPng, copyFramePng } from '../frameExport'
 import { getExportSettings } from '../exportSettings'
 import { trackPngCopy } from '../exportEvents'
 import { elementExportTarget, isElementLocked } from '../layers'
-import type { Chord } from './chords'
-import { IS_MAC, matchesChord, type KeyInput } from './chords'
+import { IS_MAC, matchesChord, type Chord, type KeyInput } from './chords'
 import {
   addAutoLayout,
   align,
@@ -75,9 +73,6 @@ export interface ActionHost {
   /** a person looking at the canvas, not an editor's account */
   guest: boolean
   presenting: boolean
-  /** ⌘. has something to hide here (the canvas, not the board) */
-  hideUiActive: boolean
-  agentsOpen: boolean
   openPalette(): void
   openAgent(): void
   openShortcuts(): void
@@ -96,7 +91,6 @@ export interface ActionHost {
   duplicateCanvas(): void
   present(): void
   toggleHideUi(): void
-  toggleAgents(): void
 }
 
 let host: ActionHost | null = null
@@ -535,7 +529,10 @@ export const ACTIONS: readonly CanvasAction[] = [
     section: 0,
     keys: [{ key: 'c', shift: true }],
     checked: () => store().viewOptions.comments,
-    run: () => store().toggleViewOption('comments'),
+    run: () => {
+      store().toggleViewOption('comments')
+      store().pushNotice(t(store().viewOptions.comments ? 'canvas.commentsVisible' : 'canvas.commentsHidden'))
+    },
   },
   {
     id: 'outlines',
@@ -552,7 +549,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'view',
     section: 1,
     keys: [mod('.'), mod('\\', { code: 'Backslash' })],
-    enabled: () => !!h()?.hideUiActive,
+    /* PresentMode covers the canvas with controls of its own, which stay */
+    enabled: () => h()?.presenting === false,
     checked: () => !store().uiHidden,
     run: () => h()?.toggleHideUi(),
   },
@@ -579,8 +577,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'view',
     section: 1,
     enabled: () => !h()?.guest,
-    checked: () => !!h()?.agentsOpen,
-    run: () => h()?.toggleAgents(),
+    checked: () => store().agentsOpen,
+    run: () => store().setAgentsOpen(!store().agentsOpen),
   },
   {
     id: 'zoom-in',

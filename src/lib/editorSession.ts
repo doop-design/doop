@@ -1,5 +1,6 @@
 import { FrameRenderer } from './frameRenderer'
 import { CanvasViews } from './canvasViews'
+import type { MappedText } from '../../shared/frameMap'
 import type { PropertyCommand } from '../../shared/componentPropertyCommand'
 import { nanoid } from 'nanoid'
 import { createStore } from 'zustand/vanilla'
@@ -22,6 +23,8 @@ function createSession(canvasId?: string, userId?: string) {
     views: new CanvasViews(canvasId, userId),
     /** Mounted frames still waiting for their first document, by mount time. */
     startingFrames: new Map<string, number>(),
+    /** Frames as the server sent them, to save them without the instances an edit left alone. */
+    references: new Map<string, MappedText>(),
     disposed: false,
     history: { undo: [] as HistoryEntry[], redo: [] as HistoryEntry[], busy: false },
     saves: new Set<Promise<unknown>>(),
@@ -60,6 +63,7 @@ function createSession(canvasId?: string, userId?: string) {
       this.history.undo.length = this.history.redo.length = 0
       this.saves.clear()
       this.startingFrames.clear()
+      this.references.clear()
       this.htmlDrafts.setState({}, true)
       this.flags.clear()
       this.propertyRenderer.stop()

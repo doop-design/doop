@@ -1,11 +1,12 @@
 /* The bench's scenarios: what people and agents wait on, timed against a real server over HTTP,
    WebSocket and MCP, the way the browser and agents reach it. Each runs a few warm-up rounds first
    (unrecorded), then enough rounds for a steady median and p95. */
+import { socketText } from '../../server/lib/socketText.ts'
 import WebSocket from 'ws'
 import { COMPOSES_HEADER } from '../../shared/frameCompose.ts'
 import { Client, type Server } from '../../tests/harness.ts'
 import { BENCH_PASSWORD, type Seed } from './seed.ts'
-import { ICON_FRAME, ICON_TITLE, SCREENS, screenHeading, screenName } from './componentCanvas.ts'
+import { ICON_FRAME, ICON_TITLE, SCREENS, screenHeading, screenName } from './component-canvas.ts'
 import { loop, mcpCall, memory, propagationIdle, serverCpu, signedIn, type Row } from './server.ts'
 
 const AGENT = 'Bench Agent'
@@ -30,7 +31,7 @@ interface Room {
 }
 
 /** Join a canvas's room as the editor does, resolving on its first full state (`init`). */
-function join(server: Server, client: Client, canvasId: string): Promise<Room> {
+function join(server: Server, client: Client, canvasId: string, frameViews = false): Promise<Room> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: client.header() } })
     const timer = setTimeout(() => {
@@ -47,11 +48,12 @@ function join(server: Server, client: Client, canvasId: string): Promise<Room> {
           kind: 'user',
           pagesOnDemand: true,
           composesFrames: true,
+          ...(frameViews ? { frameViews: { mode: 'source', version: 1, ifEnabled: true } } : {}),
         }),
       ),
     )
     const onMessage = (data: WebSocket.RawData) => {
-      const text = String(data)
+      const text = socketText(data)
       if (!text.startsWith('{"type":"init"')) return
       clearTimeout(timer)
       ws.off('message', onMessage)
@@ -195,7 +197,7 @@ export async function scenarios(server: Server, env: Record<string, string>, see
         reject(new Error(`the second client never heard edit ${i} within 10 s`))
       }, 10_000)
       const onMessage = (data: WebSocket.RawData) => {
-        const text = String(data)
+        const text = socketText(data)
         if (!text.startsWith('{"type":"frame:updated"') || !text.includes(frame.id)) return
         clearTimeout(timer)
         viewer.ws.off('message', onMessage)
@@ -306,9 +308,9 @@ export async function scenarios(server: Server, env: Record<string, string>, see
 /** rounds of the component rows: seconds each, so fewer, each on a canvas of its own */
 const COMPONENT_WARM_UP = 1
 const COMPONENT_ROUNDS = 5
-/** copies of the component-heavy canvas the rows use up: one per round of the four rows that open
+/** copies of the component-heavy canvas the rows use up: one per round of the five rows that open
  *  or change one, warm-up included, and one kept open for the reads */
-export const COMPONENT_COPIES = 4 * (COMPONENT_WARM_UP + COMPONENT_ROUNDS) + 1
+export const COMPONENT_COPIES = 5 * (COMPONENT_WARM_UP + COMPONENT_ROUNDS) + 1
 
 /* Each round opens or changes a fresh copy of the component canvas. The benchmark opens the page in
    its setup where it needs the canvas's frames in memory (a person on its page),
@@ -390,8 +392,37 @@ async function componentScenarios(server: Server, env: Record<string, string>, s
     { warmUp: COMPONENT_WARM_UP, cleanup: () => remove(canvasId) },
   )
 
+  /* as the editor does since it renders frames itself: the room without their HTML, then every
+     frame's source, a few to a request (src/lib/frameWindow.ts) */
+  await row(
+    'components: cold open, sources only',
+    COMPONENT_ROUNDS,
+    async () => {
+      canvasId = nextCopy()
+      const started = performance.now()
+      const visited = await join(server, owner, canvasId, true)
+      let left = visited.frames.map((frame) => frame.id)
+      while (left.length) {
+        const query = left.slice(0, 32).map((id) => `frameId=${id}`)
+        const res = await owner.get(
+          `/api/canvases/${canvasId}/frame-views?${query.join('&')}&mode=source&version=1&renderer=worker`,
+        )
+        if (!res.ok) throw new Error(`frame views of ${canvasId}: ${res.status}`)
+        const { views } = (await res.json()) as { views: { frameId: string; kind: string }[] }
+        const failed = views.find((view) => view.kind !== 'source' && view.kind !== 'expanded')
+        if (failed || !views.length) throw new Error(`a frame came as ${failed?.kind ?? 'nothing'}`)
+        const read = new Set(views.map((view) => view.frameId))
+        left = left.filter((id) => !read.has(id))
+      }
+      const ms = performance.now() - started
+      await leave(visited)
+      return ms
+    },
+    { warmUp: COMPONENT_WARM_UP, cleanup: () => remove(canvasId) },
+  )
+
   /* An agent changes Icon's markup, and every frame in memory that uses it is
-     rendered again in the background (server/propagation.ts, `propagateIntoFrame`), one frame a
+     rendered again in the background (server/canvas/frames/propagation.ts, `propagateIntoFrame`), one frame a
      tick, after the reply. The round ends when that queue is empty, read by the server's own probe:
      the one signal that covers every frame, whether its turn rendered it, found nothing to change
      or was skipped over its work budget. The room's frame:updated messages miss the last two */

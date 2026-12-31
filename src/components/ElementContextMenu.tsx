@@ -16,9 +16,10 @@ import {
   setLayerLocked,
   standaloneSelector,
 } from '../lib/layerEdits'
-import { elementExportTarget, elementHtml, isElementHidden, isElementLocked } from '../lib/layers'
+import { elementExportTarget, elementHtml, isElementHidden, isElementLocked, sameDocument } from '../lib/layers'
 import { MOD_KEY } from '../lib/keys'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 import { useT } from '../lib/i18n'
 import { saveInstanceChange } from '../lib/propertyEdits'
 import {
@@ -46,7 +47,7 @@ import { clientIntegrations } from '../integrations'
 
 /** What the live document said about a right-clicked element; a Layers row
  *  has none, its selector comes from the saved HTML itself. */
-export interface LiveHit {
+interface LiveHit {
   snippet: string
   elementId?: string
 }
@@ -100,6 +101,8 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
   const hidden = selector ? isElementHidden(frame.html, selector) : null
   const exists = hidden !== null
   const locked = !!frame.locked || (selector ? isElementLocked(frame.html, selector) : false)
+  /* the layer was named by its place in the frame as the menu opened */
+  const [opened] = useState(frame.html)
   const t = useT()
   const state = useStore.getState()
   const component = selector ? componentContextOf(frame.html, selector, state.canvas?.components ?? []) : null
@@ -121,7 +124,7 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
       }
       // A live placement with an ambiguous path cannot safely fall back
       // to an unconditional instance write.
-      return state.pushNotice(t('components.changeFailed'))
+      return tellEditFailed(t('components.changeFailed'), { frameId: frame.id })
     }
     return changeInstance(frame, action === 'reset' ? { instanceId, reset: true } : { instanceId, detach: true })
   }
@@ -145,6 +148,7 @@ function ElementMenuItems({ frame: shown, selector, hit, onExport }: ElementItem
   const group = state.selectedIds.includes(frame.id) ? state.selectedIds : [frame.id]
   const shapeFrames = standalone ? (state.canvas?.frames.filter((f) => group.includes(f.id)) ?? [frame]) : []
   const asFrames = shapeFrames.length > 1
+  if (!sameDocument(opened, frame.html)) return <ContextMenuItem disabled>{t('stage.frameChanged')}</ContextMenuItem>
   return (
     <>
       <ContextMenuItem

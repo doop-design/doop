@@ -3,34 +3,24 @@ import { and, eq } from 'drizzle-orm'
 import { checkConversion, validBackup } from '../../../shared/componentMaintenance.ts'
 import type { ComponentDef } from '../../../shared/components.ts'
 import type { Db } from '../index.ts'
+import { outlineIn } from '../../canvas/frames/storedText.ts'
+import { outlineColumns, writeOutlined } from './frameOutline.ts'
 import { canvases, components, frames } from '../schema.ts'
 
 type Reader = Pick<Db, 'select'>
 export async function maintenanceDefinitions(db: Reader, canvasId: string, lock = false): Promise<ComponentDef[]> {
   const query = db.select().from(components).where(eq(components.canvasId, canvasId)).orderBy(components.name)
   const rows = await (lock ? query.for('share') : query)
-  return rows.map(
-    ({
-      code,
-      source,
-      communityOrigin,
-      renderRev,
-      deletedAt,
-      deletedBy,
-      legacyHistory: _old,
-      canvasId: _id,
-      ...def
-    }) => ({
-      ...def,
-      history: [],
-      ...(code ? { code } : {}),
-      ...(source ? { source } : {}),
-      ...(communityOrigin ? { communityOrigin } : {}),
-      ...(renderRev != null ? { renderRev } : {}),
-      ...(deletedAt != null ? { deletedAt } : {}),
-      ...(deletedBy != null ? { deletedBy } : {}),
-    }),
-  )
+  return rows.map(({ code, source, communityOrigin, renderRev, deletedAt, deletedBy, canvasId: _id, ...def }) => ({
+    ...def,
+    history: [],
+    ...(code ? { code } : {}),
+    ...(source ? { source } : {}),
+    ...(communityOrigin ? { communityOrigin } : {}),
+    ...(renderRev != null ? { renderRev } : {}),
+    ...(deletedAt != null ? { deletedAt } : {}),
+    ...(deletedBy != null ? { deletedBy } : {}),
+  }))
 }
 
 /** Only for a stopped writer. Do not run the ordinary save hooks or
@@ -55,7 +45,13 @@ export async function maintainServerFrame(
     const defs = await maintenanceDefinitions(tx, canvasId, true)
     const patch = checkConversion('server', row, defs, backup, action)
     if (typeof patch === 'string') return patch
-    await tx.update(frames).set(patch).where(where)
+    const outline = outlineIn(patch.html, defs)
+    const write = tx
+      .update(frames)
+      .set({ ...patch, ...outlineColumns(outline, patch.updatedAt) })
+      .where(where)
+      .returning({ id: frames.id })
+    await writeOutlined(tx, write, outline)
     return action === 'apply' ? 'applied' : 'restored'
   })
 }

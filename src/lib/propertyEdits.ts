@@ -2,6 +2,7 @@ import { nanoid } from 'nanoid'
 import { definitionVersions, type WireComponentDef } from '../../shared/components'
 import type { PropertyCommand } from '../../shared/componentPropertyCommand'
 import { elementIdSelector } from '../../shared/elementId'
+import { elementPath } from '../../shared/elementPath'
 import type { Frame } from '../../shared/types'
 import { actorHtmlCurrent, noteRoomHtml } from './actorReads'
 import { api, ApiError } from './api'
@@ -13,12 +14,14 @@ import type { Command } from './history/entries'
 import { t } from './i18n'
 import { queueInstanceEdit } from './instanceEdits'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
-import { elementPath, readDocument, rootPartKey } from './layers'
+import { readDocument, rootPartKey } from './layers'
 import { isLayerLocked } from './layerTargets'
 import { hasLocalEdit } from './localEdits'
 import { frameHtmlReady } from './pages'
 import { loadFramePages } from './ws'
 import { canEditOpenCanvas, useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
+import { savedByOthersSince } from './theirSaves'
 
 type SetProperty = Extract<PropertyCommand, { type: 'set-component-property' }>
 type EditOverrides = Extract<PropertyCommand, { type: 'edit-component-overrides' }>
@@ -287,7 +290,7 @@ async function dispatch(
         (held.updatedAt < result.version || !actorHtmlCurrent(held))
       ) {
         noteRoomHtml(next)
-        useStore.getState().upsertFrame(next)
+        useStore.getState().upsertFrame(next, { theirs: savedByOthersSince(frameId, frame.updatedAt) })
       }
       return result.changed
     } catch (error) {
@@ -295,6 +298,13 @@ async function dispatch(
       await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)))
     }
   }
+}
+
+/** Whether an instance's edit made here is still on its way, so that this frame does not show it yet. */
+export function savingProperties(frameId: string) {
+  return Object.values(editorSession().propertyDrafts.getState()).some(
+    ({ command, state }) => state === 'saving' && command.frameId === frameId,
+  )
 }
 
 type Pending = { command: SetProperty | SetPartField | SetSlotText | EditOverrides; priority?: StylePriority }
@@ -429,9 +439,9 @@ function saveFields(items: Pending[]) {
           targetRequestId: requestId,
         })
     } catch (error) {
-      if (session.disposed) return
-      mark(transient(error) ? 'retry' : 'conflict')
-      useStore.getState().pushNotice(t('components.changeFailed'))
+      if (!session.disposed) mark(transient(error) ? 'retry' : 'conflict')
+      const says = t('components.changeFailed')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown: !session.disposed })
     }
   })
 }
@@ -482,8 +492,9 @@ export function saveInstanceChange(
       const changed = await send(command, instanceId, current, part)
       if (changed && current())
         push({ type: 'property', canvasId, frameId, instanceId, part, targetRequestId: command.requestId })
-    } catch {
-      if (current()) useStore.getState().pushNotice(t('components.changeFailed'))
+    } catch (error) {
+      const says = t('components.changeFailed')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown: !!current() })
     }
   })
 }
@@ -505,9 +516,10 @@ export async function reverseProperty(entry: Command<'property'>): Promise<Comma
         others,
       )
     } catch (error) {
-      if (!current()) return
-      if (transient(error)) throw new Error(t('components.changeFailed'), { cause: error })
-      useStore.getState().pushNotice(t('components.propertyChanged'))
+      const shown = !!current()
+      if (shown && transient(error)) throw new Error(t('components.changeFailed'), { cause: error })
+      const says = t('components.propertyChanged')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown })
     }
   })
   return applied

@@ -1,14 +1,17 @@
 // @vitest-environment happy-dom
+import { expectText } from './support/expectText.ts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
 import { ApiError, api } from '../src/lib/api'
 import { actorTakes, resetActorConnection } from '../src/lib/actorFrames'
+import { openEditorSession } from '../src/lib/editorSession'
 import { useStore } from '../src/lib/store'
+import { noteTheirSave } from '../src/lib/theirSaves'
 
 /* A browser's edit on a canvas kept in its actor (src/lib/actorFrames.ts), with the actor's
    socket and the server played by the test: what goes to the actor while the server writes and
    while the actor does (the ticket says which), and what the browser does with each answer while
-   the actor runs its edits as commands (.context/plans/actor-owns-writes.md, step 5b): the frame
+   the actor runs its edits as commands (.context/reference/actor-writes.md): the frame
    it committed, a conflict as the app API's 409, and anything else saved through the app API. */
 
 const frame: Frame = {
@@ -59,13 +62,15 @@ beforeEach(() => {
   sent = []
   saves = []
   busy = 0
+  answer = ({ requestId }) => ({ type: 'edited', requestId, revision: 1, frame })
+  openEditorSession('canvas-1')
   resetActorConnection()
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/actor?')) return Response.json({ websocketUrl: 'ws://actor' })
-      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      const body = JSON.parse(expectText(init?.body ?? '{}')) as Record<string, unknown>
       saves.push({ url, body })
       if (busy > 0) {
         busy--
@@ -86,7 +91,7 @@ it('takes the fields an edit runs with, rotation included, page moves and sign-o
   expect(actorTakes({ x: 1, rotation: 10 })).toBe(true)
   /* a page move is checked against the page list only the server holds current */
   expect(actorTakes({ pageId: 'p' })).toBe(false)
-  expect(actorTakes({ approval: null } as Partial<Frame>)).toBe(false)
+  expect(actorTakes({ approval: null })).toBe(false)
 })
 
 it('resolves with the frame the actor committed, and sends the version it was made against', async () => {
@@ -134,6 +139,28 @@ it('sends an edit whose answer was lost again under the same request id, and is 
   expect(saves).toEqual([])
 })
 
+it.each([
+  ['a document', { html: '<p>mine</p>' }, 5],
+  ['a move', { x: 4 }, undefined],
+])('checks the version of %s that somebody else overtook before it went out: %o', async (_what, patch, version) => {
+  answer = ({ requestId }) => ({ type: 'edited', requestId, revision: 3, frame: { ...frame, ...patch } })
+  const saving = api.updateFrame(frame.id, patch)
+  /* while the socket is being opened */
+  noteTheirSave({ id: frame.id, updatedAt: 6 })
+  await saving
+  expect(sent.map(({ ifUpdatedAt }) => ifUpdatedAt)).toEqual([version])
+})
+
+it('sends the same edit again whatever somebody else has saved since', async () => {
+  answer = () => {
+    noteTheirSave({ id: frame.id, updatedAt: 7 })
+    return LOST
+  }
+  await api.updateFrame(frame.id, { html: '<p>mine</p>' })
+  expect(sent.map(({ ifUpdatedAt }) => ifUpdatedAt)).toEqual([undefined, undefined])
+  expect(saves.map(({ body }) => body.expectedUpdatedAt)).toEqual([undefined])
+})
+
 it('sends it through the app API under the same request id when the actor stays silent', async () => {
   await api.updateFrame(frame.id, { x: 1 })
   sent = []
@@ -168,6 +195,15 @@ it('gives up after three tries the server answers 503, with that 503', async () 
   await expect(api.updateFrame(frame.id, { x: 7 }, 6)).rejects.toMatchObject({ status: 503, retryAfterS: 0 })
   expect(saves).toHaveLength(3)
   expect(new Set(saves.map((save) => save.body.requestId)).size).toBe(1)
+})
+
+it('saves through the app API, in a request that outlives the page, once the page is left', async () => {
+  window.dispatchEvent(new Event('pagehide'))
+  await api.updateFrame(frame.id, { html: '<p>mine</p>' })
+  window.dispatchEvent(new Event('pageshow'))
+  expect(sent).toEqual([])
+  expect(saves.map(({ body }) => body.html)).toEqual(['<p>mine</p>'])
+  expect(vi.mocked(fetch).mock.calls.at(-1)![1]).toMatchObject({ keepalive: true })
 })
 
 it('saves a page move through the app API, not on the actor', async () => {

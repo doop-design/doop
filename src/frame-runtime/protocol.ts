@@ -1,18 +1,4 @@
-/* What the editor and a frame's runtime say to each other: every `doop:*`
-   message, in both directions, with the fields it carries. Both sides
-   compile against these maps (src/lib/frameBridge.ts sends and listens for
-   the editor, commands.ts and the other runtime modules answer), so a
-   misspelt name or a renamed field is a type error on the side that got it
-   wrong, not a reply that is quietly undefined.
-
-   - FrameRequests: the editor asks, the runtime answers `doop:<name>-result`
-     with the request's reqId (frameBridge's `askFrameWindow`).
-   - FrameCommands: the editor tells the runtime, nothing comes back.
-   - FrameEvents: the runtime tells the editor on its own.
-   - RuntimePortMessage: keys, wheels, saves and a mouse's side buttons, which travel over the
-     private port (channel.ts), never as window messages.
-
-   Types only: nothing here is in the runtime's bundle. */
+/* Privileged input and saves travel over the private port. Frame scripts can forge ordinary window messages. */
 
 import type { Interaction, SideButtonStep } from '../../shared/prototype'
 import type {
@@ -45,9 +31,17 @@ type Picked = { selected?: string | string[] }
 /** a request's id, echoed by its reply: frameBridge numbers its own, the prototype player names some */
 export type ReqId = number | string
 
+/** doc counts editor documents (zero before the first numbered render). edits counts changes sent by the runtime. */
+export interface DocumentStamp {
+  doc: number
+  edits: number
+}
+
 export interface FrameRequests {
   /** the element summary the Design panel shows */
   'doop:inspect': { send: { selector: string }; reply: { info: ElementInfo | null } }
+  /** the same for each of these layers, without the locked ones */
+  'doop:inspect-layers': { send: { selectors: string[] }; reply: { layers: InspectedLayer[] } }
   /** the frame's own fill: what its root paints */
   'doop:root-fill': { send: NoFields; reply: { fill: FrameFill | null } }
   /** computed values, a text run's own where asked (what ⌥⌘C copies) */
@@ -63,7 +57,7 @@ export interface FrameRequests {
     reply: { important: boolean | null }
   }
   'doop:part-preview': {
-    send: { targets: PickedLayerEdit[]; phase: Exclude<PanelEditPhase, 'read'> }
+    send: { targets: PickedLayerEdit[]; phase: PanelEditPhase }
     reply: { info?: ElementInfo | null; patches?: StylePatch[] }
   }
   'doop:style': {
@@ -86,8 +80,9 @@ export interface FrameRequests {
     send: { selector: string; phase: 'begin' | 'commit' | 'cancel'; followers: string[] }
     reply: { info: ElementInfo | null }
   }
-  /** show this document; `basis` is the edit a document built from one of the runtime's own was made from */
-  'doop:html': { send: { html: string; basis?: number }; reply: { outdated?: true } }
+  /** Show this document, the editor's number `doc`, around a text that is open. `basis` is the runtime's last edit in it:
+   *  without a later one, made outside that text, it is `outdated` and not shown, since it would take that edit back. */
+  'doop:html': { send: { html: string; doc?: number; basis?: number }; reply: { outdated?: true } }
   /** with `selectors`, whole layers (answered with their selectors afterwards); without, the edited text's selection */
   'doop:text-format': {
     send: { command: TextFormatCommand; selectors?: string[] }
@@ -137,15 +132,26 @@ export interface FrameRequests {
   }
   /** the element behind a selector, as a click on it would pick it */
   'doop:select': { send: { selector: string }; reply: { hit: HitInfo | null } }
-  /** where a selector's element is now: comment pins, outlines of a pick */
+  /** where a selector's element is now, and its path: comment pins, outlines of a pick */
   'doop:locate': {
     send: { selector: string }
-    reply: { selector: string; rect: Rect | null; sizable: boolean; rotation: number; box: Size | null }
+    reply: {
+      selector: string
+      path: string | null
+      tag: string | null
+      rect: Rect | null
+      sizable: boolean
+      rotation: number
+      box: Size | null
+      locked: boolean
+    }
   }
   /** the live document with what an image export needs captured in; null when it could not be read */
   'doop:snapshot': { send: NoFields; reply: { html: string | null } }
   /** two current animation frames after the editor stopped moving the camera */
   'doop:zoom-ready': { send: { since: number; timeout: number }; reply: NoFields }
+  /** answered once the document shown is painted, which its head scripts can hold back */
+  'doop:painted': { send: NoFields; reply: NoFields }
   /** the prototype player's switch; answered once it has taken */
   'doop:proto': { send: { on: boolean; hints?: boolean }; reply: { on: boolean } }
   /** a key offered to the screen's own key interactions */
@@ -187,8 +193,9 @@ interface FrameEvents {
   'doop:text-selection': NoFields
   /** which formats the edited text's selection wears */
   'doop:text-state': { state: TextFormatState }
-  /** the element being edited, or null */
-  'doop:active': { hit: HitInfo | null }
+  /** the element being edited, or null. A newer document was shown when it is the `same` one, which can stand somewhere
+   *  else by now, and when it is `gone`, closed since nobody can say which it is there */
+  'doop:active': { hit: HitInfo | null; same?: true; gone?: true }
   /** Escape while editing text */
   'doop:edit-esc': NoFields
   /** Escape the document did not take */
@@ -221,13 +228,15 @@ export type EditorMessage =
   | MessagesOf<FrameCommands, FrameCommands>
 
 /** what a frame's runtime posts to the editor's window */
-export type FrameMessage = MessagesOf<Replies, Replies, { reqId?: ReqId }> | MessagesOf<FrameEvents, FrameEvents>
+export type FrameMessage =
+  | MessagesOf<Replies, Replies, { reqId?: ReqId; about?: DocumentStamp }>
+  | MessagesOf<FrameEvents, FrameEvents>
 
 export type EditorMessageOf<T extends EditorMessage['type']> = Extract<EditorMessage, { type: T }>
 type FrameMessageOf<T extends FrameMessage['type']> = Extract<FrameMessage, { type: T }>
 
 /** a request's reply, as the editor receives it */
-export type FrameReply<K extends FrameRequestType> = FrameMessageOf<`${K}-result`>
+export type FrameReply<K extends FrameRequestType> = FrameMessageOf<`${K}-result`> & { about?: DocumentStamp }
 
 /** a key the runtime relays from its own document */
 interface KeyRelay {
@@ -253,13 +262,30 @@ interface WheelRelay {
   shiftKey: boolean
 }
 
+/** a text opened for typing that had no `data-doop-id`: the one it has from now on, and the selector of where it stands
+ *  in the document as it is saved, counted from the body */
+export interface NamedText {
+  id: string
+  selector: string
+}
+
+/** the open text as it is saved, its own tag included, and as the editor knew it until then */
+export interface TextMarkup {
+  id: string
+  html: string
+  was: string
+}
+
 /** what travels over the private port */
 export type RuntimePortMessage =
   | KeyRelay
   | WheelRelay
   | { event: 'edit-click' }
-  /** the edited document; `edit` counts the runtime's edits, `discrete` keeps it out of a typing run */
-  | { event: 'edited'; html: string; discrete?: boolean; edit?: number }
+  /** the edited document, which its stamp counts; `discrete` keeps it out of a typing run. `text` is there when nothing
+   *  but the open text changed: that is then saved by itself */
+  | { event: 'edited'; html: string; discrete: boolean; text?: TextMarkup; about: DocumentStamp }
+  /** one of the runtime's edits too */
+  | ({ event: 'text-named'; about: DocumentStamp } & NamedText)
   /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
   | { event: 'prototype-fullscreen' }
   | { event: 'side-button'; direction: SideButtonStep }

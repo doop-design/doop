@@ -1,14 +1,4 @@
-/** Doop's UI icon set: Lucide (ISC), drawn on a 24 grid with round caps and
- *  joins at a 1.15 stroke — the hairline weight of the white system, so a
- *  glyph sits as quietly as the 1px rings around it.
- *
- *  Every icon is re-exported under the name the app already uses, wrapped to
- *  default to 16px, the size inside a button. `size` picks a named step from
- *  ICON_SIZE (`size="rail"` for the 14px rail rows, menus and the editor
- *  chrome) or takes a pixel count, and holds inside a Button or a tab, whose
- *  own svg rule would otherwise make it 16px. Without `size`, width/height
- *  or a `size-*` class override the default; a caller's own `strokeWidth`
- *  always wins. */
+/* Icons from Lucide (ISC). */
 
 import type { ComponentType, SVGProps } from 'react'
 import {
@@ -115,6 +105,7 @@ import {
   Share,
   Share2,
   SlidersHorizontal,
+  SlidersVertical,
   AlignHorizontalSpaceAround,
   AlignVerticalSpaceAround,
   GapHorizontal,
@@ -360,6 +351,7 @@ export const MoonIcon = icon(Moon)
 export const FolderIcon = icon(Folder)
 export const BookOpenIcon = icon(BookOpen)
 export const SlidersIcon = icon(SlidersHorizontal)
+export const SlidersVerticalIcon = icon(SlidersVertical)
 /** How a prototype screen is scaled to the viewer (the player's scaling menu). */
 export const ScalingIcon = icon(Scaling)
 export const PointerIcon = icon(MousePointer2)

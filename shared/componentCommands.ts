@@ -22,6 +22,7 @@ import {
   parseHtml,
   parseHtmlFragment,
   parseTemplateRoot,
+  partsOfShared,
   readInstance,
   renderInstance,
   rootFragment,
@@ -29,7 +30,7 @@ import {
   splice,
   stampParts,
   tableScaffold,
-  useMarkup,
+  instanceMarkup,
   withDetachedCss,
 } from './componentEngine.ts'
 import {
@@ -51,34 +52,17 @@ import {
   type PartOverride,
 } from './components.ts'
 import { withIdStream } from './elementId.ts'
+import { firstBlock } from './htmlBlocks.ts'
 import { bodySlots, placeInHead } from './htmlSlots.ts'
 import { resolveElement } from './elementIds.ts'
-import { InvalidCommandError, isRecord, type FrameFields, type NewFrameFields } from './frameCommands.ts'
+import { InvalidCommandError, type FrameFields, type NewFrameFields } from './frameCommands.ts'
+import { isRecord } from './isRecord.ts'
 import { blankComponent, bumpRevision, contextFor, withinRevision, type FrameWriteStore } from './framePipeline.ts'
 import type { Frame } from './types.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
+import { slotsAsEdited } from './slotKeys.ts'
+import { pushAll } from './pushAll.ts'
 
-/**
- * The component commands of the canvas write entry (server/canvasWrites.ts: `create-component`,
- * `create-components`, `update-component`, `delete-component`, `restore-component`,
- * `restore-component-version`, `insert-instance`, `change-instances`), over a store any host that keeps a canvas implements: what each command
- * checks, in which order, which definitions it saves and which frames it writes. Every frame it
- * writes is an ordinary frame write of the host (`writeFrame`, `createFrame`), so the pipeline,
- * sign-off and history behave as for any other edit.
- *
- * The server's local host runs these (server/componentActions.ts, over
- * server/componentCommandStore.ts, which adds the room, activity, the propagation queue and the
- * journal around them), and so does a canvas actor's dry run (`CanvasActor.dryRun`, over
- * actors/actorComponentStore.ts). What only one host does is the store's: telling the room
- * (`broadcast`), the activity line (`log`), queueing the frames that follow a changed main
- * (`queuePropagation`: on the server rendered again in memory, on an actor nothing, since a
- * frame there is rendered from the definitions when read), and storing frames again
- * (`storeAgain`). Ids come from the store, which takes them from the command where the
- * server minted them, so both hosts given one command write the same ones.
- * Spec: .context/specs/components.md.
- */
-
-/** A component command refused as asked: nothing it wrote stays, and the message says why. */
 export class ComponentError extends Error {}
 
 export function fail(message: string): never {
@@ -97,7 +81,6 @@ export interface ComponentUsage {
 /* the leading space: an element's attribute, not a selector in a stylesheet */
 const INSTANCE_MARKER = ` ${DOOP_ATTR.instance}="`
 
-/** Instance markers in one document, counted per component id: a string scan, never a parse. */
 export function instanceCounts(html: string): Map<string, number> {
   const counts = new Map<string, number>()
   for (
@@ -114,75 +97,62 @@ export function instanceCounts(html: string): Map<string, number> {
   return counts
 }
 
-/** What the component commands read and write of one canvas. Synchronous, as the write
- *  pipeline it extends is: a command is one uninterrupted read-and-write. */
+/**
+ * Use the host's normal frame writes so component edits respect approval and history. The server queues
+ * propagation, while the actor resolves references on read.
+ */
 export interface ComponentCommandStore extends FrameWriteStore {
-  /** the writer's name */
   readonly by: string
-  /** the writer is an agent: a template or an instance's override markup that leaves a
-   *  `<doop-use>` open is refused (shared/writeRefusal.ts), not saved with a note */
+  /** Reject incomplete component tags in agent templates and overrides. */
   readonly agent?: boolean
-  /** a frame of this canvas (its fields), or undefined when the canvas has no such frame */
   frame(frameId: string): FrameFields | undefined
-  /** a frame's HTML as memory holds it (instances written out, a reference that cannot be
-   *  rendered a placeholder) */
+  /** Expanded HTML can contain placeholders for unresolved references. */
   readHtml(frameId: string): string | undefined
   /** the canvas's frame ids, back to front, as the canvas lists them */
   frameIds(): readonly string[]
-  /** where a component is used on the canvas */
   usage(componentId: string): ComponentUsage
-  /** an ordinary write of a frame's HTML or name (the server's actions.updateFrame): the frame
-   *  as it left it, or undefined when there is no such frame */
   writeFrame(frameId: string, patch: { html?: string; name?: string }): Frame | undefined
-  /** a new frame under this id (the server's actions.createFrame) */
   createFrame(frameId: string, input: NewFrameFields): Frame | undefined
-  /** is this id a frame's already, on this canvas or (where ids are global) any other? */
+  /** On hosts with global IDs, check every canvas. */
   frameIdTaken(frameId: string): boolean
   /** the canvas's Components page, made (under the next page id) when it has none */
   componentsPage(): string
-  /** what the last write of a frame's HTML had to say about its components, with what was
-   *  found out since (`issue`) */
+  /** Include issues discovered since the last HTML write. */
   issuesOf(frameId: string): readonly ComponentIssue[]
-  /** something found out about a frame's last write after it landed */
   issue(frameId: string, issue: ComponentIssue): void
-  /** keep these frames again as they now store: a deleted component's instances are kept
-   *  written out, since a reference to it would render from whatever it nests when next read */
+  /** Freeze deleted instances by persisting their expanded markup. */
   storeAgain(frameIds: readonly string[]): void
   /** one unit: a throw out of `work` undoes everything it wrote, and goes on */
   unit<T>(work: () => T): T
-  /** keep what is done so far, whatever becomes of the rest (a sub-commit on the server) */
-  checkpoint(): void
+  /** keep what is done so far, whatever becomes of the rest (a sub-commit on the server, on its way
+   *  to Postgres while the promise is open) */
+  checkpoint(): Promise<void> | undefined
   /** work nothing depends on, run after what it is about has landed: undefined when it would
    *  take more than the parse budget has left, never a refusal of what is done */
   optional<T>(work: () => T): T | undefined
-  /** where the command's ids come from (`idSource`) */
   readonly ids: IdSource
   now(): number
-  /** the changed definitions' frames follow them (the server's propagation queue); `origin` is
-   *  the frame whose write it came from, which has the change already */
+  /** Skip the originating frame when propagating its own change. */
   queuePropagation(changed: readonly ComponentDef[], origin?: string): void
-  /** is this component waiting to be carried to the canvas's frames? */
   propagationPending(componentId: string): boolean
   /** each frame catches up on its own next write instead (the server's
    *  `DOOP_DEFER_COMPONENT_PROPAGATION`) */
   readonly deferPropagation: boolean
-  /** the room hears of this definition */
   broadcast(def: ComponentDef): void
-  /** the canvas's activity line */
   log(line: string): void
-  /** components taken up from a workspace library joined the canvas (shared/libraryCommands.ts):
-   *  the room hears of them, the activity line says so, and the library's tokens they name come
-   *  along (`carryLibraryTokens`) */
+  /** Notify the room when a frame write imports a library component. */
   announceAdopted(defs: readonly ComponentDef[]): void
   /** create the library's tokens these linked components name and the canvas lacks */
   carryLibraryTokens(defs: readonly ComponentDef[]): void
 }
 
-/** The ids a command writes under, minted by whoever sent it: definitions and frames in the
- *  order the command makes them, a Components page if it makes one, and the seed of the stream
- *  its element ids and part keys are drawn from (shared/elementId.ts `withIdStream`), so every
- *  host given the command mints the same ones. A host mints its own only where the command
- *  gives none; one it is given that is taken already refuses the command. */
+export type InstanceCommandStore = FrameWriteStore &
+  Pick<ComponentCommandStore, 'agent' | 'frame' | 'readHtml' | 'writeFrame' | 'optional'>
+
+/**
+ * Consume IDs in creation order. The seed keeps element IDs and part keys consistent across hosts. A supplied ID
+ * collision must fail.
+ */
 export interface CommandIds {
   components?: string[]
   frames?: string[]
@@ -212,39 +182,40 @@ export function idSource(
   }
 }
 
-/** The next component id, refused when the canvas has a component under it already. */
 function nextComponentId(store: ComponentCommandStore): string {
   const id = store.ids.component()
   if (store.components().some((def) => def.id === id)) fail(`a component with id ${id} is already on this canvas`)
   return id
 }
 
-/** A new frame under the next frame id, refused when that id is a frame's already. */
 function newFrame(store: ComponentCommandStore, input: NewFrameFields): Frame | undefined {
   const id = store.ids.frame()
   if (store.frameIdTaken(id)) fail(`a frame with id ${id} already exists`)
   return store.createFrame(id, input)
 }
 
-/* ---- where a component is used, read from the text frames keep ---- */
-
-/* a reference at rest, or one an agent wrote: the component it names */
 const USE_REFERENCE = /<doop-use\b[^>]*?\scomponent="([^"]*)"/gi
-/* a reference's overrides (`<doop-use … overrides="…">`). A written-out instance keeps its own in
-   data-doop-overrides, which this leaves out: the instance a swap there shows is written out
-   beside it, carrying its own marker. */
+/*
+ * Skip data-doop-overrides on expanded instances. Their swapped children already have markers and would be
+ * counted twice.
+ */
 const USE_OVERRIDES = /(?<![\w-])overrides=(?:"([^"]*)"|'([^']*)')/g
 /* a nested instance swapped to another component (PartOverride `swap`), in overrides JSON as an
    attribute holds it or as it stands */
 const SWAP_REFERENCE = /(?:"|&quot;)swap(?:"|&quot;):(?:"|&quot;)([^"&]+)(?:"|&quot;)/g
+const NAMES_COMPONENT = /swap|doop-use/i
 
 /** The components a frame's text refers to (`<doop-use component=…>`, and a nested instance a
  *  reference swaps to another one), counted, by the id of the definition each resolves to
  *  (shared/components.ts `findComponent`).
  *  @public */
 export function referenceCounts(text: string, defs: readonly ComponentDef[]): Map<string, number> {
+  return resolveReferences(referenceNames(text), defs)
+}
+
+function resolveReferences(refs: Iterable<[string, number]>, defs: readonly ComponentDef[]) {
   const counts = new Map<string, number>()
-  for (const [ref, count] of referenceNames(text)) {
+  for (const [ref, count] of refs) {
     const def = findComponent(defs, ref)
     if (def) counts.set(def.id, (counts.get(def.id) ?? 0) + count)
   }
@@ -254,21 +225,178 @@ export function referenceCounts(text: string, defs: readonly ComponentDef[]): Ma
 /** Raw reference names, including unresolved names and swaps. */
 export function referenceNames(text: string): Map<string, number> {
   const counts = new Map<string, number>()
-  const swaps = [...text.matchAll(USE_OVERRIDES)].flatMap((m) => [...(m[1] ?? m[2] ?? '').matchAll(SWAP_REFERENCE)])
-  for (const match of [...text.matchAll(USE_REFERENCE), ...swaps]) {
-    const ref = match[1] ?? ''
-    counts.set(ref, (counts.get(ref) ?? 0) + 1)
+  collectNames(text, (ref) => counts.set(ref, (counts.get(ref) ?? 0) + 1))
+  return counts
+}
+
+function collectNames(text: string, add: (ref: string) => void) {
+  for (const match of text.matchAll(USE_REFERENCE)) add(match[1] ?? '')
+  eachOverrides(text, NAMES_COMPONENT, (parts, written) => {
+    if (!parts) for (const swap of written.matchAll(SWAP_REFERENCE)) add(swap[1] ?? '')
+    /* a nested instance swapped to another component, and the instances in the content of a
+       nested slot or of a part rewritten whole */
+    eachPart(parts, (part) => {
+      if (typeof part.swap === 'string') add(part.swap)
+      for (const content of [part.html, part.slot]) if (typeof content === 'string') collectNames(content, add)
+    })
+  })
+}
+
+/** The overrides of each reference in a text that `mentions` finds something in, by part, and as
+ *  written: `parts` is null for ones that are not JSON. */
+function eachOverrides(text: string, mentions: RegExp, visit: (parts: unknown, written: string) => void) {
+  for (const match of text.matchAll(USE_OVERRIDES)) {
+    const written = match[1] ?? match[2] ?? ''
+    if (!mentions.test(written)) continue
+    let parts: unknown = null
+    try {
+      parts = JSON.parse(
+        written
+          .replace(/&lt;/g, '<')
+          .replace(/&quot;/g, '"')
+          .replace(/&amp;/g, '&'),
+      )
+    } catch {
+      /* The visitor can still find swaps in the raw attribute. */
+    }
+    visit(parts, written)
+  }
+}
+
+function eachPart(parts: unknown, visit: (part: Record<string, unknown>, props: unknown) => void) {
+  if (!isRecord(parts)) return
+  for (const part of Object.values(parts)) {
+    if (!isRecord(part)) continue
+    const use = isRecord(part.use) ? part.use : undefined
+    visit(part, use?.props)
+    if (use) eachPart(use.parts, visit)
+  }
+}
+
+const USE_OPENING = /<doop-use\b[^>]*/gi
+const COLOR_ATTRIBUTE = /\s[a-z][\w-]*="(#[0-9a-f]{3,8})"/gi
+const COLOR = /^#[0-9a-f]{3,8}$/i
+const NAMES_STYLE = /#[0-9a-f]{3}|font-family/i
+
+/**
+ * Overrides can supply styles without a style attribute. Count color-valued props because only the component
+ * knows how they are used.
+ */
+export function referenceStyles(text: string): { declarations: string[]; markup: string[] } {
+  const declarations: string[] = []
+  const markup: string[] = []
+  for (const [opening] of text.matchAll(USE_OPENING))
+    for (const [, color] of opening.matchAll(COLOR_ATTRIBUTE)) declarations.push(`color:${color}`)
+  eachOverrides(text, NAMES_STYLE, (parts) =>
+    eachPart(parts, (part, props) => {
+      if (isRecord(part.style)) {
+        for (const [name, value] of Object.entries(part.style))
+          if (typeof value === 'string' && value) declarations.push(`${name}:${value}`)
+      }
+      if (isRecord(props)) {
+        for (const value of Object.values(props))
+          if (typeof value === 'string' && COLOR.test(value)) declarations.push(`color:${value}`)
+      }
+      for (const content of [part.html, part.slot]) if (typeof content === 'string') markup.push(content)
+    }),
+  )
+  return { declarations, markup }
+}
+
+/**
+ * Count only instances placed by the frame. Template dependencies change with the component and belong in
+ * nestingOf.
+ */
+export function placedCounts(
+  text: string,
+  defs: readonly ComponentDef[],
+  refs = referenceNames(text),
+): Map<string, number> {
+  const counts = resolveReferences(refs, defs)
+  const written = instanceTags(text)
+  if (!written.length) return counts
+  const shown = new Map(defs.map((def) => [def.id, def]))
+  const nested = new Set([...new Set(written.map(({ id }) => id))].flatMap((id) => nestedKeys(shown.get(id), defs)))
+  for (const { id, part } of written) {
+    /* the template it stands in names this component for this part: the template put it there */
+    if (shown.has(id) && !nested.has(`${part} ${id}`)) counts.set(id, (counts.get(id) ?? 0) + 1)
   }
   return counts
 }
 
-/** The components whose templates put `id` inside them, however deep: where a frame holds one
- *  of these, its instances of `id` are only in its rendered form. */
+const TAG_ATTRIBUTE = /\s+([^\s=>/]+)(?:="([^"]*)")?/y
+/* a "<" in the values of one tag's attributes, as text stored by an older parser has them */
+const MAX_ANGLES = 50
+
+/** The instances written out in a document, each with the part of a template it stands for: read
+ *  from their tags as the pipeline writes them, never a parse. */
+function instanceTags(text: string): { id: string; part: string | undefined }[] {
+  const found: { id: string; part: string | undefined }[] = []
+  for (let at = text.indexOf(INSTANCE_MARKER); at !== -1; at = text.indexOf(INSTANCE_MARKER, at + 1)) {
+    const attributes = tagAround(text, at)
+    const id = attributes?.get(DOOP_ATTR.instance)
+    if (id !== undefined) found.push({ id, part: attributes?.get(DOOP_ATTR.part) })
+  }
+  return found
+}
+
+/** The attributes of the tag that has one at `at`. None where that is in the text of a paragraph. */
+function tagAround(text: string, at: number): Map<string, string> | undefined {
+  let open = at
+  for (let tries = 0; tries < MAX_ANGLES && open > 0; tries++) {
+    open = text.lastIndexOf('<', open - 1)
+    const name = /<[a-z][^\s>/]*/iy
+    name.lastIndex = Math.max(open, 0)
+    if (!name.test(text)) continue
+    const attributes = new Map<string, string>()
+    let reaches = false
+    TAG_ATTRIBUTE.lastIndex = name.lastIndex
+    for (let match = TAG_ATTRIBUTE.exec(text); match; match = TAG_ATTRIBUTE.exec(text)) {
+      reaches ||= match.index === at
+      attributes.set(match[1] ?? '', match[2] ?? '')
+    }
+    if (reaches) return attributes
+  }
+}
+
+/** The nested instances of a template, each as its part key and the component it names. Not those
+ *  it puts in a nested instance's slot: an instance keeps that content as its own. */
+function nestedKeys(def: ComponentDef | undefined, defs: readonly ComponentDef[]): string[] {
+  return [...(def ? partsOfShared(def.template) : [])].flatMap(([key, { isUse, el }]) => {
+    const nested = isUse && findComponent(defs, attrOf(el, 'component') ?? '')
+    return nested ? [`${key} ${nested.id}`] : []
+  })
+}
+
+/** Include transitive parents when finding frames affected by a nested component. */
 export function componentsNesting(defs: readonly ComponentDef[], id: string): Set<string> {
+  return nestingOf(defs).above(id)
+}
+
+export function nestingOf(
+  defs: readonly ComponentDef[],
+  references?: (def: ComponentDef) => readonly string[] | undefined,
+) {
   // Build from this command's definitions. A rollback or replacement
   // never leaves an actor with a cached edge to a speculative component.
   const graph = new DependencyIndex()
-  for (const def of defs) graph.replace(def.id, String(def.rev), referenceCounts(def.template, defs))
+  for (const def of defs) {
+    const names = references?.(def)
+    const edges = names
+      ? resolveReferences(
+          names.map((name) => [name, 1]),
+          defs,
+        )
+      : referenceCounts(def.template, defs)
+    graph.replace(def.id, String(def.rev), edges)
+  }
+  return {
+    directlyAbove: (id: string): readonly string[] => [...(graph.consumers(id)?.keys() ?? [])],
+    above: (id: string) => above(graph, id),
+  }
+}
+
+function above(graph: DependencyIndex, id: string): Set<string> {
   const nesting = new Set<string>()
   const pending = [id]
   while (pending.length) {
@@ -281,10 +409,6 @@ export function componentsNesting(defs: readonly ComponentDef[], id: string): Se
   }
   return nesting
 }
-
-/* ------------------------------------------------------------------ */
-/* Reading                                                             */
-/* ------------------------------------------------------------------ */
 
 /** A component in use, by id or name. A deleted one is not found here. */
 export function activeComponent(store: FrameWriteStore, ref: string): ComponentDef | undefined {
@@ -309,8 +433,7 @@ export function requireComponent(store: FrameWriteStore, ref: string): Component
   fail(`no component “${ref}” on this canvas${names.length ? ` — it has: ${names.join(', ')}` : ''}`)
 }
 
-/** A frame of this canvas with its HTML as memory holds it. */
-function requireFrame(store: ComponentCommandStore, frameId: string): Frame {
+function requireFrame(store: InstanceCommandStore, frameId: string): Frame {
   const fields = store.frame(frameId)
   const html = fields && store.readHtml(frameId)
   if (!fields || html === undefined) fail(`no frame ${frameId} on this canvas`)
@@ -328,8 +451,6 @@ function validName(store: ComponentCommandStore, name: string, except?: string):
   return clean
 }
 
-/** The name itself when none of these components has it, else "<name> (library)",
- *  "<name> (library 2)", … so two imports of a shared name stay apart. */
 export function freeNameIn(defs: readonly ComponentDef[], name: string, label = 'library'): string {
   const names = new Set(activeComponents(defs).map((def) => def.name.toLowerCase()))
   if (!names.has(name.toLowerCase())) return name
@@ -371,10 +492,6 @@ export function validProps(props: unknown): ComponentProp[] {
     }
   })
 }
-
-/* ------------------------------------------------------------------ */
-/* Creating                                                            */
-/* ------------------------------------------------------------------ */
 
 export interface CreateFromElement {
   name: string
@@ -422,30 +539,24 @@ export function checkCapacity(store: ComponentCommandStore) {
     fail(`a canvas holds at most ${MAX_COMPONENTS} components`)
 }
 
-/** An element named by its data-doop-id, whatever wrote it (Doop stamps six characters, an
- *  agent may write "me3-tabbar"), else by an element path (`body > main > section:nth-of-type(2)`). */
+/** Agent-supplied element IDs may differ in length from editor-generated IDs. */
 function findElement(doc: Tree.Document, element: string): Element | undefined {
   const stack: Tree.ChildNode[] = [...doc.childNodes]
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isElement(node)) continue
     if (attrOf(node, DOOP_ATTR.id) === element) return node
-    stack.push(...node.childNodes)
+    pushAll(stack, node.childNodes)
   }
   return resolveElement(doc, element)
 }
 
 function withinInstance(el: Element): boolean {
-  for (
-    let node: Tree.ParentNode | null = el.parentNode;
-    node && isElement(node as Element);
-    node = (node as Element).parentNode
-  ) {
-    if (attrOf(node as Element, DOOP_ATTR.instance) !== undefined) return true
+  for (let node: Tree.ParentNode | null = el.parentNode; node && isElement(node); node = node.parentNode) {
+    if (attrOf(node, DOOP_ATTR.instance) !== undefined) return true
   }
   return false
 }
 
-/** A component made from an element already in a frame: the element becomes its main. */
 export function createFromElement(store: ComponentCommandStore, input: CreateFromElement): CreateResult {
   checkCapacity(store)
   const name = validName(store, input.name)
@@ -497,7 +608,6 @@ function locate(html: string, element: string) {
   return el && location ? { el, start: location.startOffset, end: location.endOffset } : undefined
 }
 
-/** The room a main's frame leaves around the component on every side. */
 const MAIN_PADDING = 24
 
 function mainFrameDoc(def: ComponentDef, root: string, rawCss: string): string {
@@ -523,7 +633,6 @@ function singleRoot(html: string): Element {
   return wrapper
 }
 
-/** A new design with nowhere to live yet: its main goes on the Components page, as a frame of its own. */
 export function createFromHtml(store: ComponentCommandStore, input: CreateFromHtml): CreateResult {
   checkCapacity(store)
   if (store.agent) refuseUnclosedTemplate(input.html)
@@ -546,8 +655,6 @@ export function createFromHtml(store: ComponentCommandStore, input: CreateFromHt
     def.communityOrigin = copy.origin
     def.head = copy.head
   }
-  /* nothing of a create that fails stays: the definition, the Components page it may have
-     made and the main's frame are undone together (the unit the caller runs this as) */
   store.saveComponent(def)
   const root = singleRoot(input.html)
   const inferred = input.autoProps !== false && !hasBindings(root) ? inferBindings(root) : []
@@ -560,12 +667,10 @@ export function createFromHtml(store: ComponentCommandStore, input: CreateFromHt
   return { component, inferred }
 }
 
-/** One entry of `create-components`: made, or refused with why. */
 export type CreatedEntry =
   | { ok: true; component: ComponentDef; inferred: string[] }
   | { ok: false; name: string; error: string }
 
-/** The components a new main names in a <doop-use> that resolved to nothing, by the name it gave. */
 function missingNested(store: ComponentCommandStore, def: ComponentDef): string[] {
   if (!def.mainFrameId) return []
   const refs = store
@@ -576,18 +681,10 @@ function missingNested(store: ComponentCommandStore, def: ComponentDef): string[
 }
 
 /**
- * `create-components`: each entry its own unit, so a refused one leaves nothing behind and the
- * rest go on, as create_components always made them. A <doop-use> naming nothing renders as
- * nothing: saved, the entry would lose that part for good, so it is refused (undone with its
- * unit) and can be sent again once that one exists. Anything but a `ComponentError` (the work
- * budget above all) rejects the whole command. `after` runs right after each entry is made,
- * before the next (what create_components read there).
+ * Roll back a refused entry and continue the batch. Reject unresolved references before they disappear from
+ * saved markup. Unexpected errors, including budget exhaustion, abort the batch.
  */
-export function createComponentsIn<T extends CreatedEntry>(
-  store: ComponentCommandStore,
-  entries: readonly CreateFromHtml[],
-  after: (made: Extract<CreatedEntry, { ok: true }>, entry: CreateFromHtml) => T = (made) => made as T,
-): (T | Extract<CreatedEntry, { ok: false }>)[] {
+export function createComponentsIn(store: ComponentCommandStore, entries: readonly CreateFromHtml[]): CreatedEntry[] {
   /* A Community selection is one edit. A refused parent must not strand its children. */
   if (entries[0]?.community)
     return store.unit(() =>
@@ -607,7 +704,7 @@ export function createComponentsIn<T extends CreatedEntry>(
             ].includes(issue.code),
           )
         if (issue) fail(`Could not copy “${made.component.name}”. ${issue.message}`)
-        return after({ ok: true, ...made }, entry)
+        return { ok: true, ...made }
       }),
     )
   const refused: string[] = []
@@ -622,7 +719,7 @@ export function createComponentsIn<T extends CreatedEntry>(
           )
         return created
       })
-      return after({ ok: true, component: made.component, inferred: made.inferred }, entry)
+      return { ok: true, ...made }
     } catch (error) {
       if (!(error instanceof ComponentError || error instanceof WriteRefusedError)) throw error
       refused.push(entry.name)
@@ -633,9 +730,7 @@ export function createComponentsIn<T extends CreatedEntry>(
 
 const MAX_SELECTORS_NAMED = 8
 
-/** CSS handed over for a component that could not be read, or whose selectors name nothing in the
- *  main as it stands: said in the result of the call that passed them. Those rules are kept (the CSS
- *  written for a component is its own, scoped to its instances), so this is a hint at a typo, not a loss. */
+/** Unmatched CSS is retained. Report it as a possible typo. */
 function reportUnmatchedCss(store: ComponentCommandStore, def: ComponentDef, css: string) {
   const html = def.mainFrameId ? store.readHtml(def.mainFrameId) : undefined
   const main =
@@ -670,9 +765,7 @@ function reportUnmatchedCss(store: ComponentCommandStore, def: ComponentDef, css
   }
 }
 
-/** A new main for a component, on the Components page in a frame of its own. `width` and
- *  `height` are the component's own size, as an agent states it: the frame adds its padding
- *  around them, so a 360px card is not pushed out of a 360px frame. */
+/** Dimensions describe the component itself. Add padding outside them to avoid clipping. */
 export function writeNewMain(
   store: ComponentCommandStore,
   def: ComponentDef,
@@ -681,8 +774,6 @@ export function writeNewMain(
   width = 480 - 2 * MAIN_PADDING,
   height = 240 - 2 * MAIN_PADDING,
 ): Frame {
-  /* one unit: when the main cannot be written, its empty frame (and a Components page made
-     for it) does not stay behind */
   return store.unit(() => {
     const pageId = store.componentsPage()
     const frame = newFrame(store, {
@@ -696,10 +787,6 @@ export function writeNewMain(
     return store.writeFrame(frame.id, { html: mainFrameDoc(def, root, rawCss) }) ?? frame
   })
 }
-
-/* ------------------------------------------------------------------ */
-/* Updating                                                            */
-/* ------------------------------------------------------------------ */
 
 export interface UpdateInput {
   name?: string
@@ -722,22 +809,19 @@ type Propagation = { status: 'queued' | 'deferred' | 'none'; frames: number }
 
 export interface UpdateResult {
   component: ComponentDef
-  /** what the change reaches: the instances that follow it, the frames they are in */
   impact: {
     instances: number
     frames: { id: string; name: string; instances: number; approved: boolean }[]
     approvals_affected: number
   }
-  /** How the change reaches the instances in `impact.frames`:
-   *  `queued` renders the frames in memory again in the background, a frame per tick (a
-   *  frame stores a reference to the component, so it is written only where what it stores
-   *  changed too; one not in memory is rendered from the component when it is read);
-   *  `deferred` means the server has propagation switched off and each frame in memory
-   *  follows on its own next write; `none` means nothing instances render from changed. */
+  /**
+   * Queued frames refresh in the background. Deferred frames follow on their next write. None means the change
+   * leaves instances unaffected.
+   */
   propagation?: Propagation
 }
 
-function propagationOf(store: ComponentCommandStore, before: ComponentDef, impact: UpdateResult['impact']) {
+export function propagationOf(store: ComponentCommandStore, before: ComponentDef, impact: UpdateResult['impact']) {
   const after = requireComponent(store, before.id)
   const frames = impact.frames.filter((frame) => frame.id !== after.mainFrameId).length
   if (store.propagationPending(before.id)) return { status: 'queued' as const, frames }
@@ -745,8 +829,7 @@ function propagationOf(store: ComponentCommandStore, before: ComponentDef, impac
   return moved ? { status: 'deferred' as const, frames } : { status: 'none' as const, frames: 0 }
 }
 
-/** A rewrite of the main: old element keys carried over wherever tag and place line up,
- *  bindings and all, so overrides on instances survive an agent resending the markup. */
+/** Carry over part keys so overrides on instances survive an agent resending the main. */
 function alignedRoot(html: string, def: ComponentDef): Element {
   const root = singleRoot(html)
   alignParts(root, parseTemplateRoot(def.template))
@@ -766,15 +849,12 @@ function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
     if (count > 1) fail(`find text occurs ${count} times — include more context so it matches once`)
     const html = def.template.replace(input.find, input.replace ?? '')
     if (newInlineData(html, def.template).length) fail('A replacement cannot add base64 data. Use an asset URL.')
-    return html
+    return slotsAsEdited(html, def.template)
   }
-  return input.html
+  return input.html === undefined ? undefined : slotsAsEdited(input.html, def.template)
 }
 
-/** A component changed: its template by find and replace or whole, its styles, name,
- *  description, props or code. One unit, as the caller runs
- *  it: a refusal anywhere in it, the work budget included, undoes the name, props and revision
- *  saved along with the main's write. */
+/** The caller must roll back metadata and revision changes if writing the main fails. */
 export function updateComponentIn(store: ComponentCommandStore, ref: string, input: UpdateInput): UpdateResult {
   const def = requireComponent(store, ref)
   if (def.source?.library)
@@ -790,7 +870,6 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   if (input.expectedDescription !== undefined && input.expectedDescription !== (def.description ?? ''))
     fail(`component “${def.name}” has a new description — someone changed it; read it again`)
   const html = nextHtml(def, input)
-  /* the template as it would stand (a find + replace applied) */
   if (html !== undefined && store.agent) refuseUnclosedTemplate(html)
   const nextRoot = html !== undefined ? alignedRoot(html, def) : undefined
   const usage = store.usage(def.id)
@@ -834,8 +913,7 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   if (input.name !== undefined && def.mainFrameId && store.frame(def.mainFrameId)?.name === def.name) {
     store.writeFrame(def.mainFrameId, { name: meta.name })
   }
-  /* the update has landed: a note that cannot be worked out within budget is left out,
-     never turned into a refusal of what is already done */
+  /* A missing diagnostic must never turn a completed update into a failure. */
   if (input.css) store.optional(() => reportUnmatchedCss(store, requireComponent(store, def.id), input.css!))
   store.optional(() =>
     reportBindings(store, requireComponent(store, def.id), {
@@ -859,13 +937,7 @@ const BOUND_TYPES = new Set<string>(['text', 'image', 'link'])
 
 const quotedList = (names: readonly string[]) => names.map((name) => `“${name}”`).join(', ')
 
-/**
- * What a rewrite did to the props its instances fill, said in the result of the call: the bindings
- * carried over from the old main (`carryBindings`), and the props that are bound to nothing now,
- * from those `props` lists or, with no `props`, those the old main bound. An unbound prop is dropped
- * from the definition, so every instance shows the main's own content there; its value stays on the
- * instances and is shown again once the prop is bound again.
- */
+/** Unbound values remain on instances. They become visible again when the prop is rebound. */
 function reportBindings(
   store: ComponentCommandStore,
   def: ComponentDef,
@@ -893,7 +965,6 @@ function reportBindings(
 
 const leadingTagOf = (markup: string) => /<([a-z][\w-]*)/i.exec(markup)?.[1]?.toLowerCase() ?? 'element'
 
-/** Put new markup in the main's place, or give the component a new main if it lost it. */
 function writeMain(
   store: ComponentCommandStore,
   def: ComponentDef,
@@ -940,12 +1011,11 @@ function withHeadTags(html: string, previous: string[], next: string[]): string 
 
 function withSourceCss(html: string, id: string, css: string): string {
   const block = `<style ${DOOP_ATTR.componentSource}="${id}">\n${css}\n</style>`
-  const existing = new RegExp(`<style[^>]*\\b${DOOP_ATTR.componentSource}="${id}"[^>]*>[\\s\\S]*?</style>`, 'i')
-  if (existing.test(html)) return html.replace(existing, () => block)
+  const existing = firstBlock(html, 'style', new RegExp(`\\b${DOOP_ATTR.componentSource}="${id}"`, 'i'))
+  if (existing) return html.slice(0, existing.start) + block + html.slice(existing.end)
   return placeInHead(html, `${block}\n`, 'end')
 }
 
-/** A component put back to one of its earlier revisions, as a new revision. */
 export function restoreComponentVersionIn(store: ComponentCommandStore, ref: string, rev: number): UpdateResult {
   const def = requireComponent(store, ref)
   const snapshot = def.history.find((entry) => entry.rev === rev)
@@ -963,10 +1033,6 @@ export function restoreComponentVersionIn(store: ComponentCommandStore, ref: str
   )
 }
 
-/* ------------------------------------------------------------------ */
-/* Deleting and restoring                                              */
-/* ------------------------------------------------------------------ */
-
 export interface DeleteResult {
   deleted: string
   component_id: string
@@ -975,11 +1041,8 @@ export interface DeleteResult {
 }
 
 /**
- * Delete a component, softly: the definition is kept and marked deleted, and NO frame is
- * written. Its instances keep the markup they have, byte for byte, and stop following
- * anything; new uses are refused; a component built from it keeps rendering as it did. The
- * main's markup stays where it is, frozen (an edit to it is an edit to that frame only).
- * `restoreComponentIn` undoes it. Cutting the instances loose is its own act.
+ * Soft deletion freezes the design without detaching instances. Edits to the former main affect only its frame
+ * until restoration.
  */
 export function deleteComponentIn(store: ComponentCommandStore, ref: string): DeleteResult {
   const already = deletedComponent(store, ref)
@@ -989,9 +1052,7 @@ export function deleteComponentIn(store: ComponentCommandStore, ref: string): De
   const deleted: ComponentDef = { ...def, status: 'deleted', deletedAt: store.now(), deletedBy: store.by }
   store.saveComponent(deleted)
   store.broadcast(deleted)
-  /* its instances keep the markup they have, and a frame holding a reference to it would be
-     rendered from whatever its nested components are when next read: each frame using it is
-     kept again, its instances of a deleted component written out (shared/frameRest.ts) */
+  /* Persist expanded markup so nested dependencies cannot change a frozen instance on the next read. */
   store.storeAgain(usage.frames.map((frame) => frame.id))
   const kept = usage.instances
   store.log(
@@ -1007,11 +1068,10 @@ export interface RestoreResult {
   main: 'kept' | 'written' | 'none'
 }
 
-/** Bring a deleted component back. Its instances were never changed, so they follow it again
- *  as they are. The main is the markup that still carries its marker if any does (edits made
- *  to it while the component was deleted become a new revision, like any edit of a main);
- *  otherwise a main is written from the kept definition. One unit, as the caller runs it:
- *  when no main can be written (the work budget) it stays deleted, not half back. */
+/**
+ * A surviving main may have been edited while deleted. Restore those edits as a revision, or recreate a missing
+ * main from the definition. Roll back if that fails.
+ */
 export function restoreComponentIn(store: ComponentCommandStore, ref: string): RestoreResult {
   const def = deletedComponent(store, ref)
   if (!def) {
@@ -1032,7 +1092,6 @@ export function restoreComponentIn(store: ComponentCommandStore, ref: string): R
   const { status: _status, deletedAt: _deletedAt, deletedBy: _deletedBy, ...kept } = def
   const active: ComponentDef = {
     ...kept,
-    /* its name may have been given to another component since */
     name: freeNameIn(store.components(), def.name, 'restored'),
     mainFrameId: home ?? null,
     updatedAt: store.now(),
@@ -1040,11 +1099,10 @@ export function restoreComponentIn(store: ComponentCommandStore, ref: string): R
   }
   if (active.communityOrigin && communityCopy(store.components(), active.communityOrigin)) delete active.communityOrigin
   store.saveComponent(active)
-  let main: RestoreResult['main'] = 'none'
+  let main: RestoreResult['main']
   if (active.source?.library) main = 'none'
   else if (home !== undefined && homeHtml !== undefined) {
-    /* an ordinary write of the frame as it is: the main is read again, so what it holds
-       now and the definition agree, and a difference reaches the instances */
+    /* Write the current frame to reconcile the surviving main with its definition. */
     store.writeFrame(home, { html: homeHtml })
     main = 'kept'
   } else {
@@ -1057,10 +1115,6 @@ export function restoreComponentIn(store: ComponentCommandStore, ref: string): R
   return { component, main }
 }
 
-/* ------------------------------------------------------------------ */
-/* Instances                                                           */
-/* ------------------------------------------------------------------ */
-
 type InstancePosition = 'append' | 'prepend' | 'before' | 'after'
 
 export interface InsertInput {
@@ -1072,19 +1126,18 @@ export interface InsertInput {
   position?: InstancePosition
 }
 
-function useFor(def: ComponentDef, props: Record<string, string> | undefined, instanceId = ''): string {
+function instanceFor(def: ComponentDef, props: Record<string, string> | undefined, instanceId = ''): string {
   const state = { instanceId, componentId: def.id, rev: renderRevOf(def), overrides: props ? { props } : {} }
-  return useMarkup(def.name, state, def, undefined)
+  return instanceMarkup(def.name, state, def, undefined)
 }
 
-/** An instance of a component placed in a frame, and its id when that can be read back. */
 export function insertInstanceIn(
-  store: ComponentCommandStore,
+  store: InstanceCommandStore,
   input: InsertInput,
 ): { frame: Frame; instanceId: string } {
   const def = requireComponent(store, input.component)
   const frame = requireFrame(store, input.frameId)
-  const markup = useFor(def, input.props)
+  const markup = instanceFor(def, input.props)
   const position = input.position ?? 'append'
   const html = insertAt(frame.html, markup, input.target, position)
   const before = new Set(instanceIds(frame.html))
@@ -1159,10 +1212,8 @@ function validateProps(def: ComponentDef, props: Record<string, string> | undefi
   }
 }
 
-/** Every instance of one component in this markup cut loose with its look, nested ones and
- *  ones without an id included: the background queue's detach turn (server/componentActions.ts
- *  `detachInFrame`), and `detachComponents` of `change-instances` on any host. */
-export function detachAllOf(html: string, def: ComponentDef): { html: string; count: number } {
+/** Include nested instances and those without IDs. */
+function detachAllOf(html: string, def: ComponentDef): { html: string; count: number } {
   let next = html
   let count = 0
   for (;;) {
@@ -1177,12 +1228,9 @@ export function detachAllOf(html: string, def: ComponentDef): { html: string; co
   }
 }
 
-/** Instances in one frame changed in one write however many change, so the whole batch is one
- *  undo step: props, overrides, resets, detaching. `detachComponents`: every instance of these
- *  components in the frame cut loose first, by component (a detach-all's turn), whether or not
- *  it carries an id; `detached` counts them. */
+/** Detach matching components before individual changes. A single write keeps the batch one undo step. */
 export function changeInstancesIn(
-  store: ComponentCommandStore,
+  store: InstanceCommandStore,
   frameId: string,
   changes: readonly InstanceChange[],
   detachComponents: readonly string[] = [],
@@ -1206,7 +1254,7 @@ export function changeInstancesIn(
     detached += cut.count
   }
   /* innermost first, a pass at a time: a change inside an instance is read back by the one around it */
-  for (;;) {
+  while (pending.size) {
     const found = findAllMarked(html, DOOP_ATTR.instance).filter((el) => pending.has(attrOf(el.el, DOOP_ATTR.id) ?? ''))
     if (!found.length) break
     // A legacy row can contain two distinct instances with the same ID.
@@ -1258,15 +1306,7 @@ export function changeInstancesIn(
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* The commands                                                        */
-/* ------------------------------------------------------------------ */
-
-/** The component commands as a host that keeps the canvas takes them. `by` is the writer's
- *  name; `ids` the ids the command writes under (`CommandIds`). `libraryChecked`: the sender
- *  has resolved what the canvas's workspace libraries publish of the names the command needs,
- *  so a name the canvas lacks is unknown; without it, a host that cannot take components up
- *  from a library refuses a command that names one it lacks (actors/actorComponentStore.ts). */
+/** libraryChecked distinguishes unknown names from names the server still needs to resolve. */
 export type ComponentCommand = (
   | { type: 'create-component'; from: ({ kind: 'html' } & CreateFromHtml) | ({ kind: 'element' } & CreateFromElement) }
   | { type: 'create-components'; entries: CreateFromHtml[] }
@@ -1291,7 +1331,6 @@ const COMPONENT_COMMAND_TYPES: readonly string[] = [
   'change-instances',
 ] satisfies ComponentCommandType[]
 
-/** What a command came to: what the server's entry answers of it, data only. */
 export type ComponentOutcome =
   | { type: 'create-component'; created: CreateResult }
   | { type: 'create-components'; entries: CreatedEntry[] }
@@ -1301,10 +1340,7 @@ export type ComponentOutcome =
   | { type: 'insert-instance'; frame: Frame; instanceId: string }
   | { type: 'change-instances'; frame: Frame; missing: string[]; detached?: number }
 
-/** Run a component command over a store, as the server's local host runs it, its element ids
- *  and part keys drawn from the stream its ids seed. A refusal is a `ComponentError` thrown out
- *  of here; nothing is rolled back here: whoever runs it runs it in a transaction. The command
- *  is one already checked where it arrived (`checkComponentCommand`). */
+/** The caller must roll back the transaction on refusal. */
 export function runComponentCommand(store: ComponentCommandStore, command: ComponentCommand): ComponentOutcome {
   return withIdStream(store.ids.seed, () => runChecked(store, command))
 }
@@ -1346,10 +1382,6 @@ function runChecked(store: ComponentCommandStore, command: ComponentCommand): Co
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* A command's shape, checked where it arrives                         */
-/* ------------------------------------------------------------------ */
-
 function text(value: unknown, what: string, required = true) {
   if (value === undefined && !required) return
   if (typeof value !== 'string' || (required && !value)) throw new InvalidCommandError(`${what} is not a string`)
@@ -1378,8 +1410,6 @@ function checkElementInput(input: unknown, what: string) {
   text(input.element, `${what}.element`)
 }
 
-/** The ids a command writes under, as they arrive (`CommandIds`): absent, or an object of id
- *  lists, a page id and a seed. Every command that takes them checks them here. */
 export function checkCommandIds(ids: unknown): asserts ids is CommandIds | undefined {
   if (ids === undefined) return
   if (!isRecord(ids)) throw new InvalidCommandError('ids is not an object')
@@ -1389,9 +1419,7 @@ export function checkCommandIds(ids: unknown): asserts ids is CommandIds | undef
   text(ids.seed, 'ids.seed', false)
 }
 
-/** A component command as it arrives (over the network, as JSON): one of these, of its shape,
- *  or an `InvalidCommandError` saying what is wrong, before anything is read or written. What
- *  an agent may get wrong inside it (a prop, a name, a position) is the command's to refuse. */
+/** Validate the wire format here. The command handles semantic errors in names, props and placement. */
 export function checkComponentCommand(command: unknown): asserts command is ComponentCommand {
   if (!isRecord(command)) throw new InvalidCommandError('not an object')
   if (typeof command.by !== 'string') throw new InvalidCommandError('no writer')
@@ -1442,7 +1470,6 @@ export function checkComponentCommand(command: unknown): asserts command is Comp
   throw new InvalidCommandError(`unknown type ${String(command.type)}`)
 }
 
-/** Is this one of these commands (by its type alone)? */
 export function isComponentCommand(command: { type?: unknown }): boolean {
   return COMPONENT_COMMAND_TYPES.includes(command.type as string)
 }

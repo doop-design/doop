@@ -1,19 +1,11 @@
 import { useEffect } from 'react'
-import { api, errorMessage, type CanvasLibrary } from './api'
+import type { CanvasLibrary } from '../../shared/api/components'
+import { api, errorMessage } from './api'
 import { useT } from './i18n'
 import { safeRelativeTarget } from './safeTarget'
 import { useStore } from './store'
 
-/**
- * Picking the library flow up again after Stripe Checkout. Checkout is a full
- * page navigation away and back (to the workspace page), so what the person was
- * doing is kept in this browser: which canvas, which workspace, and the one
- * component they were publishing, if any. The workspace page sends them back to
- * the canvas once the plan is live, and the Components panel takes the note
- * once: it moves the canvas into the workspace when it is in none, then opens
- * the publish dialog. It never publishes.
- * Spec: .context/specs/workspace-component-library.md.
- */
+/* Returning from checkout may reopen the dialog. Publishing still requires confirmation. */
 
 export interface LibraryResumeIntent {
   canvasId: string

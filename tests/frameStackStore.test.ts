@@ -1,15 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* persistence is not under test: the in-memory order is */
-vi.mock('../server/db/persist.ts', () => ({
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  savePageCopy: () => Promise.resolve(),
-  saveCanvasCopy: () => Promise.resolve(),
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
-const { store } = await import('../server/store.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { duplicateCanvas } = await import('../server/canvas/canvasCopies.ts')
+const settings = await import('../server/canvas/canvasSettings.ts')
 const { canvasPages, pageFrames } = await import('../shared/pages.ts')
 
 let canvasId: string
@@ -48,7 +44,7 @@ describe('server frame stacking', () => {
   it('puts a frame moved to another page in front there', () => {
     const canvas = store.getCanvas(canvasId)!
     const [first] = canvasPages(canvas)
-    store.setPages(canvasId, [first!, { id: 'p2', name: 'Page 2' }])
+    settings.setPages(canvasId, [first!, { id: 'p2', name: 'Page 2' }])
     store.createFrame(canvasId, { name: 'there', pageId: 'p2', z: 100 }, 'kevin')
     const moving = store.createFrame(canvasId, { name: 'moving', z: -100 }, 'kevin')!
     store.updateFrame(moving.id, { pageId: 'p2' }, 'kevin')
@@ -59,7 +55,7 @@ describe('server frame stacking', () => {
     store.createFrame(canvasId, { name: 'a' }, 'kevin')
     const b = store.createFrame(canvasId, { name: 'b' }, 'kevin')!
     store.updateFrame(b.id, { z: -1 }, 'kevin')
-    const copy = await store.duplicateCanvas(canvasId, 'kevin', 'kevin')
+    const copy = await duplicateCanvas(canvasId, 'kevin', 'kevin')
     expect(copy!.frames.map((f) => f.name)).toEqual(['b', 'a'])
   })
 })

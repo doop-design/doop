@@ -14,6 +14,13 @@ page: [INDEX.md](INDEX.md).
   drag zooms onto the box it draws, filling the stage's open area. Z is the tool only while held:
   letting go returns to the previous tool, and the tool rail has no button for it.
   Tests: `zoomTool.fast.test.ts`, the Zoom cases in `tools.fast.test.ts`.
+- A finished drawing never leaves the screen: from the release (or the end of a text or path) until its frame shows it,
+  `landDrawing` (`src/lib/landings.ts`) keeps it in sight, drawn from the markup the frame gets
+  (`LandingDrawings.tsx`). Drawn on the canvas, it is shown there, in the ring its selection will wear. Drawn into a
+  frame, it is shown by that frame's view, over the document, so the frame cuts it off, stacks, moves, turns and hides
+  it. `saveDrawing` names the frame through `onPlaced` and `drawingShown` waits for its document, however slowly it
+  loads (30 seconds at most); an undo or a failed save ends it sooner. A frame drawn around shapes stays see-through
+  meanwhile, so they stay in sight. Tests: `drawingLanding.browser.test.ts`.
 - `src/lib/drawing.ts` creates rectangles, circles, straight and cubic Bézier SVG paths, text and empty
   frames through the existing frame API. Drawing inside a frame appends a positioned HTML/SVG
   layer. Standalone elements use frame persistence with a `data-doop-canvas-element` body marker
@@ -128,12 +135,14 @@ page: [INDEX.md](INDEX.md).
   Completed saves survive navigation; unfinished drafts are cancelled. Drawing shortcuts leave
   native fields and rich-text editors alone, except for the drawing textarea's keys: ⌘/Ctrl+Enter,
   Esc and a blur all commit the typed text (an empty draft is dropped).
-- `ElementMove.tsx` moves a drawing over its own frame in place, as a layer, so it keeps its
-  place in the stacking (`leaving` in the gesture); only once the pointer
+- `useElementMove` (`src/components/frame/elementMove/`) takes a press as a layer (`layerHold`) or a floating
+  drawing (`drawingHold`). It moves a drawing over its own frame in place, as a layer, so it keeps its
+  place in the stacking (`leaving` in `layerHold`); only once the pointer
   leaves the frame does it travel as an unclipped copy under the pointer, highlighting the
   destination frame, and a release there lands it through `moveDrawing`. The original is hidden
   in its frame (`doop:drawing-moving`) once the copy paints, and the copy stays until the frames
-  show the save, so the shape itself follows the drag. Snap guides (`SnapGuides.tsx`) paint above
+  show the save, one just made for the shape included (`showFrameDocument`), so the shape itself
+  follows the drag. Snap guides (`SnapGuides.tsx`) paint above
   that copy. While anything moves (a drawing, a layer, a standalone shape) its outline,
   grips and size badge stay hidden. Drawings and layers snap to their frame's edges and centre,
   their parent box and their siblings (`snapRects` on the runtime's hit replies) as well as the
@@ -209,15 +218,18 @@ page: [INDEX.md](INDEX.md).
   nothing. A field given `slider={[min, max]}` (element and fill opacity, corner radius) is also a
   slider (`useValueSlide`). Corner radius shows a track and thumb on hover. Percentage fields show only the
   number and unit. Dragging across a field moves the value by the share of the width travelled (never jumping to the
-  pointer); a click still types, mouse and pen only. Tests: `inspectorScrub.test.tsx`, `valueScrub.test.tsx`,
-  `valueSlide.test.tsx`, `elementPanel.browser.test.ts`.
+  pointer); a click still types, mouse and pen only. What was typed shows until the panel has read the layer again
+  with that edit in it, then the layer's value does, also when it is the one from before (`PropertyReadContext`).
+  Tests: `inspectorScrub.test.tsx`, `valueScrub.test.tsx`, `valueSlide.test.tsx`, `propertyField.test.tsx`,
+  `elementPanel.browser.test.ts`, `components.browser.test.ts`.
 - Frame fill (`FrameFillSection` in `Inspector.tsx`, `rootFill` in `src/frame-runtime/inspect.ts`): the frame
   Inspector has a Fill section, as a Figma frame does, and it is the element panel's own
-  (`FillSection` in `ElementPanel.tsx`: color, opacity, token binding, image fill). It edits the
+  (`src/components/element/FillSection.tsx`: color, opacity, token binding, image fill). It edits the
   background of the root element that paints the frame, read live through `doop:root-fill`:
   `<body>`, whose paint covers the whole frame while `<html>` has none, unless `<html>` is painted
-  and the body is not, or covers under half the frame (a centred column). Reads take a ticket so
-  only the newest answer lands. Until the frame answers the section says so. Writes are ordinary runtime
+  and the body is not, or covers under half the frame (a centred column). It is read again after every
+  change of the document, as the element panel is (`src/hooks/use-frame-reads.ts`). Until the frame
+  answers the section says so. Writes are ordinary runtime
   style edits (`styleElement` / `styleGesture`),
   saved and undone like any other. While changes are saving, the Status menu explains why approval
   is disabled so the inspector fields stay in place. Not shown for a locked frame or a standalone shape. Tests:
@@ -258,7 +270,7 @@ page: [INDEX.md](INDEX.md).
   is turned back into design px (`unrotatePoint`, `frameDesignPoint` for the element move hook and the
   path editor's `frameTurnMatrix`) before the runtime is probed; the frame's own grips pull along
   its axes with the far corner held still (`keepAnchorTurned`) and do not snap while turned. MCP `update_frame`
-  takes `rotation` through `server/pageTools.ts` (normalisation and page validation), and
+  takes `rotation` through `server/canvas/pageTools.ts` (normalisation and page validation), and
   `get_canvas` lists it when set; copy, paste and duplicate
   (`frameClipboard.ts`) carry it. A drawing dragged in, out of or between turned frames lands
   through `turnedDropRect` (its centre carried through each frame's turn), and a turn whose frame,

@@ -45,8 +45,6 @@ export const canvas: Catalog['canvas'] = {
   pasteImageFailed: 'Não foi possível colar a imagem — {error}',
   dropImageFailed: 'Não foi possível adicionar a imagem solta — {error}',
   uiHidden: 'Interface oculta · {key}. para mostrar',
-  memorySuggestionReview: 'Sugestão de memória — revisar',
-  hideForNow: 'Ocultar por enquanto',
   openMemory: 'Abrir Memória',
   savedToMemory: 'Salvo na Memória',
   linkCopied: 'Link do canvas copiado',
@@ -83,8 +81,6 @@ export const canvas: Catalog['canvas'] = {
   canvasActionsDescription:
     'Camadas, importar, exportar, compartilhar, modo Protótipo ou as configurações da sua conta.',
   layers: 'Camadas',
-  importWebsite: 'Importar site',
-  shareCanvas: 'Compartilhar canvas',
   prototypeMode: 'Modo Protótipo',
   leavePrototypeMode: 'Sair do modo Protótipo',
   frameInspector: 'Inspetor do frame',
@@ -104,7 +100,6 @@ export const canvas: Catalog['canvas'] = {
   commentsOpen: 'Comentários · {open} abertos',
   activity: 'Atividade',
   memory: 'Memória',
-  memorySuggestion: 'Memória · sugestão para revisar',
 
   openCanvases: 'Canvases abertos',
   closeTab: 'Fechar aba',
@@ -128,6 +123,8 @@ export const canvas: Catalog['canvas'] = {
   hideCursors: 'Ocultar cursores dos colaboradores',
   showComments: 'Mostrar comentários',
   hideComments: 'Ocultar comentários',
+  commentsVisible: 'Comentários visíveis',
+  commentsHidden: 'Comentários ocultos',
 
   gettingStarted: 'Primeiros passos',
   gettingStartedDescription: 'Dois passos para trazer seu próprio agente para o canvas.',
@@ -137,8 +134,7 @@ export const canvas: Catalog['canvas'] = {
   copiedLower: 'copiado',
   copyStarterPrompt: 'copiar um prompt inicial',
   stepTaskHint: 'Cole no chat do seu agente e veja o frame surgir em tempo real.',
-  loopDone:
-    'Esse é o ciclo. Mais um truque: passe o mouse sobre uma tarefa no painel e responda a ela — sua nota vira um pedido aberto que qualquer agente pega no meio do caminho.',
+  loopDone: 'Esse é o ciclo. Mais um truque: comente em qualquer elemento e mencione @Doop para pedir uma mudança.',
   gotIt: 'Entendi',
   dismiss: 'Dispensar',
   dismissChecklist: 'Dispensar checklist',
@@ -167,7 +163,7 @@ export const canvas: Catalog['canvas'] = {
   repoTitle: 'Importar o design system',
   repoFramework: 'Um app {framework}.',
   repoLede:
-    'O Doop destila o design system do repositório em um guia de estilo fixado neste canvas — todo agente o segue a partir daí. Cada componente ou página que você escolher vira um card no quadro: o Doop o esboça a partir do código-fonte e o entrega como frame. Páginas inteiras são opcionais.',
+    'O Doop destila o design system do repositório em um guia de estilo fixado neste canvas — todo agente o segue a partir daí. Depois, o Doop esboça cada componente ou página que você escolher a partir do código-fonte e o entrega como frame. Páginas inteiras são opcionais.',
   extractTitle: 'Extrair o design system para um guia de estilo',
   extractDescription:
     'Paleta, tipografia e espaçamento do tema do repositório — fixados no canvas e seguidos por todo agente.',
@@ -185,7 +181,7 @@ export const canvas: Catalog['canvas'] = {
   repoPieceComponents: { one: '{count} componente', other: '{count} componentes' },
   repoPieceScreens: { one: '{count} tela', other: '{count} telas' },
   errScreensGone: 'Essas telas não estão mais no repositório — refaça a varredura',
-  errAlreadyOnBoard: 'Tudo o que você escolheu já está no quadro',
+  errAlreadyQueued: 'Tudo o que você escolheu já está na fila',
   errRepoImportFailed: 'a importação do repositório falhou',
   repoGuideConnectTitle: 'Quem deve construir isto?',
   repoGuideConnectLede:

@@ -5,7 +5,7 @@ import { type Diagnostic, lint, scratchRepo } from './lintHarness.ts'
 
 /**
  * The fast-test-file rule (scripts/lint-fast-tests.mjs), run the way `bun run lint` runs it: this repo's
- * .oxlintrc.json and oxlint, over probe files laid out like the repo in a scratch directory (tests/lintHarness.ts
+ * oxlint.config.ts and oxlint, over probe files laid out like the repo in a scratch directory (tests/lintHarness.ts
  * says why). A *.fast.test.ts file runs without isolation (unit-fast in vite.config.ts), so it may not use what
  * needs a fresh module graph or leaves the shared worker changed.
  */
@@ -16,12 +16,12 @@ const ENV = '@vitest-' + 'environment'
 
 /** probe file -> its source -> how many reports the rule makes in it */
 const PROBES: [string, string, number][] = [
-  ['tests/mock.fast.test.ts', "import { vi } from 'vitest'\nvi.mock('../server/store.ts')", 1],
+  ['tests/mock.fast.test.ts', "import { vi } from 'vitest'\nvi.mock('../server/canvas/store.ts')", 1],
   [
     'tests/everyApi.fast.test.ts',
     [
       "import { vi } from 'vitest'",
-      "vi.doMock('../server/store.ts')",
+      "vi.doMock('../server/canvas/store.ts')",
       'const h = vi.hoisted(() => 1)',
       'vi.resetModules()',
       "vi.stubGlobal('fetch', h)",
@@ -31,7 +31,7 @@ const PROBES: [string, string, number][] = [
     6,
   ],
   /* `vitest` is the same object as `vi`, and a computed name is the same call */
-  ['tests/vitestName.fast.test.ts', "import { vitest } from 'vitest'\nvitest.mock('../server/store.ts')", 1],
+  ['tests/vitestName.fast.test.ts', "import { vitest } from 'vitest'\nvitest.mock('../server/canvas/store.ts')", 1],
   ['tests/computed.fast.test.ts', "import { vi } from 'vitest'\nvi['useFakeTimers']()", 1],
   /* a DOM environment, wherever vitest would find it: a comment, a docblock, even a string; once per file */
   ['tests/lineEnv.fast.test.ts', `// ${ENV} happy-dom\nexport {}`, 1],
@@ -39,7 +39,7 @@ const PROBES: [string, string, number][] = [
   ['tests/stringEnv.fast.test.ts', `export const probe = '${ENV} node'\nexport const again = '${ENV} jsdom'`, 1],
   ['tests/jestEnv.fast.test.ts', '// @jest-' + 'environment jsdom\nexport {}', 1],
   /* any folder under tests/, .tsx too */
-  ['tests/sub/nested.fast.test.ts', "import { vi } from 'vitest'\nvi.mock('../../server/store.ts')", 1],
+  ['tests/sub/nested.fast.test.ts', "import { vi } from 'vitest'\nvi.mock('../../server/canvas/store.ts')", 1],
   ['tests/view.fast.test.tsx', "import { vi } from 'vitest'\nvi.mock('../src/lib/theme.ts')", 1],
   /* what a fast file may do: spies and fakes it makes itself, and the names in a string */
   [

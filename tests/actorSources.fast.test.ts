@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, matchesGlob, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /* Compare just the dependencies that enter the canvas actor bundle. A change to a
@@ -9,8 +9,12 @@ import { describe, expect, it } from 'vitest'
 
 type Graph = { roots: string[]; packages: Record<string, { name: string; needs: string[] }> }
 const script = '../scripts/actor-sources.mjs'
-const { actorSources, bundledGraph, packageCopy, resolveBundled } = (await import(/* @vite-ignore */ script)) as {
+const { actorSources, bundledGraph, deployedPath, entrypoint, packageCopy, resolveBundled } = (await import(
+  /* @vite-ignore */ script
+)) as {
   actorSources(): Promise<{ files: string[]; packages: string[] }>
+  deployedPath(file: string): string
+  entrypoint: string
   bundledGraph(): Promise<Graph>
   packageCopy(file: string): { copy: string; name: string } | undefined
   resolveBundled(lockText: string, graph: Graph, options?: { missing?: 'throw' | 'differs' }): string[]
@@ -168,5 +172,26 @@ describe('the third-party code in the actor’s bundle, as a lockfile resolves i
     expect(packages).toEqual(expect.arrayContaining(['parse5', 'durable-actors']))
     /* nothing of the server reaches the actor */
     expect(files.filter((file) => file.startsWith('server/'))).toEqual([])
+  })
+
+  it('declares each package it imports at the version bun.lock resolves', async () => {
+    /* the actor is deployed with the packages of actors/package.json, not the lockfile's, and the
+       deploy refuses one that differs: raise it there along with the root package.json */
+    const manifest = JSON.parse(readFileSync('actors/package.json', 'utf8')) as { dependencies: Record<string, string> }
+    const { packages } = await actorSources()
+    const graph: Graph = {
+      roots: packages,
+      packages: Object.fromEntries(packages.map((name) => [name, { name, needs: [] }])),
+    }
+    const declared = packages.map((name) => `${name}@${manifest.dependencies[name]}`).sort()
+    expect(declared).toEqual(resolveBundled(readFileSync('bun.lock', 'utf8'), graph))
+  })
+
+  it('type-checks the actor from its folder here and from where the deploy stages it', () => {
+    const { include } = JSON.parse(readFileSync('actors/tsconfig.json', 'utf8')) as { include: string[] }
+    const covers = (file: string) =>
+      include.some((pattern) => matchesGlob(file, pattern) || file.startsWith(`${pattern}/`))
+    expect(covers(relative('actors', entrypoint))).toBe(true)
+    expect(covers(deployedPath(entrypoint))).toBe(true)
   })
 })

@@ -6,27 +6,7 @@ import { promisify } from 'node:util'
 import puppeteer, { type Browser, type ElementHandle, type Frame, type Page, type Permission } from 'puppeteer-core'
 import { preview, type ProxyOptions } from 'vite'
 import { afterAll, afterEach, beforeAll, expect, inject } from 'vitest'
-import { findBrowserPath, launchBrowser } from '../server/screenshot.ts'
-
-/**
- * Shared rig for the tests that drive a real Chromium: ONE browser and ONE
- * server for the fixtures, started by tests/globalSetup.browser.ts before any
- * worker runs.
- *
- * The server hands out a production build of the fixtures (and of the app's
- * own index.html), made by tests/fixtures.vite.config.ts once per run, and
- * kept between local runs while nothing it is made from changes. A page
- * is a few bundled files, so a load costs much the same on a 2-vCPU CI runner
- * as it does here, and it is the code that ships. A dev server would serve
- * the app as hundreds of unbundled modules, a second or two per load on CI,
- * and its live-reload client gives a stalled load up for a lost server and
- * never recovers the page.
- *
- * Chrome's cold start (30s+ on a fresh VM, past puppeteer's launch timeout)
- * and the build are paid once, outside any test timeout, and each file gets a
- * fresh browser context (its own cookies and storage, and its own window, so
- * its pages stay visible and focused) on the warm browser.
- */
+import { findBrowserPath, launchBrowser } from '../server/render/screenshot.ts'
 
 declare module 'vitest' {
   interface ProvidedContext {
@@ -47,6 +27,11 @@ const COLD_START_MS = 180_000
  *  also apply to navigation; loads get their own, roomier bound for a runner
  *  that stalls. */
 const NAVIGATION_TIMEOUT_MS = 30_000
+
+/** The tabs of one browser context share a renderer process, and with it the compiled code of the
+ *  app: a test still gets a tab nothing has touched, and its page loads in about half the time.
+ *  `openBrowser` keeps one tab open per context so the process outlives each test's own. */
+const SHARED_PROCESS = ['--process-per-site']
 
 /** The bound on one UI wait (waitForSelector, waitForFunction, a locator
  *  click) when a file sets none of its own: shorter than the 30s test
@@ -117,7 +102,10 @@ export interface BrowserRig {
  *  start. The built folder is the caller's to remove. */
 export async function startBrowserRig(built: () => Promise<string>): Promise<BrowserRig | null> {
   if (!findBrowserPath()) return null
-  const [launched, building] = await Promise.allSettled([launchBrowser(COLD_START_MS), built()])
+  const [launched, building] = await Promise.allSettled([
+    launchBrowser(COLD_START_MS, undefined, { args: SHARED_PROCESS }),
+    built(),
+  ])
   const browser = launched.status === 'fulfilled' ? launched.value : null
   const builtDir = building.status === 'fulfilled' ? building.value : null
   let server: BuiltServer | null = null
@@ -181,6 +169,15 @@ export async function openBrowser(): Promise<TestBrowser> {
   const { wsEndpoint, fixtureOrigin } = browserRig()
   const browser = await puppeteer.connect({ browserWSEndpoint: wsEndpoint })
   const context = await browser.createBrowserContext()
+  /* stays open until the context closes, so the shared process does too (SHARED_PROCESS) */
+  try {
+    const keeper = await context.newPage()
+    await keeper.goto(`${fixtureOrigin}${FIXTURES}/iframe.html`, { timeout: NAVIGATION_TIMEOUT_MS })
+  } catch (error) {
+    await context.close().catch(() => {})
+    await browser.disconnect()
+    throw error
+  }
   return {
     async newPage() {
       const page = await context.newPage()
@@ -197,6 +194,10 @@ export async function openBrowser(): Promise<TestBrowser> {
          focused, as it was alone in its own browser. */
       const session = await page.createCDPSession()
       await session.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+      /* the blank document a tab in the shared process starts with sometimes never gets Puppeteer's
+         script context, and a test that writes into it (`setContent`) then waits for one until it
+         times out; a document the tab loads always gets it */
+      await page.goto('about:blank')
       /* DOOP_TEST_CPU_THROTTLE=6 slows the page's main thread the way a busy
          CI runner does, for chasing a race locally */
       const rate = Number(process.env.DOOP_TEST_CPU_THROTTLE ?? '0')
@@ -218,26 +219,7 @@ export interface TestPages {
   open(): Promise<Page>
 }
 
-/**
- * A page of its own for every test in the file. Call it once inside the
- * file's `describe`, then open the page in `beforeEach`:
- *
- *     const pages = pagePerTest()
- *     beforeEach(async () => {
- *       page = await pages.open()
- *       await page.goto(fixtureUrl('drawing.html'))
- *     })
- *
- * One page for a whole file made every test depend on the ones before it. A
- * page load that stalled on a CI runner left the page unusable, so each later
- * test's setup timed out too: one stall failed forty tests. A request still in
- * flight when a test ended arrived during the next one and was counted as its
- * own. A page that ends with its test takes both with it: its requests stop
- * when it closes, and the next test starts on a page nothing has touched.
- *
- * A file whose tests need clipboard or other permissions passes them here;
- * they are granted once, to the file's browser context.
- */
+// Give each test a fresh page so a stalled load or a late request cannot leak into the next test.
 export function pagePerTest(options: { permissions?: Permission[] } = {}): TestPages {
   let browser: TestBrowser | undefined
   let opened: Page[] = []
@@ -276,7 +258,11 @@ export function pagePerTest(options: { permissions?: Permission[] } = {}): TestP
   }
 }
 
-/** URL of a page in tests/fixtures on the shared fixture server. */
+export function elementRect(element: Element) {
+  const { x, y, width, height, top, right, bottom, left } = element.getBoundingClientRect()
+  return { x, y, width, height, top, right, bottom, left }
+}
+
 export function fixtureUrl(file: string): string {
   return `${browserRig().fixtureOrigin}${FIXTURES}/${file}`
 }
@@ -357,6 +343,8 @@ export async function frameBarrier(page: Page, iframe = 'iframe'): Promise<void>
   await nextFrames(page)
 }
 
+declare const window: typeof globalThis.window & Record<`probeAnswer-${string}`, Promise<void>>
+
 /**
  * Arms a wait for the next hit-test answer (`doop:probe-result`) from the
  * frame in `iframe`: a click picks what is under it with a probe once its
@@ -364,13 +352,13 @@ export async function frameBarrier(page: Page, iframe = 'iframe'): Promise<void>
  * resolves two animation frames after the page has taken the answer.
  */
 export async function nextProbeAnswer(page: Page, iframe: string): Promise<() => Promise<void>> {
-  const key = `probeAnswer-${Math.random().toString(36).slice(2)}`
+  const key = `probeAnswer-${Math.random().toString(36).slice(2)}` as const
   await page.evaluate(
     (selector, key) => {
       const win = document.querySelector<HTMLIFrameElement>(selector)?.contentWindow
       if (!win) throw new Error(`nextProbeAnswer: no frame at ${selector}`)
       /* added after the app's own listener, so the app has the answer first */
-      ;(window as unknown as Record<string, Promise<void>>)[key] = new Promise<void>((resolve) => {
+      window[key] = new Promise<void>((resolve) => {
         addEventListener('message', function answered(event) {
           if (event.source !== win || (event.data as { type?: unknown } | null)?.type !== 'doop:probe-result') return
           removeEventListener('message', answered)
@@ -382,7 +370,7 @@ export async function nextProbeAnswer(page: Page, iframe: string): Promise<() =>
     key,
   )
   return async () => {
-    await page.evaluate((key) => (window as unknown as Record<string, Promise<void>>)[key], key)
+    await page.evaluate((key) => window[key], key)
     await nextFrames(page)
   }
 }

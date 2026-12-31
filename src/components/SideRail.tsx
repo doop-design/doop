@@ -150,7 +150,6 @@ function PanelTabButtons({
 }) {
   const t = useT()
   const working = useStore((s) => s.tasks.filter((t) => t.agentName && !t.endedAt && !t.failedAt).length)
-  const proposalPending = useStore((s) => s.proposals.some((p) => p.status === 'pending'))
   const openThreads = useOpenThreadCount()
   const canEdit = useStore(canEditOpenCanvas)
   const comments = (
@@ -178,23 +177,19 @@ function PanelTabButtons({
       <ToolbarControl side={tooltipSide} label={t('canvas.activity')} onClick={() => onOpen('activity')}>
         <PulseIcon />
       </ToolbarControl>
-      <ToolbarControl
-        side={tooltipSide}
-        label={proposalPending ? t('canvas.memorySuggestion') : t('canvas.memory')}
-        onClick={() => onOpen('memory')}
-      >
+      <ToolbarControl side={tooltipSide} label={t('canvas.memory')} onClick={() => onOpen('memory')}>
         <BookOpenIcon />
-        {proposalPending && <ToolbarDot className="bg-brand" />}
       </ToolbarControl>
     </>
   )
 }
 
-/** The phone-sized island of those buttons, in the top-right corner under the bar. */
+/** The phone's island of those buttons, in the top-right corner under the bar:
+ *  36px, the height of the bar's pills and of Getting started beside it. */
 export function MobilePanelTabs({ onOpen }: { onOpen: (tab: PanelTab) => void }) {
   const t = useT()
   return (
-    <Toolbar aria-label={t('canvas.canvasPanels')} className="pointer-events-auto absolute top-2 right-2 z-[38]">
+    <Toolbar aria-label={t('canvas.canvasPanels')} className="pointer-events-auto absolute top-2 right-2 z-[38] p-1">
       <PanelTabButtons onOpen={onOpen} tooltipSide="bottom" />
     </Toolbar>
   )

@@ -3,10 +3,12 @@ import { nanoid } from 'nanoid'
 import { canvasPages } from '../../shared/pages'
 import type { CanvasPageInfo } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 import { savePages, duplicatePage, moveFramesToPage } from '../lib/pageEdits'
 import { beginMutation } from '../lib/editorMutation'
 import { copyPageLink } from '../lib/pageUrl'
-import { ApiError } from '../lib/api'
+import { actionById } from '../lib/actions/registry'
+import { chordHint, firstChord } from '../lib/actions/chords'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
@@ -32,7 +34,7 @@ import { useT } from '@/lib/i18n'
 export const sectionHeading = 'text-caption font-normal text-ink-faint'
 const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
-/** `onFind` opens Find in the page list's and layer tree's place (`PageFind`). */
+/** `onFind` opens Find in the page list's and layer tree's place (`FindPanel`). */
 export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () => void }) {
   const [pagesPct, setPagesPct] = usePagesPct(canvasId)
   /* the pages and whether the selection has a frame to move, not the frames:
@@ -63,6 +65,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
   /* the picker is there to move the selection somewhere else, so it needs a second page */
   const showMovePicker = !readOnly && selectedIds.length > 0 && pages.length > 1
   const minPx = pagesMinPx(showMovePicker)
+  const findHint = firstChord(actionById('find').keys)
 
   async function moveSelection(pageId: string) {
     const { canvas } = useStore.getState()
@@ -73,8 +76,9 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
     setBusy(true)
     try {
       await moveFramesToPage(canvas, movableIds, pageId)
-    } catch {
-      if (isCurrent()) useStore.getState().pushNotice(t('panels.pagesMoveFailed'))
+    } catch (error) {
+      const says = t('panels.pagesMoveFailed')
+      tellEditFailed(says, { error, canvasId, says, shown: isCurrent() })
     } finally {
       setBusy(false)
     }
@@ -96,15 +100,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
         await savePages(current, next, selectId)
         return isCurrent()
       } catch (error) {
-        if (isCurrent()) {
-          useStore
-            .getState()
-            .pushNotice(
-              error instanceof ApiError && typeof error.body.error === 'string'
-                ? error.body.error
-                : t('panels.pagesSaveFailed'),
-            )
-        }
+        tellEditFailed(t('panels.pagesSaveFailed'), { error, canvasId, shown: isCurrent() })
         return false
       } finally {
         setBusy(false)
@@ -192,14 +188,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
       try {
         await duplicatePage(current, pageId)
       } catch (error) {
-        if (!isCurrent()) return
-        useStore
-          .getState()
-          .pushNotice(
-            error instanceof ApiError && typeof error.body.error === 'string'
-              ? error.body.error
-              : t('panels.pagesDuplicateFailed'),
-          )
+        tellEditFailed(t('panels.pagesDuplicateFailed'), { error, canvasId, shown: isCurrent() })
       } finally {
         setBusy(false)
       }
@@ -267,7 +256,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
                     maxLength={100}
                     disabled={busy}
                     onFocus={(e) => e.target.select()}
-                    className="rounded-row bg-surface px-2 py-1 text-label shadow-elevation-1-focus md:text-label"
+                    className="rounded-row bg-surface px-2 py-1 text-label shadow-elevation-1-focus desktop:text-label"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     onBlur={() => void commitRename(page)}
@@ -359,12 +348,15 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
           {t('panels.pagesTitle')}
         </span>
         <span className="flex gap-1">
-          <Tooltip label={t('panels.pagesFind')} side="bottom">
+          <Tooltip
+            label={findHint ? `${t('actions.findLabel')} ${chordHint(findHint)}` : t('actions.findLabel')}
+            side="bottom"
+          >
             <Button
               variant="bare"
               size="icon-sm"
               className={sectionBtn}
-              aria-label={t('panels.pagesFind')}
+              aria-label={t('actions.findLabel')}
               onClick={onFind}
             >
               <SearchIcon className="size-3.5" />

@@ -7,6 +7,7 @@ import { componentsUsedBy } from './frameCompose.ts'
 import type { SourceHtml } from './frameHtml.ts'
 import { restingHtml } from './frameRest.ts'
 import { wakingHtml } from './frameWake.ts'
+import { pushAll } from './pushAll.ts'
 
 type Remap = { previous: string | null; next: string }
 type Detachment = { instanceId: string; componentId: string }
@@ -39,8 +40,8 @@ function occurrences(doc: Tree.Document) {
         'tagName' in el.parentNode &&
         el.parentNode.tagName === USE_TAG
       )
-        stack.push(...el.content.childNodes)
-    } else stack.push(...el.childNodes)
+        pushAll(stack, el.content.childNodes)
+    } else pushAll(stack, el.childNodes)
   }
   found.sort((a, b) => (a.sourceCodeLocation?.startOffset ?? 0) - (b.sourceCodeLocation?.startOffset ?? 0))
   return { found, reserved, duplicate }
@@ -136,7 +137,7 @@ export function verifiedExpandedSource(frameId: string, html: string, defs: read
   }
 }
 
-/** A busy save can leave rendered instances in an otherwise editable frame.
+/** A frame stored before compact storage, or whose conversion failed, holds rendered instances.
  * Live edits can only change the representation. Repairs belong to offline
  * maintenance, and the writer still guards the exact original row. */
 export function propertyEditSource(frameId: string, source: SourceHtml, defs: readonly ComponentDef[]) {

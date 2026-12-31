@@ -2,8 +2,9 @@ import type { LayoutDrop, PlacementOrigin } from '../lib/frameBridge'
 import type { DropPlace, DropTarget, FlowPlacement } from '../lib/layers'
 import { designRect, frameHeight, frameWidth, viewX } from './bleed'
 import { isLocked, styleTarget } from './dom'
-import { cssPath, renderScale } from './geometry'
+import { renderScale } from './geometry'
 import type { Rect } from './types'
+import { elementPath } from '../../shared/elementPath'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* Where a dragged layer lands: worked out inside the sandboxed frame, where
@@ -141,7 +142,7 @@ function absoluteDrop(parent: Element, source: HTMLElement, at?: Rect | null): L
   const bounds = designRect(parent)
   return {
     // on top of what the box already holds
-    target: last ? { selector: cssPath(last), place: 'after' } : { selector: cssPath(parent), place: 'inside' },
+    target: last ? { selector: elementPath(last), place: 'after' } : { selector: elementPath(parent), place: 'inside' },
     styles: {
       order: cs.order,
       absolute: {
@@ -174,7 +175,7 @@ export function layerPlacement(selector: unknown, target: DropTarget | null | un
   if (!freeform(parent, source)) return null
   // the box's own layers stay put when only their order changes
   if (floating && parent === source.parentElement) return null
-  return absoluteDrop(parent, source as HTMLElement).styles
+  return absoluteDrop(parent, source).styles
 }
 
 interface Slot {
@@ -220,7 +221,7 @@ export function moveTarget(selector: unknown, x: number, y: number, at: Rect | n
   }
   if (floating && parent === source.parentElement) return { free: true, drop: null }
   if (!straightLayout(parent)) return empty
-  if (freeform(parent, source)) return { free: false, drop: absoluteDrop(parent, source as HTMLElement, at) }
+  if (freeform(parent, source)) return { free: false, drop: absoluteDrop(parent, source, at) }
   const axes = dropAxes(parent)
   const bounds = designRect(parent)
   const children = Array.prototype.filter.call(parent.children, (el: Element) => {
@@ -256,7 +257,7 @@ export function moveTarget(selector: unknown, x: number, y: number, at: Rect | n
       const line = axes.horizontal
         ? { x: edge, y: axes.wrapped ? rect.y : bounds.y, width: 0, height: axes.wrapped ? rect.height : bounds.height }
         : { x: axes.wrapped ? rect.x : bounds.x, y: edge, width: axes.wrapped ? rect.width : bounds.width, height: 0 }
-      best = { selector: cssPath(child), place, line, order: getComputedStyle(child).order }
+      best = { selector: elementPath(child), place, line, order: getComputedStyle(child).order }
     })
   })
   const slot: Slot = best ?? insideSlot(parent, bounds, axes)
@@ -297,7 +298,7 @@ function insideSlot(parent: Element, bounds: Rect, axes: DropAxes): Slot {
   const bottom =
     bounds.y + bounds.height - ((parseFloat(cs.borderBottomWidth) || 0) + (parseFloat(cs.paddingBottom) || 0)) * scale.y
   return {
-    selector: cssPath(parent),
+    selector: elementPath(parent),
     place: 'inside',
     order: '0',
     line: axes.horizontal

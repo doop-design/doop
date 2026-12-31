@@ -1,8 +1,9 @@
+import { socketText } from '../server/lib/socketText.ts'
 import sharp from 'sharp'
 import WebSocket from 'ws'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { COMPOSES_HEADER } from '../shared/frameCompose.ts'
-import { findBrowserPath } from '../server/screenshot.ts'
+import { findBrowserPath } from '../server/render/screenshot.ts'
 import type { Canvas, Frame, ServerMessage, WireFrame } from '../shared/types.ts'
 import { Client, startServer, type Server } from './harness.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
@@ -60,7 +61,7 @@ describe.each([
         ),
       )
       this.socket.on('message', (data) => {
-        this.messages.push(JSON.parse(String(data)) as ServerMessage)
+        this.messages.push(JSON.parse(socketText(data)) as ServerMessage)
         for (const wake of this.waiters.splice(0)) wake()
       })
     }

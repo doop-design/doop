@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Frame as PageFrame, Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
+import { pageOpened } from './canvasPageFixture'
 import type { Frame } from '../shared/types'
 
 /* While the canvas zooms, a frame's animations hold still (useHoldAnimationsWhileZooming, the runtime's hold.ts)
@@ -57,6 +58,7 @@ describe.skipIf(!findBrowserPath())('animations while the canvas zooms', { timeo
     await seed([FRAME])
     await page.evaluate(() => window.rulersHarness.viewport({ x: 40, y: 40, zoom: 1 }))
     doc = await mounted('Animated')
+    await pageOpened(page)
     /* the camera the canvas opened on has rested: nothing held */
     await expect.poll(() => clocks(doc), { timeout: 2_000 }).toMatchObject({ rates: [1, 1], svgPaused: false })
   })
@@ -77,8 +79,7 @@ describe.skipIf(!findBrowserPath())('animations while the canvas zooms', { timeo
       })
     }, frames)
   /** a frame's document, by the frame's name */
-  const frameDoc = async (name: string) =>
-    (await (await page.waitForSelector(`iframe[title="${name}"]`))!.contentFrame())!
+  const frameDoc = async (name: string) => await (await page.waitForSelector(`iframe[title="${name}"]`))!.contentFrame()
   /** a frame's document, once its animations run */
   const mounted = async (name: string) => {
     const frame = await frameDoc(name)
@@ -155,7 +156,7 @@ describe.skipIf(!findBrowserPath())('animations while the canvas zooms', { timeo
     await viewport(0.8)
     await expect.poll(() => clocks(doc)).toMatchObject({ rates: [0, 0] })
     await expect.poll(() => clocks(doc), { timeout: 2_000 }).toMatchObject({ rates: [1, 1] })
-    expect(await quiet.evaluate(() => (window as unknown as { heard: string[] }).heard)).not.toContain('doop:hold')
+    expect(await quiet.evaluate(() => (window as typeof window & { heard: string[] }).heard)).not.toContain('doop:hold')
   })
 
   it('holds a frame whose only animation is an SVG <animate>, which no CSS animation announces', async () => {

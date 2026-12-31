@@ -4,24 +4,24 @@ import { editorSession } from './editorSession'
 import { stackOf, type StackWrite } from '../../shared/frameStack'
 import { samePages } from '../../shared/pages'
 import { relinkHistory } from './history/frameCommands'
-import type { CanvasGuide, CanvasPageInfo, Frame } from '../../shared/types'
-import type { Command, Entry, Patch, Snapshot, Direction } from './history/entries'
-import { apply, PrerequisiteFailed } from './history/replay'
+import type { CanvasGuide, CanvasPageInfo, Frame, WireFrame } from '../../shared/types'
+import type { Command, Entry, Patch, Recreation, Snapshot, Direction } from './history/entries'
+import { apply, PrerequisiteFailed, recreateFailed, recreates } from './history/replay'
 import { t } from './i18n'
 import { api } from './api'
 import { relinkCopies } from './copiedFrames'
 import { settleFrames } from './frameBridge'
 import { useStore } from './store'
+import { noteEditFailed, tellEditFailed } from './tellEditFailed'
 import { frameHtmlReady } from './pages'
+import { endOpenTextEdit } from './textToolTarget'
 import { loadFramePages } from './ws'
 import { posthog } from './posthog'
 
 export { saveLayerName, saveStack } from './history/frameCommands'
 export { guidesLeaving } from './history/pageCommands'
 
-/** Local undo/redo for this client's own frame edits. Undo re-issues the
- *  inverse through the normal API, so every collaborator sees it live —
- *  remote actors' work is never undone from here. */
+/** Record only local edits. Undo is a new write visible to collaborators. */
 
 /* consecutive edits to the same fields land as one entry within this window
    (the Inspector autosaves every 700ms while typing) */
@@ -33,7 +33,7 @@ export function clearHistory() {
   editorSession().dispose()
 }
 
-function snapshot(f: Frame, html = f.html): Snapshot {
+function snapshot(f: WireFrame, html = f.html ?? ''): Snapshot {
   return {
     canvasId: f.canvasId,
     pageId: f.pageId,
@@ -89,6 +89,33 @@ export function recordUpdate(frameId: string, before: Patch, after: Patch, discr
   }
   push(entry)
   return entry
+}
+
+/** One element's markup changed (a text that is typed in). Typing that goes on where it stopped is one step. */
+export function recordElement(change: Omit<Command<'element'>, 'type' | 'at' | 'discrete'>, discrete: boolean) {
+  const { undo, redo } = editorSession().history
+  const top = undo.at(-1)
+  if (
+    top?.type === 'element' &&
+    !discrete &&
+    !top.discrete &&
+    top.frameId === change.frameId &&
+    top.elementId === change.elementId &&
+    top.after === change.before &&
+    Date.now() - top.at < COALESCE_MS
+  ) {
+    top.after = change.after
+    top.at = Date.now()
+    redo.length = 0
+  } else push({ type: 'element', ...change, at: Date.now(), discrete })
+}
+
+/** Forget the steps of an element whose last ones were not saved. */
+export function dropElementSteps(frameId: string, elementId: string) {
+  const { history } = editorSession()
+  const others = (e: Entry) => e.type !== 'element' || e.frameId !== frameId || e.elementId !== elementId
+  history.undo = history.undo.filter(others)
+  history.redo = history.redo.filter(others)
 }
 
 export function recordLayerName(
@@ -168,19 +195,14 @@ export function recordCreate(frame: Frame): HistoryEntry {
   return entry
 }
 
-/** Take an entry back out of the history: for an action that was rolled
- *  back (a move whose save failed) or called off (a cancelled duplicate),
- *  so the next undo is the last thing that actually happened. */
+/** Rolled-back actions must not consume an undo step. */
 export function dropEntry(entry: HistoryEntry) {
   const { history } = editorSession()
   history.undo = history.undo.filter((e) => e !== entry)
   history.redo = history.redo.filter((e) => e !== entry)
 }
 
-/** A transfer whose source half never landed (another save to the source
- *  won): only the destination half stays, so undo leaves the source as it
- *  was saved rather than writing the pre-move source over it. The entry
- *  keeps its place among the edits around it. */
+/** If another save won at the source, undo only the destination. */
 export function keepTransferDestination(entry: HistoryEntry) {
   if (entry.type === 'transfer') entry.entries = entry.entries.slice(0, -1)
 }
@@ -198,9 +220,7 @@ function movedEntry(before: Frame | null, after: Frame | null): Entry {
 export function recordDrawingTransfer(
   destination: { before: Frame | null; after: Frame },
   source: { before: Frame; after: Frame | null },
-  /** a restack the move needed first (a page renumbered to make room for
-   *  the destination): undone after the destination goes, redone before
-   *  it comes back */
+  /** Undo the prerequisite restack last. */
   stack?: { before: StackWrite[]; after: StackWrite[] },
 ): HistoryEntry {
   const canvasId = source.before.canvasId
@@ -211,10 +231,7 @@ export function recordDrawingTransfer(
   return entry
 }
 
-/** Layers moved between frames as one undo step: the destination's new
- *  html first, then each source's change — a shell's delete. Undo runs
- *  them reversed, so the sources are whole again before the destination
- *  loses the elements. */
+/** Restore sources before removing the copies at the destination. */
 export function recordLayersTransfer(
   destination: { before: Frame; after: Frame },
   sources: { before: Frame; after: Frame | null }[],
@@ -231,9 +248,7 @@ export function recordLayersTransfer(
   return entry
 }
 
-/** One source of a layers transfer never left (a save to it won): its
- *  child entry comes out, so undo writes nothing over the newer save. The
- *  destination's child, first in the list, is not a source's. */
+/** Drop only the conflicting source. The first entry belongs to the destination. */
 export function dropTransferSource(entry: HistoryEntry, frameId: string) {
   if (entry.type !== 'transfer') return
   entry.entries = entry.entries.filter(
@@ -241,12 +256,7 @@ export function dropTransferSource(entry: HistoryEntry, frameId: string) {
   )
 }
 
-/** A canvas shape's shell rewritten in place (shapes grouped into it, or
- *  its group split back into shapes) as one undo step: the shells made for
- *  it, the host's new document and box, then the shells it took in, deleted.
- *  Undo runs it backwards, so every shape is back before the host gives
- *  its group up, and the host has its group again before any shell made
- *  from it goes. */
+/** Undo in reverse order so a shape exists in its shell before losing its place in the group, or vice versa. */
 export function recordShellRewrite(
   host: { before: Frame; after: Frame },
   created: Frame[],
@@ -284,9 +294,6 @@ export function noteSaved(entry: HistoryEntry, frame: Frame) {
   }
 }
 
-/** A frame dragged around canvas shapes: it was created with them already
- *  inside, and their shells went — one guarded step, like a shell rewrite
- *  but with nothing rewritten (the frame is new). */
 export function recordFrameAround(frame: Frame, removed: Frame[]): HistoryEntry {
   const entry: Entry = {
     type: 'transfer',
@@ -301,10 +308,7 @@ export function recordFrameAround(frame: Frame, removed: Frame[]): HistoryEntry 
   return entry
 }
 
-/** A shell a rewrite could not delete (a save to it won): the step no
- *  longer deletes it, and redoes the host as it was saved without it. When
- *  the step created its host rather than rewriting one, the create's
- *  snapshot carries the shell-less html instead. */
+/** Preserve a concurrently saved shell and keep it out of the host on redo. */
 export function keepShell(entry: HistoryEntry, frameId: string, hostAfter: Patch) {
   if (entry.type !== 'transfer') return
   entry.entries = entry.entries.filter((e) => e.type !== 'delete' || e.frameId !== frameId)
@@ -316,16 +320,14 @@ export function keepShell(entry: HistoryEntry, frameId: string, hostAfter: Patch
   }
 }
 
-/** A page duplicated together with its frames: one undo step that removes
- *  the frames before the page (a page with frames cannot be deleted) and
- *  brings the page back before the frames on redo. */
+/** A page cannot be deleted until its frames are gone. */
 export function recordPageCopy(
   canvasId: string,
   before: CanvasPageInfo[],
   after: CanvasPageInfo[],
   activeBefore: string | null,
   activeAfter: string | null,
-  frames: Frame[],
+  frames: WireFrame[],
 ) {
   if (samePages(before, after)) return
   push({
@@ -340,7 +342,12 @@ export function recordPageCopy(
         activeBefore,
         activeAfter,
       },
-      ...frames.map((f): Entry => ({ type: 'create', frameId: f.id, snapshot: snapshot(f) })),
+      ...frames.map((f): Entry => ({
+        type: 'create',
+        frameId: f.id,
+        snapshot: snapshot(f),
+        ...(f.html === undefined ? { unread: true } : {}),
+      })),
     ],
   })
 }
@@ -357,15 +364,10 @@ export function recordCreates(frames: Frame[], retryHtml?: ReadonlyMap<string, s
   push(entries.length === 1 && first ? first : { type: 'group', entries })
 }
 
-/** Paste to replace, as one undo step: the replacements, already created,
- *  then the targets, deleted now, as a single transfer. A transfer runs its
- *  members in turn and stops where one fails, keeping the rest on the stack
- *  to retry, so undo brings every original back before it removes any
- *  replacement, however many frames were replaced. `leftovers` are copies
- *  that replace nothing (a failed replacement could not take them back, or
- *  their target was deleted meanwhile): undo removes them last. Each target
- *  goes only as it was checked: one edited since is refused by the server
- *  and stays, and the step then has no copy of it to bring back. */
+/**
+ * Restore originals before removing replacements. Keep unfinished steps for retry and never restore over a newer
+ * edit.
+ */
 export function replaceFramesTracked(replacements: { target: Frame; created: Frame[] }[], leftovers: Frame[] = []) {
   const created = [...leftovers, ...replacements.flatMap((r) => r.created)]
   const removed = replacements.map((r) => r.target)
@@ -395,7 +397,7 @@ function submitDeletes(entry: Extract<Entry, { type: 'group' | 'transfer' }>, fr
         entry.entries = entry.entries.filter((e) => e.type !== 'delete' || e.frameId !== frame.id)
         if (!entry.entries.length) dropEntry(entry)
       },
-      failure: () => t('inspector.deleteFailed'),
+      failure: { what: t('inspector.deleteFailed'), says: t('inspector.deleteFailed'), frameId: frame.id },
     })
   }
 }
@@ -405,9 +407,7 @@ export function deleteFrameTracked(frame: Frame) {
   deleteFramesTracked([frame])
 }
 
-/** Delete several frames as one undo step. A frame whose page is still on its
- *  way holds a blank or stale copy here, which undo would bring back: the page
- *  is read first, and the frames as they are then are deleted. */
+/** Load missing HTML before recording snapshots or undo can restore blank frames. */
 export function deleteFramesTracked(frames: Frame[]) {
   const session = editorSession()
   if (!frames.every((frame) => frameHtmlReady(useStore.getState(), frame.id))) {
@@ -433,8 +433,7 @@ function selectionIds(e: Entry, direction: Direction): string[] {
   if (e.type === 'group' || e.type === 'transfer') return e.entries.flatMap((child) => selectionIds(child, direction))
   if (e.type === 'pages' || e.type === 'guide' || e.type === 'page-background' || e.type === 'stack') return []
   if (e.type === 'update' && 'pageId' in (direction === 'redo' ? e.after : e.before)) return [e.frameId]
-  const recreated = e.type === (direction === 'redo' ? 'create' : 'delete')
-  return recreated ? [e.frameId] : []
+  return recreates(e, direction) ? [e.frameId] : []
 }
 
 /* The canvas a page change belongs to: a pages entry's own, or the one its
@@ -445,26 +444,59 @@ function pagesCanvasId(e: Entry): string | undefined {
   return first ? pagesCanvasId(first) : undefined
 }
 
-function recreations(e: Entry, direction: Direction): { entry: Command<'create' | 'delete'>; sourceId: string }[] {
+function recreations(e: Entry, direction: Direction): Recreation[] {
   if (e.type === 'transfer' && e.replacement) return []
   if (e.type === 'group' || e.type === 'transfer') return e.entries.flatMap((child) => recreations(child, direction))
-  return e.type === (direction === 'redo' ? 'create' : 'delete') ? [{ entry: e, sourceId: e.frameId }] : []
+  return recreates(e, direction) ? [{ entry: e, sourceId: e.frameId }] : []
 }
 
-async function relinkRecreations(pending: ReturnType<typeof recreations>) {
+const madeAgain = ({ entry, sourceId }: Recreation) => entry.frameId !== sourceId
+
+/* The frames of the group that an earlier try made, as they are now. One whose page can't be read goes
+   without its HTML, so it is not written over: the others are still pointed at it. */
+async function cameBackEarlier(earlier: Recreation[]) {
   const session = editorSession()
+  const live = () => {
+    const state = useStore.getState()
+    const frames = new Map(state.canvas?.frames.map((frame) => [frame.id, frame]))
+    return earlier.flatMap(({ entry, sourceId }) => {
+      const frame = frames.get(entry.frameId)
+      return frame ? [{ sourceId, frame: { ...frame, html: frameHtmlReady(state, frame.id) ? frame.html : '' } }] : []
+    })
+  }
+  try {
+    await loadFramePages(live().map(({ frame }) => frame.id))
+  } catch (error) {
+    console.error('Reading the frames to link failed', error)
+    const what = t('inspector.saveFailed')
+    tellEditFailed(what, { error, canvasId: session.canvasId, says: what, shown: !session.disposed })
+  }
+  return live()
+}
+
+/** Point the links between frames made again at their new ids. */
+async function relinkRecreations(pending: Recreation[]) {
+  const session = editorSession()
+  const earlier = [...new Set(pending.filter(madeAgain).flatMap(({ entry }) => entry.cameBack ?? []))]
   const copies = pending.flatMap(({ entry, sourceId }) =>
-    entry.frameId !== sourceId && entry.version !== undefined
+    madeAgain({ entry, sourceId }) && entry.version !== undefined
       ? [{ sourceId, frame: { id: entry.frameId, html: entry.snapshot.html, updatedAt: entry.version } }]
       : [],
   )
+  if (earlier.length) copies.push(...(await cameBackEarlier(earlier)))
+  if (session.disposed) return
   const { ids, saved, retryHtml } = await relinkCopies(copies)
   if (session.disposed) return
   relinkHistory(ids)
-  for (const { entry } of pending) {
+  for (const { entry } of [...pending, ...earlier]) {
     const frame = saved.get(entry.frameId)
     entry.snapshot.html = frame?.html ?? retryHtml.get(entry.frameId) ?? entry.snapshot.html
     if (frame) entry.version = frame.updatedAt
+  }
+  const made = pending.filter(madeAgain)
+  for (const recreation of pending) {
+    if (madeAgain(recreation)) delete recreation.entry.cameBack
+    else recreation.entry.cameBack = [...(recreation.entry.cameBack ?? []), ...made]
   }
 }
 
@@ -474,6 +506,7 @@ async function step(direction: Direction) {
   if (history.busy) return
   history.busy = true
   let entry: Entry | undefined
+  let pending: Recreation[] = []
   try {
     await settleFrames()
     await settleSaves(session)
@@ -481,7 +514,9 @@ async function step(direction: Direction) {
     const from = direction === 'undo' ? history.undo : history.redo
     entry = from.pop()
     if (!entry) return
-    const pending = recreations(entry, direction)
+    /* what is typed in an open text is saved, and part of what is undone; a layer's name is not in the text */
+    if (entry.type !== 'layer-name') endOpenTextEdit()
+    pending = recreations(entry, direction)
     const applied = await apply(entry, direction)
     if (applied && !session.disposed && pending.length) await relinkRecreations(pending)
     if (applied && !session.disposed) {
@@ -492,20 +527,26 @@ async function step(direction: Direction) {
       posthog.capture(direction === 'undo' ? 'canvas_undo' : 'canvas_redo')
     }
   } catch (err) {
-    if (session.disposed) return
-    /* a page change that did not land stays on its stack for another try */
+    const what = direction === 'undo' ? 'Couldn’t undo' : 'Couldn’t redo'
+    const failed = { error: err, canvasId: session.canvasId }
+    if (session.disposed) return noteEditFailed(what, failed)
+    /* a page change that did not land, or a frame that was not made again, stays on its stack for another try */
     const retry =
       err instanceof PrerequisiteFailed
         ? err
         : entry?.type === 'pages'
           ? new PrerequisiteFailed(entry, null, err)
-          : null
+          : entry && recreates(entry, direction)
+            ? recreateFailed(entry, null, err, entry.snapshot.canvasId)
+            : null
     if (retry && (retry.canvasId ?? pagesCanvasId(retry.remaining)) === useStore.getState().canvas?.id) {
+      if (retry.applied && entry?.type === 'group') await relinkRecreations(pending)
+      if (session.disposed) return noteEditFailed(what, failed)
       const from = direction === 'undo' ? history.undo : history.redo
       from.push(retry.remaining)
       if (retry.applied) (direction === 'undo' ? history.redo : history.undo).push(retry.applied)
-      useStore.getState().pushNotice(retry.message)
-    }
+      tellEditFailed(what, { ...failed, says: retry.message })
+    } else noteEditFailed(what, failed)
     /* the frame is gone or the canvas moved on — drop the entry */
     console.error(`${direction} failed`, err)
   } finally {

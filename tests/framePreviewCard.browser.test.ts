@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot.ts'
-import { framePreviewHtml, previewOf, type CanvasPreview } from '../server/chatgptApp.ts'
+import { findBrowserPath } from '../server/render/screenshot.ts'
+import { framePreviewHtml, previewOf, type CanvasPreview } from '../server/agents/chatgptApp.ts'
 import type { Frame } from '../shared/types.ts'
 import { pagePerTest } from './browser.ts'
 
@@ -33,7 +33,7 @@ describe.skipIf(!findBrowserPath())('the frame preview card', () => {
     await page.waitForSelector('.open')
   }
 
-  const opened = () => page.evaluate(() => (window as unknown as { opened: string[] }).opened)
+  const opened = () => page.evaluate(() => window.opened)
   const hrefOf = (selector: string) => page.$eval(selector, (el) => el.getAttribute('data-href'))
 
   it('opens a natural capture’s frame without loading a second screenshot', async () => {

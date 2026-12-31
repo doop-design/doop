@@ -9,30 +9,22 @@ import {
   prepareInstances,
   type EngineContext,
 } from './componentEngine.ts'
-import { withoutIdStream } from './elementId.ts'
+import { idsMadeUp, withoutIdStream } from './elementId.ts'
+import type { ReferenceSpan } from './frameMap.ts'
 import { ParseBudgetError, type ParseBudget, type ParseLimits } from './parseBudget.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 
-/**
- * A frame read from storage: at rest → rendered (server/frameRest.ts has the whole
- * account of the two forms, and makes the references). Kept apart from the storing side
- * because it needs nothing of the server: the definitions it is handed and the engine. A
- * canvas actor can run it on the frames it holds.
- */
-
-/** The most HTML one answer of a canvas actor's `renderedFrames` carries (actors/actor.ts), in
- *  characters: under the 4M characters a read of a canvas actor is kept to
- *  (server/actorFrames.ts), with room for the frames' other fields. One frame larger than
- *  this is still answered, alone. */
+/** Leave room for metadata within the actor's response limit. The budget counts characters. */
 export const RENDERED_ANSWER_CHARS = 3_500_000
 
 /* the two attributes as `markRoot` writes them, side by side */
 export const INSTANCE_MARK = new RegExp(`\\s${DOOP_ATTR.instance}="([^"]+)" ${DOOP_ATTR.rev}="(\\d+)"`, 'g')
 
 /** Does this document hold a written-out instance marked older than its component's markup? */
-function holdsInstancesBehind(html: string, defs: readonly ComponentDef[]): boolean {
-  if (!defs.length || !html.includes(DOOP_ATTR.instance)) return false
+function holdsInstancesBehind(html: string, defs: readonly ComponentDef[], lookup?: ReadOptions['lookup']): boolean {
+  if ((!defs.length && !lookup) || !html.includes(DOOP_ATTR.instance)) return false
   for (const match of html.matchAll(INSTANCE_MARK)) {
+    lookup?.(match[1]!)
     const def = defs.find((candidate) => candidate.id === match[1])
     if (def && !isDeleted(def) && !isHollow(def) && Number(match[2]) < renderRevOf(def)) return true
   }
@@ -82,9 +74,6 @@ export type WakeNotice =
   /** placeholders threw too: the frame is read as stored */
   | { kind: 'unreadable'; error: unknown }
 
-/** Where a read's notices go. The server logs each one (`logWake`, the default); a canvas
- *  actor, which reads the same stored frame again and again and writes nothing back, says
- *  each thing once while it is awake. `where` names the frame. */
 export type WakeNotify = (where: string, notice: WakeNotice) => void
 
 export const logWake: WakeNotify = (where, notice) => {
@@ -116,12 +105,19 @@ function wakingContext(
   where: string,
   report: WakeReport,
   notify: WakeNotify,
+  lookup?: ReadOptions['lookup'],
 ): EngineContext {
   const base = contextOfDefs(() => defs)
   const revived = new Map<string, ComponentDef | undefined>()
   return {
-    ...base,
+    issues: base.issues,
+    enumValues: 'stored',
+    atRev(id, rev) {
+      lookup?.(id)
+      return base.atRev(id, rev)
+    },
     find(ref) {
+      lookup?.(ref)
       const def = base.find(ref)
       if (!def || !isHollow(def)) return def
       if (!revived.has(def.id)) {
@@ -135,6 +131,7 @@ function wakingContext(
       return revived.get(def.id) ?? def
     },
     lost(use, ref, why) {
+      lookup?.(ref)
       report.lost++
       const def = base.find(ref)
       notify(where, { kind: 'lost', id: ref, name: def?.name ?? ref, why })
@@ -143,35 +140,46 @@ function wakingContext(
   }
 }
 
-/** How a read takes its ids. `ownIds`: whatever the read mints is drawn from the id stream of
- *  the command it runs in (shared/elementId.ts `withIdStream`), as the command's own. Only a
- *  restore's read of its version is that, on both hosts. Every other read (a page taken into
- *  memory, a frame a canvas actor looks at while a command runs) draws nothing from it: the
- *  server reads its frames before any command, so a host drawing there would mint every id
- *  after it apart from the other. */
+/** The same context, noting the definitions it finds. */
+function tracing(ctx: EngineContext, { used }: WakeTrace): EngineContext {
+  return {
+    ...ctx,
+    find(ref) {
+      const def = ctx.find(ref)
+      if (def) used.add(def)
+      return def
+    },
+  }
+}
+
+/** A restore shares its command's ID stream. Ordinary reads must not consume IDs reserved for writes. */
 export type ReadIds = { ownIds?: boolean }
+
+export interface WakeTrace {
+  spans: ReferenceSpan[]
+  used: Set<ComponentDef>
+  /** an id was made up for an instance stored without one: rendered again, it gets another */
+  madeUp?: boolean
+}
 
 /** `work`, drawing from the open id stream only when asked to (`ReadIds`). */
 function readingIds<T>({ ownIds }: ReadIds, work: () => T): T {
   return ownIds ? work() : withoutIdStream(work)
 }
 
-/**
- * The rendered HTML for a frame read from storage, on a canvas with these components:
- * references written out at their components' current markup, and instances that were
- * stored written out brought up to it. `where` names the frame in what is reported. HTML
- * that holds neither comes back as it is, unparsed. It draws nothing from an open id stream
- * unless `ids.ownIds` says to (`ReadIds`).
- */
 export function wakingHtml(
   stored: string,
   defs: readonly ComponentDef[],
   where: string,
   report: WakeReport = { lost: 0, revived: [] },
   notify: WakeNotify = logWake,
-  options: ReadIds & { maxExpansionChars?: number } = {},
+  options: ReadIds & WakeOptions = {},
 ): ExpandedHtml {
-  return readingIds(options, () => wake(stored, defs, where, report, notify, options.maxExpansionChars)) as ExpandedHtml
+  return readingIds(options, () => wake(stored, defs, where, report, notify, options)) as ExpandedHtml
+}
+
+interface WakeOptions extends Pick<ReadOptions, 'trace' | 'lookup'> {
+  maxExpansionChars?: number
 }
 
 function wake(
@@ -180,14 +188,20 @@ function wake(
   where: string,
   report: WakeReport,
   notify: WakeNotify,
-  maxChars?: number,
+  { maxExpansionChars: maxChars, trace, lookup }: WakeOptions = {},
 ) {
   const references = holdsReferences(stored)
-  if (!references && !holdsInstancesBehind(stored, defs)) return stored
-  const ctx = wakingContext(defs, where, report, notify)
+  if (!references && !holdsInstancesBehind(stored, defs, lookup)) return stored
+  const waking = wakingContext(defs, where, report, notify, lookup)
+  const ctx = trace ? tracing(waking, trace) : waking
+  const onUse: Parameters<typeof expandUses>[4] = trace && {
+    onUse: ({ start, end }, view) => trace.spans.push({ start, end, viewStart: view.start, viewEnd: view.end }),
+  }
+  const before = idsMadeUp()
   /* not `final`: a reference a stream left half written stays as text, as it was in memory */
-  const expanded = references ? expandUses(stored, ctx, [], 0, { maxChars }) : stored
-  if (!holdsInstancesBehind(expanded, defs)) return expanded
+  const expanded = references ? expandUses(stored, ctx, [], 0, { maxChars, ...onUse }) : stored
+  if (trace) trace.madeUp = idsMadeUp() !== before
+  if (!holdsInstancesBehind(expanded, defs, lookup)) return expanded
   try {
     const current = prepareInstances(expanded, ctx, { keepUnknown: true })
     report.upgraded = current !== expanded
@@ -202,9 +216,7 @@ function wake(
   }
 }
 
-/** Stored HTML with every reference kept as a placeholder, nothing rendered: what a frame
- *  is read as when rendering it failed, so its page still opens and nothing is lost (the
- *  next save stores the references again). */
+/** Preserve unresolved references so a failed render need not prevent opening the page. */
 export function placeheldHtml(stored: string, where: string, notify: WakeNotify = logWake): string {
   notify(where, { kind: 'placeheld' })
   return placeholdUses(stored)
@@ -214,9 +226,7 @@ function holdsReferences(stored: string): boolean {
   return indexOfAscii(stored, `<${USE_TAG}`) !== -1 || stored.includes(DOOP_ATTR.lostUse)
 }
 
-/** Does reading this stored HTML look at its components' earlier revisions? An instance
- *  stored written out behind its component is read against the revision it is marked with,
- *  and a reference to a definition that lost its markup renders from its newest kept one. */
+/** Older expanded instances may need the matching historical definition for reconciliation. */
 export function readsKeptRevisions(stored: string, defs: readonly ComponentDef[]): boolean {
   return holdsInstancesBehind(stored, defs) || (holdsReferences(stored) && defs.some(isHollow))
 }
@@ -231,9 +241,7 @@ export interface StoredRead {
   html: string
   /** A local page read must persist written-out instances brought up to date. */
   upgraded?: true
-  /** why the frame could not be rendered in full: `html` is then the frame with its
-   *  references as placeholders (as stored, should that fail too), or, when only bringing
-   *  written-out instances up to date failed, the frame with those left as they were stored */
+  /** HTML may still be usable after a partial render failure. */
   failure?: string
   /** the failure was the parse budget stopping the read: one with more room would not fail.
    *  Any other failure is the frame's and the definitions', and is the same every time */
@@ -249,18 +257,15 @@ export interface ReadOptions {
   limits?: ParseLimits
   /** where what the read has to say goes; logged, without one */
   notify?: WakeNotify
-  /**
-   * For a write. Two things a reader is answered that a strict read throws instead: the
-   * parse budget stopping the read (`ParseBudgetError`), where a reader gets placeholders
-   * or instances left as they were stored; and a frame that cannot even be read as
-   * placeholders (`UnreadableFrameError`), where a reader gets the stored text as it is,
-   * its references unrendered. `true` for the frame a write is compared with or derives
-   * from, which nothing may stand in for; `'budget'` throws for the budget alone, for a
-   * frame a write only looks into, read otherwise as anyone is shown it.
-   */
+  /** Writes must propagate budget and unreadable-frame errors. Saving a reader's fallback could lose content. */
   strict?: boolean | 'budget'
   /** a restore's read of its version: what it mints is the command's own (`ReadIds`) */
   ownIds?: boolean
+  /** noted as the frame renders; without meaning when the read says it `failed` or lost any */
+  trace?: WakeTrace
+  /** Every component reference consulted during expansion or revision checks,
+   * including unresolved references. A worker uses these to validate its result. */
+  lookup?: (ref: string) => void
 }
 
 /** Rendering a stored frame threw, and reading it with its references as placeholders threw
@@ -272,35 +277,27 @@ export class UnreadableFrameError extends Error {
   }
 }
 
-/**
- * A stored frame's HTML rendered, by the steps the server's `store.wakeHtml` takes, for a
- * reader with no store and no operations around it: a canvas actor, showing a frame to
- * someone or preparing a write to it. When rendering throws, or goes over the parse budget,
- * the frame is read with its references as placeholders, and as stored when that throws
- * too. What it does not answer for: a `HostFault` (the storage behind the definitions
- * failed), which is no failure of the frame's and is always thrown, and, for a `strict`
- * read, the budget and a frame left with nothing but its stored text. The engine must be
- * parsing through the budget's parsers (`setEngineParsers`) for a budget to count anything.
- */
 export function readStored(
   stored: string,
   defs: readonly ComponentDef[],
   where: string,
-  { budget, limits, notify = logWake, strict = false, ownIds }: ReadOptions = {},
+  { budget, limits, notify = logWake, strict = false, ownIds, trace, lookup }: ReadOptions = {},
 ): StoredRead {
-  if (!needsWaking(stored, defs)) return { html: stored }
+  // When tracking lookups, let wake check instance markers so it sees even
+  // the ones that are already current.
+  if (!lookup && !needsWaking(stored, defs)) return { html: stored }
   const run = <T>(work: () => T): T => readingIds({ ownIds }, () => (budget ? budget.run(work, limits) : work()))
   const refuses = (error: unknown) => error instanceof HostFault || (!!strict && error instanceof ParseBudgetError)
   /* the engine leaves instances it could not bring up to date as they were, and says why:
      when that was the budget, a strict read is stopped by it all the same */
-  let overBudget: unknown
+  let overBudget: ParseBudgetError | undefined
   const noting: WakeNotify = (place, notice) => {
     if (notice.kind === 'left-behind' && notice.error instanceof ParseBudgetError) overBudget = notice.error
     notify(place, notice)
   }
   const report: WakeReport = { lost: 0, revived: [] }
   try {
-    const html = run(() => wake(stored, defs, where, report, noting))
+    const html = run(() => wake(stored, defs, where, report, noting, { trace, lookup }))
     if (strict && overBudget) throw overBudget
     return {
       html,

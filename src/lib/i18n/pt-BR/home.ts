@@ -15,6 +15,7 @@ export const home: Catalog['home'] = {
   startCanvasFailed: 'Não foi possível iniciar o canvas',
   startImportFailed: 'Não foi possível iniciar a importação',
   briefNotQueued: 'O briefing não entrou na fila — tente enviá-lo de novo',
+  loadFailed: 'Não foi possível carregar seus canvases e workspaces.',
   duplicateFailed: 'Não foi possível duplicar o canvas',
   shareFailed: 'Não foi possível abrir o compartilhamento',
   linkCopied: 'Link do canvas copiado',
@@ -28,9 +29,6 @@ export const home: Catalog['home'] = {
   reasonWorkspaceReady: '"{name}" está pronto — escolha um plano para começar a usá-lo.',
 
   /* scopes */
-  ownedByMe: 'Meus canvases',
-  sharedWithMe: 'Compartilhados comigo',
-  allCanvases: 'Todos os canvases',
 
   /* a workspace without a plan */
   noPlanTitle: '{name} ainda não tem plano.',
@@ -69,6 +67,7 @@ export const home: Catalog['home'] = {
   /* tile meta */
   claimTitle: 'Este canvas é anterior às contas e fica visível para todos. Reivindique-o para torná-lo seu.',
   claimBadge: 'sem dono — tornar meu',
+  claimFailed: 'Não foi possível reivindicar o canvas',
   sharedByTitle: 'Você foi convidado para colaborar neste canvas',
   sharedBy: 'Compartilhado por {name}',
   edited: 'Editado {time}',
@@ -114,7 +113,6 @@ export const home: Catalog['home'] = {
   connectDesigns: 'Conecte seus designs existentes para resultados melhores',
 
   /* agent allowance */
-  meterGeminiCloud: 'Doop Agent na sua conexão do Gemini na nuvem',
   meterClaudeLocal: 'Doop Agent no seu Claude CLI local',
   meterCliAgent: 'Doop Agent no seu {agent} local',
   meterChatgpt: 'Doop Agent no seu ChatGPT',
@@ -148,6 +146,7 @@ export const home: Catalog['home'] = {
     'Um workspace é a casa compartilhada da sua equipe: todos nele podem abrir qualquer canvas que estiver lá dentro. Você pode mover canvases existentes para ele depois.',
   workspaceNameAria: 'Nome do workspace',
   creating: 'Criando…',
+  workspacesLoadFailed: 'Não foi possível carregar seus workspaces.',
   createWorkspace: 'Criar workspace',
   createWorkspaceFailed: 'Não foi possível criar o workspace',
 

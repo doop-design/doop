@@ -1,3 +1,4 @@
+import { socketText } from '../server/lib/socketText.ts'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { Client, sharedServer, type Server } from './harness.ts'
@@ -26,13 +27,13 @@ async function json<T>(res: Response): Promise<T> {
 function joinRoom(client: Client, canvasId: string) {
   const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: client.header() } })
   const types: string[] = []
-  ws.on('message', (raw) => types.push((JSON.parse(String(raw)) as { type: string }).type))
+  ws.on('message', (raw) => types.push((JSON.parse(socketText(raw)) as { type: string }).type))
   let closedWith: number | null = null
   ws.on('close', (code) => (closedWith = code))
   ws.on('error', () => {})
   const joined = new Promise<void>((resolve, reject) => {
     ws.on('message', (raw) => {
-      if ((JSON.parse(String(raw)) as { type: string }).type === 'init') resolve()
+      if ((JSON.parse(socketText(raw)) as { type: string }).type === 'init') resolve()
     })
     ws.on('close', (code) => reject(new Error(`closed with ${code} before init`)))
   })
@@ -89,6 +90,16 @@ describe('workspace link sharing', () => {
     const res = await member.patch(`/api/workspaces/${workspaceId}`, { linkSharing: 'off' })
     expect(res.status).toBe(403)
     expect((await owner.patch(`/api/workspaces/${workspaceId}`, { linkSharing: 'nope' })).status).toBe(400)
+  })
+
+  it('keeps a listing out of the gallery when the database says sharing is off', async () => {
+    const set = (policy: string) =>
+      server.sql(`update workspaces set link_sharing = ${policy} where id = '${workspaceId}'`)
+    await set(`'off'`)
+    expect(await communityIds()).not.toContain(canvasId)
+    expect((await visitor.post(`/api/community/${canvasId}/copy`)).status).toBe(404)
+    await set('null')
+    expect(await communityIds()).toContain(canvasId)
   })
 
   it('switched off, makes every canvas private and drops link visitors from the room', async () => {
@@ -153,5 +164,20 @@ describe('workspace link sharing', () => {
     expect((await visitor.get(`/api/canvases/${canvasId}`)).status).toBe(403)
     await json(await owner.patch(`/api/canvases/${canvasId}`, { linkAccess: 'view' }))
     expect((await visitor.get(`/api/canvases/${canvasId}`)).status).toBe(200)
+  })
+
+  it('switched off, drops link visitors also when the rest of the request is not stored', async () => {
+    const room = joinRoom(visitor, canvasId)
+    const ownerRoom = joinRoom(owner, canvasId)
+    await Promise.all([room.joined, ownerRoom.joined])
+    /* two settings, stored one after the other: Postgres takes the first and refuses the second */
+    await server.sql(`alter table workspaces add constraint refuse_approvals check (approvals is null) not valid`)
+    const both = { linkSharing: 'off', approvals: 'approvers' }
+    const res = await owner.patch(`/api/workspaces/${workspaceId}`, both)
+    await server.sql(`alter table workspaces drop constraint refuse_approvals`)
+    expect(res.status).toBe(500)
+    expect(await room.closed()).toBe(4403)
+    await expect.poll(() => ownerRoom.types).toContain('canvas:sharing-closed')
+    ownerRoom.close()
   })
 })

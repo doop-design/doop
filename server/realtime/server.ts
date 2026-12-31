@@ -1,17 +1,19 @@
+import { socketText } from '../lib/socketText.ts'
 import type http from 'node:http'
 import { WebSocketServer, WebSocket } from 'ws'
-import { store } from '../store.ts'
-import { roomMessageNeeds } from '../access.ts'
+import { store } from '../canvas/store.ts'
+import { roomMessageNeeds } from '../workspaces/access.ts'
 import { roleAllows } from '../../shared/canvasRole.ts'
-import { beginOperation, endOperation } from '../workBudget.ts'
+import { beginOperation, endOperation } from '../canvas/workBudget.ts'
 import { clientMessageSchema } from '../../shared/roomSchemas.ts'
 import type { ClientMessage } from '../../shared/types.ts'
-import { forgetTokens } from '../legacyFrames.ts'
+import { forgetTokens } from '../canvas/frames/legacyFrames.ts'
 import { room, connRole, connectionFor, leaveConnection } from './rooms.ts'
 import { send, messagesHeld, discardMessages } from './delivery.ts'
 import { broadcast } from './broadcast.ts'
 import { shownPages, sendPage } from './pages.ts'
-import { roomSession, joinRoom } from './join.ts'
+import { readSession } from '../accounts/sessions.ts'
+import { joinRoom } from './join.ts'
 
 /** sockets already logged for a malformed message: one line per visit, however many follow.
  *  Node prints `console.debug` like `console.log`, and a client with a bad cursor sends one
@@ -24,12 +26,13 @@ const loggedMalformed = new WeakSet<WebSocket>()
 function clientMessage(ws: WebSocket, raw: WebSocket.RawData): ClientMessage | undefined {
   let data: unknown
   try {
-    data = JSON.parse(String(raw))
+    data = JSON.parse(socketText(raw))
   } catch {
     return undefined
   }
   const parsed = clientMessageSchema.safeParse(data)
   if (parsed.success) return parsed.data
+  if (parsed.error.issues.some((issue) => issue.path[0] === 'maxEventBytes')) ws.close(1008, 'invalid maxEventBytes')
   if (!loggedMalformed.has(ws)) {
     loggedMalformed.add(ws)
     const issue = parsed.error.issues[0]
@@ -62,9 +65,12 @@ export function attachRealtime(server: http.Server): WebSocketServer {
       clientNoContextTakeover: true,
     },
   })
+  wss.on('headers', (headers) => headers.push('Doop-Room-Limits: 1'))
   wss.on('connection', (ws, upgradeReq) => {
     /* the session cookie rides the upgrade request; resolve it once */
-    const sessionPromise = roomSession(upgradeReq)
+    const sessionPromise = readSession(upgradeReq)
+    /* the join answers a failed lookup, and may come after it failed */
+    sessionPromise.catch(() => {})
 
     ws.on('message', async (raw) => {
       /* a socket on its way out (its access gone) is not listened to */
@@ -83,7 +89,10 @@ export function attachRealtime(server: http.Server): WebSocketServer {
       const conn = connectionFor(ws)
 
       if (msg.type === 'join') return joinRoom(ws, msg, sessionPromise)
-      if (!conn) return
+      if (!conn) {
+        if (msg.type === 'room:limits') send(ws, { type: 'room:limits', version: 1 })
+        return
+      }
       /* every visitor reads the pages it opens, view-as and guests included */
       if (msg.type === 'page:load') {
         if (conn.frameViews) send(ws, { type: 'page:failed', pageId: msg.pageId })
@@ -108,6 +117,8 @@ export function attachRealtime(server: http.Server): WebSocketServer {
       if (!roleAllows(role, roomMessageNeeds(msg))) return
 
       switch (msg.type) {
+        case 'room:limits':
+          return
         case 'cursor':
           presence.cursor = { x: msg.x, y: msg.y }
           broadcast(canvasId, { type: 'cursor', clientId: presence.clientId, x: msg.x, y: msg.y }, presence.clientId)
@@ -123,6 +134,9 @@ export function attachRealtime(server: http.Server): WebSocketServer {
         case 'editing':
           presence.activeFrameId = msg.frameId
           broadcast(canvasId, { type: 'editing', clientId: presence.clientId, frameId: msg.frameId }, presence.clientId)
+          break
+        case 'typing':
+          conn.typing = msg.frameId === null ? undefined : { frameId: msg.frameId, at: Date.now() }
           break
         case 'frame:drag':
           broadcast(

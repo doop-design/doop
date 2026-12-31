@@ -41,7 +41,7 @@ describe('server/env.ts', () => {
     stubEnv('MCP_UPLOADS_PER_MIN', '')
     stubEnv('SMTP_SECURE', '   ')
     stubEnv('OPENAI_API_KEY', '')
-    expect(env.MCP_UPLOADS_PER_MIN).toBe(15)
+    expect(env.MCP_UPLOADS_PER_MIN).toBe(120)
     expect(env.SMTP_SECURE).toBe(false)
     expect(env.OPENAI_API_KEY).toBeUndefined()
   })
@@ -98,13 +98,6 @@ describe('server/env.ts', () => {
     vi.stubEnv('BETTER_AUTH_URL', 'https://doop.example')
     reloadEnv()
     expect(env.isProduction).toBe(true)
-  })
-
-  it('defaults to compact storage and honors explicit expanded storage', () => {
-    stubEnv('DOOP_COMPACT_FRAME_STORAGE', undefined)
-    expect(env.DOOP_COMPACT_FRAME_STORAGE).toBe(true)
-    stubEnv('DOOP_COMPACT_FRAME_STORAGE', 'false')
-    expect(env.DOOP_COMPACT_FRAME_STORAGE).toBe(false)
   })
 
   it('keeps actor enrollment manual by default and accepts only nonnegative limits', () => {

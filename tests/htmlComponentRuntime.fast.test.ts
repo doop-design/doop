@@ -1,4 +1,5 @@
 import { expect, expectTypeOf, it } from 'vitest'
+import { slotFill } from '../shared/componentEngine.ts'
 import type { RegisteredComponent } from '../shared/componentRuntime.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import { blankComponent } from '../shared/framePipeline.ts'
@@ -133,7 +134,7 @@ it('checks the same instance IDs inside template contents that the resolver expa
 })
 
 const withSlot = (inner: string) => use.replace('</doop-use>', inner + '</doop-use>')
-const iconSlot = (inner: string) => `<template slot="icon">${inner}</template>`
+const iconSlot = (inner: string) => slotFill('icon', 'icon', inner)
 
 it('preserves the slot bytes and a later collaborator edit through a property change and undo', () => {
   const content = '<span class="symbol">★ &amp; ✦</span>'

@@ -18,26 +18,18 @@ import type {
   DryRunSettings,
   DryRunTokenAnswer,
   DryRunTokenCommand,
-  Json,
 } from './actor.ts'
 import type { LibraryFields } from './actorCommandStore.ts'
 import { ActorTokenStore } from './actorTokenStore.ts'
-import type { ActorUsage } from './actorUsage.ts'
 import { ActorComponentStore } from './actorComponentStore.ts'
 import type { WriteStoreOptions } from './actorWriteStore.ts'
 
-/**
- * The token, component and library commands in a canvas actor's dry run (actors/actor.ts
- * `CanvasActor.dryRun`): each run over the actor's rows and answered as the dry run answers it.
- * A module of its own so tests run the actor's code in process; the types it takes and answers are declared in
- * actors/actor.ts, as an actor operation's must be.
- */
+/* Both dry runs and committed writes use these handlers. The caller decides whether to roll back. */
 
 export function isDryTokenCommand(command: DryRunCommand): command is DryRunTokenCommand {
   return command.type === 'create-tokens' || command.type === 'set-tokens' || command.type === 'set-token-themes'
 }
 
-/** A token command run over the actor's rows, answered as the dry run answers it. */
 export function dryTokenRun(
   db: SqlDatabase,
   canvasId: string,
@@ -58,10 +50,10 @@ function tokenAnswer(revision: number, outcome: TokenCommandOutcome, store: Acto
     revision,
     ...(outcome.type === 'set-token-themes' ? {} : { results: outcome.results }),
     themes: [...store.themes()],
-    tokens: store.tokens().map((token) => ({ ...token }) as unknown as Json),
+    tokens: store.tokens().map((token) => ({ ...token })),
     restyled: outcome.restyled,
     savedIds: store.saved.map((def) => def.id),
-    saved: store.saved.map((def) => ({ ...def }) as unknown as Json),
+    saved: store.saved.map((def) => ({ ...def })),
     frames: [...store.restyled.values()],
     omitted: 0,
     tooLarge: store.documentsLeftOut,
@@ -79,24 +71,18 @@ export function isDryComponentCommand(command: DryRunCommand): command is DryRun
   return isComponentCommand(command)
 }
 
-/** The command as shared/componentCommands.ts takes it. Its shape was checked once, where it
- *  arrived (`checkDryRun`); what an agent sent inside it (props, overrides) is the command's
- *  own to check, and the two types differ only there. */
+/** The wire shape is already validated. The command still checks props and overrides. */
 function asComponentCommand(command: DryRunComponentCommand): ComponentCommand {
   return command as ComponentCommand
 }
 
-/** A component command run over the actor's rows, answered as the dry run answers it: a
- *  refusal of the command's own (`ComponentError`), a name a library may publish (`needs`),
- *  or what it would commit. Anything else (the parse budget, a frame that cannot be rendered
- *  whole, the storage) rejects the call. */
 export function dryComponentRun(
   db: SqlDatabase,
   canvasId: string,
   revision: number,
   command: DryRunComponentCommand | DryRunLibraryCommand,
   settings: DryRunSettings,
-  options: WriteStoreOptions & { usage?: ActorUsage },
+  options: WriteStoreOptions,
 ): DryRunAnswer {
   const store = new ActorComponentStore(db, canvasId, settings, asLibraryFields(command), options)
   let result: DryRunComponentResult | undefined
@@ -104,14 +90,12 @@ export function dryComponentRun(
   try {
     if (isDryLibraryCommand(command)) {
       const library = asLibraryCommand(command)
-      /* the store read the command's attachment (`library`, required of these commands) */
       const attached = store.library ?? new AttachedLibrary({})
       result = libraryResultOf(
         store,
         withIdStream(store.ids.seed, () => runLibraryCommand(store, library, attached)),
       )
     } else result = resultOf(runComponentCommand(store, asComponentCommand(command)))
-    /* the tokens of what its frame writes took up, as the server carries them once they land */
     store.carryPending()
   } catch (error) {
     if (!(error instanceof ComponentError)) throw error
@@ -126,14 +110,11 @@ export function isDryLibraryCommand(command: DryRunCommand): command is DryRunLi
   return isLibraryCommand(command)
 }
 
-/** The command as shared/libraryCommands.ts takes it: its shape was checked where it arrived
- *  (`checkDryRun`), and its snapshots, definitions and tokens are the JSON the server holds
- *  them as, which this file declares only as JSON. */
+/** The server supplies the attachment. checkDryRun validates its wire format. */
 function asLibraryCommand(command: DryRunLibraryCommand): LibraryCommand {
   return command as unknown as LibraryCommand
 }
 
-/** What a command says of the libraries, as the stores take it (checked where it arrived). */
 export function asLibraryFields(
   command: { by: string; ids?: DryRunCommandIds; agent?: boolean } & DryRunLibraryFields,
 ) {
@@ -144,7 +125,6 @@ export function needsAnswer(revision: number, needs: ReadonlySet<string>): DryRu
   return { ok: false, revision, refusal: { kind: 'needs', names: [...needs] } }
 }
 
-/** A library command's outcome as the dry run answers it; `carry-library-tokens` carries here. */
 function libraryResultOf(store: ActorComponentStore, outcome: LibraryOutcome): DryRunComponentResult {
   switch (outcome.type) {
     case 'import-component':
@@ -206,11 +186,7 @@ function resultOf(outcome: ComponentOutcome): DryRunComponentResult {
   }
 }
 
-/**
- * A component command's answer, bounded as the token commands' is: everything it carries
- * counts. Over one answer, the documents and definitions go first (their sizes and ids stay),
- * then written frames from the end of the list (`omitted`).
- */
+/** Drop documents and definitions before trimming trailing frames. Keep IDs and sizes for the caller. */
 function componentsAnswer(revision: number, result: DryRunComponentResult, store: ActorComponentStore): DryRunAnswer {
   const written = [...store.wroteFrames.values()]
   const issues = Object.fromEntries(
@@ -219,11 +195,6 @@ function componentsAnswer(revision: number, result: DryRunComponentResult, store
       return said.length ? [[frame.id, said.map(({ code, message }) => ({ code, message }))]] : []
     }),
   )
-  const sized = written.map(({ frame, html, stored }) => ({
-    frame,
-    ...(html === undefined ? {} : { htmlLength: html.length }),
-    ...(stored === undefined ? {} : { storedLength: stored.length }),
-  }))
   const carried = {
     ok: true as const,
     kind: 'components' as const,
@@ -240,18 +211,18 @@ function componentsAnswer(revision: number, result: DryRunComponentResult, store
   }
   const whole: DryRunComponentsAnswer = {
     ...carried,
-    frames: written.map((entry, at) => ({ ...sized[at]!, ...documentsOf(entry) })),
-    saved: store.saved.map((def) => ({ ...def }) as unknown as Json),
+    frames: written.map(({ frame, html, stored }) => ({
+      frame,
+      ...(html === undefined ? {} : { htmlLength: html.length, html }),
+      ...(stored === undefined ? {} : { storedLength: stored.length, stored }),
+    })),
+    saved: store.saved.map((def) => ({ ...def })),
     tooLarge: false,
   }
   if (JSON.stringify(whole).length <= RENDERED_ANSWER_CHARS) return whole
-  const frames = [...sized]
+  const frames = whole.frames.map(({ html: _html, stored: _stored, ...summary }) => summary)
   const answer: DryRunComponentsAnswer = { ...carried, frames, tooLarge: true }
   let size = JSON.stringify(answer).length
   while (size > RENDERED_ANSWER_CHARS && frames.length) size -= JSON.stringify(frames.pop()).length + 1
   return { ...answer, omitted: written.length - frames.length }
-}
-
-function documentsOf({ html, stored }: { html?: string; stored?: string }) {
-  return { ...(html === undefined ? {} : { html }), ...(stored === undefined ? {} : { stored }) }
 }

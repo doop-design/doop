@@ -9,7 +9,7 @@ import { DOOP_ATTR } from './doopAttrs.ts'
 
 /**
  * Captures of a Storybook component made into what Doop's component and token tools take.
- * Pure: no store, no browser. Spec: .context/specs/storybook-import.md, "Building a component".
+ * Pure: no store, no browser. See .context/reference/storybook.md, "Building a component".
  */
 
 export interface KitComponent {
@@ -443,9 +443,8 @@ function bindTexts(root: Element, texts: ComponentCapture['texts']): string[] {
       )
       if (!node) continue
       if (
-        el.childNodes.filter(
-          (child) => isElement(child) || (child.nodeName === '#text' && (child as Tree.TextNode).value.trim()),
-        ).length === 1
+        el.childNodes.filter((child) => isElement(child) || (child.nodeName === '#text' && child.value.trim()))
+          .length === 1
       )
         found = el
       else {

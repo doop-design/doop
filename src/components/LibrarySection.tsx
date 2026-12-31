@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { activeComponents, type WireComponentDef } from '../../shared/components'
 import type { WorkspaceSummary } from '../../shared/types'
-import { api, errorMessage, type CanvasLibrary, type ComponentLibrary, type LibraryChangeEntry } from '../lib/api'
+import type { CanvasLibrary, ComponentLibrary, LibraryChangeEntry } from '../../shared/api/components'
+import { api, errorMessage } from '../lib/api'
 import { trackComponentInteraction } from '../lib/componentEvents'
 import { LIBRARY_COMPONENT_DRAG_TYPE, libraryDragData, placeComponent } from '../lib/components'
 import { useT } from '../lib/i18n'
 import { dismissUpsell, libraryAttention, upsellVisible } from '../lib/library'
 import { rememberLibraryResume } from '../lib/libraryResume'
 import { posthog } from '../lib/posthog'
+import { routeQuery } from '../lib/queries'
 import { useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 import { ComponentThumb } from './ComponentThumb'
 import { UpdateEverywhereButton } from './LibraryUpdateEverywhere'
+import { LoadFailed } from './LoadFailed'
 import { CreateWorkspaceModal, MoveCanvasModal, UpgradeModal } from './WorkspaceModals'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
@@ -24,7 +29,7 @@ import { Pressable } from './ui/pressable'
  * The workspace library in the Components panel: what the workspace has
  * published for this canvas to use, the updates waiting to be pulled, the
  * canvas's own publish step, and, on a canvas that cannot have a library, the
- * card that says how to get one. Spec: .context/specs/workspace-component-library.md.
+ * card that says how to get one. See .context/reference/component-libraries.md.
  */
 
 function notice(text: string) {
@@ -57,7 +62,7 @@ function LibraryCard({
       useStore.getState().setComponentLocal(def.id, def)
       await placeComponent(def)
     } catch (error) {
-      notice(errorMessage(error, t('components.importFailed')))
+      tellEditFailed(t('components.importFailed'), { error, canvasId })
     } finally {
       setBusy(false)
     }
@@ -134,7 +139,7 @@ export function LibraryNotices({
       for (const update of updates) await api.syncComponent(canvasId, update.id)
       notice(t('components.libraryUpdated', { count: updates.length }))
     } catch (error) {
-      notice(errorMessage(error, t('components.libraryUpdateFailed')))
+      tellEditFailed(t('components.libraryUpdateFailed'), { error, canvasId })
     } finally {
       setBusy(false)
     }
@@ -319,31 +324,22 @@ export function LibraryUpgradeFlow({
   onDone: () => void
 }) {
   const t = useT()
-  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[] | null>(null)
   const [upgrade, setUpgrade] = useState<string | null>(wall.workspaceId ?? null)
 
-  useEffect(() => {
-    if (wall.workspaceId) return
-    let live = true
-    api.listWorkspaces().then(
-      (response) => live && setWorkspaces(response.workspaces),
-      () => live && setWorkspaces([]),
-    )
-    return () => {
-      live = false
-    }
-  }, [wall.workspaceId])
+  const list = useQuery({ ...routeQuery('GET /api/workspaces'), enabled: !wall.workspaceId })
+  const workspaces = list.data?.workspaces
 
-  const moveInto = async (workspace: WorkspaceSummary) => {
-    try {
-      await api.moveCanvas(canvas.id, workspace.id)
+  const move = useMutation({
+    mutationFn: (workspace: WorkspaceSummary) => api.moveCanvas(canvas.id, workspace.id),
+    onSuccess: (_moved, workspace) => {
       notice(t('components.libraryMoved', { name: workspace.name }))
       onDone()
-    } catch (error) {
+    },
+    onError: (error) => {
       notice(errorMessage(error, t('home.moveFailed')))
       onClose()
-    }
-  }
+    },
+  })
 
   if (upgrade)
     return (
@@ -357,16 +353,22 @@ export function LibraryUpgradeFlow({
         }
       />
     )
+  if (list.error)
+    return (
+      <Modal size="sm" onClose={onClose}>
+        <ModalTitle>{t('home.moveTitle', { name: canvas.name })}</ModalTitle>
+        <LoadFailed queries={[list]} fallback={t('home.workspacesLoadFailed')} className="mt-5" />
+      </Modal>
+    )
   if (!workspaces) return null
   if (workspaces.length === 0)
     return (
       <CreateWorkspaceModal
         onClose={onClose}
         onCreated={(workspace) => {
-          setWorkspaces([workspace])
           /* a workspace that cannot grow yet goes to the plan picker first; the
              canvas moves in once it can, from this same card */
-          if (workspace.active) void moveInto(workspace)
+          if (workspace.active) move.mutate(workspace)
           else setUpgrade(workspace.id)
         }}
       />

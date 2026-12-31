@@ -1,13 +1,14 @@
+import { expectText } from './support/expectText.ts'
 import { beforeAll, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { db } from '../server/db/index.ts'
 import * as t from '../server/db/schema.ts'
-import { buildMcpServer } from '../server/mcp.ts'
-import { execTool, newRunState } from '../server/resident.ts'
-import { isStandaloneImage } from '../server/assets.ts'
-import { resolveActor } from '../server/actions.ts'
-import { store } from '../server/store.ts'
+import { buildMcpServer } from '../server/agents/mcp.ts'
+import { execTool, newRunState } from '../server/agents/resident.ts'
+import { isStandaloneImage } from '../server/assets/assets.ts'
+import { resolveActor } from '../server/canvas/actions.ts'
+import { store } from '../server/canvas/store.ts'
 import type { Frame } from '../shared/types.ts'
 
 /**
@@ -16,19 +17,14 @@ import type { Frame } from '../shared/types.ts'
  */
 
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/index.ts', async () => {
   const { migratedPglite } = await import('./support/pgliteSnapshot.ts')
   const { drizzle } = await import('drizzle-orm/pglite')
   const schema = await import('../server/db/schema.ts')
   return { db: drizzle(await migratedPglite(), { schema }) }
 })
-vi.mock('../server/db/persist.ts', () => ({
-  saveCanvas: () => {},
-  saveFrame: () => {},
-  saveActivity: () => {},
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 const CANVAS = 'mcp-images'
 const frame = (id: string, name: string, html: string): Frame => ({
@@ -85,7 +81,10 @@ async function connect() {
 }
 
 const parse = (result: Awaited<ReturnType<Client['callTool']>>) =>
-  JSON.parse((result.content as { type: string; text: string }[]).find((c) => c.type === 'text')!.text)
+  JSON.parse((result.content as { type: string; text: string }[]).find((c) => c.type === 'text')!.text) as Record<
+    string,
+    unknown
+  >
 
 it('get_canvas lists a frame’s images, pending ones included, and says how to treat them', async () => {
   const client = await connect()
@@ -117,7 +116,7 @@ it("reads one frame's images on demand in the resident", async () => {
     resolveActor({ name: 'Doop', kind: 'agent' }),
     newRunState(),
   )
-  expect(JSON.parse(String(result.content))).toEqual({
+  expect(JSON.parse(expectText(result.content))).toEqual({
     pasted: true,
     images: [
       { src: '/a/pic1.png', description: 'A checkout page with a blue Pay button.' },

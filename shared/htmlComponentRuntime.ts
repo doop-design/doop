@@ -13,7 +13,7 @@ import {
   parseTemplateRoot,
   templateElements,
   templateValueOf,
-  useMarkup,
+  instanceMarkup,
 } from './componentEngine.ts'
 import { changePartField } from './partFields.ts'
 import { directAssignment, instanceReset } from './instanceReset.ts'
@@ -43,6 +43,7 @@ import {
   type NestedProperties,
   type Assignment,
 } from './nestedProperties.ts'
+import { sameOverrides } from './slotKeys.ts'
 
 type HtmlResources = Omit<FrameResources, 'components'> & { components: readonly ComponentDef[] }
 
@@ -166,7 +167,7 @@ function keepsSwap(
     const compact = restingHtml(view, required)
     const roots = findAllMarked(compact, 'component')
     const root = roots.find(({ start, end }) => start === 0 && end === compact.length)?.el
-    return !!root && root.tagName === USE_TAG && attrOf(root, 'overrides') === overrides
+    return !!root && root.tagName === USE_TAG && sameOverrides(attrOf(root, 'overrides'), overrides)
   }
   return false
 }
@@ -496,7 +497,7 @@ export const htmlComponentRuntime = {
       if (!reset?.inverse) return { kind: 'patch', source, required, inverse: null, reference: undefined }
       inverse = reset.inverse
       if (!path) {
-        const markup = useMarkup(
+        const markup = instanceMarkup(
           componentId,
           { componentId, instanceId, rev: revision, overrides: reset.next },
           def,

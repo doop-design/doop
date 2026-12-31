@@ -1,7 +1,8 @@
 import { connectIntegration } from '../../lib/integrationConnect'
 import { useState } from 'react'
 import type { ClientIntegration, SettingsCardProps } from '../index'
-import { ApiError, req, type IntegrationsStatus } from '../../lib/api'
+import type { IntegrationsStatus } from '../../../shared/api/integrations'
+import { call, errorMessage } from '../../lib/api'
 import { Button } from '../../components/ui/button'
 import { Note } from '../../components/ui/note'
 import { DisconnectButton, IntegrationCard } from '../ui'
@@ -35,11 +36,7 @@ function SlackSettingsCard({ status, busy, setBusy, requestDisconnect }: Setting
     try {
       if ((await connectIntegration('slack')) === 'browser') setBusy(false)
     } catch (error) {
-      setError(
-        error instanceof ApiError
-          ? String(error.body.error ?? t('automations.installFailed'))
-          : t('automations.installFailed'),
-      )
+      setError(errorMessage(error, t('automations.installFailed')))
       setBusy(false)
     }
   }
@@ -82,6 +79,6 @@ export const slackIntegration: ClientIntegration = {
   Tile: SlackTile,
   SettingsCard: SlackSettingsCard,
   isConnected: (status) => statusOf(status).connected,
-  disconnect: () => req<IntegrationsStatus>('/api/integrations/slack', { method: 'DELETE' }),
+  disconnect: () => call('DELETE /api/integrations/slack'),
   disconnectCopy: 'automations.slackDisconnectCopy',
 }

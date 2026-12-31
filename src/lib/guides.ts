@@ -2,10 +2,11 @@ import { beginMutation } from './editorMutation'
 import { nanoid } from 'nanoid'
 import type { CanvasGuide } from '../../shared/types'
 import { roundGuidePosition, sameGuide } from '../../shared/guides'
-import { MOBILE_QUERY } from '../hooks/use-mobile'
+import { readCanvasLayout } from '../hooks/use-mobile'
 import { api } from './api'
 import { recordGuide } from './history'
 import { useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 
 type GuideState = Pick<ReturnType<typeof useStore.getState>, 'canvas' | 'activePageId' | 'rulers' | 'uiHidden'> & {
   /** the phone breakpoint, for a component that subscribes to it; read live otherwise */
@@ -13,11 +14,7 @@ type GuideState = Pick<ReturnType<typeof useStore.getState>, 'canvas' | 'activeP
 }
 
 function phoneLayout(): boolean {
-  try {
-    return window.matchMedia(MOBILE_QUERY).matches
-  } catch {
-    return false
-  }
+  return readCanvasLayout() === 'phone'
 }
 
 /** The ruler guides on the page in view. Guides show with the rulers, and
@@ -65,10 +62,10 @@ export function commitGuide(canvasId: string, before: CanvasGuide | null, after:
         if (current()) recordGuide(canvasId, from, after)
       },
       (err: unknown) => {
-        if (!current()) return
-        const s = useStore.getState()
-        if (queue.latest === seq) s.setGuideLocal(id, queue.saved)
-        s.pushNotice(err instanceof Error ? err.message : 'Could not save the guide.')
+        const shown = current()
+        if (shown && queue.latest === seq) useStore.getState().setGuideLocal(id, queue.saved)
+        const what = 'Could not save the guide.'
+        tellEditFailed(what, { error: err, canvasId, says: err instanceof Error ? err.message : what, shown })
       },
     )
     .finally(() => {

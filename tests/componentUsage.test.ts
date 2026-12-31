@@ -1,31 +1,21 @@
-import { FrameHtmlNotLoadedError, setHtml, unloadHtml } from '../server/frameHtml.ts'
-import { transaction } from '../server/journal.ts'
+import { FrameHtmlNotLoadedError, setHtml, unloadHtml } from '../server/canvas/frames/frameHtml.ts'
+import { transaction } from '../server/db/writes/journal.ts'
 import { DependencyIndex } from '../shared/dependencyIndex.ts'
-import { componentsNesting } from '../shared/componentCommands.ts'
+import { componentsNesting, referenceNames, referenceStyles } from '../shared/componentCommands.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
-vi.mock('../server/db/persist.ts', () => ({
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  saveCanvas: () => {},
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveActivity: () => {},
-  saveFrameVersion: () => {},
-  saveTask: () => {},
-  saveComponent: () => {},
-  deleteComponent: () => {},
-  deleteFrame: () => {},
-}))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 /* every engine parse of a document, by what was parsed: how a test knows which frames were read */
 const parsed = vi.hoisted(() => ({ documents: [] as string[] }))
 
-vi.mock('../server/workBudget.ts', async (original) => {
-  const real = await original<typeof import('../server/workBudget.ts')>()
+vi.mock('../server/canvas/workBudget.ts', async (original) => {
+  const real = await original<typeof import('../server/canvas/workBudget.ts')>()
   return {
     ...real,
     parse: ((html: string, options?: never) => {
@@ -35,13 +25,14 @@ vi.mock('../server/workBudget.ts', async (original) => {
   }
 })
 
-import { buildMcpServer } from '../server/mcp.ts'
-import { store } from '../server/store.ts'
-import * as actions from '../server/actions.ts'
-import * as propagation from '../server/propagation.ts'
-import { blankComponent } from '../server/components.ts'
-import { catalog, componentDetail, usageOf } from '../server/componentActions.ts'
-import { usageScans } from '../server/componentUsage.ts'
+import { buildMcpServer } from '../server/agents/mcp.ts'
+import { store } from '../server/canvas/store.ts'
+import * as actions from '../server/canvas/actions.ts'
+import * as propagation from '../server/canvas/frames/propagation.ts'
+import { blankComponent } from '../server/canvas/components/components.ts'
+import { catalog, componentDetail, usageOf } from '../server/canvas/components/componentActions.ts'
+import { placementsOf } from '../server/canvas/components/componentPlacements.ts'
+import { onOperation } from '../server/canvas/workBudget.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
@@ -103,6 +94,19 @@ afterEach(async () => {
 })
 
 describe('component usage', () => {
+  it('skips malformed overrides while keeping nested references and colors', () => {
+    const overrides = JSON.stringify({
+      broken: null,
+      icon: {
+        style: { background: ['#bad'], color: '#abc' },
+        use: { props: { tint: '#def', other: ['#bad'] }, parts: { label: { swap: 'Badge' } } },
+      },
+    })
+    const html = `<doop-use component="Card" overrides='${overrides}'></doop-use>`
+    expect(Object.fromEntries(referenceNames(html))).toEqual({ Card: 1, Badge: 1 })
+    expect(referenceStyles(html).declarations).toEqual(['color:#abc', 'color:#def'])
+  })
+
   it('is what splitting every frame per component gave', () => {
     const { canvas, frames } = fixture()
     for (const def of canvas.components ?? []) expect(usageOf(canvas, def.id)).toEqual(oldUsageOf(canvas, def.id))
@@ -112,53 +116,62 @@ describe('component usage', () => {
     actions.updateFrame(frames[0]!.id, { name: 'Renamed' }, actor)
     actions.setFrameApproval(frames[1]!.id, true, { id: 'u', name: 'Reviewer' })
     actions.deleteFrame(frames[2]!.id, actor)
-    for (const def of canvas.components ?? []) {
-      expect(usageOf(canvas, def.id)).toEqual(oldUsageOf(canvas, def.id))
-      expect(componentDetail(canvas, def).usage_by_frame).toEqual(oldUsageOf(canvas, def.id).frames)
-    }
+    for (const def of canvas.components ?? []) expect(usageOf(canvas, def.id)).toEqual(oldUsageOf(canvas, def.id))
   })
 
-  it('reads the canvas once for a whole catalog, and only written frames after that', () => {
+  it('lists what is placed, and apart from it what comes inside another component', () => {
+    const { canvas, button, tag, frames } = fixture()
+    const named = (placement: { frames: { name: string; instances: number }[] }) =>
+      Object.fromEntries(placement.frames.map((frame) => [frame.name, frame.instances]))
+    /* two on every fifth page and one in the main of Card. Not the pages a Card brings one to, nor
+       one that only spells the attribute in its text */
+    expect(placementsOf(canvas).get(button.def.id)).toMatchObject({ instances: 9, inside: ['Card'] })
+    const buttons = { 'Card main': 1, 'Page 0': 2, 'Page 5': 2, 'Page 10': 2, 'Page 15': 2 }
+    expect(named(placementsOf(canvas).get(button.def.id)!)).toEqual(buttons)
+    expect(componentDetail(canvas, button.def).usage_by_frame).toEqual(placementsOf(canvas).get(button.def.id)!.frames)
+    expect(placementsOf(canvas).get(tag.def.id)).toMatchObject({ instances: 4, inside: [] })
+
+    actions.updateFrame(frames[0]!.id, { html: doc(`<doop-use component="Tag"></doop-use>`), name: 'Renamed' }, actor)
+    actions.setFrameApproval(frames[10]!.id, true, { id: 'u', name: 'Reviewer' })
+    actions.deleteFrame(frames[5]!.id, actor)
+    const after = placementsOf(canvas)
+    expect(named(after.get(button.def.id)!)).toEqual({ 'Card main': 1, 'Page 10': 2, 'Page 15': 2 })
+    expect(named(after.get(tag.def.id)!)).toMatchObject({ Renamed: 1 })
+    expect(after.get(button.def.id)!.frames.find((frame) => frame.name === 'Page 10')).toMatchObject({ approved: true })
+  })
+
+  it('reads each frame once for the lists, and only written frames after that', async () => {
     const { canvas, frames } = fixture()
-    const total = canvas.frames.length
-    const first = usageScans()
-    const entries = catalog(canvas)
-    expect(entries.map((entry) => entry.instances)).toEqual(
-      (canvas.components ?? []).map((def) => oldUsageOf(canvas, def.id).instances),
-    )
-    expect(usageScans().passes - first.passes).toBe(1)
-    expect(usageScans().framesScanned - first.framesScanned).toBe(total)
-
-    const second = usageScans()
-    catalog(canvas)
-    expect(usageScans().passes - second.passes).toBe(1)
-    expect(usageScans().framesScanned - second.framesScanned).toBe(0)
-
-    actions.updateFrame(frames[4]!.id, { html: doc(`<doop-use component="Tag"></doop-use>`) }, actor)
-    const third = usageScans()
-    expect(catalog(canvas).find((entry) => entry.name === 'Tag')!.instances).toBe(5)
-    expect(usageScans().framesScanned - third.framesScanned).toBe(1)
-  })
-
-  it('makes get_canvas one pass over the canvas, whatever the number of components', async () => {
-    const { canvas } = fixture()
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
     await buildMcpServer('Owner', OWNER).connect(serverSide)
     const client = new Client({ name: 'usage-test', version: '0' })
     await client.connect(clientSide)
-    catalog(canvas)
-    const before = usageScans()
-    const response = (await client.callTool({
-      name: 'get_canvas',
-      arguments: { canvas_id: canvas.id, agent_name: 'Tester' },
-    })) as { content: { text?: string }[] }
-    const data = JSON.parse(response.content[0]!.text!) as { components: { name: string; instances: number }[] }
-    expect(data.components.map((entry) => [entry.name, entry.instances])).toEqual(
-      (canvas.components ?? []).map((def) => [def.name, oldUsageOf(canvas, def.id).instances]),
-    )
-    expect(usageScans().passes - before.passes).toBe(1)
-    expect(usageScans().framesScanned - before.framesScanned).toBe(0)
-    await client.close()
+    const listed = async () => {
+      const response = (await client.callTool({
+        name: 'get_canvas',
+        arguments: { canvas_id: canvas.id, agent_name: 'Tester' },
+      })) as { content: { text?: string }[] }
+      const data = JSON.parse(response.content[0]!.text!) as { components: { name: string; instances: number }[] }
+      return Object.fromEntries(data.components.map((entry) => [entry.name, entry.instances]))
+    }
+    let read = 0
+    const stop = onOperation({ begin: (operation) => void (operation.name === 'describe frame' && read++), end() {} })
+    try {
+      const counts = Object.fromEntries(catalog(canvas).map((entry) => [entry.name, entry.instances]))
+      expect(counts).toEqual({ Button: 9, Tag: 4, Card: 4, Row: 12, Unused: 0 })
+      expect(read).toBe(canvas.frames.length)
+      /* however many components there are, and whichever list asks */
+      expect(await listed()).toEqual(counts)
+      expect(catalog(canvas)).toHaveLength(5)
+      expect(read).toBe(canvas.frames.length)
+
+      actions.updateFrame(frames[4]!.id, { html: doc(`<doop-use component="Tag"></doop-use>`) }, actor)
+      expect(await listed()).toEqual({ ...counts, Tag: 5 })
+      expect(read).toBe(canvas.frames.length + 1)
+    } finally {
+      stop()
+      await client.close()
+    }
   })
 
   it('parses no frame that only uses a component when update_component changes it', async () => {

@@ -1,7 +1,7 @@
 import type { ComponentType, ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
 import type { FrameExportFormat } from '../lib/frameExport'
-import type { IntegrationsStatus } from '../lib/api'
+import type { IntegrationsStatus } from '../../shared/api/integrations'
 import type { ImportSource } from '../components/ImportSources'
 import { optionalIntegrations } from './optionalIntegrations'
 import type { PlainMessageKey, Translate } from '../lib/i18n'
@@ -44,33 +44,33 @@ export type ExportTarget = ImportSource & {
 export interface SettingsCardProps {
   status: IntegrationsStatus
   busy: boolean
-  setBusy(busy: boolean): void
-  setStatus(status: IntegrationsStatus): void
-  showToast(message: string): void
+  setBusy: (busy: boolean) => void
+  setStatus: (status: IntegrationsStatus) => void
+  showToast: (message: string) => void
   /** open the shared "Disconnect …?" confirm; the page calls `disconnect` */
-  requestDisconnect(): void
+  requestDisconnect: () => void
 }
 
 export interface ImportSectionProps {
   canvasId: string
   /** Keep the modal open while a foreground import is pending. */
   busy: boolean
-  setBusy(busy: boolean): void
+  setBusy: (busy: boolean) => void
   /** swap the modal to a review view (null returns to this screen) */
-  setReview(view: ReactNode | null): void
+  setReview: (view: ReactNode | null) => void
   /** the import started and runs on as a task — close the modal */
-  onImporting(frameCount: number): void
-  onDone(frameIds: string[], failedCount: number): void
-  onClose(): void
+  onImporting: (frameCount: number) => void
+  onDone: (frameIds: string[], failedCount: number) => void
+  onClose: () => void
   /** return to the source picker */
-  onBack(): void
+  onBack: () => void
 }
 
 type Settings =
   | {
       SettingsCard: ComponentType<SettingsCardProps>
       disconnectCopy: PlainMessageKey
-      disconnect(): Promise<IntegrationsStatus>
+      disconnect: () => Promise<IntegrationsStatus>
     }
   | { SettingsCard?: never; disconnectCopy?: never; disconnect?: never }
 

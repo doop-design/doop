@@ -1,3 +1,4 @@
+import { answer, shown } from './answer'
 import { designRect, setBleed, viewX } from './bleed'
 import {
   adoptRuntimePort,
@@ -14,17 +15,18 @@ import {
 import { sheetOutranksInline } from './inlineStyle'
 import { isLocked, styleTarget } from './dom'
 import { layerPlacement, moveTarget, placementOrigin } from './drop'
-import { activeEl, editing } from './textSelection'
+import { activeEl } from './textSelection'
 import {
   activate,
   deactivate,
   editableText,
-  editsSent,
   endEditFromFrame,
   placeCaret,
   selectAllIn,
   setEdit,
+  showDocument,
 } from './edit'
+import { flushTextSave, needed } from './save'
 import { elementGeometry, ownRotation, renderedBox, sizable } from './geometry'
 import { setHeld } from './hold'
 import {
@@ -43,11 +45,11 @@ import {
 import { setCropEditing } from './cropVisibility'
 import { imageCropTarget, replaceImage } from './images'
 import { inspect, rootFill } from './inspect'
-import { render } from './morph'
 import { editGeometry } from './move'
+import { whenRevealed } from './morph'
 import { pathInfo, setMovingDrawing, setPathEditing } from './paths'
 import { protoHtmlChanged, type ProtoMessageType } from './proto'
-import type { EditorMessage, EditorMessageOf, FrameRequests, FrameRequestType, ReqId } from './protocol'
+import type { EditorMessage, EditorMessageOf } from './protocol'
 import { exportSnapshot } from './serialize'
 import { setCanvasCursor, setOutlines } from './sheets'
 import {
@@ -61,16 +63,34 @@ import {
   styleSavePending,
 } from './styles'
 import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
+import { clearTimeout, setTimeout } from './timers'
 import type { Rect } from './types'
+import type { InspectedLayer } from '../lib/frameBridge'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { elementPath } from '../../shared/elementPath'
 
-/** the document's look changed outside a render: the editor refreshes what it measured */
+const LOADS_SETTLE_MS = 100
+const LOADS_MAX_WAIT_MS = 500
+let settledTimer = 0
+let overdueTimer = 0
+
+/** the document's look changed: the editor refreshes what it measured */
 function notifyFrameUpdated(): void {
+  clearTimeout(settledTimer)
+  clearTimeout(overdueTimer)
+  overdueTimer = 0
   postToEditor({ type: 'doop:frame-updated' })
 }
 
+/* Coalesce load events because each notification triggers new measurements for the whole selection. */
+function notifyLoaded(): void {
+  clearTimeout(settledTimer)
+  settledTimer = setTimeout(notifyFrameUpdated, LOADS_SETTLE_MS)
+  overdueTimer ||= setTimeout(notifyFrameUpdated, LOADS_MAX_WAIT_MS)
+}
+
 export function installFrameUpdates(): void {
-  document.fonts.addEventListener('loadingdone', notifyFrameUpdated)
+  document.fonts.addEventListener('loadingdone', notifyLoaded)
   /* A linked sheet can declare unused faces without loading any font files.
      Capture its non-bubbling load event, including links added by later renders. */
   document.addEventListener(
@@ -81,7 +101,7 @@ export function installFrameUpdates(): void {
         el &&
         (el.tagName === 'IMG' || (el.tagName === 'LINK' && (el as HTMLLinkElement).relList.contains('stylesheet')))
       )
-        notifyFrameUpdated()
+        notifyLoaded()
     },
     true,
   )
@@ -178,10 +198,7 @@ function setVisibility(selector: unknown, hidden: unknown): boolean {
   return !!hideEl
 }
 
-/* a lock set from the Layers panel lands on the live element too: while
-   editing, the parent withholds html, and the next text save serializes
-   this document — the attribute has to be here or the save drops it. A
-   lock over the element being typed in ends that edit. */
+/* Apply the lock immediately so an intervening save cannot overwrite it. */
 function setLock(selector: unknown, locked: unknown): boolean {
   const lockEl = styleTarget(selector)
   if (lockEl) {
@@ -207,28 +224,17 @@ function locate(d: EditorMessageOf<'doop:locate'>): void {
   const canSize = !!target && sizable(target)
   answer('doop:locate-result', d.reqId, {
     selector: d.selector,
+    path: target ? elementPath(target) : null,
+    tag: target ? target.tagName.toLowerCase() : null,
     rect: found,
     sizable: canSize,
     rotation: canSize ? ownRotation(target!) || 0 : 0,
     box: target && found ? renderedBox(target, found) : null,
+    locked: !!target && isLocked(target),
   })
 }
 
-/** Answer the request named `K` with its reply's fields (protocol.ts). */
-function answer<K extends FrameRequestType>(
-  type: `${K}-result`,
-  reqId: ReqId | undefined,
-  fields: FrameRequests[K]['reply'],
-): void {
-  /* TypeScript cannot follow one `K` through the spread */
-  postToEditor({ type, reqId, ...fields } as EditorReply)
-}
-type EditorReply = Parameters<typeof postToEditor>[0]
-
-/* A frame-updated message only means the DOM changed. Wait for two
-   animation callbacks with recent timestamps, ignoring older ticks queued
-   while the overview was rendering. This estimates readiness, not paint
-   completion. A newer request supersedes any outstanding sample. */
+/* A DOM update does not imply a paint. Wait two animation callbacks before sampling. */
 let zoomSample = 0
 function zoomReady({ since, timeout, reqId }: EditorMessageOf<'doop:zoom-ready'>) {
   cancelAnimationFrame(zoomSample)
@@ -243,19 +249,23 @@ function zoomReady({ since, timeout, reqId }: EditorMessageOf<'doop:zoom-ready'>
   zoomSample = requestAnimationFrame(sample)
 }
 
+function inspectUnlocked(selectors: string[]): InspectedLayer[] {
+  return selectors.flatMap((selector) => {
+    const info = !isLocked(styleTarget(selector)) && inspect(selector)
+    return info ? [{ selector, info }] : []
+  })
+}
+
 /* The prototype's own messages are proto.ts's to hear, session replay's
    replay.ts's; everything else the editor sends is handled here. */
 type CommandType = Exclude<EditorMessage['type'], ProtoMessageType | 'doop:replay'>
 
-/* One handler per message the editor sends (protocol.ts): a message added
-   there without a handler here is a type error. The fields are the editor's
-   (frameBridge posts them typed); the checks some handlers make on them are
-   the ones they always made. */
 const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) => void } = {
   'doop:runtime-port': (_d, ev) => {
     if (!runtimePort && ev.ports && ev.ports[0]) adoptRuntimePort(ev.ports[0])
   },
   'doop:inspect': (d) => answer('doop:inspect-result', d.reqId, { info: inspect(d.selector) }),
+  'doop:inspect-layers': (d) => answer('doop:inspect-layers-result', d.reqId, { layers: inspectUnlocked(d.selectors) }),
   /* one Design panel edit across every layer picked in this frame: begun,
      previewed and committed as one undo step, then read back per layer */
   'doop:design-selection': (d) => {
@@ -271,11 +281,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     if (edit && (d.phase === 'apply' || d.phase === 'commit' || d.phase === 'cancel'))
       endStyleEdit(edit.selector, d.phase === 'cancel')
     if (d.phase === 'begin' || d.phase === 'preview') return answer('doop:design-selection-result', d.reqId, {})
-    const layers = selectors.flatMap((selector) => {
-      const info = !isLocked(styleTarget(selector)) && inspect(selector)
-      return info ? [{ selector, info }] : []
-    })
-    answer('doop:design-selection-result', d.reqId, { layers })
+    answer('doop:design-selection-result', d.reqId, { layers: inspectUnlocked(selectors) })
   },
   'doop:root-fill': (d) => answer('doop:root-fill-result', d.reqId, { fill: rootFill() }),
   'doop:outlines': (d) => setOutlines(d.on === true),
@@ -290,7 +296,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     })
   },
   'doop:settle': (d) => {
-    flushStyleSave()
+    settle()
     // Undo must receive all pending saves before this acknowledgement.
     if (runtimePort) sendToEditor({ event: 'settled', reqId: d.reqId })
   },
@@ -361,21 +367,21 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     answer('doop:style-gesture-result', d.reqId, { info: changed ? inspect(d.selector) : null })
   },
   'doop:html': (d) => {
-    if (typeof d.html !== 'string' || editing) return
-    /* A document built from one of our own edits (a hosted font's link
-       added to it on save) left before any edit made since: one whose save
-       is still waiting, or one already sent. Rendering it would put those
-       edits back as they were, and the waiting save would then send the
-       older document. It is dropped; the newer edit's save comes back the
-       same way, built from that one. */
-    if (typeof d.basis === 'number' && (d.basis !== editsSent || styleSavePending())) {
-      if (d.reqId) answer('doop:html-result', d.reqId, { outdated: true })
-      return
-    }
-    render(d.html)
-    notifyFrameUpdated()
-    protoHtmlChanged()
-    if (d.reqId) answer('doop:html-result', d.reqId, {})
+    const { html, doc, basis, reqId } = d
+    if (typeof html !== 'string') return
+    const reply = (fields: { outdated?: true }) => reqId && answer('doop:html-result', reqId, fields)
+    /* A document that holds our edits up to `basis` left before any made
+       since: one whose save is still waiting, or one already sent.
+       Rendering it would put those edits back as they were, and the
+       waiting save would then send the older document. It is dropped; the
+       editor sends one that has them. */
+    if (typeof basis === 'number' && (basis < needed || styleSavePending())) return reply({ outdated: true })
+    showDocument(new DOMParser().parseFromString(html, 'text/html'), basis, () => {
+      if (typeof doc === 'number') shown.doc = doc
+      notifyFrameUpdated()
+      protoHtmlChanged()
+      reply({})
+    })
   },
   'doop:text-format': (d) => {
     if (Array.isArray(d.selectors))
@@ -464,6 +470,11 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   },
   'doop:locate': locate,
   'doop:zoom-ready': zoomReady,
+  /* the second callback comes after the frame the first one was for has been drawn */
+  'doop:painted': ({ reqId }) =>
+    whenRevealed(() =>
+      requestAnimationFrame(() => requestAnimationFrame(() => answer('doop:painted-result', reqId, {}))),
+    ),
 }
 
 function handle(d: EditorMessage, ev: MessageEvent): void {
@@ -474,7 +485,15 @@ function handle(d: EditorMessage, ev: MessageEvent): void {
   run(d, ev)
 }
 
+/* what has been changed here and not been sent yet goes now */
+function settle(): void {
+  flushTextSave()
+  flushStyleSave()
+}
+
 export function installCommands(): void {
+  /* the tab is left, or this frame goes from it, as with another page of the canvas */
+  for (const leaving of ['beforeunload', 'pagehide']) window.addEventListener(leaving, settle)
   window.addEventListener(
     'message',
     (ev) => {

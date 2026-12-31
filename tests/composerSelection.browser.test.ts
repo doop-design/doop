@@ -1,7 +1,8 @@
+import { expectText } from './support/expectText.ts'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer } from './browser'
 import { Client, freePort, startServer, type Server } from './harness'
 
@@ -97,7 +98,7 @@ describe.skipIf(!findBrowserPath())('prompting with a frame selection', () => {
     await server.settleWrites()
     const rows = await server.sql(`SELECT scope FROM tasks WHERE id = '${String(card.id).replaceAll("'", "''")}'`)
     expect(rows).toHaveLength(1)
-    expect(JSON.parse(String(rows[0]?.scope ?? 'null'))).toEqual({
+    expect(JSON.parse(expectText(rows[0]?.scope ?? 'null'))).toEqual({
       frameId: selected[2],
       additionalTargets: selected.slice(0, 2).map((frameId) => ({ frameId })),
     })
