@@ -112,6 +112,11 @@ describe.skipIf(!findBrowserPath())('in-place frame interaction', { timeout: 30_
     await open()
     const handle = await iframe('one')
     await selectFrame('one')
+
+    /* the rail sits beside the frame, outside its box */
+    const frameBox = await handle.boundingBox()
+    const railLeft = await page.$eval('[data-frame-interact-toggle]', (el) => el.getBoundingClientRect().left)
+    expect(railLeft).toBeGreaterThanOrEqual((frameBox?.x ?? 0) + (frameBox?.width ?? 0))
     await startInteracting('one')
 
     const contentFrame = await content('one')

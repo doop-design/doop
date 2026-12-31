@@ -18,13 +18,13 @@ export function FrameInteractRail({ frame, interacting }: { frame: Frame; intera
   return createPortal(
     <div
       data-frame-interact-rail=""
-      className="pointer-events-auto absolute"
+      className="pointer-events-none absolute"
       style={{
         left: `calc(var(--vx, 0px) + ${frame.x + frame.width}px * var(--zoom, 1))`,
         top: `calc(var(--vy, 0px) + ${frame.y}px * var(--zoom, 1))`,
       }}
     >
-      <div className="mt-3 flex -translate-x-1/2 flex-col gap-0.5 rounded-panel bg-surface p-1 shadow-float">
+      <div className="pointer-events-auto ml-1 mt-1 flex flex-col gap-0.5 rounded-panel bg-surface p-1 shadow-float">
         <Tooltip label={label} side="right">
           <IconButton
             size="md"

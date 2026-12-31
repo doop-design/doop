@@ -9,7 +9,7 @@ import { useStore } from './store'
 
 let history: string[] = []
 
-export function startInteract(frameId: string): void {
+function startInteract(frameId: string): void {
   const s = useStore.getState()
   if (s.interactingId !== frameId) history = []
   if (s.tool !== 'select') s.setTool('select')
