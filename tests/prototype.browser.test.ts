@@ -13,7 +13,7 @@ declare const window: typeof globalThis.window & {
   fixtureReady: boolean
   playerClosed: boolean
   posted: { url: string; body: Record<string, unknown> }[]
-  seed: (canvas: Canvas) => void
+  seed: (canvas: Canvas, loadedPageIds?: string[]) => void
   seedComments: (comments: ElementComment[]) => void
   play: (frameId: string) => void
   playSynced: (frameId: string, startSection?: SectionDestination) => void
@@ -155,6 +155,40 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await page.click('[aria-label="Restart prototype"]')
     await expect.poll(current).toBe('HOME')
     expect(new URL(page.url()).search).toBe('?frame=home')
+  })
+
+  it('forgets a screen that finishes loading while Restart waits for the starting section', async () => {
+    const section = { id: 'start', name: 'Start', x: 0, y: 0, width: 450, height: 350 }
+    const other = { ...section, id: 'shop', name: 'Shop', width: 960 }
+    const canvas: Canvas = {
+      ...CANVAS,
+      pages: [
+        { id: 'p', name: 'Main', sections: [section] },
+        { id: 'q', name: 'Store', sections: [other] },
+      ],
+      frames: [
+        frame(
+          'home',
+          '<button id="go" data-doop-on="click" data-doop-action="navigate:detail">Show</button>' +
+            '<button id="shop" data-doop-on="click" data-doop-action="section:q/shop">Shop</button>',
+        ),
+        { ...frame('first', '<button>First</button>'), pageId: 'q' },
+        { ...frame('detail', '<button>Details</button>', 500), pageId: 'q' },
+      ],
+    }
+    await page.evaluate((canvas) => {
+      window.seed(canvas, ['p'])
+      window.playSynced('home', { pageId: 'p', sectionId: 'start' })
+    }, canvas)
+    await clickUntil(await screen('home'), '#go', async () => (await current()) === 'DETAIL')
+    await page.evaluate((canvas) => window.seed(canvas, []), canvas)
+    await page.click('[aria-label="Restart prototype"]')
+    await page.evaluate((canvas) => window.seed(canvas, ['q']), canvas)
+    await page.waitForSelector('[data-proto-screen=detail][data-proto-role=still]')
+    await page.evaluate((canvas) => window.seed(canvas, ['p', 'q']), canvas)
+    await expect.poll(current).toBe('HOME')
+    await clickUntil(await screen('home'), '#shop', async () => (await current()) !== 'HOME')
+    expect(await current()).toBe('FIRST')
   })
 
   it('remembers nested section visits, preserves browser history and rechecks live membership', async () => {

@@ -212,7 +212,6 @@ export function usePlayerFlow({
   /* the start again, in place of the current browser entry (at its depth, so
      the entries behind it still read as earlier screens) */
   function restart() {
-    visits.current.clear()
     if (startSection) return openSection(startSection, 'instant', 0, false, true)
     resetTo(startFrameId)
   }
@@ -220,6 +219,7 @@ export function usePlayerFlow({
   function resetTo(frameId: string, section?: SectionDestination) {
     settle()
     const depth = syncUrl ? (stackRef.current.at(-1)?.depth ?? 0) : 0
+    visits.current.clear()
     pressRevert.current = null
     setOverlays([])
     setStack([entryFor(frameId, nextKey(), 'instant', 0, depth)])
@@ -239,6 +239,7 @@ export function usePlayerFlow({
     function unavailable() {
       if (pendingSection.current !== pending) return
       pendingSection.current = null
+      if (restarting) visits.current.clear()
       flash(translate('panels.protoSectionUnavailable'))
     }
     function follow() {
