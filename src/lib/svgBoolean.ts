@@ -21,7 +21,7 @@ import {
 import { isVectorShapeTag, isVectorSkipTag } from './vectorShapes'
 
 export type BooleanOp = 'union' | 'subtract' | 'intersect' | 'exclude'
-export type FillRule = 'nonzero' | 'evenodd'
+type FillRule = 'nonzero' | 'evenodd'
 
 export type VectorPrimitiveInput =
   | {
