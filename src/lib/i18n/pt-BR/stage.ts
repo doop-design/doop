@@ -60,6 +60,8 @@ export const stage: Catalog['stage'] = {
   textNumberedList: 'Lista numerada',
   frameChanged: 'O frame mudou. Clique com o botão direito de novo.',
   findingElement: 'Procurando elemento…',
+  interact: 'Interagir com o frame',
+  interactStop: 'Parar de interagir (Esc)',
 
   /* the frame and element menus */
   paste: 'Colar',

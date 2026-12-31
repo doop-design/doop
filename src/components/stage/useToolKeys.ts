@@ -22,6 +22,7 @@ export function useToolKeys(pageLoading: boolean) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat) return
       /* an open menu's typeahead keeps its letters, and its Esc only closes it */
       if (isMenuTarget(e.target)) return
+      if (useStore.getState().interactingId) return
       if (e.key === 'Escape') {
         if (isTypingTarget(e.target) && !e.target.closest('[data-comment-ui], [data-drawing-input]')) return
         if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('[data-slot=modal]'))) return

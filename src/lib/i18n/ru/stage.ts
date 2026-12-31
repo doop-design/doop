@@ -55,6 +55,8 @@ export const stage: Catalog['stage'] = {
   textNumberedList: 'Нумерованный список',
   frameChanged: 'Фрейм изменился. Нажмите правой кнопкой ещё раз.',
   findingElement: 'Ищем элемент…',
+  interact: 'Взаимодействовать с фреймом',
+  interactStop: 'Остановить взаимодействие (Esc)',
   paste: 'Вставить',
   copyClipboardFailed: 'Не удалось скопировать в буфер. Попробуйте снова.',
   duplicate: 'Дублировать',

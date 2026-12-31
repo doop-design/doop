@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { stopInteract } from '../lib/frameInteraction'
 import { isControlTarget, isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
 import { dispatchActionKey, isCanvasChord } from '../lib/actions/registry'
@@ -25,6 +26,17 @@ export function useCanvasKeyboard(presenting: boolean) {
          kept from the browser, and Backspace, "back" to some engines (below) */
       if (isMenuTarget(e.target)) {
         if (e.key === 'Backspace' || isCanvasChord(e)) e.preventDefault()
+        return
+      }
+      /* an interacting frame has the keyboard: canvas shortcuts wait until it is left */
+      if (useStore.getState().interactingId) {
+        if (typing) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          stopInteract()
+        } else if (e.key === 'Backspace' || e.key === 'Delete') {
+          e.preventDefault()
+        }
         return
       }
       if (dispatchActionKey(e, typing)) return

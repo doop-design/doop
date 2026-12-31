@@ -61,6 +61,8 @@ export const stage: Catalog['stage'] = {
   textNumberedList: '有序列表',
   frameChanged: '画框已更新，请重新右键点击。',
   findingElement: '正在定位元素…',
+  interact: '与画框互动',
+  interactStop: '停止互动（Esc）',
 
   /* the frame and element menus */
   paste: '粘贴',

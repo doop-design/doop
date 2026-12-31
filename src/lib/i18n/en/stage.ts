@@ -61,6 +61,8 @@ export const stage = {
   textNumberedList: 'Numbered list',
   frameChanged: 'Frame changed. Right-click again.',
   findingElement: 'Finding element…',
+  interact: 'Interact with frame',
+  interactStop: 'Stop interacting (Esc)',
 
   /* the frame and element menus */
   paste: 'Paste',

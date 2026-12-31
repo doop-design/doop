@@ -129,6 +129,34 @@ page: [INDEX.md](INDEX.md).
   sheet) for as long as Find is open, without changing the saved choice; Esc or ✕ goes back to the lists. Tests:
   `find.test.ts`, `findPanel.test.tsx`, `findText.test.ts`.
 
+## In-place interaction
+
+- A selected frame with HTML wears a two-button rail just outside its right edge at every zoom
+  (`FrameInteractRail.tsx`, portalled into the Stage's screen-space label layer). The first button toggles
+  in-place interaction (`interactingId` in the store, `src/lib/frameInteraction.ts`); the second runs the
+  Present action from this frame. The rail is hidden for standalone shapes, empty frames, while streaming,
+  editing text, drawing or dragging.
+- While a frame is interacting, `useFrameInteraction` sends `doop:proto { on: true }` and focuses its
+  iframe; `FrameSurface` lifts its shield and the document takes the pointer and the keyboard like the
+  prototype player's screen: native clicks, hover/focus, JS scripts, transitions and animations run in
+  place and the wheel scrolls the document inside the frame without zooming the canvas (the runtime's
+  prototype wheel handler absorbs the rest). The editor's cursor override is cleared so the design's own
+  cursors show. Hover probes, element picks, comment pins, resize handles, the size badge, links and title
+  dragging are off; the selection ring and rail stay.
+- Only the selected frame interacts, and only through the Select tool (`startInteract` picks Select).
+  Changing selection, tool, page, deleting the frame or opening Present ends it. Escape ends it too: from
+  inside the frame the runtime relays `doop:esc`, elsewhere (`useCanvasKeyboard`) the canvas claims Escape
+  while interaction is on and ignores every other canvas shortcut, so ⌫ and tool letters never reach the
+  editor. `useToolKeys` and `useSpacePan` stand down; `FrameSurface` keeps the shield up while Space or a
+  file drag needs it.
+- Prototype triggers fire through the same runtime as Present: `scroll-to` runs inside the frame, `url`
+  opens a tab, `navigate`, `overlay` and `swap-overlay` move selection and interaction to the target frame
+  and fly the camera there, and `back` and `close-overlay` pop the frame stack back. Native links stay
+  inside the simulation (`doop:proto-link`): fragment links scroll the frame, a canvas frame link moves
+  interaction there, absolute `http(s)` URLs open a tab, and relative placeholder links do nothing, so a
+  frame's own relative hrefs never navigate the iframe to a Doop route. Transitions, anchored overlays,
+  press reverts and scroll restoration are Present's job. Tests: `tests/frameInteract.browser.test.ts`.
+
 ## Camera and view
 
 - Web and desktop keep the last page and up to 64 page cameras per canvas and account in local

@@ -234,6 +234,28 @@ function protoNative(target: EventTarget | null): boolean {
   return !!(el && el.closest && el.closest('a[href],button,input,select,textarea,label,summary,[contenteditable]'))
 }
 
+/* A link is the design's, not the page's: never let the frame navigate itself
+   to a parent-origin route. Fragments scroll inside; the rest goes to the
+   editor, which opens real web links and follows canvas links. */
+function protoLink(ev: Event, anchor: Element): void {
+  const href = anchor.getAttribute('href')
+  if (!href) return
+  ev.preventDefault()
+  if (href.startsWith('#')) {
+    let id = href.slice(1)
+    try {
+      id = decodeURIComponent(id)
+    } catch {
+      /* keep it as written */
+    }
+    const target = id ? document.getElementById(id) || document.getElementsByName(id)[0] : null
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    else if (!id || id === 'top') window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  postToEditor({ type: 'doop:proto-link', href })
+}
+
 /* A press can switch screens before its release reaches this document. */
 function protoRelease(): void {
   if (!protoActive() && !protoPressing) return
@@ -259,10 +281,12 @@ export function installProto(): void {
     (ev) => {
       if (!protoActive()) return
       const hit = protoFind(ev.target, 'click')
+      const anchor = (ev.target as Element | null)?.closest?.('a[href]')
       if (hit) {
         ev.preventDefault()
         protoFire(hit.interaction, hit.el)
-      } else if (protoHints && !protoNative(ev.target)) protoFlash()
+      } else if (anchor) protoLink(ev, anchor)
+      else if (protoHints && !protoNative(ev.target)) protoFlash()
     },
     true,
   )

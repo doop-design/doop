@@ -66,9 +66,25 @@ page's top-left visible frame (`flowStartFrame`).
 through its old-to-new frame ids (`remapFrameTargets`), so the copied flow plays on the copies.
 A page copy's links to frames on other pages keep their targets.
 
-**Inert outside the player.** The frame runtime ignores the attributes until the parent sends
-`doop:proto { on: true }`, which only the player does; text-edit mode also suppresses them. On the
-canvas a click therefore still selects. The attributes have no effect on PNG/JPG/PDF exports.
+**Inert outside the player and the canvas's in-place interaction mode.** The frame runtime ignores the
+attributes until the parent sends `doop:proto { on: true }`, which the player and the canvas's interact
+rail do; text-edit mode also suppresses them. On the canvas a click therefore still selects unless the
+frame is being interacted with (see [editor.md](editor.md#in-place-interaction)). The attributes have no
+effect on PNG/JPG/PDF exports.
+
+In place, the same runtime triggers run inside the selected frame: `scroll-to` scrolls the frame's
+document, `url` opens a tab, `navigate`, `overlay` and `swap-overlay` select and interact the target frame
+(flying the camera to it and stacking the sender), and `back` and `close-overlay` return to the frame
+before. The player still owns transitions, anchored overlays, press releases and history when Present is
+used.
+
+A native `<a href>` click while the runtime is on never navigates the frame itself (the frame's relative
+links would otherwise resolve against Doop's origin and load the app inside the frame). Fragment links
+scroll inside the document; anything else posts `doop:proto-link`. The canvas's interact mode resolves it
+with `resolveFrameLink` (`followLink` in `src/lib/frameInteraction.ts`): a canvas frame link moves
+interaction there, an absolute `http(s)` URL opens in a new tab, and relative placeholder links do
+nothing. The player ignores the message, leaving native links inert while its `url:` interactions and
+`data-doop-on` targets do the navigating.
 
 ## Player
 

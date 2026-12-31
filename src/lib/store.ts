@@ -93,6 +93,8 @@ export interface State {
   /** Selection order matters. The last frame is primary. */
   selectedIds: string[]
   selectedId: string | null
+  /** the selected frame whose document is being interacted with in place */
+  interactingId: string | null
   tool: Tool
   /** space bar held: the stage pans on drag instead of drawing a marquee */
   panMode: boolean
@@ -261,6 +263,8 @@ export interface State {
   select: (id: string | null, opts?: SelectionOptions) => void
   toggleSelect(id: string, opts?: SelectionOptions): void
   selectMany(ids: string[], opts?: SelectionOptions): void
+  /** start or stop interacting in place with one frame's live document */
+  setInteracting(id: string | null): void
   /** picks a tool the caller's role allows; drawing needs edit, the
    *  Comment tool needs comment — anything else is ignored */
   setTool: (tool: Tool) => void
@@ -411,6 +415,7 @@ export const useStore = create<State>((set, get) => ({
   following: null,
   selectedIds: [],
   selectedId: null,
+  interactingId: null,
   tool: 'select',
   panMode: false,
   fileDragging: false,
@@ -474,6 +479,9 @@ export const useStore = create<State>((set, get) => ({
           find: null,
           findQuery: '',
         }),
+        ...(!canvas || canvas.id !== s.canvas?.id || !canvas.frames.some((frame) => frame.id === s.interactingId)
+          ? { interactingId: null }
+          : {}),
         stalePages: !canvas
           ? {}
           : loadedPageIds
@@ -534,6 +542,7 @@ export const useStore = create<State>((set, get) => ({
       openCommentThreadId: null,
       selectedId: null,
       selectedIds: [],
+      interactingId: null,
       selectedElement: null,
       elementPanelOpen: false,
       inspectorOpen: false,
@@ -574,6 +583,7 @@ export const useStore = create<State>((set, get) => ({
               openCommentThreadId: null,
               selectedId: null,
               selectedIds: [],
+              interactingId: null,
               selectedElement: null,
               inspectorOpen: false,
               elementPanelOpen: false,
@@ -798,6 +808,7 @@ export const useStore = create<State>((set, get) => ({
         /* losing the primary promotes the last surviving member, so a group
            never sits selected with nothing driving the Inspector/presence */
         selectedId: s.selectedId === frameId ? (selectedIds[selectedIds.length - 1] ?? null) : s.selectedId,
+        interactingId: s.interactingId === frameId ? null : s.interactingId,
         /* an open Inspector must not silently retarget onto the promoted frame */
         inspectorOpen: s.selectedId === frameId ? false : s.inspectorOpen,
         ctxMenu: s.ctxMenu?.frameId === frameId ? null : s.ctxMenu,
@@ -914,8 +925,14 @@ export const useStore = create<State>((set, get) => ({
   setTool: (tool) => {
     if (!toolAllowed(tool, roleOf(get()))) return
     if (tool === 'comment') get().showCommentPins()
-    set({ ...(tool === 'frame' && roomForPanel()), tool })
+    set({ ...(tool === 'frame' && roomForPanel()), tool, interactingId: null })
   },
+  setInteracting: (interactingId) =>
+    set((s) => {
+      if (interactingId === null) return { interactingId: null }
+      const frame = s.canvas?.frames.find((f) => f.id === interactingId && !f.hidden && !!f.html)
+      return { interactingId: frame ? frame.id : null }
+    }),
   setRole: (role, approver) =>
     set((s) => {
       if (!s.canvas) return {}
@@ -948,19 +965,23 @@ export const useStore = create<State>((set, get) => ({
       s.selectedElement?.frameId === selectedElement?.frameId &&
       s.selectedElement?.selector === selectedElement?.selector
         ? s
-        : { selectedElement, selectedElements: selectedElement ? [selectedElement.selector] : [] },
+        : {
+            selectedElement,
+            selectedElements: selectedElement ? [selectedElement.selector] : [],
+            interactingId: null,
+          },
     ),
   /* `only` collapses a set onto the element — a plain click on one that is
      already picked */
   pickElement: (el, only = false) =>
     set((s) => {
-      if (!el) return s.selectedElement || s.elementPanelOpen ? NO_PICK : s
+      if (!el) return s.selectedElement || s.elementPanelOpen ? { ...NO_PICK, interactingId: null } : s
       const same = s.selectedElement?.frameId === el.frameId && s.selectedElement?.selector === el.selector
       const collapse = only && pickedSelectors(s).length > 1
       if (same && (s.elementPanelOpen || s.propertiesClosed) && !collapse) return s
       return same && !collapse
         ? { elementPanelOpen: true }
-        : { selectedElement: el, selectedElements: [el.selector], ...panelOnPick(s) }
+        : { selectedElement: el, selectedElements: [el.selector], interactingId: null, ...panelOnPick(s) }
     }),
   toggleElement: (el) =>
     set((s) => {
@@ -969,12 +990,19 @@ export const useStore = create<State>((set, get) => ({
         return {
           selectedElement: el,
           selectedElements: [...picked, el.selector],
+          interactingId: null,
           ...panelOnPick(s),
         }
       }
       const rest = picked.filter((x) => x !== el.selector)
       const primary = rest.at(-1)
-      return primary ? { selectedElement: { frameId: el.frameId, selector: primary }, selectedElements: rest } : NO_PICK
+      return primary
+        ? {
+            selectedElement: { frameId: el.frameId, selector: primary },
+            selectedElements: rest,
+            interactingId: null,
+          }
+        : { ...NO_PICK, interactingId: null }
     }),
   pickElements: (frameId, selectors) => {
     const primary = selectors.at(-1)
@@ -982,6 +1010,7 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({
       selectedElement: { frameId, selector: primary },
       selectedElements: selectors,
+      interactingId: null,
       ...panelOnPick(s),
     }))
   },
@@ -1096,13 +1125,19 @@ export const useStore = create<State>((set, get) => ({
 function frameSelection(s: State, selectedIds: string[], opts?: SelectionOptions): Partial<State> {
   const selectedId = selectedIds.at(-1) ?? null
   const sameFrame = selectedId === s.selectedId
-  if (sameFrame && selectedIds.length <= 1) return { selectedIds }
+  if (sameFrame && selectedIds.length <= 1)
+    return {
+      selectedIds,
+      ...(s.interactingId !== null && s.interactingId !== selectedId ? { interactingId: null } : {}),
+    }
+  const keepInteract = s.interactingId !== null && selectedIds.length === 1 && selectedIds[0] === s.interactingId
   return {
     selectedIds,
     selectedId,
     inspectorOpen: !!selectedId && (sameFrame || !!opts?.keepInspector) && s.inspectorOpen,
     selectedElement: null,
     elementPanelOpen: false,
+    ...(keepInteract ? {} : { interactingId: null }),
   }
 }
 
