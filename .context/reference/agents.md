@@ -208,7 +208,8 @@ page: [INDEX.md](INDEX.md).
   Without a version an agent may only write over its own work: a frame it made or has replaced whole and nobody else has
   changed since, or an empty one.
   `server/canvas/frames/contentVersion.ts` keeps beside each frame in memory which version brought its HTML, and who alone has
-  changed it since when; a browser's save is checked against it too. A move, a rename or a sign-off advances `updatedAt` too and refuses nothing. A change that is
+  changed it since when; a browser's save is checked against it too. A move, a rename or a
+  sign-off advances `updatedAt` too and refuses nothing. A change that is
   undone ([canvas-writes.md](canvas-writes.md), Commits) takes that note back with it: what was read before it is still
   read, a design that is gone again is not what the frame holds, and no version is given twice.
   The host checks again as it writes (`ifUpdatedAt`), a stream with its first chunk, before the frame is cleared.
