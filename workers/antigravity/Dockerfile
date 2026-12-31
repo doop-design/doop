@@ -17,8 +17,8 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
-COPY shared/geminiCloud.ts shared/antigravityCloud.ts ./shared/
-COPY server/models/geminiCloudRuns.ts server/models/antigravityCloudWorker.ts server/models/antigravityCloudWorkerMain.ts ./server/models/
+COPY shared/antigravityCloud.ts ./shared/
+COPY server/models/antigravityCloudRuns.ts server/models/antigravityCloudWorker.ts server/models/antigravityCloudWorkerMain.ts ./server/models/
 USER node
 ENV PORT=4402
 EXPOSE 4402
