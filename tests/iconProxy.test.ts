@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Request, Response } from 'express'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requestUrl } from './support/requestUrl.ts'
 import { until } from './support/until.ts'
 
 /* the bucket, in memory: what one test stores the next must not find on disk */
@@ -148,7 +149,7 @@ describe('icons from Doop', () => {
   it('passes pack prefix filter in searchIcons and omits prefixes when pack is all', async () => {
     const seen: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-      seen.push(String(input))
+      seen.push(requestUrl(input))
       return Response.json({ icons: ['lucide:wallet'] })
     })
     await searchIcons('wallet', { pack: 'lucide' })
