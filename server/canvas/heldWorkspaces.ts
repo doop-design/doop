@@ -14,6 +14,7 @@ interface HeldWorkspace extends WorkspaceFolders {
   /** is it on a live plan (`workspaceActive`)? */
   active: boolean
   frameStatuses: FrameStatus[]
+  iconPack: string | null
   /** which read it came from: they count up */
   nth: number
 }
@@ -33,8 +34,10 @@ export function holdWorkspace(workspaceId: string): Promise<void> | undefined {
   return Promise.all([readWorkspaceFolders(workspaceId), workspaceActive(workspaceId), getWorkspace(workspaceId)]).then(
     ([read, active, workspace]) => {
       const frameStatuses = workspace?.frameStatuses ?? [...DEFAULT_FRAME_STATUSES]
+      const iconPack = workspace?.iconPack ?? null
       /* a slow read never replaces one that began after it */
-      if (nth > (held.get(workspaceId)?.nth ?? 0)) held.set(workspaceId, { ...read, active, frameStatuses, nth })
+      if (nth > (held.get(workspaceId)?.nth ?? 0))
+        held.set(workspaceId, { ...read, active, frameStatuses, iconPack, nth })
     },
   )
 }

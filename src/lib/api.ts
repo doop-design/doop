@@ -309,6 +309,8 @@ export const api = {
   setCanvasThumbnail: (id: string, frameId: string | null) =>
     call('PUT /api/canvases/:id/thumbnail', { id, body: { frameId } }),
   renameCanvas: (id: string, name: string) => call('PATCH /api/canvases/:id', { id, body: { name, actor: actor() } }),
+  setCanvasIconPack: (id: string, iconPack: string | null) =>
+    call('PATCH /api/canvases/:id', { id, body: { iconPack, actor: actor() } }),
   setLinkAccess: (id: string, linkAccess: LinkAccess) => call('PATCH /api/canvases/:id', { id, body: { linkAccess } }),
   publishCanvas: (id: string, listing: RouteBody<'PUT /api/canvases/:id/publish'>) =>
     call('PUT /api/canvases/:id/publish', { id, body: listing }),

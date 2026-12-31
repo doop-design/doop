@@ -520,7 +520,8 @@ ${FRAME_STYLES}
 ## Images — real imagery, never placeholders
 
 - Photos: search_images (you SEE the thumbnails; hotlink the image_url). Atmosphere for a
-  hero or section: list_backgrounds. Icons: search_icons (hotlink the svg_url). Logos:
+  hero or section: list_backgrounds. Icons: search_icons (respect the canvas/workspace icon
+  pack; prefer <doop-icon name="prefix:icon" size="16"></doop-icon> or hotlink svg_url). Logos:
   search_logos, once per brand and by its domain, BEFORE writing the section that shows it.
 - Your own file: upload_asset (local_file=true for a file on your machine). A visual no stock
   image can be (a hero scene in the frame's palette, a product render): generate_image, which
@@ -694,9 +695,11 @@ any public image URL. Source images in this order:
   wants a real scene in the frame's exact palette — a monochrome mountain range behind
   a product window, a desert at dusk in the brand's two colors — the library will not
   have it: generate it (next section, "hero backgrounds").
-- **UI icons — search_icons.** 200k+ open-source icons (Material, Lucide, Tabler,
-  Phosphor, …). Search the concept ("shopping cart"). Hotlink the svg_url; recolor
-  monochrome icons with ?color=%23<hex> and size with &height=<px>.
+- **UI icons — search_icons.** 200k+ open-source icons (Lucide, Phosphor, Tabler,
+  Heroicons, Material Symbols, …). Pass pack (or omit it to use the canvas/workspace
+  default icon pack). Prefer <doop-icon name="prefix:icon" size="16"></doop-icon>
+  (optional stroke="1.75", color="var(--ink)") so icons follow currentColor across
+  themes without hand-drawn SVG paths, or hotlink the svg_url.
 - **Company logos — search_logos.** Search a brand name or, far more reliably, its
   exact domain ("acme.io") and get the company's real mark as a hotlinkable URL, plus
   open-source vector marks for well-known brands. Call it the moment a design needs a

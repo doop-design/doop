@@ -567,6 +567,9 @@ function handle(msg: ServerMessage) {
     case 'canvas:renamed':
       s.renameCanvasLocal(msg.name)
       break
+    case 'canvas:icon-pack':
+      s.setIconPackLocal(msg.iconPack, msg.workspaceScope)
+      break
     case 'canvas:sharing-closed':
       s.closeSharingLocal()
       break

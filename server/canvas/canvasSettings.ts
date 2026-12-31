@@ -40,6 +40,18 @@ export function renameCanvas(id: string, name: string) {
   return c
 }
 
+export function setIconPack(id: string, iconPack: string | null) {
+  const c = store.getCanvas(id)
+  if (!c) return undefined
+  requireBoundary('setIconPack')
+  store.remember(c, ['iconPack', 'updatedAt'])
+  if (iconPack) c.iconPack = iconPack
+  else delete c.iconPack
+  c.updatedAt = Date.now()
+  store.saveCanvasLater(c)
+  return c
+}
+
 /** Return deleted guides so peers can remove them. */
 export function setPages(
   canvasId: string,

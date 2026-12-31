@@ -124,6 +124,12 @@ export const workspace = {
   libraryPublishAdmins: 'Owner and admins only',
   libraryPublishSaved: 'Library publishing updated',
   libraryPublishFailed: 'Couldn’t change who can publish',
+  iconPack: 'Default icon pack',
+  iconPackAria: 'Default icon pack for canvases in this workspace',
+  iconPackNone: 'Any pack',
+  iconPackHint: 'Guides search_icons and bare <doop-icon> names across canvases without their own override.',
+  iconPackSaved: 'Default icon pack updated',
+  iconPackFailed: 'Couldn’t change the default icon pack',
   statusesTitle: 'Frame statuses',
   statusesDescription:
     'The statuses frames move through on this workspace’s canvases, shown in the Inspector and to agents. Rename them, add your own and reorder them; every status belongs to a fixed category, which is what sign-off, automations and agents go by.',

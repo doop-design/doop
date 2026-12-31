@@ -8,6 +8,7 @@ import { isElementId } from './elementId.ts'
 import { decodeEscapedHtml, looksEscapedHtml } from './escapedHtml.ts'
 import { withFontFaces, type CustomFont } from './fonts.ts'
 import { hostIconLinks } from './hostedIcons.ts'
+import { normalizeDoopIcons } from './iconTag.ts'
 import { componentsUsedBy, composeFrameHtml, sourceOf, syncComponentHead } from './frameCompose.ts'
 import { contextFor, type FrameWriteStore, type PreparedHtml, type PrepareOptions } from './framePipeline.ts'
 import { fieldsAfter, isDesignChange, newFrameFields, type FrameFields, type PlacedFrame } from './frameFields.ts'
@@ -29,7 +30,8 @@ export interface CanvasSupplies {
 
 /** Insert tokens before scanning for fonts. A font family may appear only in a token. */
 export function withCanvasSupplies(html: string, supplies: CanvasSupplies): string {
-  const withTokens = withTokenBlock(html, supplies.tokens, supplies.themes)
+  const normalized = normalizeDoopIcons(html)
+  const withTokens = withTokenBlock(normalized, supplies.tokens, supplies.themes)
   const supplied = withWebFontLinks(withFontFaces(withTokens, supplies.fonts), supplies.fonts)
   return supplies.iconOrigin ? hostIconLinks(supplied, supplies.iconOrigin) : supplied
 }

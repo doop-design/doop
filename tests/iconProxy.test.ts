@@ -144,4 +144,31 @@ describe('icons from Doop', () => {
     )
     expect(withHostedIcons('<p>no icons</p>')).toBe('<p>no icons</p>')
   })
+
+  it('passes pack prefix filter in searchIcons and omits prefixes when pack is all', async () => {
+    const seen: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      seen.push(String(input))
+      return Response.json({ icons: ['lucide:wallet'] })
+    })
+    await searchIcons('wallet', { pack: 'lucide' })
+    await searchIcons('wallet', { pack: 'all' })
+    expect(seen[0]).toContain('prefixes=lucide')
+    expect(seen[1]).not.toContain('prefixes=')
+  })
+
+  it('rewrites stroke-width on the proxy without passing stroke upstream', async () => {
+    const strokedSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 12h16"/></svg>'
+    const fetch = vi.fn(async () => svgResponse(strokedSvg))
+    vi.stubGlobal('fetch', fetch)
+    expect(upstreamFor('lucide', 'wallet.svg', { stroke: '1.75' })).toBe('https://api.iconify.design/lucide/wallet.svg')
+    const res = await call('lucide', 'wallet.svg', { stroke: '1.75' })
+    expect(res.status).toBe(200)
+    expect(res.body?.toString()).toContain('stroke-width="1.75"')
+    const inProcess = await hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/lucide/wallet.svg?stroke=1.5`))
+    expect(inProcess?.toString()).toContain('stroke-width="1.5"')
+    /* single cached upstream fetch regardless of stroke overrides */
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
 })

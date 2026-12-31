@@ -8,6 +8,7 @@ import {
 } from '../../../shared/frameCompose.ts'
 import {
   THEMES_DEPENDENCY,
+  ICON_PACK_DEPENDENCY,
   componentDependency,
   stampDependencies,
   tokenDependency,
@@ -17,6 +18,7 @@ import type { ComponentDef } from '../../../shared/components.ts'
 import type { Canvas, Frame, WireFrame } from '../../../shared/types.ts'
 import { env } from '../../env.ts'
 import { carriesHtml, withHtml } from './frameHtml.ts'
+import { heldWorkspace } from '../heldWorkspaces.ts'
 import { store } from '../store.ts'
 
 /**
@@ -32,8 +34,25 @@ export interface CanvasResources extends FrameResources {
   components: readonly ComponentDef[]
 }
 
-export function resourcesOf(canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'components'>): CanvasResources {
-  return { tokens: canvas.tokens ?? [], themes: canvas.tokenThemes ?? [], components: canvas.components ?? [] }
+export function effectiveIconPack(canvas: Pick<Canvas, 'iconPack' | 'workspaceId'>): {
+  pack: string | null
+  source: 'canvas' | 'workspace' | null
+} {
+  if (canvas.iconPack) return { pack: canvas.iconPack, source: 'canvas' }
+  const wsPack = canvas.workspaceId ? (heldWorkspace(canvas.workspaceId)?.iconPack ?? null) : null
+  return wsPack ? { pack: wsPack, source: 'workspace' } : { pack: null, source: null }
+}
+
+export function resourcesOf(
+  canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'components' | 'iconPack' | 'workspaceId'>,
+): CanvasResources {
+  return {
+    tokens: canvas.tokens ?? [],
+    themes: canvas.tokenThemes ?? [],
+    components: canvas.components ?? [],
+    iconPack: effectiveIconPack(canvas).pack,
+    iconOrigin: env.BETTER_AUTH_URL,
+  }
 }
 
 /** The self-contained document for HTML of this canvas: what a renderer, an
@@ -86,6 +105,7 @@ export function stampRender(stamp: RenderStamp, source: Frame): RenderStamp {
   const { tokens, components } = sharedDependencies(source.html, resourcesOf(canvas))
   return stampDependencies(source.canvasId, stamp, [
     ...(tokens.length ? [THEMES_DEPENDENCY] : []),
+    ...(/<doop-icon\b/i.test(source.html) ? [ICON_PACK_DEPENDENCY] : []),
     ...tokens.map(tokenDependency),
     ...components.map(componentDependency),
   ])

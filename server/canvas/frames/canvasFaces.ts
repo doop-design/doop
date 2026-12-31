@@ -3,6 +3,7 @@ import type { Canvas } from '../../../shared/types.ts'
 import { env } from '../../env.ts'
 import { fontsForCanvas } from '../../assets/fonts.ts'
 import { warmHostedIcons } from '../../assets/iconProxy.ts'
+import { effectiveIconPack } from './frameCompose.ts'
 import { store } from '../store.ts'
 
 /** A document with what the canvas supplies to every frame: the values of the
@@ -14,7 +15,7 @@ export function withCanvasFaces(canvasId: string, html: string): string {
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return html
   const finished = withCanvasSupplies(html, canvasSupplies(canvas))
-  warmHostedIcons(finished)
+  warmHostedIcons(finished, effectiveIconPack(canvas).pack)
   return finished
 }
 

@@ -75,6 +75,7 @@ export async function readCanvas(canvasId: string): Promise<Canvas | undefined> 
     ...(c.guides?.length ? { guides: c.guides } : {}),
     ...(c.printColors?.length ? { printColors: c.printColors } : {}),
     ...(c.tokenThemes?.length ? { tokenThemes: c.tokenThemes } : {}),
+    ...(c.iconPack ? { iconPack: c.iconPack } : {}),
     ...(!c.decisionCaptureEnabled ? { decisionCaptureEnabled: false } : {}),
     ownerId: c.ownerId ?? undefined,
     /* 'view' / 'comment' / 'edit'; null and anything unknown read as private */

@@ -1,5 +1,6 @@
 import { atomic, detached, stand, storeRow, transaction } from '../../db/writes/journal.ts'
 import * as settings from '../canvasSettings.ts'
+import { bumpStyle, ICON_PACK_DEPENDENCY } from '../frames/styleVersion.ts'
 import { store } from '../store.ts'
 import * as persist from '../../db/persist.ts'
 import { accessWrite } from '../../workspaces/accessReads.ts'
@@ -61,5 +62,21 @@ export function renameCanvas(canvasId: string, name: string, actor: Actor) {
   if (!canvas) return undefined
   broadcast(canvasId, { type: 'canvas:renamed', name, actor })
   logActivity(canvasId, actor, `renamed the canvas to “${name}”`)
+  return canvas
+}
+
+export function setCanvasIconPack(canvasId: string, iconPack: string | null, actor: Actor) {
+  const normalized = iconPack ? iconPack : null
+  const current = store.getCanvas(canvasId)
+  if ((current?.iconPack ?? null) === normalized) return current
+  const canvas = settings.setIconPack(canvasId, normalized)
+  if (!canvas) return undefined
+  bumpStyle(canvasId, ICON_PACK_DEPENDENCY)
+  broadcast(canvasId, { type: 'canvas:icon-pack', iconPack: normalized, actor })
+  logActivity(
+    canvasId,
+    actor,
+    normalized ? `set the icon pack to “${normalized}”` : 'reset the icon pack to inherit from workspace',
+  )
   return canvas
 }

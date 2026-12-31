@@ -19,6 +19,7 @@ import {
   type TokenType,
 } from '../../shared/designTokens'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { findIconPack, ICON_PACKS } from '../../shared/iconPack'
 import { useCanvasFonts } from '../lib/customFonts'
 import { DEVICE_FONTS } from '../lib/deviceFonts'
 import { fontStack, libraryFamilies } from '../../shared/fonts'
@@ -126,6 +127,8 @@ export function TokensSection() {
   const canvasId = useStore((s) => s.canvas?.id)
   const tokens = useStore((s) => s.canvas?.tokens ?? NO_TOKENS)
   const themes = useStore((s) => s.canvas?.tokenThemes ?? NO_THEMES)
+  const iconPack = useStore((s) => s.canvas?.iconPack ?? null)
+  const workspaceIconPack = useStore((s) => s.canvas?.workspaceIconPack ?? null)
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   /** the open token's name, a type to create one of, or null */
   const [open, setOpen] = useState<{ name: string } | { create: TokenType } | null>(null)
@@ -150,10 +153,27 @@ export function TokensSection() {
   const viewTheme = switching ? frameTheme(targets[0]!.html) : preview
   const [themeBusy, setThemeBusy] = useState(false)
   const [themeError, setThemeError] = useState<string | null>(null)
+  const [iconPackBusy, setIconPackBusy] = useState(false)
+  const [iconPackError, setIconPackError] = useState<string | null>(null)
   /** the type groups folded shut */
   const [folded, setFolded] = useState<Set<TokenType>>(() => new Set())
   const t = useT()
   if (!canvasId) return null
+
+  async function saveIconPack(value: string) {
+    if (iconPackBusy || !canvasId) return
+    const next = value === 'inherit' ? null : value
+    setIconPackBusy(true)
+    setIconPackError(null)
+    try {
+      await api.setCanvasIconPack(canvasId, next)
+      useStore.getState().setIconPackLocal(next)
+    } catch (e) {
+      setIconPackError(firstMessage(e, t('panels.iconPackSaveFailed')))
+    } finally {
+      setIconPackBusy(false)
+    }
+  }
 
   async function saveThemes(next: string[], renames: ThemeRename[] = []) {
     if (themeBusy || !canvasId) return
@@ -224,6 +244,36 @@ export function TokensSection() {
           />
         ))}
         {themeError && <p className="px-2.5 pt-1 text-caption text-accent-ink">{themeError}</p>}
+      </div>
+      {/* Default Iconify pack for <doop-icon> and search_icons */}
+      <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
+        <span className={sectionHeading}>{t('panels.iconPackTitle')}</span>
+      </div>
+      <div className="px-2.5 pb-1.5">
+        <Select
+          value={iconPack ?? 'inherit'}
+          disabled={readOnly || iconPackBusy}
+          onValueChange={(value) => void saveIconPack(value)}
+        >
+          <SelectTrigger className="h-7 w-full text-label" aria-label={t('panels.iconPackAria')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="inherit">
+              {workspaceIconPack
+                ? t('panels.iconPackInheritWorkspace', {
+                    pack: findIconPack(workspaceIconPack)?.label ?? workspaceIconPack,
+                  })
+                : t('panels.iconPackAny')}
+            </SelectItem>
+            {ICON_PACKS.map((pack) => (
+              <SelectItem key={pack.id} value={pack.id}>
+                {pack.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {iconPackError && <p className="pt-1 text-caption text-accent-ink">{iconPackError}</p>}
       </div>
       {/* Tokens: the heading with its plus, the rows by type under it */}
       <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>

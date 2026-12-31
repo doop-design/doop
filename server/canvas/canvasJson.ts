@@ -1,7 +1,9 @@
 import { once } from 'node:events'
 import type express from 'express'
+import { env } from '../env.ts'
 import { COMPOSES_HEADER } from '../../shared/frameCompose.ts'
 import type { ClientCanvas } from '../../shared/types.ts'
+import { effectiveIconPack } from './frames/frameCompose.ts'
 import { isFrameStreaming } from './actions/playback.ts'
 import type encode from './canvasJsonWorker.ts'
 import { chunksBySize } from '../lib/chunks.ts'
@@ -49,7 +51,13 @@ export async function sendCanvas(res: express.Response, answer: ClientCanvas) {
   // the viewer's access and the frame order, before the first worker turn.
   const start = { ...structuredClone(fields), components: components?.slice() }
   const resources = compose
-    ? { components: start.components ?? [], tokens: start.tokens ?? [], themes: start.tokenThemes ?? [] }
+    ? {
+        components: start.components ?? [],
+        tokens: start.tokens ?? [],
+        themes: start.tokenThemes ?? [],
+        iconPack: effectiveIconPack(answer).pack,
+        iconOrigin: env.BETTER_AUTH_URL,
+      }
     : undefined
   const capture = frameSnapshots()
   const rows = frames.map((frame) => ({

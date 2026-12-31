@@ -20,17 +20,23 @@ import { useStore } from './store'
  * before it reaches the store, the undo history or the server.
  */
 
-type Shared = Pick<ClientCanvas, 'tokens' | 'tokenThemes' | 'components'>
+type Shared = Pick<ClientCanvas, 'tokens' | 'tokenThemes' | 'components' | 'iconPack' | 'workspaceIconPack'>
 
 const NO_TOKENS: NonNullable<ClientCanvas['tokens']> = []
 const NO_THEMES: string[] = []
 const NO_COMPONENTS: NonNullable<ClientCanvas['components']> = []
+
+function iconOrigin(): string {
+  return typeof window !== 'undefined' ? window.location.origin : ''
+}
 
 function resourcesOf(canvas: Shared | null | undefined): FrameResources {
   return {
     tokens: canvas?.tokens ?? NO_TOKENS,
     themes: canvas?.tokenThemes ?? NO_THEMES,
     components: canvas?.components ?? NO_COMPONENTS,
+    iconPack: canvas?.iconPack ?? canvas?.workspaceIconPack ?? null,
+    iconOrigin: iconOrigin(),
   }
 }
 
@@ -45,20 +51,22 @@ export function frameSource(html: string): string {
 }
 
 /** The composed document for a frame's HTML and what the canvas supplied to it,
- *  recomputed when the HTML or the canvas's tokens, themes or components change. Both
+ *  recomputed when the HTML or the canvas's tokens, themes, components or icon pack change. Both
  *  strings stay equal while nothing the frame uses changed, so an effect keyed on them
  *  does not run for an unrelated token edit. */
 export function useComposedFrame(html: string, options?: ComposeOptions): ComposedFrame {
   const tokens = useStore((s) => s.canvas?.tokens ?? NO_TOKENS)
   const themes = useStore((s) => s.canvas?.tokenThemes ?? NO_THEMES)
   const components = useStore((s) => s.canvas?.components ?? NO_COMPONENTS)
+  const iconPack = useStore((s) => s.canvas?.iconPack ?? s.canvas?.workspaceIconPack ?? null)
+  const origin = iconOrigin()
   const partial = options?.partial === true
   return useMemo(
     () =>
       html
-        ? compose(html, { tokens, themes, components }, { partial })
+        ? compose(html, { tokens, themes, components, iconPack, iconOrigin: origin }, { partial })
         : { html: html as ComposedFrame['html'], shared: '' },
-    [html, tokens, themes, components, partial],
+    [html, tokens, themes, components, iconPack, origin, partial],
   )
 }
 
@@ -69,7 +77,15 @@ export function frameComposer(): (source: string, partial: boolean) => ComposedF
   let last: ComposedFrame = { html: '' as ComposedFrame['html'], shared: '' }
   return (source, partial) => {
     const resources = resourcesOf(useStore.getState().canvas)
-    const now = [source, partial, resources.tokens, resources.themes, resources.components]
+    const now = [
+      source,
+      partial,
+      resources.tokens,
+      resources.themes,
+      resources.components,
+      resources.iconPack,
+      resources.iconOrigin,
+    ]
     if (now.some((part, i) => part !== from[i])) {
       from = now
       last = source ? compose(source, resources, { partial }) : { html: source as ComposedFrame['html'], shared: '' }

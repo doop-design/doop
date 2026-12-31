@@ -1,6 +1,7 @@
 import { wireComponent, type ComponentDef } from '../../../shared/components.ts'
 import { store } from '../store.ts'
-import { holdWorkspace } from '../heldWorkspaces.ts'
+import { heldWorkspace, holdWorkspace } from '../heldWorkspaces.ts'
+import { bumpStyle, ICON_PACK_DEPENDENCY } from '../frames/styleVersion.ts'
 import { teamOfCanvas } from '../../workspaces/customAgents.ts'
 import type { Actor, Canvas } from '../../../shared/types.ts'
 import { openRooms, broadcast, logActivity, touch } from './effects.ts'
@@ -35,15 +36,23 @@ export async function announceTeam(canvasId: string): Promise<void> {
   if (!canvas) return
   broadcast(canvas.id, { type: 'team', team: await teamOfCanvas(canvas) })
   broadcast(canvas.id, { type: 'frame-statuses', statuses: frameStatusesFor(canvas.id) })
+  const wsPack = canvas.workspaceId ? (heldWorkspace(canvas.workspaceId)?.iconPack ?? null) : null
+  if (!canvas.iconPack) bumpStyle(canvas.id, ICON_PACK_DEPENDENCY)
+  broadcast(canvas.id, { type: 'canvas:icon-pack', iconPack: wsPack, workspaceScope: true })
 }
 
-/** A workspace changed its frame statuses: every canvas in it gets the list. */
+/** A workspace changed its frame statuses or icon pack: every canvas in it gets the list. */
 export async function broadcastFrameStatuses(workspaceId: string): Promise<void> {
   /* read again first: a tab that joins meanwhile has the old list and is in the room for the new one, or the new one */
   await holdWorkspace(workspaceId)
+  const wsPack = heldWorkspace(workspaceId)?.iconPack ?? null
   for (const canvasId of openRooms()) {
-    if (store.canvasIfLoaded(canvasId)?.workspaceId === workspaceId)
+    const canvas = store.canvasIfLoaded(canvasId)
+    if (canvas?.workspaceId === workspaceId) {
       broadcast(canvasId, { type: 'frame-statuses', statuses: frameStatusesFor(canvasId) })
+      if (!canvas.iconPack) bumpStyle(canvasId, ICON_PACK_DEPENDENCY)
+      broadcast(canvasId, { type: 'canvas:icon-pack', iconPack: wsPack, workspaceScope: true })
+    }
   }
 }
 

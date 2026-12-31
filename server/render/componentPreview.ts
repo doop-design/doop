@@ -9,7 +9,10 @@ import {
 } from '../../shared/components.ts'
 import type { Frame } from '../../shared/types.ts'
 import { withCanvasFaces } from '../canvas/frames/canvasFaces.ts'
-import { wholeDocument } from '../canvas/frames/frameCompose.ts'
+import { effectiveIconPack, wholeDocument } from '../canvas/frames/frameCompose.ts'
+import { store } from '../canvas/store.ts'
+import { env } from '../env.ts'
+import { iconsCss, placeIconBlock } from '../../shared/iconTag.ts'
 import { contextFor } from '../canvas/components/components.ts'
 import { renderInstance } from '../canvas/components/componentEngine.ts'
 import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
@@ -93,7 +96,7 @@ export function previewDocument(canvasId: string, def: ComponentDef, combos: Rec
      keeps where `hidden` would drop it), so a component of a fixed 4000px widens
      the sheet rather than losing both sides. The sheet never scrolls: whoever
      shows it reads its laid-out size */
-  const html = withCanvasFaces(
+  const faced = withCanvasFaces(
     canvasId,
     `<!doctype html><html><head>${stylesFor(canvasId, def)}<style>
 html,body{margin:0;background:#fff}
@@ -102,6 +105,14 @@ main{display:grid;grid-template-columns:repeat(${columns},1fr);gap:1px;backgroun
 figure{margin:0;background:#fff;padding:20px;min-height:${CELL_HEIGHT}px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;overflow:clip}
 figcaption{font:11px/1.3 ui-monospace,monospace;color:#777}
 </style></head><body><main>${cells.join('')}</main>${SIZE_REPORT}</body></html>`,
+  )
+  const canvas = store.getCanvas(canvasId)
+  const html = placeIconBlock(
+    faced,
+    iconsCss(faced, {
+      iconPack: canvas ? effectiveIconPack(canvas).pack : null,
+      iconOrigin: env.BETTER_AUTH_URL,
+    }),
   )
   /* `width` and `height` are the sheet's floor: a bigger component grows it, so whoever
      shows it takes the size it lays out at (`renderPreview`, the panel's thumb) */

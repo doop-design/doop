@@ -239,6 +239,7 @@ export interface State {
   bumpLibrary(): void
   /** replace the open canvas's design tokens and themes (the room sends the whole list) */
   setTokensLocal(tokens: DesignToken[], themes: string[]): void
+  setIconPackLocal(iconPack: string | null, workspaceScope?: boolean): void
   setTeamLocal(team: AgentRole[]): void
   setFrameStatusesLocal(statuses: FrameStatus[]): void
   setDecisionCaptureLocal(enabled: boolean): void
@@ -841,6 +842,16 @@ export const useStore = create<State>((set, get) => ({
     }),
   setTokensLocal: (tokens, themes) =>
     set((s) => (s.canvas ? { canvas: { ...s.canvas, tokens, tokenThemes: themes } } : {})),
+  setIconPackLocal: (iconPack, workspaceScope) =>
+    set((s) =>
+      s.canvas
+        ? {
+            canvas: workspaceScope
+              ? { ...s.canvas, workspaceIconPack: iconPack }
+              : { ...s.canvas, iconPack: iconPack ?? undefined },
+          }
+        : {},
+    ),
   setTeamLocal: (team) => set((s) => (s.canvas ? { canvas: { ...s.canvas, team } } : {})),
   setFrameStatusesLocal: (frameStatuses) => set((s) => (s.canvas ? { canvas: { ...s.canvas, frameStatuses } } : {})),
   setDecisionCaptureLocal: (decisionCaptureEnabled) =>

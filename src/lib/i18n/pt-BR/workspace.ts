@@ -126,6 +126,12 @@ export const workspace: Catalog['workspace'] = {
   libraryPublishAdmins: 'Somente dono e admins',
   libraryPublishSaved: 'Publicação na biblioteca atualizada',
   libraryPublishFailed: 'Não foi possível mudar quem pode publicar',
+  iconPack: 'Pacote de ícones padrão',
+  iconPackAria: 'Pacote de ícones padrão para canvases deste workspace',
+  iconPackNone: 'Qualquer pacote',
+  iconPackHint: 'Define o padrão de search_icons e nomes curtos de <doop-icon> nos canvases sem seleção própria.',
+  iconPackSaved: 'Pacote de ícones padrão atualizado',
+  iconPackFailed: 'Não foi possível alterar o pacote de ícones',
   statusesTitle: 'Status de frames',
   statusesDescription:
     'Os status pelos quais os frames passam nos canvases deste workspace, mostrados no Inspetor e para os agentes. Renomeie, adicione os seus e reordene; cada status pertence a uma categoria fixa, que é o que aprovação, automações e agentes seguem.',

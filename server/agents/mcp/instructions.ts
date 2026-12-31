@@ -14,6 +14,6 @@ You MUST call get_guide({ topic: "doop-instructions" }) before using other Doop 
 - After every create or significant edit, call get_frame_screenshot and fix what looks wrong.
 - Keep every data-doop-* attribute when you rewrite markup: comments, links and prototype wiring hang on them.
 - A request naming a site or URL: call import_webpage FIRST and design from what is there; view_website is only for read-only inspection.
-- Images come from search_images, search_icons, search_logos, upload_asset or generate_image. Never a base64 data: URI, a placeholder logo or an invented brand.
+- Images: search_images, search_icons (<doop-icon>), search_logos, upload_asset, generate_image. No base64 URIs or fake brands.
 - Only approved/done statuses are human sign-off; never set a status unasked.
 - When Doop gets in your way, call report_issue, then carry on.`

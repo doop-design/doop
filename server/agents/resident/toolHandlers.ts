@@ -1,5 +1,7 @@
 import { env } from '../../env.ts'
 import type Anthropic from '@anthropic-ai/sdk'
+import { effectiveIconPack } from '../../canvas/frames/frameCompose.ts'
+import { isValidIconPack, normalizeIconPack } from '../../../shared/iconPack.ts'
 import { store } from '../../canvas/store.ts'
 import { layerExport } from '../../render/layerExport.ts'
 import { fontsForCanvas } from '../../assets/fonts.ts'
@@ -467,13 +469,18 @@ export async function runResidentTool(
         return ok(blocks)
       }
       case 'search_icons': {
-        const raw = block.input as { query?: string; limit?: number }
+        const raw = block.input as { query?: string; pack?: string; limit?: number }
         const query = String(raw.query || '').trim()
         if (!query) return fail('query must be a non-empty string')
-        const icons = await imageSearch.searchIcons(query, { limit: Number(raw.limit) || undefined })
+        const requested = normalizeIconPack(raw.pack)
+        if (requested && requested !== 'all' && !isValidIconPack(requested))
+          return fail(`invalid pack "${raw.pack}" — use an Iconify prefix such as "lucide", "ph", "tabler", or "all"`)
+        const canvas = store.getCanvas(canvasId)
+        const activePack = requested ?? (canvas ? (effectiveIconPack(canvas).pack ?? undefined) : undefined)
+        const icons = await imageSearch.searchIcons(query, { limit: Number(raw.limit) || undefined, pack: activePack })
         if (icons.length === 0) return ok(`no results for "${query}" — try a synonym or broader concept`)
         return ok(
-          `${icons.length} icon(s):\n${icons.map((icon) => `${icon.id} → ${icon.svg_url}`).join('\n')}\n\n${imageSearch.ICON_USAGE_NOTE}`,
+          `${icons.length} icon(s)${activePack && activePack !== 'all' ? ` in ${activePack}` : ''}:\n${icons.map((icon) => `${icon.id} → ${icon.svg_url}`).join('\n')}\n\n${imageSearch.ICON_USAGE_NOTE}`,
         )
       }
       case 'search_logos': {
