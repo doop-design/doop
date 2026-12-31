@@ -434,3 +434,52 @@ it('stores no preview for a canvas whose rows could not be brought in line with 
   await store.load(id)
   expect(store.getCanvas(id)!.previewFrameId).toBe(home.id)
 })
+
+it.each([false, true])(
+  'keeps the restored section with its frames when recovery write refusal is %s',
+  async (refused) => {
+    const { RowBatch } = await import('../server/db/writes/rowBatch.ts')
+    const { id, first, home, other } = await canvasOnActor()
+    const moved = { ...home, updatedAt: 7, x: 100 }
+    const sections = [{ id: 'shop', name: 'Shop', x: 100, y: 0, width: 500, height: 500 }]
+    held.set(id, [moved, other])
+    actor.index.mockResolvedValueOnce({
+      type: 'frames-index',
+      revision: 11,
+      frames: [moved, other].map((frame) => ({
+        id: frame.id,
+        updatedAt: frame.updatedAt,
+        htmlLength: frame.html.length,
+      })),
+      moves: [{ pageId: first, revision: 11, requestId: 'review', sections: JSON.stringify(sections) }],
+    })
+    const storeRows = vi.spyOn(RowBatch.prototype, 'store')
+    if (refused) storeRows.mockRejectedValueOnce(new Error('database unavailable'))
+    await store.load(id)
+    await vi.waitFor(() => expect(storeRows).toHaveBeenCalled())
+    const { lastCommit } = await import('../server/db/writes/commitQueue.ts')
+    await lastCommit(id)
+    await store.load(id)
+    expect(actorBackend.isOpen(id)).toBe(true)
+    expect(store.getFrame(home.id)!.x).toBe(100)
+    expect(store.getCanvas(id)!.pages![0]!.sections).toEqual(sections)
+  },
+)
+
+it('keeps the section revision when a page edit rolls back', async () => {
+  const { sectionRevision } = await import('../server/canvas/actor/actorSections.ts')
+  const { id, first } = await canvasOnActor()
+  await store.load(id)
+  const sections = [{ id: 'shop', name: 'Shop', x: 0, y: 0, width: 500, height: 500 }]
+  await transaction(async () => store.setSections(id, first, sections, 11))
+  const page = () => store.getCanvas(id)!.pages![0]!
+  expect(sectionRevision(page())).toBe(11)
+  expect(() =>
+    transaction(() => {
+      store.setPageBackground(id, first, '#000000')
+      throw new Error('roll back the edit')
+    }),
+  ).toThrow('roll back the edit')
+  expect(page().background).toBeUndefined()
+  expect(sectionRevision(page())).toBe(11)
+})

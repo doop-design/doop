@@ -85,3 +85,11 @@ it('disables direct PDF while the selected section’s page is stale', () => {
   state().setPageStale('p')
   expect(isEnabled(pdf)).toBe(false)
 })
+
+it('pauses PDF for a selected member with pending HTML', () => {
+  const download = vi.spyOn(frameExport, 'downloadFramesPdf').mockResolvedValue()
+  state().selectSection(child.id)
+  useStore.setState({ pendingFrames: { first: true } })
+  runAction(pdf)
+  expect(download).not.toHaveBeenCalled()
+})

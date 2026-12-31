@@ -357,3 +357,18 @@ it('requires another review when a shared color used by the signed design change
   await changeColor('--brand')
   expect((await read()).status).toBe('changed')
 })
+
+it('rejects an old unsigned version after sign-off and clear', async () => {
+  const { base, call, frame, pageId } = await setup()
+  const screen = await frame(100)
+  const { section } = await call('create_section', { name: 'Auth', frame_ids: [screen.id] })
+  const read = () => call('get_section_handoff', { pageId, section_id: section.id })
+  const url = `${base}/pages/${pageId}/sections/${section.id}/handoff`
+  const draft = { status: 'ready_for_dev', expectedVersion: (await read()).expectedVersion }
+  expect((await owner.put(url, draft)).status).toBe(200)
+  expect((await owner.put(url, draft)).status).toBe(409)
+  expect((await owner.put(url, { status: null, expectedVersion: (await read()).expectedVersion })).status).toBe(200)
+  expect((await read()).status).toBeNull()
+  const response = await owner.put(url, draft)
+  expect({ response: response.status, handoff: (await read()).status }).toEqual({ response: 409, handoff: null })
+})
