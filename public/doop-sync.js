@@ -138,8 +138,11 @@
   var assetCache = {}
   var FONT_FILE = /\.(woff2?|ttf|otf|eot)([?#]|$)/i
 
-  /* A 200 response with an image MIME type can still be a login page.
-     Match the signatures in server/assets.ts before sending any bytes. */
+  /* What may stand before an SVG's root: instructions, comments and its doctype. */
+  var SVG_PROLOG = /^(?:\s|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+svg\b(?:[^>[]|\[[^\]]*\])*>)*/
+
+  /* A 200 response with an image MIME type can still be a login page, so accept
+     only bytes that sniffMime in server/assets/assets.ts takes too. */
   function isImage(header, size) {
     var bytes = String.fromCharCode.apply(null, new Uint8Array(header))
     if (bytes.startsWith('\x89PNG') || bytes.startsWith('\xff\xd8\xff') || bytes.startsWith('GIF8')) return true
@@ -154,10 +157,8 @@
       return false
     }
     var text = new window.TextDecoder().decode(header).trimStart()
-    if (text.startsWith('<?xml')) {
-      text = text.replace(/<!--[\s\S]*?-->/g, '').replace(/^<\?xml\b[^>]*>\s*(?:<!DOCTYPE\s+svg\b[^>]*>\s*)?/, '')
-    }
-    return /^<svg[\s/>]/.test(text)
+    if (text.startsWith('<?xml')) text = text.replace(SVG_PROLOG, '')
+    return /^<svg[\s/>:]/.test(text)
   }
 
   /* Hosts also serve real fonts as octet-stream, so check the file signature. */

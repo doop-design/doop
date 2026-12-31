@@ -75,6 +75,12 @@ describe.skipIf(!findBrowserPath())('design sync', () => {
       } else if (path === '/commented.png' || path === '/long-comment.png') {
         const comment = path === '/commented.png' ? 'login' : 'x'.repeat(2000)
         void request.respond({ status: 200, contentType: 'image/png', body: `<!-- ${comment} -->${login}` })
+      } else if (path === '/brackets.png') {
+        const brackets = `<?xml version="1.0"?><!DOCTYPE svg ${'[]'.repeat(700)}`
+        void request.respond({ status: 200, contentType: 'image/png', body: brackets })
+      } else if (path === '/xhtml.png') {
+        const xhtml = `<?xml version="1.0"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><svg/>Sign in</body></html>`
+        void request.respond({ status: 200, contentType: 'image/png', body: xhtml })
       } else if (path === '/login.woff2' || path === '/avatar.png') {
         void request.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: login })
       } else {
@@ -91,7 +97,15 @@ describe.skipIf(!findBrowserPath())('design sync', () => {
         @font-face { font-family: Untyped; src: url('/no-mime.woff2') format('woff2') }
         @font-face { font-family: Mislabeled; src: url('/mislabeled.woff2') format('woff2') }`
       document.head.appendChild(sheet)
-      for (const src of ['/avatar.png', '/mislabeled.png', '/commented.png', '/long-comment.png', 'raster/blue.svg']) {
+      for (const src of [
+        '/avatar.png',
+        '/mislabeled.png',
+        '/commented.png',
+        '/long-comment.png',
+        '/xhtml.png',
+        '/brackets.png',
+        'raster/blue.svg',
+      ]) {
         const image = new Image()
         image.src = src
         document.body.appendChild(image)
@@ -103,7 +117,14 @@ describe.skipIf(!findBrowserPath())('design sync', () => {
     expect(html).not.toContain(Buffer.from(login).toString('base64'))
     expect(html).toContain('url("/login.woff2")')
     expect(html).toContain('url("/mislabeled.woff2")')
-    for (const path of ['/avatar.png', '/mislabeled.png', '/commented.png', '/long-comment.png']) {
+    for (const path of [
+      '/avatar.png',
+      '/mislabeled.png',
+      '/commented.png',
+      '/long-comment.png',
+      '/xhtml.png',
+      '/brackets.png',
+    ]) {
       expect(html).toContain(`src="${new URL(path, page.url()).href}"`)
     }
     expect(html).not.toContain('data:image/png;base64,')
@@ -115,10 +136,15 @@ describe.skipIf(!findBrowserPath())('design sync', () => {
     const page = await pages.open()
     const svg = await readFile(new URL('./fixtures/raster/blue.svg', import.meta.url))
     const images = new Map<string, Buffer>()
-    images.set(
-      '/sample.svg',
-      Buffer.from(`<?xml version="1.0"?>\n<!-- logo -->\n<!DOCTYPE svg>\n${svg.toString('utf8')}`),
-    )
+    const root = svg.toString('utf8')
+    const xml = '<?xml version="1.0"?>\n'
+    const svgs = {
+      comment: `${xml}<!-- logo -->\n<!DOCTYPE svg>\n${root}`,
+      stylesheet: `${xml}<?xml-stylesheet type="text/css" href="style.css"?>\n${root}`,
+      entities: `${xml}<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd" [\n<!ENTITY ns "http://www.w3.org/2000/svg">\n]>\n${root}`,
+      prefixed: `${xml}<svg:svg xmlns:svg="http://www.w3.org/2000/svg" width="1" height="1"/>`,
+    }
+    for (const [name, text] of Object.entries(svgs)) images.set(`/${name}.svg`, Buffer.from(text))
     for (const format of ['png', 'jpeg', 'gif', 'webp', 'avif'] as const) {
       images.set('/sample.' + format, await sharp(svg).toFormat(format).toBuffer())
     }
