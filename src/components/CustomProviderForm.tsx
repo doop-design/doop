@@ -5,6 +5,7 @@ import { useT } from '../lib/i18n'
 import {
   headersFromText,
   isCustomProviderKind,
+  MAX_CUSTOM_MODELS,
   parseCustomProviderConfig,
   type CustomApiType,
   type CustomImageModel,
@@ -20,7 +21,9 @@ import { IconButton } from './ui/icon-button'
 import { PlusIcon, TrashIcon } from './ui/icons'
 import { Input } from './ui/input'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
+import { SearchField } from './ui/search-field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
+import { SelectionBar, SelectionBarAction } from './ui/selection-bar'
 import { Switch } from './ui/switch'
 import { Textarea } from './ui/textarea'
 import { FieldError } from './ConnectionTable'
@@ -33,7 +36,13 @@ interface ModelRow {
   id: string
   maxOutputTokens: string
   vision: boolean
+  /** shown in the fetched tick-list, not as a typed row. Set on fetch and on a tick, never while
+   *  typing, so a half-typed id that matches a listed one keeps its field */
+  listed?: boolean
 }
+
+/* a list longer than this gets a filter box */
+const FILTER_FROM = 10
 
 let nextRowKey = 0
 const row = (id = '', vision = false, maxOutputTokens = ''): ModelRow => ({
@@ -81,6 +90,7 @@ export function CustomProviderForm({
     () => new Map(stored?.imageModels?.map((m) => [m.catalog, m.id ?? '']) ?? []),
   )
   const [discovered, setDiscovered] = useState<string[] | null>(null)
+  const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState<'save' | 'fetch' | 'test' | null>(null)
   const [error, setError] = useState('')
   const [tested, setTested] = useState('')
@@ -160,6 +170,8 @@ export function CustomProviderForm({
     try {
       const { models: listed } = await api.discoverCustomModels({ apiType, baseUrl, ...probeSecrets() })
       setDiscovered(listed)
+      setFilter('')
+      setModels((rows) => rows.map((m) => ({ ...m, listed: listed.includes(m.id) })))
       if (!listed.length) setError(t('models.customNoModelsListed'))
     } catch (e) {
       failWith(e)
@@ -187,13 +199,6 @@ export function CustomProviderForm({
 
   const updateRow = (key: number, patch: Partial<ModelRow>) =>
     setModels((rows) => rows.map((m) => (m.key === key ? { ...m, ...patch } : m)))
-  const addDiscovered = (id: string) =>
-    setModels((rows) => {
-      if (rows.some((m) => m.id === id)) return rows
-      /* the empty row a new form starts with takes the first pick */
-      const blank = rows.find((m) => !m.id.trim())
-      return blank ? rows.map((m) => (m === blank ? { ...m, id } : m)) : [...rows, row(id)]
-    })
   const toggleImageModel = (catalog: string) =>
     setImageModels((picked) => {
       const next = new Map(picked)
@@ -202,7 +207,55 @@ export function CustomProviderForm({
       return next
     })
   const setImageModelId = (catalog: string, id: string) => setImageModels((picked) => new Map(picked).set(catalog, id))
-  const unlisted = discovered?.filter((id) => !models.some((m) => m.id === id)) ?? []
+  const listed = discovered?.filter((id) => models.some((m) => m.id === id)) ?? []
+  const manualModels = discovered ? models.filter((m) => !m.listed) : models
+  const query = filter.trim().toLowerCase()
+  const shown = discovered?.filter((id) => id.toLowerCase().includes(query)) ?? []
+  const atModelLimit = models.filter((m) => m.id.trim()).length >= MAX_CUSTOM_MODELS
+
+  function toggleListed(id: string) {
+    if (models.some((m) => m.id === id)) {
+      setError('')
+      setModels((rows) => rows.filter((m) => m.id !== id))
+      return
+    }
+    if (atModelLimit) {
+      setError(t('models.customModelsLimit', { max: MAX_CUSTOM_MODELS }))
+      return
+    }
+    setError('')
+    setModels((rows) => {
+      /* the empty row a new form starts with takes the first pick */
+      const blank = rows.find((m) => !m.id.trim())
+      return blank
+        ? rows.map((m) => (m === blank ? { ...m, id, listed: true } : m))
+        : [...rows, { ...row(id), listed: true }]
+    })
+  }
+
+  function selectAllListed() {
+    if (!discovered) return
+    setError('')
+    setModels((rows) => {
+      let next = [...rows]
+      for (const id of discovered) {
+        if (next.some((m) => m.id === id)) continue
+        if (next.filter((m) => m.id.trim()).length >= MAX_CUSTOM_MODELS) break
+        const blank = next.find((m) => !m.id.trim())
+        next = blank
+          ? next.map((m) => (m === blank ? { ...m, id, listed: true } : m))
+          : [...next, { ...row(id), listed: true }]
+      }
+      return next
+    })
+  }
+
+  function clearListed() {
+    if (!discovered) return
+    setError('')
+    const ids = new Set(discovered)
+    setModels((rows) => rows.filter((m) => !ids.has(m.id)))
+  }
 
   const imageSection = (
     <div>
@@ -252,65 +305,134 @@ export function CustomProviderForm({
           {busy === 'fetch' ? t('models.customFetching') : t('models.customFetchModels')}
         </Button>
       </div>
-      <div role="list" className="grid gap-2">
-        {models.map((m, index) => (
-          <div role="listitem" key={m.key} className="flex flex-wrap items-center gap-2">
-            <Input
-              variant="well"
-              className="min-w-[180px] flex-[2] font-mono"
-              value={m.id}
-              onChange={(e) => updateRow(m.key, { id: e.target.value })}
-              placeholder={t('models.customModelIdPlaceholder')}
-              aria-label={t('models.customModelId', { n: index + 1 })}
+      {discovered && discovered.length > 0 && (
+        <div className="mb-2">
+          <SelectionBar
+            count={listed.length}
+            total={discovered.length}
+            actions={
+              <>
+                <SelectionBarAction onClick={selectAllListed}>{t('models.customSelectAll')}</SelectionBarAction>
+                <SelectionBarAction onClick={clearListed}>{t('models.customClear')}</SelectionBarAction>
+              </>
+            }
+          />
+          {discovered.length > FILTER_FROM && (
+            <SearchField
+              className="mb-2"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={t('models.customFilterModels')}
+              aria-label={t('models.customFilterModels')}
               spellCheck={false}
             />
-            <Input
-              variant="well"
-              className="w-[150px] flex-1 font-mono"
-              value={m.maxOutputTokens}
-              onChange={(e) => updateRow(m.key, { maxOutputTokens: e.target.value.replace(/[^\d]/g, '') })}
-              placeholder={t('models.customMaxTokensPlaceholder')}
-              aria-label={t('models.customMaxTokens', { n: index + 1 })}
-              inputMode="numeric"
-            />
-            <label className="flex flex-none items-center gap-2 text-label text-ink-soft">
-              <Switch
-                size="sm"
-                checked={m.vision}
-                onCheckedChange={(vision) => updateRow(m.key, { vision })}
-                aria-label={t('models.customVisionFor', { n: index + 1 })}
-              />
-              {t('models.customVision')}
-            </label>
-            <IconButton
-              aria-label={t('models.customRemoveModel', { n: index + 1 })}
-              disabled={models.length === 1 && imageModels.size === 0}
-              onClick={() => setModels((rows) => rows.filter((r) => r.key !== m.key))}
-            >
-              <TrashIcon size="rail" aria-hidden />
-            </IconButton>
+          )}
+          <div
+            role="group"
+            aria-label={t('models.customListedModels')}
+            className="max-h-[320px] overflow-y-auto rounded-card bg-surface shadow-ring"
+          >
+            {shown.map((id) => {
+              const picked = models.find((m) => m.id === id)
+              return (
+                <div
+                  key={id}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft px-3 py-2 last:border-b-0"
+                >
+                  <label className="relative flex min-w-[180px] flex-1 cursor-pointer items-center gap-3 text-body text-ink">
+                    <Checkbox
+                      checked={Boolean(picked)}
+                      disabled={!picked && atModelLimit}
+                      onChange={() => toggleListed(id)}
+                    />
+                    <span className="min-w-0 font-mono break-all">{id}</span>
+                  </label>
+                  {picked && (
+                    <>
+                      <Input
+                        variant="well"
+                        className="w-[150px] flex-1 font-mono"
+                        value={picked.maxOutputTokens}
+                        onChange={(e) =>
+                          updateRow(picked.key, { maxOutputTokens: e.target.value.replace(/[^\d]/g, '') })
+                        }
+                        placeholder={t('models.customMaxTokensPlaceholder')}
+                        aria-label={t('models.customMaxTokensForModel', { model: id })}
+                        inputMode="numeric"
+                      />
+                      <label className="flex flex-none items-center gap-2 text-label text-ink-soft">
+                        <Switch
+                          size="sm"
+                          checked={picked.vision}
+                          onCheckedChange={(vision) => updateRow(picked.key, { vision })}
+                          aria-label={t('models.customVisionForModel', { model: id })}
+                        />
+                        {t('models.customVision')}
+                      </label>
+                    </>
+                  )}
+                </div>
+              )
+            })}
           </div>
-        ))}
-      </div>
+        </div>
+      )}
+      {manualModels.length > 0 && (
+        <>
+          {discovered && discovered.length > 0 && (
+            <span className="mt-3 mb-1.5 block text-label font-medium text-ink-soft">
+              {t('models.customManualModels')}
+            </span>
+          )}
+          <div role="list" className="grid gap-2">
+            {manualModels.map((m) => {
+              const n = models.indexOf(m) + 1
+              return (
+                <div role="listitem" key={m.key} className="flex flex-wrap items-center gap-2">
+                  <Input
+                    variant="well"
+                    className="min-w-[180px] flex-[2] font-mono"
+                    value={m.id}
+                    onChange={(e) => updateRow(m.key, { id: e.target.value })}
+                    placeholder={t('models.customModelIdPlaceholder')}
+                    aria-label={t('models.customModelId', { n })}
+                    spellCheck={false}
+                  />
+                  <Input
+                    variant="well"
+                    className="w-[150px] flex-1 font-mono"
+                    value={m.maxOutputTokens}
+                    onChange={(e) => updateRow(m.key, { maxOutputTokens: e.target.value.replace(/[^\d]/g, '') })}
+                    placeholder={t('models.customMaxTokensPlaceholder')}
+                    aria-label={t('models.customMaxTokens', { n })}
+                    inputMode="numeric"
+                  />
+                  <label className="flex flex-none items-center gap-2 text-label text-ink-soft">
+                    <Switch
+                      size="sm"
+                      checked={m.vision}
+                      onCheckedChange={(vision) => updateRow(m.key, { vision })}
+                      aria-label={t('models.customVisionFor', { n })}
+                    />
+                    {t('models.customVision')}
+                  </label>
+                  <IconButton
+                    aria-label={t('models.customRemoveModel', { n })}
+                    onClick={() => setModels((rows) => rows.filter((r) => r.key !== m.key))}
+                  >
+                    <TrashIcon size="rail" aria-hidden />
+                  </IconButton>
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button size="sm" variant="ghost" onClick={() => setModels((rows) => [...rows, row()])}>
           <PlusIcon size="rail" aria-hidden />
           {t('models.customAddModel')}
         </Button>
-        {unlisted.length > 0 && (
-          <Select value="" onValueChange={addDiscovered}>
-            <SelectTrigger size="sm" className="w-[260px] max-w-full" aria-label={t('models.customAddListed')}>
-              <SelectValue placeholder={t('models.customAddListed')} />
-            </SelectTrigger>
-            <SelectContent>
-              {unlisted.map((id) => (
-                <SelectItem key={id} value={id}>
-                  {id}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
       </div>
       <p className="mt-1.5 text-caption text-ink-faint">{t('models.customModelsHint')}</p>
     </div>
@@ -341,7 +463,13 @@ export function CustomProviderForm({
           </Field>
           {!imageFirst && (
             <Field label={t('models.customApiType')} labelVariant="form">
-              <Select value={apiType} onValueChange={(next) => setApiType(next as CustomApiType)}>
+              <Select
+                value={apiType}
+                onValueChange={(next) => {
+                  setApiType(next as CustomApiType)
+                  setDiscovered(null)
+                }}
+              >
                 <SelectTrigger aria-label={t('models.customApiType')} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -370,7 +498,10 @@ export function CustomProviderForm({
             variant="well"
             className="font-mono"
             value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
+            onChange={(e) => {
+              setBaseUrl(e.target.value)
+              setDiscovered(null)
+            }}
             placeholder={apiType === 'anthropic' ? 'https://api.example.com' : 'https://api.example.com/v1'}
             spellCheck={false}
             inputMode="url"
