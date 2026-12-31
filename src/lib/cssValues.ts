@@ -1,3 +1,5 @@
+import { parseColorAlpha } from '../../shared/color'
+
 /**
  * Value helpers for the element properties panel: what the runtime reports
  * (computed styles) turned into what a field shows, and what a person types
@@ -14,7 +16,9 @@ export function rgbToHex(color: string, includeTransparent = false): string | nu
   return `#${hex(m[1] ?? '0')}${hex(m[2] ?? '0')}${hex(m[3] ?? '0')}`
 }
 
-export { colorAlpha } from '../../shared/color'
+export function colorAlpha(color: string): number {
+  return parseColorAlpha(color) ?? 1
+}
 
 export function colorWithAlpha(color: string, alpha: number): string {
   const clamped = Math.min(1, Math.max(0, alpha))

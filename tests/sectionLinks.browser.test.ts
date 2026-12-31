@@ -151,7 +151,7 @@ describe.skipIf(!findBrowserPath())('section navigation', { timeout: 25_000 }, (
     await page.locator('[aria-label="Pick fill color"]').click()
     await page.waitForSelector('[aria-label="#75ADE1"]')
     expect(await page.$('[aria-label="#29B1CC5E"]')).toBeTruthy()
-    expect(await page.$('[aria-label="#815533"]')).toBeNull()
+    expect(await page.$('[aria-label^="#815533"]')).toBeNull()
     await page.locator('[aria-label="#FA14B4B3"]').click()
     await expect.poll(() => page.$eval('input[aria-label="Fill opacity"]', (el) => el.value)).toBe('70')
     await page.locator('[aria-label="Color picker"] [role="tab"]::-p-text(Libraries)').click()

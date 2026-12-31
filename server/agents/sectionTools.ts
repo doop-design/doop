@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { colorAlpha } from '../../shared/color.ts'
+import { parseColorAlpha } from '../../shared/color.ts'
 import { resolveColorToken } from '../../shared/designTokens.ts'
 import { canvasPages, framePageId, pageFrames } from '../../shared/pages.ts'
 import {
@@ -56,12 +56,9 @@ function styled(canvas: Canvas, section: CanvasSection, input: Input<'create_sec
   const next = { ...section }
   if (input.color !== undefined) {
     if (input.color && next.colorToken && next.fillOpacity === undefined) {
-      const value = resolveColorToken(canvas.tokens, next.colorToken)
-      if (value === null) next.fillOpacity = next.colorTokenOpacity
-      else {
-        const alpha = colorAlpha(value)
-        if (alpha < 1) next.fillOpacity = Math.round(alpha * 100)
-      }
+      const alpha = parseColorAlpha(resolveColorToken(canvas.tokens, next.colorToken))
+      if (alpha === null) next.fillOpacity = next.colorTokenOpacity
+      else if (alpha < 1) next.fillOpacity = Math.round(alpha * 100)
     }
     delete next.colorToken
     delete next.colorTokenOpacity
