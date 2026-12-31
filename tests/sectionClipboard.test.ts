@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { storable } from '../shared/storableText'
 import type { Frame } from '../shared/types'
 import { api, ApiError } from '../src/lib/api'
 import { settleSaves } from '../src/lib/editorMutation'
@@ -14,7 +15,7 @@ import {
   pasteIntoSection,
   pasteSections,
 } from '../src/lib/sectionClipboard'
-import { pageSections } from '../src/lib/sectionEdits'
+import { pageSections, withPendingSections } from '../src/lib/sectionEdits'
 import { contentsOf } from '../src/lib/sections'
 import { useStore } from '../src/lib/store'
 
@@ -95,6 +96,20 @@ it('duplicates an ancestor and selected child just once, skips occupied space an
   await redo()
   expect(state().selectedSectionIds).toEqual([copy.id])
   expect(contentsOf(copy).frames).toMatchObject([{ html: expect.stringContaining('navigate:new4') }, { id: 'new4' }])
+})
+
+it('undoes a saved duplicate when the copy suffix would split an emoji', async () => {
+  const prefix = 'x'.repeat(94)
+  const named = { ...outer, name: prefix + '🌱' }
+  state().setSectionsLocal('p', [named, inner])
+  duplicateSections()
+  await settleSaves(editorSession())
+  const saved = storable(state().canvas!.pages!)
+  state().setPages(withPendingSections(saved))
+  await undo()
+  expect(pageSections(state())).toEqual([named, inner])
+  expect(state().canvas?.frames).toMatchObject([screen, second, other])
+  expect(saved[0]!.sections![2]!.name).toBe(prefix + ' copy')
 })
 
 it('keeps separate selected roots and their spacing through rapid repeated paste', async () => {

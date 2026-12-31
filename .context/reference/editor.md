@@ -181,8 +181,9 @@ page: [INDEX.md](INDEX.md).
   grips, cursors and guides stay above it. Tests: `pixelGrid.browser.test.ts`. Other people's
   cursors and name tags keep their screen size throughout a zoom. `Cursors.tsx` smooths only
   their movement (`translate`) and applies the inverse scale immediately. Frame
-  names hide below 25% zoom. Section titles, activity indicators and status badges stay visible.
-  At 25% and above, frame names keep their screen size and gap via `--zoom` and stack with their
+  names hide below 25% zoom on desktop. Phones keep them visible as tap targets for the Inspector.
+  Section titles, activity indicators and status badges stay visible.
+  Visible frame names keep their screen size and gap via `--zoom` and stack with their
   own frame (a later frame covers an earlier frame's name). The selected frame's size badge lives
   in a screen-space layer (`FrameLabelLayer`),
   placed from `--vx`/`--vy`/`--zoom`. The camera's offset (`--vx`/`--vy`) is written on that layer alone and

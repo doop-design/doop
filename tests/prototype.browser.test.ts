@@ -4,6 +4,7 @@ import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, frameBarrier, nextFrames, pagePerTest } from './browser'
 import { pageOpened } from './canvasPageFixture'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
+import type { SectionDestination } from '../shared/prototype'
 
 type Message = { type?: string; on?: boolean; interaction?: { action?: string; target?: string } }
 /* what tests/fixtures/prototype.html puts on window */
@@ -15,7 +16,7 @@ declare const window: typeof globalThis.window & {
   seed: (canvas: Canvas) => void
   seedComments: (comments: ElementComment[]) => void
   play: (frameId: string) => void
-  playSynced: (frameId: string) => void
+  playSynced: (frameId: string, startSection?: SectionDestination) => void
   editFrame: (id: string, html: string) => void
   addRawFrame: () => void
   mountStage: (prototypeMode: boolean) => void
@@ -138,6 +139,23 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     }
     throw new Error(`clicking ${selector} never took effect`)
   }
+
+  it('restarts at the original screen when a teammate ungroups the starting section', async () => {
+    const section = { id: 'start', name: 'Start', x: 0, y: 0, width: 450, height: 350 }
+    await page.evaluate(
+      (canvas, section) => {
+        window.seed({ ...canvas, pages: [{ id: 'p', name: 'Flow', sections: [section] }] })
+        window.playSynced('home', { pageId: 'p', sectionId: section.id })
+      },
+      CANVAS,
+      section,
+    )
+    await clickUntil(await screen('home'), '#go', async () => (await current()) === 'DETAIL')
+    await page.evaluate((canvas) => window.seed(canvas), CANVAS)
+    await page.click('[aria-label="Restart prototype"]')
+    await expect.poll(current).toBe('HOME')
+    expect(new URL(page.url()).search).toBe('?frame=home')
+  })
 
   it('remembers nested section visits, preserves browser history and rechecks live membership', async () => {
     const parent = { id: 'parent', name: 'Browse', x: 450, y: -100, width: 1050, height: 500 }

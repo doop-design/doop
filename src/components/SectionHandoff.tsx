@@ -263,14 +263,7 @@ function StatusControl({
     }
   }
   return (
-    <div
-      className="flex flex-col gap-1.5"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.nativeEvent.isComposing && !saving && e.target instanceof HTMLTextAreaElement)
-          setDraft(undefined)
-        e.stopPropagation()
-      }}
-    >
+    <div className="flex flex-col gap-1.5">
       {approver && (record || frames.length > 0) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -322,6 +315,10 @@ function StatusControl({
               value={draft.note}
               disabled={saving}
               onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && !e.nativeEvent.isComposing && !saving) setDraft(undefined)
+                e.stopPropagation()
+              }}
               className="px-2 py-1.5 desktop:text-label"
             />
           )}

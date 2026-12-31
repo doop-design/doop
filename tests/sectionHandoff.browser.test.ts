@@ -86,6 +86,21 @@ describe.skipIf(!findBrowserPath())('section handoff', () => {
     expect(await page.$(`${panel} input[aria-label="Section name"]`)).not.toBeNull()
   })
 
+  it('keeps canvas undo available when a handoff button has focus', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1500, height: 930 })
+    await openCanvasPage(page, [checkout], '', { pages: [app] })
+    await page.click('[data-section-title=flow]')
+    const x = () => page.$eval('[data-section=flow]', (el) => (el as HTMLElement).offsetLeft)
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(x).toBe(1)
+    await page.focus('[aria-label="Section handoff status"]')
+    await page.keyboard.down('Meta')
+    await page.keyboard.press('z')
+    await page.keyboard.up('Meta')
+    await expect.poll(x).toBe(0)
+  })
+
   it('disables an open handoff after a peer changes the nested design', async () => {
     const page = await pages.open()
     await page.setViewport({ width: 1500, height: 930 })

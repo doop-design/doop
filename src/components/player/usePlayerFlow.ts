@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { isCanvasElementHtml } from '../../../shared/canvasPreview'
 import {
   overlaySettings,
   sectionAction,
@@ -211,19 +212,19 @@ export function usePlayerFlow({
   /* the start again, in place of the current browser entry (at its depth, so
      the entries behind it still read as earlier screens) */
   function restart() {
+    visits.current.clear()
     if (startSection) return openSection(startSection, 'instant', 0, false, true)
     resetTo(startFrameId)
   }
 
-  function resetTo(frameId: string) {
+  function resetTo(frameId: string, section?: SectionDestination) {
     settle()
     const depth = syncUrl ? (stackRef.current.at(-1)?.depth ?? 0) : 0
-    visits.current.clear()
     pressRevert.current = null
     setOverlays([])
     setStack([entryFor(frameId, nextKey(), 'instant', 0, depth)])
     if (syncUrl && canvasId)
-      history.replaceState(protoHistoryState(frameId, depth), '', prototypePath(canvasId, startSection ?? frameId))
+      history.replaceState(protoHistoryState(frameId, depth), '', prototypePath(canvasId, section ?? frameId))
   }
 
   function openSection(
@@ -243,11 +244,17 @@ export function usePlayerFlow({
     function follow() {
       if (pendingSection.current !== pending) return
       const canvas = useStore.getState().canvas
+      if (!canvas || canvas.id !== canvasId) return unavailable()
       const remembered = restarting ? undefined : visits.current.get(sectionAction(section))
-      const frame = canvas && canvas.id === canvasId ? sectionStartFrame(canvas, section, remembered) : null
+      const frame = sectionStartFrame(canvas, section, remembered)
+      if (!frame && restarting) {
+        // Ungrouping a section leaves its original screen playable.
+        const start = canvas.frames.find((f) => f.id === startFrameId)
+        if (start && !start.hidden && !isCanvasElementHtml(start.html)) return resetTo(start.id)
+      }
       if (!frame) return unavailable()
       pendingSection.current = null
-      if (restarting) return resetTo(frame.id)
+      if (restarting) return resetTo(frame.id, section)
       if (frame.id === stackRef.current.at(-1)?.frameId) {
         if (overlaysRef.current.length) setOverlays([])
         return
