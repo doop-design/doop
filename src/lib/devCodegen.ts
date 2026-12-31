@@ -1404,8 +1404,7 @@ function renderJsxNode(
   if (node.tagName === 'style' || node.tagName === 'script') return null
 
   if (node.tagName === 'template' && 'content' in node) {
-    const template = node as Tree.Template
-    const inner = renderJsxChildren(template.content.childNodes, depth, components, tracker, preserveWhitespace)
+    const inner = renderJsxChildren(node.content.childNodes, depth, components, tracker, preserveWhitespace)
     return inner.length > 0 ? inner.join('\n') : null
   }
 
