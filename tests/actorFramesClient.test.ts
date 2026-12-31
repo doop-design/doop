@@ -142,13 +142,13 @@ it('sends an edit whose answer was lost again under the same request id, and is 
 it.each([
   ['a document', { html: '<p>mine</p>' }, 5],
   ['a move', { x: 4 }, undefined],
-])('checks the version of %s that somebody else overtook before it went out: %o', async (_what, patch, version) => {
+])('says which version %s was made on, and not of what leaves the design alone: %o', async (_what, patch, version) => {
   answer = ({ requestId }) => ({ type: 'edited', requestId, revision: 3, frame: { ...frame, ...patch } })
   const saving = api.updateFrame(frame.id, patch)
   /* while the socket is being opened */
   noteTheirSave({ id: frame.id, updatedAt: 6 })
   await saving
-  expect(sent.map(({ ifUpdatedAt }) => ifUpdatedAt)).toEqual([version])
+  expect(sent.map(({ ifUpdatedAt, madeOn }) => [ifUpdatedAt, madeOn])).toEqual([[undefined, version]])
 })
 
 it('sends the same edit again whatever somebody else has saved since', async () => {
@@ -157,8 +157,8 @@ it('sends the same edit again whatever somebody else has saved since', async () 
     return LOST
   }
   await api.updateFrame(frame.id, { html: '<p>mine</p>' })
-  expect(sent.map(({ ifUpdatedAt }) => ifUpdatedAt)).toEqual([undefined, undefined])
-  expect(saves.map(({ body }) => body.expectedUpdatedAt)).toEqual([undefined])
+  expect(sent.map(({ madeOn }) => madeOn)).toEqual([5, 5])
+  expect(saves.map(({ body }) => body.madeOn)).toEqual([5])
 })
 
 it('sends it through the app API under the same request id when the actor stays silent', async () => {

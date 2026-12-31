@@ -1,4 +1,5 @@
 import { recordOf } from '../../../shared/isRecord.ts'
+import { authorOf } from '../../../shared/contentVersion.ts'
 import { requestedStatus, isSignOff } from '../../../shared/frameStatuses.ts'
 import { normalizeRotation } from '../../../shared/frameRotation.ts'
 import type { Canvas } from '../../../shared/types.ts'
@@ -77,7 +78,7 @@ export function mountFrameEditRoutes(app: express.Express): void {
       if (through)
         return refuse(409, { error: FRAME_CHANGED, ...(through.conflict ? { frame: through.conflict } : {}) })
     }
-    const { actor: _tab, requestId: _id, expectedUpdatedAt, compact, rotation, ...patch } = body
+    const { actor: _tab, requestId: _id, expectedUpdatedAt, madeOn, compact, rotation, ...patch } = body
     /* not the actor's to take after all: saved as any other edit, its version checked first */
     const current = retry ? await requireFrame(req, res, params.id, 'edit', expectedUpdatedAt) : frame
     if (!current) return SENT
@@ -95,6 +96,10 @@ export function mountFrameEditRoutes(app: express.Express): void {
       actor,
       /* checked by the gate for a quick answer, and again by the host as it writes */
       ...versionCheck(expectedUpdatedAt),
+      /* an editor from before `madeOn` says nothing: its document was made on the frame as it is now, at the latest */
+      ...(patch.html === undefined || expectedUpdatedAt !== undefined
+        ? {}
+        : { madeOn: { version: madeOn ?? current.updatedAt, author: authorOf(actor) } }),
     })
     if (!saved) return refuse(404, 'frame not found')
     if (document !== undefined && carriesHtml(saved))

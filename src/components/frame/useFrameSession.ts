@@ -36,9 +36,9 @@ function frameHost(frameId: string): FrameHost {
     /* the runtime's document carries what was composed into it (component stylesheets,
        token values): the store, the undo history and the server get its source */
     read: frameSource,
-    save(source, before, discrete) {
+    save(source, madeOn, discrete) {
       const html = stored()?.html
-      if (html === undefined || isTemporaryFrame(frameId) || !takesDocument(frameId, before)) return
+      if (html === undefined || isTemporaryFrame(frameId) || !takesDocument(frameId, madeOn)) return
       /* a newly used font brings its @font-face or its stylesheet link along: the frame then differs from the
          runtime's document, so it is posted back in and the face loads at once */
       commitFrameEdit(frameId, { html }, { html: withUsedFonts(source) }, discrete)

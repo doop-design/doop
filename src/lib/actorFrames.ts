@@ -36,38 +36,35 @@ class EditUnanswered extends Error {
   }
 }
 
+type FrameEdit = Omit<Extract<FrameCommand, { type: 'edit' }>, 'type' | 'frameId' | 'requestId'>
+
 /**
- * Serialize fallback with later edits to preserve write order. Evaluate the expected version at send time.
+ * Serialize fallback with later edits to preserve write order.
  * EditConflict is a definitive refusal and must not trigger fallback.
  */
 export function editOnActor(
   canvasId: string,
   frameId: string,
-  patch: ActorEditPatch,
-  fallback: (error: unknown, requestId: string, ifUpdatedAt?: number) => Promise<Frame>,
-  against: () => number | undefined,
+  edit: FrameEdit,
+  fallback: (error: unknown, requestId: string) => Promise<Frame>,
 ): Promise<Edited> {
   const requestId = crypto.randomUUID()
   noteOwnRequest(requestId)
-  let sent: { ifUpdatedAt?: number } | undefined
-  const version = () => (sent ??= { ifUpdatedAt: against() }).ifUpdatedAt
-  const attempt = () => send(canvasId, frameId, patch, requestId, version)
+  const attempt = () => send(canvasId, { type: 'edit', frameId, requestId, ...edit })
   const previous = queues.get(frameId) ?? Promise.resolve()
-  const edit = previous
+  const saved = previous
     .catch(() => {})
     .then(attempt)
     /* unanswered: once more, under the same id, on a fresh socket (the actor keeps edits by id) */
     .catch((error: unknown) => (error instanceof EditUnanswered ? attempt() : Promise.reject(error)))
-    .catch((error: unknown) =>
-      error instanceof EditConflict ? Promise.reject(error) : fallback(error, requestId, version()),
-    )
-  queues.set(frameId, edit)
-  void edit
+    .catch((error: unknown) => (error instanceof EditConflict ? Promise.reject(error) : fallback(error, requestId)))
+  queues.set(frameId, saved)
+  void saved
     .finally(() => {
-      if (queues.get(frameId) === edit) queues.delete(frameId)
+      if (queues.get(frameId) === saved) queues.delete(frameId)
     })
     .catch(() => {})
-  return edit
+  return saved
 }
 
 /** The request ids of this tab's own edits, newest last and bounded: the actor's event for one
@@ -134,13 +131,8 @@ const DEADLINE_MS = 10_000
 let connection: Connection | undefined
 const queues = new Map<string, Promise<Edited>>()
 
-function send(
-  canvasId: string,
-  frameId: string,
-  patch: ActorEditPatch,
-  requestId: string,
-  version: () => number | undefined,
-): Promise<Edited> {
+function send(canvasId: string, command: Extract<FrameCommand, { type: 'edit' }>): Promise<Edited> {
+  const { frameId, requestId } = command
   const current = connect(canvasId, frameId)
   return new Promise((resolve, reject) => {
     /* a connection that cannot confirm in time is dropped, so the next try opens a fresh one */
@@ -161,7 +153,6 @@ function send(
     current.socket.then(
       (socket) => {
         if (!current.pending.has(requestId)) return
-        const command: FrameCommand = { type: 'edit', frameId, patch, requestId, ifUpdatedAt: version() }
         socket.send(JSON.stringify(command))
       },
       /* never sent: nothing to retry on the actor, the app API saves it */

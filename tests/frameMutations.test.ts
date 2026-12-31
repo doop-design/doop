@@ -60,7 +60,7 @@ it.each(['rotate', 'replace all'])('waits for every %s write when one fails befo
   const slow = pendingSave()
   const update = vi.mocked(api.updateFrame)
   update
-    .mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: 'Save refused' })))
+    .mockRejectedValueOnce(new ApiError(422, JSON.stringify({ error: 'Save refused' })))
     .mockReturnValueOnce(slow.save)
   const published: Frame[][] = []
   const unsubscribe = useStore.subscribe((s, prev) => {
@@ -83,6 +83,22 @@ it.each(['rotate', 'replace all'])('waits for every %s write when one fails befo
   expect(current('b')).toMatchObject(command === 'rotate' ? { rotation: 0 } : { html: b.html })
   await redo()
   expect(update).toHaveBeenCalledTimes(6)
+})
+
+it('leaves a frame to who changed it since, and undoes nothing over that', async () => {
+  const update = vi
+    .mocked(api.updateFrame)
+    .mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: 'The frame changed' })))
+  saveFramesHtml([a, b].map((frame) => ({ frame, html: '<p>new</p>' })))
+  await tick()
+  expect(useStore.getState().notice?.text).toContain('Someone else changed this frame')
+  expect(Object.keys(useStore.getState().stalePages)).toHaveLength(1)
+  useStore.setState({ stalePages: {} })
+  useStore.getState().upsertFrame({ ...a, html: '<p>theirs</p>', updatedAt: 11 })
+  await undo()
+  expect(update.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'b'])
+  expect(current('a')?.html).toBe('<p>theirs</p>')
+  expect(current('b')?.html).toBe(b.html)
 })
 
 it('keeps newer local HTML and reports a rejected layer edit', async () => {

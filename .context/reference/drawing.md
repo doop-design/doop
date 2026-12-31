@@ -159,7 +159,9 @@ page: [INDEX.md](INDEX.md).
   dragged off its frame; several stay inside it, as a multi-pick move does.
   The iframe runtime hit-tests the pointer in browser paint order and measures CSS layout
   size separately from transformed bounds. Pending pointer events are buffered until its
-  reply, so fast drags and cancellation remain reliable. `src/lib/drawingMove.ts` preserves markup and translates coordinates when
+  reply, so fast drags and cancellation remain reliable. A drag is called off when the frame itself changes under it
+  (its HTML, place, size, lock or visibility): the layer goes back, nothing is saved, and a notice says that somebody
+  else changed the frame. `src/lib/drawingMove.ts` preserves markup and translates coordinates when
   moving drawings into, between, and out of frames. Transfers save the destination before
   removing the source and use one undo entry; a failed prerequisite leaves the original intact.
   Rollback keeps a detached copy if its content, name, geometry, page, or flags changed after creation.

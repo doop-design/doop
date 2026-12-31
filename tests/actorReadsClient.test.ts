@@ -11,7 +11,7 @@ import { resetActorConnection } from '../src/lib/actorFrames'
 import { changeInstance } from '../src/lib/components'
 import { openEditorSession } from '../src/lib/editorSession'
 import { api } from '../src/lib/api'
-import { frameHtmlReady } from '../src/lib/pages'
+import { frameHtmlReady, frameHtmlWhole } from '../src/lib/pages'
 import { useStore } from '../src/lib/store'
 import { until } from './support/until'
 
@@ -580,6 +580,20 @@ it('shows a stream’s chunks from the room, heals a partial read, and reads the
   held.set('a', frame('a', 'p1', '<p>done</p>', 3))
   roomSays({ type: 'frame:streaming', frameId: 'a', active: false, actor: agent })
   await until(() => htmlOf('a') === '<p>done</p>')
+})
+
+it('saves no document made on a part of a design that is played back', async () => {
+  held.set('a', frame('a', 'p1', '<p>done</p>', 2))
+  await open()
+  await until(() => htmlOf('a') === '<p>done</p>')
+  const agent = { name: 'agent', kind: 'agent' as const, color: '#000' }
+  const part = { ...meta(frame('a', 'p1', '', 3)), html: '<p>part</p>' }
+  roomSays({ type: 'frame:streaming', frameId: 'a', active: true, actor: agent })
+  roomSays({ type: 'frame:updated', frame: part, actor: agent })
+  expect(frameHtmlWhole(useStore.getState(), 'a')).toBe(true)
+  roomSays({ type: 'frame:streaming', frameId: 'a', active: true, actor: agent, playback: true })
+  roomSays({ type: 'frame:updated', frame: part, actor: agent })
+  expect(frameHtmlWhole(useStore.getState(), 'a')).toBe(false)
 })
 
 it('reads nothing from the actor when the room did not take actor reads', async () => {

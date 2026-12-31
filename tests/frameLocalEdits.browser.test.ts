@@ -24,9 +24,9 @@ describe.skipIf(!findBrowserPath())('local frame edits', () => {
       if (new URL(request.url()).pathname === '/api/frames/f' && request.method() === 'PATCH') {
         if (refuseSave) {
           await request.respond({
-            status: 409,
+            status: 422,
             contentType: 'application/json',
-            body: JSON.stringify({ error: 'Frame changed elsewhere' }),
+            body: JSON.stringify({ error: 'This frame is too large' }),
           })
           return
         }
@@ -62,7 +62,7 @@ describe.skipIf(!findBrowserPath())('local frame edits', () => {
     const frame = await seedFrame()
     refuseSave = true
     await page.evaluate(() => window.elementPanelHarness.geometry('#target', { kind: 'rotate', value: 20 }))
-    await page.waitForFunction(() => window.commentPositionStore.getState().notice?.text === 'Frame changed elsewhere')
+    await page.waitForFunction(() => window.commentPositionStore.getState().notice?.text === 'This frame is too large')
     expect(await frame.$eval('#target', (el) => (el as HTMLElement).style.rotate)).toBe('20deg')
     expect(saved.html).not.toContain('rotate: 20deg')
   })

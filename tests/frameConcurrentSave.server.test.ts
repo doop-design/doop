@@ -90,3 +90,56 @@ describe('conditional frame saves', () => {
     expect((await owner.req(`/api/frames/${frame.id}`, { method: 'DELETE' })).status).toBe(200)
   })
 })
+
+describe('whole documents from the editor', () => {
+  const page = (tab: string) => ({ actor: { clientId: `${tab}-browser`, tab } })
+  const save = (id: string, tab: string, fields: object) =>
+    owner.patch(`/api/frames/${id}`, { ...fields, ...page(tab) })
+  const saved = async (id: string, tab: string, fields: object) => {
+    const response = await save(id, tab, fields)
+    expect(response.status).toBe(200)
+    return (await response.json()) as Frame
+  }
+  const htmlOf = async (id: string) =>
+    ((await (await owner.get(`/api/canvases/${canvasId}`)).json()) as Canvas).frames.find((f) => f.id === id)?.html
+
+  it('refuses one made before somebody else changed the design', async () => {
+    const { id, updatedAt } = await newFrame()
+    const theirs = await saved(id, 'theirs', { html: '<p>Theirs</p>', madeOn: updatedAt })
+    const stale = await save(id, 'mine', { html: '<p>Older, moved</p>', madeOn: updatedAt })
+    expect(stale.status).toBe(409)
+    expect((await stale.json()).frame).toEqual(theirs)
+    expect(await htmlOf(id)).toBe('<p>Theirs</p>')
+    await saved(id, 'mine', { html: '<p>Theirs, moved</p>', madeOn: theirs.updatedAt })
+  })
+
+  it('takes a page’s own saves one after the other, each made before the last was answered', async () => {
+    const { id, updatedAt } = await newFrame()
+    for (const html of ['<p>One</p>', '<p>Two</p>', '<p>Three</p>'])
+      await saved(id, 'mine', { html, madeOn: updatedAt })
+    expect(await htmlOf(id)).toBe('<p>Three</p>')
+  })
+
+  it('refuses the next of them once somebody else has come in between', async () => {
+    const { id, updatedAt } = await newFrame()
+    await saved(id, 'mine', { html: '<p>One</p>', madeOn: updatedAt })
+    await saved(id, 'theirs', { html: '<p>Theirs</p>' })
+    expect((await save(id, 'mine', { html: '<p>Two</p>', madeOn: updatedAt })).status).toBe(409)
+    expect(await htmlOf(id)).toBe('<p>Theirs</p>')
+  })
+
+  it('takes one whose frame somebody else has only moved or renamed', async () => {
+    const { id, updatedAt } = await newFrame()
+    await saved(id, 'theirs', { x: 40, name: 'Renamed' })
+    expect(await saved(id, 'mine', { html: '<p>Mine</p>', madeOn: updatedAt })).toMatchObject({
+      x: 40,
+      name: 'Renamed',
+    })
+  })
+
+  it.each([null, '1', -1, 1.5])('refuses to read a version of %s', async (madeOn) => {
+    const { id, html } = await newFrame()
+    expect((await save(id, 'mine', { html: 'Invalid', madeOn })).status).toBe(400)
+    expect(await htmlOf(id)).toBe(html)
+  })
+})

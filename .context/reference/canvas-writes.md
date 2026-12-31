@@ -242,9 +242,8 @@ page: [INDEX.md](INDEX.md).
   at most, and never on the request thread; then it throws `CanvasBusyError` with nothing written. Every
   `RetryLaterError` is a 503 with `Retry-After` over HTTP (code `busy` on the agent API) and an error message to
   an agent's tool. The editor sends such a save or new frame again after that wait, five times in all (`sendWhileBusy`,
-  `src/lib/api.ts`). A save sent again leaves out the fields a later save of the frame took (`src/lib/saveOrder.ts`),
-  and names the version it was made on if someone else has saved the frame meanwhile, so it gets a conflict instead
-  of overwriting them. Tests in `busySaves.test.ts`.
+  `src/lib/api.ts`). A save sent again leaves out the fields a later save of the frame took (`src/lib/saveOrder.ts`).
+  Tests in `busySaves.test.ts`.
 
   The job matches, checks inline data, refuses an open `<doop-use>` from an agent and prepares the write, which is
   then made as a small one is, with the job's document in place of its own. What
@@ -301,9 +300,27 @@ page: [INDEX.md](INDEX.md).
   burst of agent saves cannot delay typing. The writes of a frame's HTML land in the order they came
   (`server/canvas/frames/frameChange/order.ts`): a small edit, a stream's chunk or an inserted instance waits for the whole save
   before it, and starts a turn of the event loop later, so a save is answered with its own version. A versioned
-  save checks its version again after waiting. A browser save overtaken by another writer gets a conflict, even
-  without a requested version; an agent's or an import's without one overwrites what is there. The server checks
-  the destination page and commits the HTML and metadata together.
+  save checks its version again after waiting; an agent's or an import's without one overwrites what is there. The
+  server checks the destination page and commits the HTML and metadata together.
+
+  **Whole documents from the editor.** A frame edited in the browser is saved as its whole document, so an older one
+  would take out what others have changed since. Every such save names the version its document was made on (`madeOn`;
+  `expectedUpdatedAt`, where a caller names it, stays the strict check and is sent instead). It is refused with a
+  conflict once anybody but the page that sent it has changed the HTML after that version (`isContentSeen`,
+  `shared/contentVersion.ts`), asked as the save lands. A page's own saves may follow each other unanswered, and a move,
+  a rename or a sign-off by anybody refuses nothing. The server keeps who changed what in
+  `server/canvas/frames/contentVersion.ts`, a canvas's actor in `actors/actorContents.ts`, both in memory: after a
+  restart the HTML counts as somebody's work of the version it is at. A save that names no version, from an editor of
+  before `madeOn`, counts as made on the frame as it was when the save came in.
+  The editor asks the same before it sends one (`takesDocument`, `src/lib/textEdits.ts`): the frame's runtime made its
+  document on the one it was given, and if that is not the frame as it is here by now, nothing is saved. A temporary one,
+  as a ⌥ drag's with the copies in it, stands for the frame's own (`source` in `src/lib/frameSession.ts`). Nor is one
+  saved while a finished design is played back (`playback` on `frame:streaming`), since each part shown has the version
+  of all of it; what an agent has written so far has its own, and can be saved. Either way the
+  person is told that somebody else changed the frame, the frame is read again, and the edit leaves the undo history,
+  since undoing it would write an older document too. Tests: `frameConcurrentSave.server.test.ts`,
+  `actorBrowserEdits.test.ts`, `textEdits.test.ts`, `frameMutations.test.ts`, and moves with the mouse and the arrow
+  keys against a real agent in `overlappingEdits.browser.test.ts`.
 
   **Agents' documents.** Agents' whole documents are saved by `saveDocument` and `createDocument`
   (`server/agents/agentDocuments.ts`) for the

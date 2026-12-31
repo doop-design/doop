@@ -65,7 +65,7 @@ export interface Notice {
   details?: NoticeDetails
 }
 
-type StreamActor = { name: string; color: string; agentKey?: string }
+type StreamActor = { name: string; color: string; agentKey?: string; playback?: true }
 
 /** A frame title or Layers frame row can carry an open Inspector to the
  *  next frame. Surface picks, paste and undo still clear it. */

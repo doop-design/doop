@@ -73,7 +73,7 @@ export async function editThroughActor(
 ): Promise<ThroughActor> {
   const canvas = store.getCanvas(canvasId)
   if (!isActorCanvas(canvasId) || !canvas) return undefined
-  const { actor: _actor, expectedUpdatedAt, requestId: _requestId, ...patch } = body
+  const { actor: _actor, expectedUpdatedAt, madeOn, requestId: _requestId, ...patch } = body
   if (!onlyFields(patch, ACTOR_EDIT_FIELDS)) return undefined
   const ifUpdatedAt = typeof expectedUpdatedAt === 'number' ? expectedUpdatedAt : undefined
   const request: BrowserEditRequest = {
@@ -82,6 +82,7 @@ export async function editThroughActor(
     requestId,
     by: attributionOf(by),
     ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
+    ...(typeof madeOn === 'number' ? { madeOn } : {}),
   }
   /* as every write that an actor takes (`runAwaited`, server/canvas/actor/actorHost.ts): after what others have on their way on the
      canvas, never on top of what is then refused. From the check on, nothing waits until the edit is sent. */

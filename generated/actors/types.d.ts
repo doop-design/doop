@@ -207,6 +207,8 @@ type BrowserEditRequest = {
     patch: ActorEditPatch
     requestId: string
     ifUpdatedAt?: number
+    /** the version that the document in `patch` was made on */
+    madeOn?: number
     by: Attribution
 }
 type BrowserEditResult = BrowserEditDone
@@ -314,6 +316,10 @@ type DryRunCommand =
           agent?: boolean
           replace?: boolean
           ifUpdatedAt?: number
+          madeOn?: {
+              version: number
+              author?: string
+          }
           inline?: InlineSurface
           keepInline?: boolean
       } & DryRunLibraryFields)
@@ -1151,6 +1157,7 @@ type FrameCommand =
           patch: ActorEditPatch
           requestId: string
           ifUpdatedAt?: number
+          madeOn?: number
       }
 type FrameEntry = {
     id: string
@@ -1248,6 +1255,8 @@ type RunFrameEffect = {
 }
 type RunOptions = {
     requestId: string
+    /** who the command is for (shared/contentVersion.ts) */
+    author?: string
 }
 type RunResult =
     | {

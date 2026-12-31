@@ -54,6 +54,8 @@ const framePatch = z.object({
   /** the id the edit was first sent to the canvas's actor under, when its answer was lost */
   requestId: orIgnored(z.string()),
   expectedUpdatedAt: frameVersion.optional(),
+  /** the version of the frame that `html` was made on: refused once anybody but this page has changed the design since */
+  madeOn: frameVersion.optional(),
   actor,
 })
 

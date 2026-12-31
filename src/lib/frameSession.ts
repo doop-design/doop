@@ -46,8 +46,9 @@ export interface FrameHost {
   compose: (source: string) => FrameDocument
   /** the source of a document edited in the frame */
   read: (html: string) => string
-  /** The frame was edited and is `source` now. What it was before is missing when the iframe has shown another since. */
-  save: (source: string, before: string | undefined, discrete: boolean) => void
+  /** The frame was edited and is `source` now. `madeOn` is the canvas's document it was made on, which a drag's temporary
+   *  one stands for; missing when the iframe has shown another since. */
+  save: (source: string, madeOn: string | undefined, discrete: boolean) => void
   /** A text edit begins. Returns what to call once it is over and its last words have come. */
   typing: () => () => void
   /** The text just opened in `shown` was given an id. Returns that document with it. */
@@ -323,13 +324,13 @@ export function createFrameSession(frameId: string, host: FrameHost) {
 
   /* ---- edits made there ---- */
 
-  /** The document `about` names was edited. `save` gets what it was, unless the iframe shows another by now, and gives
+  /** The document `about` names was edited. `save` gets it as it was, unless the iframe shows another by now, and gives
    *  what it is. */
-  function hearEdit(about: DocumentStamp, save: (before: string | undefined) => string | undefined) {
+  function hearEdit(about: DocumentStamp, save: (was: Posted | null) => string | undefined) {
     heard(about)
     edits = about.edits
     const document = shown.doc === about.doc ? shown : null
-    const source = save(document?.showing.source)
+    const source = save(document)
     if (document && source !== undefined) says(document, source)
     savedAs = host.document()?.source
     shows()
@@ -337,11 +338,11 @@ export function createFrameSession(frameId: string, host: FrameHost) {
   }
 
   function hearDocument({ html, discrete, text, about }: Extract<RuntimePortMessage, { event: 'edited' }>) {
-    hearEdit(about, (before) => {
+    hearEdit(about, (was) => {
       const change = text ? host.saveText(text, discrete) : 'whole'
       if (text && change !== 'whole') return void keepText(text, change)
       const source = host.read(html)
-      host.save(source, before, discrete)
+      host.save(source, was?.source ?? undefined, discrete)
       return source
     })
     measure()
@@ -537,7 +538,8 @@ export function createFrameSession(frameId: string, host: FrameHost) {
   /* only the runtime holds the other end of the port */
   function hearPort(message: RuntimePortMessage) {
     if (message.event === 'edited') hearDocument(message)
-    else if (message.event === 'text-named') hearEdit(message.about, (before = '') => host.nameText(message, before))
+    else if (message.event === 'text-named')
+      hearEdit(message.about, (was) => host.nameText(message, was?.showing.source ?? ''))
     else if (message.event !== 'settled') relay(message)
     else if (win && typeof message.reqId === 'number') finishFrameSettle(win, message.reqId)
   }

@@ -2,6 +2,7 @@ import { isRecord } from './isRecord.ts'
 import { findInComparable } from './attrAngles.ts'
 import { compactDocument, hostParsers, type EngineContext } from './componentEngine.ts'
 import type { ComponentDef, ComponentIssue } from './components.ts'
+import { isMadeOn, type MadeOn } from './contentVersion.ts'
 import { withTokenBlock, type DesignToken } from './designTokens.ts'
 import { editElement, type ElementChange, type ElementLeft } from './elementEdit.ts'
 import { isElementId } from './elementId.ts'
@@ -144,6 +145,8 @@ export type FrameHtmlCommand =
       /** a deliberate whole-document write, which may replace a design another agent streams */
       replace?: boolean
       ifUpdatedAt?: number
+      /** a browser's whole document, which the host checks before it runs the command (shared/contentVersion.ts) */
+      madeOn?: MadeOn
       inline?: Surface
       keepInline?: boolean
     }
@@ -478,6 +481,8 @@ export function checkFrameHtmlCommand(command: unknown): asserts command is Fram
     checkFields(command.patch, PATCH_FIELDS, 'patch')
     if (command.ifUpdatedAt !== undefined && !Number.isFinite(command.ifUpdatedAt))
       throw new InvalidCommandError('ifUpdatedAt is not a finite number')
+    if (command.madeOn !== undefined && !isMadeOn(command.madeOn))
+      throw new InvalidCommandError('madeOn is not a version and who made it')
     if (command.replace !== undefined && typeof command.replace !== 'boolean')
       throw new InvalidCommandError('replace is not a boolean')
     return

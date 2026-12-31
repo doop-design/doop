@@ -83,7 +83,7 @@ export function startReveal(frame: Frame, actor: Actor, shown: number) {
   afterCommit(() => {
     reveal.held = false
   })
-  broadcast(frame.canvasId, { type: 'frame:streaming', frameId: frame.id, active: true, actor })
+  broadcast(frame.canvasId, { type: 'frame:streaming', frameId: frame.id, active: true, actor, playback: true })
 }
 
 export function finishReveal(frameId: string) {

@@ -361,7 +361,10 @@ page: [INDEX.md](INDEX.md).
   optimistic patch, `commitFrameBatch` for one command across frames, and `commitFrameGesture`
   when the preview already updated the store. Undo waits for every tracked write, including
   follow-up saves. A rejected lock or visibility change rolls back only that frame and
-  removes it from the undo step. Drawing edits use `commitVersionedFrame` inside the drawing queue to check the
+  removes it from the undo step, and so does a document somebody else's change overtook
+  ([canvas-writes.md](canvas-writes.md), Whole documents from the editor). A move with the arrow keys is saved 250 ms after
+  the last press; a newer document that comes first makes the runtime hand it over at once (`doop:html`), to be refused
+  with the notice instead of drawn over. Drawing edits use `commitVersionedFrame` inside the drawing queue to check the
   version before applying a reply. See `frameMutations.test.ts`.
 - Stacking (`shared/frameStack.ts`): frames and standalone elements stack per page by `frames.z`
   (nullable double, migration `0043_frame_stack`; unset stacks by `createdAt`), and `canvas.frames` is kept in that order, back

@@ -562,7 +562,8 @@ export type ServerMessage =
   /** With `rerender`, the view changed while the frame's `updatedAt` stayed the same. */
   | { type: 'frame:updated'; frame: WireFrame; actor: Actor; rerender?: true }
   | { type: 'frame:deleted'; frameId: string; actor: Actor }
-  | { type: 'frame:streaming'; frameId: string; active: boolean; actor: Actor }
+  /** `playback`: the design is finished and shown a part at a time, each part under the finished one's version. */
+  | { type: 'frame:streaming'; frameId: string; active: boolean; actor: Actor; playback?: true }
   | { type: 'canvas:renamed'; name: string; actor: Actor }
   /** Both link access and the Community listing have been revoked. */
   | { type: 'canvas:sharing-closed' }

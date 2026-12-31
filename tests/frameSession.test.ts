@@ -52,8 +52,8 @@ function open(source = 'first') {
     source,
     streaming: false,
     saves: [] as string[],
-    /** the documents edits were made in */
-    madeIn: [] as (string | undefined)[],
+    /** the canvas's documents edits were made on */
+    madeOn: [] as (string | undefined)[],
     /** nothing of an edit is saved, as when somebody else has changed the frame */
     refuses: false,
     typing: 0,
@@ -72,8 +72,8 @@ function open(source = 'first') {
     streaming: () => canvas.streaming,
     compose: documentOf,
     read: (html) => html,
-    save(edited, before) {
-      canvas.madeIn.push(before)
+    save(edited, madeOn) {
+      canvas.madeOn.push(madeOn)
       if (canvas.refuses) return
       canvas.saves.push(edited)
       canvas.source = edited
@@ -606,7 +606,7 @@ it('hears an edit after the frame has said that it shows the next document', asy
   await type('New', { doc: 1, edits: 1 })
   await frame.send({ event: 'edited', html: 'whole', discrete: true, about: { doc: 1, edits: 2 } })
   expect(frame.canvas.saves).toEqual(['<h1 data-doop-id="head01">New</h1>', 'whole'])
-  expect(frame.canvas.madeIn).toEqual([undefined])
+  expect(frame.canvas.madeOn).toEqual([undefined])
   await vi.advanceTimersByTimeAsync(200)
   expect(frame.last('doop:html')).toMatchObject({ html: '<main>whole</main>', doc: 3, basis: 2 })
 })
@@ -620,8 +620,19 @@ it('has the frame show again what the canvas has when an edit is not saved', asy
   frame.render({ doc: 2, edits: 1 })
   await frame.send({ event: 'edited', html: 'whole', discrete: true, about: { doc: 2, edits: 2 } })
   await vi.advanceTimersByTimeAsync(200)
-  expect(frame.canvas.madeIn).toEqual([page('Old', 10)])
+  expect(frame.canvas.madeOn).toEqual([page('Old', 10)])
   expect(frame.last('doop:html')).toMatchObject({ html: `<main>${page('Old', 10)}</main>`, doc: 3, basis: 2 })
+})
+
+it('takes an edit in a drag’s temporary document as made on the document it stands for', async () => {
+  const frame = open('one')
+  frame.boot()
+  frame.render()
+  void frame.session.show('one, and its copy')
+  frame.render()
+  await frame.send({ event: 'edited', html: 'one, and its copy moved', discrete: true, about: { doc: 2, edits: 1 } })
+  expect(frame.canvas.madeOn).toEqual(['one'])
+  expect(frame.canvas.saves).toEqual(['one, and its copy moved'])
 })
 
 it('knows a document again that is only written in another way', async () => {

@@ -176,8 +176,10 @@ page: [INDEX.md](INDEX.md).
   and the server is out of its path. The actor runs the `edit` as the `write-frame` command the app API's save
   runs (`editAsCommand`, the code `run` runs, one transaction), the patch being `shared/actorEdits.ts`'s
   `ACTOR_EDIT_FIELDS` (the raw edit's fields and a rotation, normalised as the route does, null straightening; a page
-  move always goes through the app API, which holds the page list current) and its `ifUpdatedAt` the version check
-  (settled as the edit first goes out, since opening the socket takes a while, and the same on every try),
+  move always goes through the app API, which holds the page list current) and its `ifUpdatedAt` the version check,
+  or for a whole document `madeOn`, the version it was made on ([canvas-writes.md](canvas-writes.md), Whole documents
+  from the editor; `run` is told who a command is for, `author`, so that a page's own saves through the server count as
+  its own),
   and answers that browser alone (`edited`, the frame as memory holds it, its fields and version alone when the
   edit left the HTML alone, which renders nothing, or when it cannot be read back) or with an error whose `code` it acts on: `conflict` carries the frame as it stands, which
   `api.updateFrame` turns into the app API's 409 (`EditConflict`); anything else (`needs`, a component a workspace
