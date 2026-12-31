@@ -194,7 +194,7 @@ describe('list_backgrounds MCP tool', () => {
       const schema = tool!.inputSchema as { properties?: Record<string, { enum?: string[] }> }
       expect(schema.properties?.tone?.enum).toEqual(['light', 'dark'])
       expect(schema.properties?.slot?.enum).toEqual(['hero', 'section', 'card'])
-      /* integration and library lines live in the main guide, not the handshake's short instructions */
+      /* library lines live in the main guide, not the handshake's short instructions */
       const guide = (
         (await client.callTool({ name: 'get_guide', arguments: { topic: 'doop-instructions' } })) as {
           content: { text: string }[]

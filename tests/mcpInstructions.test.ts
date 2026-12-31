@@ -3,6 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { describe, expect, it, vi } from 'vitest'
 import { DOOP_GUIDE, GUIDE_TOPICS, guideFor } from '../server/agents/guide.ts'
 import { buildMcpServer, INSTRUCTIONS } from '../server/agents/mcp.ts'
+import { extensions } from '../server/extensions.ts'
 
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
@@ -58,10 +59,23 @@ describe('get_guide', () => {
     await client.close()
   })
 
-  it('adds the server’s integrations to the main guide only', () => {
-    const lines = ['- Linear: list_linear_issues discovers open tickets.']
-    expect(guideFor('doop-instructions', lines)).toContain('## Integrations on this server')
-    expect(guideFor('doop-instructions', lines)).toContain(lines[0])
-    expect(guideFor('images', lines)).not.toContain(lines[0])
+  it('does not include server integrations in the main guide', async () => {
+    extensions.push({ id: 'test-addon', mcpGuideLines: ['- TestAddon: secret addon line'] })
+    const client = await connect()
+    try {
+      const result = (await client.callTool({
+        name: 'get_guide',
+        arguments: { topic: 'doop-instructions' },
+      })) as { content: { text: string }[] }
+      expect(result.content[0]!.text).toBe(DOOP_GUIDE)
+      expect(result.content[0]!.text).not.toContain('## Integrations on this server')
+      expect(result.content[0]!.text).not.toContain('TestAddon: secret addon line')
+      expect(result.content[0]!.text).not.toContain('list_linear_issues')
+      expect(result.content[0]!.text).not.toContain('list_posthog_pages')
+      expect(result.content[0]!.text).not.toContain('list_storybook_components')
+    } finally {
+      await client.close()
+      extensions.pop()
+    }
   })
 })
