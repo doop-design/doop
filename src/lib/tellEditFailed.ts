@@ -1,5 +1,6 @@
 import { errorMessage } from './api'
 import { reportEditFailure } from './editFailures'
+import { t } from './i18n'
 import { useStore } from './store'
 
 /* An edit that did not go through: the canvas's toast says so, and analytics hears of it (./editFailures.ts). */
@@ -24,6 +25,12 @@ export function tellEditFailed(what: string, failed: EditFailed = {}): void {
   const { error, shown = true, says = error === undefined ? what : errorMessage(error, what) } = failed
   if (shown) useStore.getState().pushNotice(says)
   noteEditFailed(what, { ...failed, shown })
+}
+
+/** An edit was made on a frame that somebody else has changed since, and is not saved. */
+export function tellOvertaken(frameId: string, error?: unknown): void {
+  const says = t('stage.editNotSaved')
+  tellEditFailed(says, { error, frameId, canvasId: useStore.getState().canvas?.id, says })
 }
 
 /** Report an edit that did not go through, with no notice from here: nothing says so yet, or (`shown`) something else

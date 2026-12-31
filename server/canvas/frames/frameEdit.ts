@@ -28,20 +28,13 @@ export function writeDocument(
   canvasId: string,
   command: FrameHtmlCommand,
   actor: Actor,
-  {
-    commit = (write) => write(),
-    check,
-  }: {
-    /** around the write itself, in the step that makes it */
-    commit?: (write: () => DocumentResult) => DocumentResult
-    /** throws where the write must not be made to the frame as it is by now */
-    check?: () => void
-  } = {},
+  /** throws where the write must not be made to the frame as it is by now */
+  check: () => void,
 ): DocumentResult | Promise<DocumentResult> {
   checkFrameHtmlCommand(command)
   const run = (edit?: PreparedEdit) => {
-    check?.()
-    return commit(() => toResult(runFrameHtml(canvasId, command, actor, edit)))
+    check()
+    return toResult(runFrameHtml(canvasId, command, actor, edit))
   }
   const { type, frameId, by } = command
   const canvas = store.getCanvas(canvasId)

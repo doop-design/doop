@@ -3,6 +3,7 @@ import { setTimeout as sleep, setImmediate as yieldTurn } from 'node:timers/prom
 import { nanoid } from 'nanoid'
 import { actors } from './actorClient.ts'
 import { isDeepStrictEqual } from 'node:util'
+import { authorOf } from '../../../shared/contentVersion.ts'
 import { newIdSeed } from '../../../shared/elementId.ts'
 import { normalizeFrameFields } from '../../../shared/frameFields.ts'
 import type { Actor, Canvas, Frame } from '../../../shared/types.ts'
@@ -205,6 +206,8 @@ async function runAwaited(
   awaited: Awaited,
 ): Promise<unknown> {
   const actor = actorFor(canvasId)
+  const writer = 'actor' in command ? command.actor : 'typist' in command ? command.typist : undefined
+  const author = writer && authorOf(writer)
   /*
    * Wait for pending page writes or an actor could commit a frame to a rejected page. Do not yield between the
    * checks and dispatch.
@@ -221,7 +224,7 @@ async function runAwaited(
         canvasId,
         dry as DryRunCommand & { library?: never },
         async (sent) => {
-          const result = await withRetries('run', () => actor.run(sent, settings, { requestId }))
+          const result = await withRetries('run', () => actor.run(sent, settings, { requestId, author }))
           const answer = 'answer' in result ? result.answer : undefined
           return { ok: !answer || answer.ok, ...(answer && !answer.ok ? { refusal: answer.refusal } : {}), result }
         },

@@ -19,6 +19,7 @@ import {
   runFrameMetaCommand,
   type FrameMetaOutcome,
 } from '../shared/frameMetaCommands.ts'
+import { authorOf } from '../shared/contentVersion.ts'
 import { approvalAfterDesignChange, nextVersion, normalizeFrameFields } from '../shared/frameFields.ts'
 import { restingHtml } from '../shared/frameRest.ts'
 import { ACTOR_EDIT_FIELDS, onlyFields } from '../shared/actorEdits.ts'
@@ -32,6 +33,7 @@ import {
   frameRowOf,
   insertFrameRow,
   fileFrameRefs,
+  frameFields,
   writeCanvasSetting,
   writeComponent,
   writeFrameDigest,
@@ -58,6 +60,7 @@ import { baseDigest, isStreamCommand, runStreamCommand, type StreamCommandOutcom
 import { ActorStreamStore } from './actorStreamStore.ts'
 import type { LibraryFields } from './actorCommandStore.ts'
 import { carryLibraryTokensIn } from './actorLibraryTokens.ts'
+import { ActorContents } from './actorContents.ts'
 import { slimRun, withRunEffects, type Versioning } from './actorRuns.ts'
 
 /**
@@ -79,6 +82,7 @@ export class CanvasActor extends Actor<
   @Ephemeral private orm: Orm
   @Persisted @Emittable committed: FramesEvent | null = null
   @Ephemeral private definitions: ActorDefinitions
+  @Ephemeral private contents: ActorContents
   /* Save one overflow frame for the next batch. Frame or component writes invalidate it. */
   @Ephemeral private overflow: Rendered | null = null
   @Persisted private editSettings: HeldEditSettings | null = null
@@ -89,6 +93,7 @@ export class CanvasActor extends Actor<
     migrate(this.db, migrations)
     this.orm = drizzle(this.db, { schema })
     this.definitions = new ActorDefinitions(this.db)
+    this.contents = new ActorContents()
   }
 
   override async onConnect(socket: ActorSocketOf<CanvasActor>) {
@@ -222,7 +227,7 @@ export class CanvasActor extends Actor<
     let answer: DryRunAnswer | undefined
     try {
       await this.db.transaction(async () => {
-        answer = answerCommand(this.db, this.id, this.revision, checked, settings, this.definitions)
+        answer = this.answer(this.revision, checked, settings)
         throw new DryRun()
       })
     } catch (error) {
@@ -251,7 +256,7 @@ export class CanvasActor extends Actor<
         const ran = withRunEffects(
           this.db,
           versioningOf(checked),
-          () => answerCommand(this.db, this.id, next, checked, settings, this.definitions),
+          () => this.answer(next, checked, settings),
           (html) => (settings.compactFrames ? restingHtml(html, this.definitions.read()) : html),
         )
         if (!ran.answer.ok) {
@@ -268,12 +273,23 @@ export class CanvasActor extends Actor<
     if (!result) throw new Error('The command was not run')
     if ('committed' in result && result.committed) {
       this.revision = next
+      for (const effect of result.effects.frames) this.contents.note(effect, options.author)
       this.committed = committedEvent(next, { kind: 'command', requestId }, result.effects)
       this.overflow = null
       this.definitions.forgetAll()
       this.definitions.forgetFrames()
     }
     return result
+  }
+
+  /** A browser's whole document is taken only while nobody else has changed the frame since the version it was made on. */
+  private answer(revision: number, command: DryRunCommand, settings: DryRunSettings): DryRunAnswer {
+    if (command.type === 'write-frame' && command.madeOn) {
+      const held = frameFields(this.db, command.frameId)
+      if (held && !this.contents.isSeen(command.frameId, held.updatedAt, command.madeOn))
+        return { ok: false, revision, refusal: { kind: 'conflict', updatedAt: held.updatedAt } }
+    }
+    return answerCommand(this.db, this.id, revision, command, settings, this.definitions)
   }
 
   private async frameSizes(ids: string[]): Promise<Map<string, { updatedAt: number; length: number }>> {
@@ -632,6 +648,7 @@ export class CanvasActor extends Actor<
     const revision = this.revision + 1
     let event: CommittedWrite | undefined
     let reference: ReferenceChange | undefined
+    let written: { before: { updatedAt: number }; after: { updatedAt: number } } | undefined
     const answer = await commitActorPropertyEdit(
       this.db,
       this.id,
@@ -649,6 +666,7 @@ export class CanvasActor extends Actor<
           .set({ ...change, html: patch.source })
           .where(eq(frames.id, frameId))
         fileFrameRefs(this.db, frameId, patch.source)
+        written = { before: fields, after: change }
         event = {
           type: 'committed-write',
           revision,
@@ -673,6 +691,7 @@ export class CanvasActor extends Actor<
       { frameId, budget },
     )
     if (answer.kind === 'committed' && event) {
+      if (written) this.contents.note({ id: frameId, htmlChanged: true, ...written }, authorOf(by))
       this.revision = revision
       this.committed = event
       this.overflow = null
@@ -728,15 +747,8 @@ export class CanvasActor extends Actor<
     const held = this.editSettings
     if (!held)
       return { type: 'error', requestId, code: 'unconfigured', message: 'The canvas is not ready for direct edits yet' }
-    const { frameId, patch, ifUpdatedAt } = command
-    const request = {
-      frameId,
-      patch,
-      requestId,
-      by: metadata.by,
-      ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
-    }
-    return (await this.editAsCommand(request, held.settings)).reply
+    const { type: _type, ...edit } = command
+    return (await this.editAsCommand({ ...edit, by: metadata.by }, held.settings)).reply
   }
 
   /**
@@ -751,6 +763,7 @@ export class CanvasActor extends Actor<
     const prepared = given ?? preparedEdit(request)
     if ('reply' in prepared) return prepared
     const { id, frameId, patch, ifUpdatedAt, editHash } = prepared
+    const { by, madeOn } = request
     const refuse = (code: EditErrorCode, message: string, more: Partial<EditError> = {}): BrowserEditDone => ({
       reply: { type: 'error', requestId: id, code, message, ...more },
     })
@@ -765,8 +778,9 @@ export class CanvasActor extends Actor<
           type: 'write-frame',
           frameId,
           patch,
-          by: request.by.name,
+          by: by.name,
           ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
+          ...(madeOn === undefined ? {} : { madeOn: { version: madeOn, author: authorOf(by) } }),
         },
         settings,
       )
@@ -783,9 +797,7 @@ export class CanvasActor extends Actor<
           patch.html === undefined
             ? undefined
             : await this.orm.select().from(frames).where(eq(frames.id, frameId)).get()
-        const result = withRunEffects(this.db, { kind: 'write' }, () =>
-          answerCommand(this.db, this.id, next, checked, settings, this.definitions),
-        )
+        const result = withRunEffects(this.db, { kind: 'write' }, () => this.answer(next, checked, settings))
         const { answer } = result
         if (!answer.ok) {
           refused = { reply: browserRefusal(id, answer.refusal) }
@@ -795,7 +807,7 @@ export class CanvasActor extends Actor<
           refused = refuse('definitions', 'The edit changes a component, which the app saves')
           throw new DryRun()
         }
-        const event = browserCommitted(next, id, request.by, result.effects)
+        const event = browserCommitted(next, id, by, result.effects)
         ran = { ...result, event }
         /* Commit the receipt and previous HTML with the edit. */
         await this.keepBrowserEdit(id, frameId, editHash, next, event)
@@ -813,6 +825,7 @@ export class CanvasActor extends Actor<
     }
     if (!ran) return refuse('refused', 'The edit was not run')
     const { event, effects } = ran
+    for (const effect of effects.frames) this.contents.note(effect, authorOf(by))
     this.revision = next
     this.committed = event
     this.overflow = null
@@ -1058,6 +1071,7 @@ export type DryRunCommand =
       agent?: boolean
       replace?: boolean
       ifUpdatedAt?: number
+      madeOn?: { version: number; author?: string }
       inline?: InlineSurface
       keepInline?: boolean
     } & DryRunLibraryFields)
@@ -1805,7 +1819,14 @@ export type FrameCommand =
   | { type: 'index' }
   | { type: 'read'; readId: string; ids: string[] }
   | { type: 'views'; readId: string; ids: string[]; whole?: true }
-  | { type: 'edit'; frameId: string; patch: ActorEditPatch; requestId: string; ifUpdatedAt?: number }
+  | {
+      type: 'edit'
+      frameId: string
+      patch: ActorEditPatch
+      requestId: string
+      ifUpdatedAt?: number
+      madeOn?: number
+    }
 
 /** Direct edits are limited to ACTOR_EDIT_FIELDS. The API handles page and approval changes. */
 export type ActorEditPatch = Partial<
@@ -1829,6 +1850,8 @@ export type BrowserEditRequest = {
   patch: ActorEditPatch
   requestId: string
   ifUpdatedAt?: number
+  /** the version that the document in `patch` was made on */
+  madeOn?: number
   by: Attribution
 }
 
@@ -1934,6 +1957,8 @@ export type FramesEvent = CommittedWrite
 
 export type RunOptions = {
   requestId: string
+  /** who the command is for (shared/contentVersion.ts) */
+  author?: string
 }
 
 /** When the previous HTML is too large, only replacedLength survives. */

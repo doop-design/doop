@@ -3,22 +3,30 @@ import { editorSession } from './editorSession'
 import type { Frame } from '../../shared/types'
 import { api, ApiError } from './api'
 import { dropFrameUpdate, recordUpdate, recordUpdates, trackSave, type FrameUpdate } from './history'
+import { isConflict } from './history/entries'
 import { t } from './i18n'
 import { useStore } from './store'
-import { tellEditFailed } from './tellEditFailed'
+import { tellEditFailed, tellOvertaken } from './tellEditFailed'
 import { watchFrameFlags } from './theirSaves'
+import { rereadFrame } from './ws'
 
 /** Ordinary edits keep their optimistic value on failure. A late rollback of
  *  HTML or geometry could overwrite another edit. Report the first failure
- *  per command, and keep every request visible to undo until it settles. */
-function persist(changes: FrameUpdate[]) {
+ *  per command, and keep every request visible to undo until it settles.
+ *  A document that somebody else's change overtook gives way to theirs, and
+ *  undo must not write what the frame said before it over that either. */
+function persist(changes: FrameUpdate[], entry: ReturnType<typeof recordUpdates>) {
   const mutation = beginMutation()
   for (const { frameId, after } of changes) {
     /* A straight frame stores no rotation. JSON would drop an undefined field. */
     const patch = 'rotation' in after && after.rotation === undefined ? { ...after, rotation: 0 } : after
-    mutation.submit(api.updateFrame(frameId, patch), {
-      failure: { what: t('inspector.saveFailed'), frameId },
+    const saved = api.updateFrame(frameId, patch).catch((error: unknown) => {
+      if (after.html === undefined || !isConflict(error) || !mutation.current()) throw error
+      dropFrameUpdate(entry, frameId)
+      rereadFrame(frameId)
+      tellOvertaken(frameId, error)
     })
+    mutation.submit(saved, { failure: { what: t('inspector.saveFailed'), frameId } })
   }
 }
 
@@ -29,9 +37,9 @@ export function commitFrameEdit(
   after: FrameUpdate['after'],
   discrete = false,
 ) {
-  recordUpdate(frameId, before, after, discrete)
+  const entry = recordUpdate(frameId, before, after, discrete)
   useStore.getState().patchFrameLocal(frameId, after)
-  persist([{ frameId, before, after }])
+  persist([{ frameId, before, after }], entry)
 }
 
 function applyBatch(changes: FrameUpdate[]) {
@@ -44,17 +52,15 @@ function applyBatch(changes: FrameUpdate[]) {
  *  and one undo step, even when many frames are involved. */
 export function commitFrameBatch(changes: FrameUpdate[]) {
   if (!changes.length) return
-  applyBatch(changes)
-  persist(changes)
+  persist(changes, applyBatch(changes))
 }
 
 /** A pointer gesture has already applied its final preview to the store. */
 export function commitFrameGesture(changes: FrameUpdate[], discrete = false) {
   const [first] = changes
   if (!first) return
-  if (changes.length === 1) recordUpdate(first.frameId, first.before, first.after, discrete)
-  else recordUpdates(changes)
-  persist(changes)
+  const { frameId, before, after } = first
+  persist(changes, changes.length === 1 ? recordUpdate(frameId, before, after, discrete) : recordUpdates(changes))
 }
 
 type FlagWrite = {

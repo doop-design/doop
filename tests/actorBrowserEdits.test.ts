@@ -138,10 +138,10 @@ describe.skipIf(!ACTORS)('a browser’s edit on a canvas its actor writes', { ti
   it('refuses a version-checked edit the frame moved past, with the frame as it stands', async () => {
     const { canvasId, actor } = await canvas()
     const browser = await socket(canvasId)
-    const first = await browser.edit('one', { x: 10 }, 1)
+    const first = await browser.edit('one', { x: 10 }, { ifUpdatedAt: 1 })
     expect(first).toMatchObject({ type: 'edited', frame: { x: 10 } })
     const updatedAt = (first as EditAnswer).frame!.updatedAt
-    const stale = await browser.edit('one', { x: 20 }, 1)
+    const stale = await browser.edit('one', { x: 20 }, { ifUpdatedAt: 1 })
     expect(stale).toMatchObject({
       type: 'error',
       code: 'conflict',
@@ -149,13 +149,47 @@ describe.skipIf(!ACTORS)('a browser’s edit on a canvas its actor writes', { ti
     })
     expect((await actor.frames(['one']))[0]!.x).toBe(10)
     /* the current version lands, and a rotation, which only the actor's writer takes */
-    expect(await browser.edit('one', { x: 30, rotation: 15 }, updatedAt)).toMatchObject({
+    expect(await browser.edit('one', { x: 30, rotation: 15 }, { ifUpdatedAt: updatedAt })).toMatchObject({
       type: 'edited',
       frame: { x: 30, rotation: 15 },
     })
     /* a page move is the app API's, which holds the page list current */
     expect(await browser.edit('one', { pageId: PAGE })).toMatchObject({ type: 'error', code: 'refused' })
     browser.close()
+  })
+
+  it('takes a whole document only while nobody but its page has changed the design since', async () => {
+    const { canvasId, actor } = await canvas()
+    const [mine, theirs] = [await socket(canvasId, false, 'mine'), await socket(canvasId, false, 'theirs')]
+    const html = (text: string) => ({ html: `<main><h1>${text}</h1></main>` })
+    const held = async () => (await actor.frames(['one']))[0]!.html
+    try {
+      /* each made before the one before it was answered */
+      for (const text of ['One', 'Two']) {
+        expect(await mine.edit('one', html(text), { madeOn: 1 })).toMatchObject({ type: 'edited' })
+      }
+      expect(await theirs.edit('one', { x: 40, name: 'Moved' })).toMatchObject({ type: 'edited' })
+      expect(await mine.edit('one', html('Three'), { madeOn: 1 })).toMatchObject({ type: 'edited' })
+      expect(await theirs.edit('one', html('Older'), { madeOn: 1 })).toMatchObject({
+        type: 'error',
+        code: 'conflict',
+        frame: { id: 'one', ...html('Three') },
+      })
+      expect(await held()).toBe(html('Three').html)
+      const command: DryRunCommand = { type: 'write-frame', frameId: 'one', patch: html('Agent'), by: 'Designer' }
+      const { revision } = committed(await actor.run(command, SETTINGS, { requestId: randomUUID(), author: 'agent' }))
+      expect(await mine.edit('one', html('Four'), { madeOn: 1 })).toMatchObject({ type: 'error', code: 'conflict' })
+      const stale = { ...command, patch: html('Five'), madeOn: { version: 1, author: 'tab mine' } }
+      expect(await actor.run(stale, SETTINGS, { requestId: randomUUID() })).toMatchObject({
+        revision,
+        committed: false,
+        answer: { ok: false, refusal: { kind: 'conflict' } },
+      })
+      expect(await held()).toBe(html('Agent').html)
+    } finally {
+      mine.close()
+      theirs.close()
+    }
   })
 
   it('sends a name the canvas lacks, an unknown field and an unconfigured canvas back to the app API', async () => {
@@ -187,11 +221,11 @@ describe.skipIf(!ACTORS)('a browser’s edit on a canvas its actor writes', { ti
     const { canvasId, actor } = await canvas()
     const browser = await socket(canvasId)
     const requestId = randomUUID()
-    const first = await browser.edit('one', { html: '<main><h1>Once</h1></main>' }, 1, requestId)
+    const first = await browser.edit('one', { html: '<main><h1>Once</h1></main>' }, { ifUpdatedAt: 1 }, requestId)
     expect(first).toMatchObject({ type: 'edited', frame: { html: '<main><h1>Once</h1></main>' } })
     const after = await actor.index()
     /* the answer was lost: the browser sends it again, on a socket and under the same version check */
-    const again = await browser.edit('one', { html: '<main><h1>Once</h1></main>' }, 1, requestId)
+    const again = await browser.edit('one', { html: '<main><h1>Once</h1></main>' }, { ifUpdatedAt: 1 }, requestId)
     expect(again).toMatchObject({
       type: 'edited',
       repeated: true,
@@ -241,7 +275,12 @@ describe.skipIf(!ACTORS)('a browser’s edit on a canvas its actor writes', { ti
     const { canvasId, actor } = await canvas()
     const browser = await socket(canvasId)
     const requestId = randomUUID()
-    const first = (await browser.edit('one', { html: '<main><h1>Gone</h1></main>' }, 1, requestId)) as EditAnswer
+    const first = (await browser.edit(
+      'one',
+      { html: '<main><h1>Gone</h1></main>' },
+      { ifUpdatedAt: 1 },
+      requestId,
+    )) as EditAnswer
     expect(await actor.replacedHtml(first.revision, ['one'])).toHaveLength(1)
     browser.close()
     await actor.destroy()
@@ -324,10 +363,14 @@ describe.skipIf(!ACTORS)('a browser’s edit on a canvas its actor writes', { ti
 })
 
 /** A socket on the canvas's actor, as a browser (or, read only, the server's follower) holds one. */
-async function socket(canvasId: string, readOnly = false) {
+async function socket(canvasId: string, readOnly = false, tab?: string) {
   const { websocketUrl } = await actors.CanvasActor.prepareWebsocket({
     actorId: canvasId,
-    metadata: { by: ADA, readOnly, accessVersion: await actors.CanvasActor.get(canvasId).accessVersion() },
+    metadata: {
+      by: { ...ADA, ...(tab ? { tab } : {}) },
+      readOnly,
+      accessVersion: await actors.CanvasActor.get(canvasId).accessVersion(),
+    },
   })
   const ws = new WebSocket(websocketUrl)
   const messages: Record<string, unknown>[] = []
@@ -337,10 +380,10 @@ async function socket(canvasId: string, readOnly = false) {
   const send = (
     frameId: string,
     patch: Record<string, unknown>,
-    ifUpdatedAt?: number,
+    version: { ifUpdatedAt?: number; madeOn?: number } = {},
     requestId: string = randomUUID(),
   ) => {
-    ws.send(JSON.stringify({ type: 'edit', frameId, patch, requestId, ...(ifUpdatedAt ? { ifUpdatedAt } : {}) }))
+    ws.send(JSON.stringify({ type: 'edit', frameId, patch, requestId, ...version }))
     return requestId
   }
   const events = () =>
@@ -351,10 +394,10 @@ async function socket(canvasId: string, readOnly = false) {
     async edit(
       frameId: string,
       patch: Record<string, unknown>,
-      ifUpdatedAt?: number,
+      version?: { ifUpdatedAt?: number; madeOn?: number },
       id?: string,
     ): Promise<EditAnswer | EditError> {
-      const requestId = send(frameId, patch, ifUpdatedAt, id)
+      const requestId = send(frameId, patch, version, id)
       const seen = messages.length
       let answer: EditAnswer | EditError | undefined
       await until(() => {

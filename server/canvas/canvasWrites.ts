@@ -3,6 +3,7 @@ import { env } from '../env.ts'
 import { writeServerProperty } from './frames/serverPropertyEdit.ts'
 import { withTokenRestyles } from './components/tokenRestyle.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
+import type { MadeOn } from '../../shared/contentVersion.ts'
 import type { ElementChange } from '../../shared/elementEdit.ts'
 import { newIdSeed } from '../../shared/elementId.ts'
 import type { TokenCommand } from '../../shared/tokenCommands.ts'
@@ -36,6 +37,7 @@ import {
   type UpdateInput,
   detachAllInstances,
 } from './components/componentActions.ts'
+import { hasSeen } from './frames/contentVersion.ts'
 import { writeDocument } from './frames/frameEdit.ts'
 import {
   createComponentFromElement,
@@ -103,6 +105,8 @@ export type WriteFrameCommand = {
   /** Explicit whole-document replacements start a new history burst. */
   replace?: boolean
   ifUpdatedAt?: number
+  /** A browser's whole document: refused once anybody but its own page has changed the design since. */
+  madeOn?: MadeOn
   /** The writer checks for new inline data against its own copy. */
   inline?: Surface
 }
@@ -719,7 +723,7 @@ function prepareFrameWrite(canvasId: string, command: CreateFrameCommand | Write
   }
   const patch = { ...command.patch, html: assets.html }
   // Do not let an upload overwrite an intervening edit.
-  const ifUpdatedAt = command.ifUpdatedAt ?? frame?.updatedAt
+  const ifUpdatedAt = command.ifUpdatedAt ?? (command.madeOn ? undefined : frame?.updatedAt)
   return save().then(() => dispatch(canvasId, { ...command, patch, ifUpdatedAt, inline: undefined }))
 }
 
@@ -767,47 +771,32 @@ function checkCommand(canvasId: string, command: CanvasWrite) {
   /* the editor sends a text that has a file in it with its whole document */
   if (command.type === 'edit-element' && newInlineData(command.html, () => storedHtmlOf(frame)).length)
     throw new WriteRefusedError(INLINE_REFUSAL)
-  const version = 'ifUpdatedAt' in command ? command.ifUpdatedAt : undefined
-  if (version === undefined || version === frame.updatedAt) return
   /* a browser reads from the canvas's actor, which can be ahead of the frame here: it checks the version itself */
-  if (version < frame.updatedAt || !isActorCanvas(canvasId)) throw new FrameVersionConflict(frame)
+  const isAhead = (version: number) => version > frame.updatedAt && isActorCanvas(canvasId)
+  const version = 'ifUpdatedAt' in command ? command.ifUpdatedAt : undefined
+  if (version !== undefined && version !== frame.updatedAt && !isAhead(version)) throw new FrameVersionConflict(frame)
+  const madeOn = 'madeOn' in command ? command.madeOn : undefined
+  if (madeOn && !hasSeen(frame, madeOn.version, madeOn.author) && !isAhead(madeOn.version))
+    throw new FrameVersionConflict(frame)
 }
 
-/** The version a person's last save gave each frame. */
-const lastBrowserSave = new WeakMap<Frame, number>()
-
-/** Ordinary browser saves can arrive without a version, including a small follow-up to a large edit. One that waited
- *  its turn may follow the editor's own saves, and must not overwrite what anyone else wrote after it was submitted. */
+/** A small save waits for a large one that came before it. */
 function saveBrowserFrame(canvasId: string, frame: Frame, command: WriteFrameCommand) {
-  const { frameId, actor } = command
-  const submitted = frame.updatedAt
   return inOrder(turnOf(canvasId, command), () => {
     checkCommand(canvasId, command)
-    if (store.getFrame(frameId) !== frame) return undefined
+    if (store.getFrame(frame.id) !== frame) return undefined
     requireFeeder(canvasId, 'a write that waited its turn')
-    const version = frame.updatedAt
-    if (version !== submitted && version !== lastBrowserSave.get(frame)) throw new FrameVersionConflict(frame)
-    const check = () => {
-      if (frame.updatedAt !== version) throw new FrameVersionConflict(frame)
-    }
-    const assets = command.patch.html
-      ? frameAssets(canvasId, command.patch.html, () => storedHtmlOf(frame), { keep: true })
-      : undefined
+    const { html } = command.patch
+    const assets = html ? frameAssets(canvasId, html, () => storedHtmlOf(frame), { keep: true }) : undefined
     const patch = assets ? { ...command.patch, html: assets.html } : command.patch
-    const commit = (write: () => DocumentResult) => {
-      if (store.getFrame(frameId) !== frame) return undefined
-      const saved = write()
-      if (saved?.ok) lastBrowserSave.set(frame, frame.updatedAt)
-      return saved
-    }
-    const save = () => writeDocument(canvasId, documentCommandOf({ ...command, patch }), actor, { commit, check })
-    return assets ? assets.save(actor.name, command.uploaderId).then(save) : save()
+    const save = () => documentLocally(canvasId, { ...command, patch })
+    return assets ? assets.save(command.actor.name, command.uploaderId).then(save) : save()
   })
 }
 
 function documentLocally(canvasId: string, submitted: DocumentWrite): DocumentResult | Promise<DocumentResult> {
   const check = () => checkCommand(canvasId, submitted)
-  return writeDocument(canvasId, documentCommandOf(submitted), submitted.actor, { check })
+  return writeDocument(canvasId, documentCommandOf(submitted), submitted.actor, check)
 }
 
 function detailsLocally(canvasId: string, submitted: DetailsWrite, before: Before): DetailsResult {

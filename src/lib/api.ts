@@ -4,7 +4,7 @@ import type { PropertyCommand } from '../../shared/componentPropertyCommand'
 import type { InstanceChange } from '../../shared/componentCommands'
 import { SEND_WHOLE, compactSave, editedHtml } from '../../shared/compactSave'
 import { useStore } from './store'
-import { frameHtmlReady } from './pages'
+import { frameHtmlWhole } from './pages'
 import { noteOwnEdit } from './actorReads'
 import { reportFailedResponse, reportNetworkFailure, routeOf } from './apiFailures'
 import { urlOf } from './apiUrl'
@@ -43,7 +43,6 @@ import { isLeaving, keptAlive, untilLeaving } from './leaving'
 import { editorSession } from './editorSession'
 import { saveInOrder } from './saveOrder'
 import { takeTurn, type Turn } from './saveTurns'
-import { watchTheirSaves } from './theirSaves'
 
 /** @public for the add-ons' connections, which find their own state in it */
 export type { IntegrationsStatus } from '../../shared/api/integrations'
@@ -53,7 +52,7 @@ export function madeSave(frameId: string) {
   const state = useStore.getState()
   const { canvas } = state
   const madeOn = canvas?.frames.find(({ id }) => id === frameId)?.updatedAt
-  return { canvas, ready: frameHtmlReady(state, frameId), overtaken: watchTheirSaves(frameId, madeOn) }
+  return { canvas, ready: frameHtmlWhole(state, frameId), madeOn }
 }
 /** `turn`: the place it already has among the frame's saves */
 type MadeSave = ReturnType<typeof madeSave> & { turn?: Turn }
@@ -445,29 +444,29 @@ export const api = {
       /* canvas-actors: on a canvas on an actor the edit goes straight there;
          if that fails, the app API below saves it the usual way */
       /* Preserve the actor request ID on HTTP fallback. A lost reply can follow a successful commit. */
-      const save = (fields: Partial<Frame>, against: number | undefined, requestId?: string) =>
+      const save = (fields: Partial<Frame>, requestId?: string) =>
         patchFrame(frameId, {
           ...fields,
-          expectedUpdatedAt: against,
+          ...versionOf(fields),
           actor: actor(),
           ...(requestId ? { requestId } : {}),
         })
-      const { canvas, overtaken } = made
+      const { canvas, madeOn } = made
+      /* a frame moves or gets its name whatever others have changed in it since */
+      const versionOf = ({ html }: Partial<Frame>) =>
+        expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : html === undefined ? {} : { madeOn }
       if (after) await after
       if (turn?.ready) await turn.ready
-      const against = () => expectedUpdatedAt ?? overtaken()
       /* a page that is left opens no socket any more, and its requests outlive it */
       if (canvas?.frameStore === 'actor' && actorTakes(sent) && !isLeaving()) {
         const edited = await editOnActor(
           canvas.id,
           frameId,
-          sent,
-          (error, requestId, ifUpdatedAt) => {
+          { patch: sent, ifUpdatedAt: expectedUpdatedAt, madeOn: versionOf(sent).madeOn },
+          (error, requestId) => {
             console.warn('[canvas actors] direct edit failed; saving through the app', error)
-            return sendUnderRequestId(() => save(sent, ifUpdatedAt, requestId))
+            return sendUnderRequestId(() => save(sent, requestId))
           },
-          /* a frame moves or gets its name whatever others have changed in it since */
-          sent.html === undefined ? () => expectedUpdatedAt : against,
         ).catch((error: unknown) => {
           /* Match HTTP conflict handling so callers can recover the same way. */
           if (error instanceof EditConflict) {
@@ -485,13 +484,7 @@ export const api = {
         const html = sent.html ?? useStore.getState().canvas?.frames.find((frame) => frame.id === frameId)?.html
         return (html === undefined ? edited : { ...edited, html }) as Frame
       }
-      const saved = await saveInOrder<Partial<Frame>, Frame>(
-        frameId,
-        sent,
-        expectedUpdatedAt,
-        sendWhileBusy,
-        (fields) => save(fields, against()),
-      )
+      const saved = await saveInOrder<Partial<Frame>, Frame>(frameId, sent, expectedUpdatedAt, sendWhileBusy, save)
       versions.push(saved.updatedAt)
       turn?.done('saved')
       return saved

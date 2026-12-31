@@ -55,14 +55,14 @@ const REPLACED = 'Your version was kept'
 const asked = (url: string, { html, at }: ElementSave) =>
   !url.includes('/elements/') ? 'document' : [at && 'name', html !== undefined && 'save'].filter(Boolean).join(' and ')
 
-function respond(url: string, save: ElementSave & { expectedUpdatedAt?: number }): Response {
+function respond(url: string, save: ElementSave & { madeOn?: number }): Response {
   if (down) {
     if (down === 'once') down = false
     return Response.json({ error: 'down' }, { status: 500 })
   }
   const again = notStored.shift()
   if (again) return Response.json({ code: 'not_saved' }, { status: 503, headers: { 'Retry-After': again } })
-  if (save.expectedUpdatedAt !== undefined && save.expectedUpdatedAt !== server.version)
+  if (save.madeOn !== undefined && save.madeOn < server.theirs)
     return Response.json({ error: 'frame_changed' }, { status: 409 })
   const element = /\/elements\/(\w{6})$/.exec(url)?.[1]
   const at = save.at && server.theirs <= save.at.version ? save.at : undefined
@@ -500,8 +500,12 @@ it.each([
     () => theyChange('$10', '$20'),
     () => useStore.setState({ pendingFrames: { 'frame-1': true } }),
   ],
+  [
+    'and is still played back',
+    () => theyChange('$10', '$20'),
+    () => useStore.getState().setStream('frame-1', { name: 'Designer', color: '#000' }),
+  ],
 ])('refuses a whole document that lacks what somebody else has changed %s', (_where, change, reach) => {
-  begin()
   change()
   reach()
   const restyled = shown.replace('<h1>', '<h1 style="color: red">')
@@ -510,7 +514,7 @@ it.each([
     expect(takesDocument('frame-1', made)).toBe(false)
     expect(notice()).toContain(UNSAVED)
   }
-  useStore.setState({ pendingFrames: {} })
+  useStore.setState({ pendingFrames: {}, streams: {} })
   delivered()
   show()
   expect(takesDocument('frame-1', shown)).toBe(true)

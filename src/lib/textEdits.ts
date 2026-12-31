@@ -8,8 +8,9 @@ import { dropElementSteps, recordElement } from './history'
 import { isConflict } from './history/entries'
 import { t } from './i18n'
 import { rewriteElement, sameBody, sameDocument, sameText, stampElement } from './layers'
+import { frameHtmlWhole } from './pages'
 import { useStore } from './store'
-import { tellEditFailed } from './tellEditFailed'
+import { tellOvertaken } from './tellEditFailed'
 import { rereadFrame, sendWs } from './ws'
 
 /* Typing in a frame's text. The text is saved by itself, by its `data-doop-id`, so what others change in the rest of
@@ -128,7 +129,7 @@ export function saveText(
      as it was sent. */
   if (typeof change === 'object' && (holdsFile(change.before) || holdsFile(change.after))) return 'whole'
   if (edit) edit.text = text
-  if (text.lost) return void tellUnsaved(frameId)
+  if (text.lost) return void tellOvertaken(frameId)
   /* the server says whether it is */
   if (change === 'gone') return void save(edit, text, { html: markup })
   const { html, before, after } = change
@@ -141,16 +142,16 @@ export function saveText(
   return { from: frame.html, to: html }
 }
 
-/** Whether a document made in the runtime from `before` may be saved whole. During a text edit the frame can say more by
- *  now, or the runtime show a newer one already, and saving it would take that out again. */
+/** Whether a document made in the runtime from `before` may be saved whole. The frame can say more by now, or the runtime
+ *  show a newer one already, and saving it would take that out again. */
 export function takesDocument(frameId: string, before: string | undefined): boolean {
   const frame = heldFrame(frameId)
-  if (!frame || !edits.has(frameId)) return true
-  sayTyping(frameId)
+  if (!frame) return true
+  if (edits.has(frameId)) sayTyping(frameId)
   /* a font just chosen is linked in the frame before it is in the document shown */
   const isFrame = (html: string) => sameDocument(html, frame.html) || sameDocument(withUsedFonts(html), frame.html)
-  if (before !== undefined && !isUnread(frameId) && isFrame(before)) return true
-  tellUnsaved(frameId)
+  if (before !== undefined && frameHtmlWhole(useStore.getState(), frameId) && isFrame(before)) return true
+  tellOvertaken(frameId)
   return false
 }
 
@@ -166,7 +167,7 @@ function save(edit: TextEdit | undefined, text: OpenText, change?: Omit<ElementS
     }
     rereadFrame(frameId)
     lose(text)
-    if (change) tellUnsaved(frameId, error)
+    if (change) tellOvertaken(frameId, error)
   })
   if (edit) edit.saved = saved.catch(() => {})
   mutation.submit(saved, { failure: { what: t('inspector.saveFailed'), frameId } })
@@ -177,11 +178,4 @@ function lose(text: OpenText) {
   dropElementSteps(text.frameId, text.id)
 }
 
-const tellUnsaved = (frameId: string, error?: unknown) =>
-  tellEditFailed(t('stage.editNotSaved'), {
-    error,
-    frameId,
-    canvasId: useStore.getState().canvas?.id,
-    says: t('stage.editNotSaved'),
-  })
 const tellReplaced = () => useStore.getState().pushNotice(t('stage.textReplaced'))

@@ -77,7 +77,7 @@ it('sends a save again until the server takes it', async () => {
   busy(await request(1))
   ;(await request(2)).take()
   expect(await saved).toMatchObject({ html: '<p>mine</p>', updatedAt: 11 })
-  expect(requests.map(fieldsOf)).toEqual(Array.from({ length: 3 }, () => ({ html: '<p>mine</p>' })))
+  expect(requests.map(fieldsOf)).toEqual(Array.from({ length: 3 }, () => ({ html: '<p>mine</p>', madeOn: 5 })))
 })
 
 it('sends a new frame again until the server takes it', async () => {
@@ -245,7 +245,7 @@ it('sends again only the fields no later save took', async () => {
   await newer
   busy(first)
   const again = await request(2)
-  expect(fieldsOf(again)).toEqual({ html: '<p>older</p>' })
+  expect(fieldsOf(again)).toEqual({ html: '<p>older</p>', madeOn: 5 })
   again.take()
   await older
 })
@@ -264,42 +264,26 @@ it('sends a save made against a version whole, and with that version', async () 
   await refused
 })
 
-it('sends it against the version it was made on once someone else has saved the frame', async () => {
-  noteTheirSave({ ...frame, updatedAt: 4 })
+it('names the version a document was made on each time it is sent, whatever happens meanwhile', async () => {
   const saved = expect(api.updateFrame(frame.id, { html: '<p>mine</p>' })).rejects.toMatchObject({ status: 409 })
   busy(await request(0))
   const again = await request(1)
-  expect(fieldsOf(again)).toEqual({ html: '<p>mine</p>' })
   noteTheirSave({ ...frame, updatedAt: 9 })
+  useStore.getState().upsertFrame({ ...frame, html: '<p>theirs</p>', updatedAt: 9 })
   busy(again)
   const last = await request(2)
-  expect(fieldsOf(last)).toEqual({ html: '<p>mine</p>', expectedUpdatedAt: 5 })
-  last.refuse(409)
+  editorSession().dispose()
+  busy(last)
+  ;(await request(3)).refuse(409)
   await saved
+  expect(requests.map(fieldsOf)).toEqual(Array.from({ length: 4 }, () => ({ html: '<p>mine</p>', madeOn: 5 })))
 })
 
-it('sends it against that version once its canvas is closed', async () => {
-  const saved = api.updateFrame(frame.id, { html: '<p>mine</p>' })
-  const first = await request(0)
-  editorSession().dispose()
-  busy(first)
-  const again = await request(1)
-  expect(fieldsOf(again)).toEqual({ html: '<p>mine</p>', expectedUpdatedAt: 5 })
-  again.take()
-  await saved
-})
-
-it('sends it against the version this page has saved since, once its canvas is closed', async () => {
-  const before = api.updateFrame(frame.id, { name: 'Mine' })
-  const saved = api.updateFrame(frame.id, { html: '<p>mine</p>' })
-  const [first, second] = [await request(0), await request(1)]
-  first.take()
-  const { updatedAt } = await before
-  editorSession().dispose()
-  busy(second)
-  const again = await request(2)
-  expect(fieldsOf(again)).toEqual({ html: '<p>mine</p>', expectedUpdatedAt: updatedAt })
-  again.take()
+it('names no version for a save that leaves the document alone', async () => {
+  const saved = api.updateFrame(frame.id, { x: 4, name: 'Mine' })
+  const sent = await request(0)
+  expect(fieldsOf(sent)).toEqual({ x: 4, name: 'Mine' })
+  sent.take()
   await saved
 })
 

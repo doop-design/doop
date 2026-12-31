@@ -861,4 +861,94 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     await undo()
     await expect.poll(savedHtml).toBe(button)
   })
+
+  describe('moving a layer', () => {
+    const PLACED = `<!doctype html><html><body style="margin:0"><p style="position:absolute;left:40px;top:40px;margin:0;font:32px/1.4 Arial">Headline</p><p style="position:absolute;left:40px;top:200px;margin:0;font:32px/1.4 Arial">Price 10</p></body></html>`
+    const CHANGED = 'Someone else changed this frame'
+
+    const says = (text: string) =>
+      page.waitForFunction((text) => document.body.textContent.includes(text), { polling: 50 }, text)
+    const leftIn = (html: string) => /left: ?([\d.]+)px[^>]*>Headline/.exec(html)?.[1]
+    const savedLeft = async () => leftIn(await heldHtml())
+    const shownLeft = async () => leftIn(await (await card()).evaluate(() => document.body.innerHTML))
+    const agentSets = async (price: string) =>
+      expect(await agent('edit_frame_html', { old_str: 'Price 10', new_str: price })).not.toContain('"isError":true')
+
+    async function pickHeadline() {
+      const point = await at(70, 62)
+      await page.mouse.click(point.x, point.y)
+      await page.waitForSelector('[data-element-outline]')
+    }
+
+    /** what the agent made is there, on the server and on the screen, and the headline where it was */
+    async function agentsWorkStands() {
+      expect(await saved()).toEqual(['Headline', 'Price 20'])
+      await shown('Price 20')
+      expect([await savedLeft(), await shownLeft()]).toEqual(['40', '40'])
+    }
+
+    it('calls off a drag when an agent changes the frame, and says so', async () => {
+      await openCanvas(PLACED)
+      const from = await at(70, 62)
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(from.x + 60, from.y + 10, { steps: 6 })
+      await expect.poll(shownLeft).not.toBe('40')
+      await agentSets('Price 20')
+      await shown('Price 20')
+      await page.mouse.move(from.x + 90, from.y + 10, { steps: 3 })
+      await page.mouse.up()
+      await says(CHANGED)
+      await agentsWorkStands()
+    })
+
+    it('says so when an agent’s change is shown before the arrow keys’ move was sent', async () => {
+      await openCanvas(PLACED)
+      await pickHeadline()
+      let sends = 0
+      page.on('request', (request) => request.method() === 'PATCH' && sends++)
+      const changed = agentSets('Price 20')
+      /* each press puts the save off */
+      const isShown = async () => (await card()).evaluate(() => document.body.textContent.includes('Price 20'))
+      while (!(await isShown())) await page.keyboard.press('ArrowRight')
+      await changed
+      await says(CHANGED)
+      expect(sends).toBe(0)
+      expect(await saved()).toEqual(['Headline', 'Price 20'])
+    })
+
+    it('refuses the arrow keys’ move that an agent overtook on its way, and undo leaves the agent’s work', async () => {
+      await openCanvas(PLACED)
+      await pickHeadline()
+      const arrive = hold(`/api/frames/${frameId}`)
+      const sent = page.waitForRequest((request) => request.method() === 'PATCH')
+      await page.keyboard.press('ArrowRight')
+      await sent
+      await agentSets('Price 20')
+      arrive()
+      await says(CHANGED)
+      await agentsWorkStands()
+      await undo()
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await agentsWorkStands()
+    })
+
+    it('saves every move of a person alone, with its undo and redo', async () => {
+      await openCanvas(PLACED)
+      await pickHeadline()
+      for (const left of ['41', '42', '43']) {
+        await page.keyboard.press('ArrowRight')
+        await expect.poll(savedLeft).toBe(left)
+      }
+      await undo()
+      await expect.poll(savedLeft).not.toBe('43')
+      const undone = await savedLeft()
+      await page.keyboard.down('Shift')
+      await undo()
+      await page.keyboard.up('Shift')
+      await expect.poll(savedLeft).toBe('43')
+      expect(undone).toBeDefined()
+      expect(await page.evaluate(() => document.body.textContent)).not.toContain(CHANGED)
+    })
+  })
 })

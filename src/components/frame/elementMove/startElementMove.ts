@@ -11,6 +11,7 @@ import { standaloneSelector } from '../../../lib/layers'
 import { printSnapGuides } from '../../../lib/printGuides'
 import { snapFrame } from '../../../lib/snap'
 import { holdSelection, pickedSelectors, useStore } from '../../../lib/store'
+import { tellOvertaken } from '../../../lib/tellEditFailed'
 import { dragSpace } from './dragSpace'
 import type { ElementDrag, Held, Landing, Place } from './elementDrag'
 import { pressedElement } from './pressedElement'
@@ -63,14 +64,14 @@ function pressTakes(e: Press, frame: Frame, s: State, shell: string | null): boo
   return pickedHere && !!shell && pickedSelectors(s).some((selector) => selector !== shell)
 }
 
-/** Whether the frame is still as it was pressed, on the page it was pressed on. */
-function frameUnchanged(frame: Frame, pageId: State['activePageId'], now: State): boolean {
+/** Whether elements are still moved here: on the page the frame was pressed on, with the tool that does. */
+const stillMoving = (frame: Frame, pageId: State['activePageId'], now: State) =>
+  now.canvas?.id === frame.canvasId && now.activePageId === pageId && now.tool === 'select' && !now.panMode
+
+/** Whether the frame is still as it was pressed. */
+function frameUnchanged(frame: Frame, now: State): boolean {
   const live = now.canvas?.frames.find((f) => f.id === frame.id)
   return (
-    now.canvas?.id === frame.canvasId &&
-    now.activePageId === pageId &&
-    now.tool === 'select' &&
-    !now.panMode &&
     !!live &&
     !live.locked &&
     !live.hidden &&
@@ -109,6 +110,19 @@ export function startElementMove(
   e.stopPropagation()
   memory.press?.cancel()
 
+  /* a move that is called off since somebody else changed the frame is not lost without a word */
+  let told = false
+  function unchanged() {
+    const now = useStore.getState()
+    if (!stillMoving(frame, activePageId, now)) return false
+    if (frameUnchanged(frame, now)) return true
+    const isLost = drag.moved && (movable || !held) && !told
+    /* the notice is in the store too, which asks this again */
+    told = true
+    if (isLost) tellOvertaken(frame.id)
+    return false
+  }
+
   const { pointerId, clientX: startX, clientY: startY } = e
   const { activePageId, selectedIds } = s
   const picked = s.selectedElement?.frameId === frame.id ? pickedSelectors(s) : []
@@ -124,7 +138,7 @@ export function startElementMove(
     copying: e.altKey,
     moved: false,
     closed: false,
-    unchanged: () => frameUnchanged(frame, activePageId, useStore.getState()),
+    unchanged,
     cancel: () => close(),
   }
   const { origin } = drag
@@ -259,7 +273,7 @@ export function startElementMove(
     /* A released click still waiting for its hit must not replay over
        a newer frame selection. pickHeld marks its own selection first. */
     const pickedElsewhere = released && !drag.moved && !selectionHandled && next.selectedIds !== selectedIds
-    if (pickedElsewhere || !frameUnchanged(frame, activePageId, next)) close()
+    if (pickedElsewhere || !unchanged()) close()
   })
   surface.setPointerCapture(pointerId)
   const { signal } = listening

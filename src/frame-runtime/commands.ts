@@ -380,6 +380,8 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
        waiting save would then send the older document. It is dropped; the
        editor sends one that has them. */
     if (typeof basis === 'number' && (basis < needed || styleSavePending())) return reply({ outdated: true })
+    /* somebody else's document takes the place of a change not sent yet: the editor hears of it first */
+    flushStyleSave()
     showDocument(new DOMParser().parseFromString(html, 'text/html'), basis, () => {
       if (typeof doc === 'number') shown.doc = doc
       notifyFrameUpdated()
