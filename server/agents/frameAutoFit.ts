@@ -1,4 +1,6 @@
 import type { Actor } from '../../shared/types.ts'
+import * as actions from '../canvas/actions.ts'
+import { autoFitFramesThrough } from '../canvas/canvasWrites.ts'
 import { store } from '../canvas/store.ts'
 import { rendererAvailable } from '../render/screenshot.ts'
 import { FIT_HUG_WIDTH_MAX, fitAxesForModes, fitHuggedFrame } from './frameFit.ts'
@@ -9,21 +11,29 @@ const inFlight = new Map<string, Promise<void>>()
 
 export function wireFrameAutoFit(on = true): void {
   enabled = on
+  autoFitFramesThrough(on ? queueFrameAutoFit : undefined)
 }
 
-/** Fit hugged component mains in the background without blocking creation. */
-export function queueComponentMainFit(canvasId: string, frameIds: readonly string[], actor: Actor): void {
+/** Fit hugged component mains and settled streams in the background without blocking writes. */
+function queueFrameAutoFit(canvasId: string, frameIds: readonly string[], actor: Actor): void {
   if (!enabled || !rendererAvailable()) return
   for (const frameId of new Set(frameIds)) {
     const previous = inFlight.get(frameId)
     const run = (async () => {
       if (previous) await previous.catch(() => {})
       const frame = store.getFrame(frameId)
-      if (!frame || frame.canvasId !== canvasId || !fitAxesForModes(frame.widthMode, frame.heightMode)) return
+      if (
+        !frame ||
+        frame.canvasId !== canvasId ||
+        !fitAxesForModes(frame.widthMode, frame.heightMode) ||
+        !frame.html.trim() ||
+        actions.isFrameMidStream(frameId)
+      )
+        return
       try {
         await fitHuggedFrame(frame, actor, { growWidthTo: FIT_HUG_WIDTH_MAX })
       } catch (err) {
-        console.warn(`[frameAutoFit] failed to fit component main ${frameId}`, err)
+        console.warn(`[frameAutoFit] failed to fit frame ${frameId}`, err)
       }
     })()
     inFlight.set(frameId, run)

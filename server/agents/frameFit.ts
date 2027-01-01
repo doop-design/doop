@@ -304,12 +304,44 @@ export async function updateFrameMetaWithFit(
     return { ok: false, error: 'pass either width or width_mode "hug", not both' }
   if (patch.height !== undefined && patch.heightMode === 'hug')
     return { ok: false, error: 'pass either height or height_mode "hug", not both' }
-  if (!fit) {
+  if (fit) {
+    const clash = fitClash(patch, fit)
+    if (clash) return { ok: false, error: clash }
+  }
+  const existing = store.getFrame(frameId)
+  const validFrame = existing && existing.canvasId === canvas.id ? existing : undefined
+  const nextWidthMode = validFrame
+    ? patch.widthMode !== undefined
+      ? patch.widthMode === 'hug'
+        ? 'hug'
+        : undefined
+      : validFrame.widthMode
+    : undefined
+  const nextHeightMode = validFrame
+    ? patch.heightMode !== undefined
+      ? patch.heightMode === 'hug'
+        ? 'hug'
+        : undefined
+      : validFrame.heightMode
+    : undefined
+  const widthChanges =
+    validFrame !== undefined &&
+    ((patch.width !== undefined && patch.width !== validFrame.width) || (fit !== undefined && fitsWidth(fit)))
+  const heightChanges =
+    validFrame !== undefined &&
+    ((patch.height !== undefined && patch.height !== validFrame.height) || (fit !== undefined && fitsHeight(fit)))
+  const autoAxes =
+    validFrame && validFrame.html.trim() && !actions.isFrameMidStream(frameId)
+      ? fitAxesForModes(
+          heightChanges && nextWidthMode === 'hug' && patch.width === undefined ? 'hug' : undefined,
+          widthChanges && nextHeightMode === 'hug' && patch.height === undefined ? 'hug' : undefined,
+        )
+      : undefined
+  const effectiveFit = mergeFitAxes(fit, autoAxes)
+  if (!effectiveFit) {
     const updated = await writeFrameMeta(canvas, frameId, patch, actor)
     return updated.ok ? { ok: true, value: { frame: updated.value } } : updated
   }
-  const clash = fitClash(patch, fit)
-  if (clash) return { ok: false, error: clash }
   const checked = checkFrameMeta(canvas, patch, { allowEmpty: true })
   if (!checked.ok) return checked
   const measured = store.getFrame(frameId)
@@ -317,13 +349,22 @@ export async function updateFrameMetaWithFit(
   if (actions.isFrameMidStream(frameId))
     return { ok: false, error: 'the frame is still streaming: fit it once the stream is done' }
   const snapshot = { ...measured }
+  const fitOpts = nextWidthMode === 'hug' ? { ...opts, growWidthTo: opts?.growWidthTo ?? FIT_HUG_WIDTH_MAX } : opts
   const size = await measuredSize(
     snapshot,
     { width: patch.width ?? snapshot.width, height: patch.height ?? snapshot.height },
-    fit,
-    opts,
+    effectiveFit,
+    fitOpts,
   )
-  if (!size.ok) return size
+  if (!size.ok) {
+    if (!fit) {
+      const updated = await writeFrameMeta(canvas, frameId, patch, actor)
+      return updated.ok
+        ? { ok: true, value: { frame: updated.value, note: `fit_to_content was not applied: ${size.error}` } }
+        : updated
+    }
+    return size
+  }
   const current = store.getFrame(frameId)
   if (!current || current.canvasId !== canvas.id) return { ok: false, error: `frame ${frameId} not found` }
   if (
@@ -339,11 +380,11 @@ export async function updateFrameMetaWithFit(
   /* only the sides measured: a fit at a size someone changes meanwhile is refused above */
   const fitted = {
     ...patch,
-    ...(fitsWidth(fit) ? { width: size.value.width } : {}),
-    ...(fitsHeight(fit) ? { height: size.value.height } : {}),
+    ...(fitsWidth(effectiveFit) ? { width: size.value.width } : {}),
+    ...(fitsHeight(effectiveFit) ? { height: size.value.height } : {}),
   }
   const updated = await writeFrameMeta(canvas, frameId, fitted, actor)
-  return updated.ok ? { ok: true, value: { frame: updated.value, note: fitNote(fit, size.value) } } : updated
+  return updated.ok ? { ok: true, value: { frame: updated.value, note: fitNote(effectiveFit, size.value) } } : updated
 }
 
 /** Fitting runs after commit. Failure must leave the original write intact. */

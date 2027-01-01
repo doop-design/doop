@@ -8,6 +8,7 @@ import { discardCopies, relinkCopies } from '../copiedFrames'
 import { t } from '../i18n'
 import { editorSession } from '../editorSession'
 import { saveElement, type FrameElement } from '../elementSaves'
+import { needsAutoFit, scheduleFrameAutoFit } from '../frameAutoFit'
 import { requestFrame } from '../frameBridge'
 import {
   clearElementId,
@@ -213,6 +214,7 @@ export async function applyElement(e: Command<'element'>, direction: Direction) 
   useStore.getState().patchFrameLocal(frameId, { html: change.html })
   try {
     await saveElement(element, { html, was })
+    if (!session.disposed) scheduleFrameAutoFit(frameId)
   } catch (error) {
     if (session.disposed) return null
     rereadFrame(frameId)
@@ -244,6 +246,7 @@ export async function applyLayerName(e: Command<'layer-name'>, direction: Direct
 export async function applyUpdate(e: Command<'update'>, direction: Direction, guarded: boolean) {
   const session = editorSession()
   const forward = direction === 'redo'
+  const prev = forward ? e.before : e.after
   const patch = { ...(forward ? e.after : e.before) }
   /* an HTML step on a frame whose page this browser has not read: read it
        first, so the save is not refused and the page shows the result */
@@ -276,6 +279,10 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
     // Remember the actual fallback so the opposite operation stays reversible.
     if (forward) e.after = patch
     else e.before = patch
+    if (!session.disposed) {
+      const live = saved ?? useStore.getState().canvas?.frames.find((f) => f.id === e.frameId)
+      if (needsAutoFit(live, prev, patch)) scheduleFrameAutoFit(e.frameId)
+    }
   } catch (err) {
     if (session.disposed) return null
     /* the server kept the old value — put the local copy back in step

@@ -261,6 +261,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
           actor,
           ...(start !== undefined ? { start } : {}),
           ...(done !== undefined ? { done } : {}),
+          ...(done ? { skipAutoFit: true as const } : {}),
           ...(ifUpdatedAt !== undefined ? { ifUpdatedAt } : {}),
           inline: 'mcp',
         })

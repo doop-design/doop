@@ -2,6 +2,7 @@ import { beginMutation } from './editorMutation'
 import { editorSession } from './editorSession'
 import type { Frame } from '../../shared/types'
 import { api, ApiError } from './api'
+import { needsAutoFit, scheduleFrameAutoFit } from './frameAutoFit'
 import { dropFrameUpdate, recordUpdate, recordUpdates, trackSave, type FrameUpdate } from './history'
 import { t } from './i18n'
 import { useStore } from './store'
@@ -30,6 +31,15 @@ function persist(changes: FrameUpdate[]) {
   }
 }
 
+function scheduleIfNeeded(changes: FrameUpdate[]) {
+  const frames = useStore.getState().canvas?.frames
+  if (!frames) return
+  for (const { frameId, before, after } of changes) {
+    const live = frames.find((f) => f.id === frameId)
+    if (needsAutoFit(live, before, after)) scheduleFrameAutoFit(frameId)
+  }
+}
+
 /** Consecutive typing can share one undo step. A discrete command gets its own. */
 export function commitFrameEdit(
   frameId: string,
@@ -40,6 +50,7 @@ export function commitFrameEdit(
   recordUpdate(frameId, before, after, discrete)
   useStore.getState().patchFrameLocal(frameId, after)
   persist([{ frameId, before, after }])
+  scheduleIfNeeded([{ frameId, before, after }])
 }
 
 function applyBatch(changes: FrameUpdate[]) {
@@ -54,6 +65,7 @@ export function commitFrameBatch(changes: FrameUpdate[]) {
   if (!changes.length) return
   applyBatch(changes)
   persist(changes)
+  scheduleIfNeeded(changes)
 }
 
 /** A pointer gesture has already applied its final preview to the store. */
@@ -63,6 +75,7 @@ export function commitFrameGesture(changes: FrameUpdate[], discrete = false) {
   if (changes.length === 1) recordUpdate(first.frameId, first.before, first.after, discrete)
   else recordUpdates(changes)
   persist(changes)
+  scheduleIfNeeded(changes)
 }
 
 type FlagWrite = {
@@ -186,6 +199,7 @@ export async function commitVersionedFrame(
   if (local) {
     if (local.updatedAt <= saved.updatedAt) useStore.getState().upsertFrame(saved)
     recordUpdates([{ frameId: frame.id, before: frame, after: patch }])
+    if (needsAutoFit(saved, frame, patch)) scheduleFrameAutoFit(frame.id)
   }
   return saved
 }

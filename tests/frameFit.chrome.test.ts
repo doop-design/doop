@@ -36,10 +36,11 @@ vi.mock('../server/render/screenshot.ts', async (importOriginal) => {
 })
 
 const actions = await import('../server/canvas/actions.ts')
+const { runCanvasWrite, settleIdleStreams } = await import('../server/canvas/canvasWrites.ts')
 const { store } = await import('../server/canvas/store.ts')
 const { buildMcpServer } = await import('../server/agents/mcp.ts')
 const { findBrowserPath, loadFramePage } = await import('../server/render/screenshot.ts')
-const { FIT_HEIGHT_MAX, settleHeight } = await import('../server/agents/frameFit.ts')
+const { FIT_HEIGHT_MAX, fitFrameNow, settleHeight } = await import('../server/agents/frameFit.ts')
 const { settleFrameAutoFit, wireFrameAutoFit } = await import('../server/agents/frameAutoFit.ts')
 const { holdNextMeasure } = await import('./measureGate.ts')
 
@@ -86,7 +87,10 @@ function session(shared = false) {
 
 const agent = () => actions.resolveActor({ name: 'Fitter', kind: 'agent' })
 
-function frameWith(html: string, size: { width?: number; height?: number } = {}) {
+function frameWith(
+  html: string,
+  size: { width?: number; height?: number; widthMode?: Frame['widthMode']; heightMode?: Frame['heightMode'] } = {},
+) {
   return actions.createFrame(canvasId, { name: 'Fit', html, width: 400, height: 300, ...size }, agent())!
 }
 
@@ -892,5 +896,72 @@ describe.skipIf(!findBrowserPath())('frame sizing modes in a browser', () => {
     expect(main.width).toBeGreaterThanOrEqual(540)
     expect(main.widthMode).toBe('hug')
     expect(main.heightMode).toBe('hug')
+
+    const browserActor = actions.resolveActor({ name: 'Browser', kind: 'user' })
+    const browserCreated = await runCanvasWrite(canvasId, {
+      type: 'create-component',
+      from: {
+        kind: 'html',
+        name: 'BrowserChip',
+        html: '<div style="width:520px;height:60px;background:#ddd">Chip</div>',
+      },
+      actor: browserActor,
+    })
+    const browserMainId = browserCreated.component.mainFrameId!
+    await settleFrameAutoFit(browserMainId, 30_000)
+    expect(store.getFrame(browserMainId)!.width).toBeGreaterThanOrEqual(520)
+  }, 60_000)
+
+  it('refits the opposite Hug axis when width changes or fitFrameNow fits width', async () => {
+    const words = 'Wrapping sentence '.repeat(24)
+    const frame = frameWith(doc(`<p style="margin:0;font:16px/24px sans-serif">${words}</p>`), {
+      width: 600,
+      height: 120,
+      heightMode: 'hug',
+    })
+    const narrowed = await callTool('update_frame', { frame_id: frame.id, width: 200 })
+    expect(narrowed.isError).toBeFalsy()
+    const afterNarrow = { ...store.getFrame(frame.id)! }
+    expect(afterNarrow.width).toBe(200)
+    expect(afterNarrow.heightMode).toBe('hug')
+    expect(afterNarrow.height).toBeGreaterThan(250)
+
+    const canvas = store.getCanvas(canvasId)!
+    const actor = actions.resolveActor({ name: 'Tester', kind: 'agent' })
+    const fitted = await fitFrameNow(canvas, frame.id, 'width', actor, { setMode: true })
+    expect(fitted.ok).toBe(true)
+    const afterHug = { ...store.getFrame(frame.id)! }
+    expect(afterHug.widthMode).toBe('hug')
+    expect(afterHug.heightMode).toBe('hug')
+    expect(afterHug.width).toBeGreaterThan(200)
+    expect(afterHug.height).toBeLessThan(afterNarrow.height)
+  }, 60_000)
+
+  it('auto-fits Hug frames on REST-style append done and idle stream settling', async () => {
+    wireFrameAutoFit(true)
+    const actor = actions.resolveActor({ name: 'Streamer', kind: 'agent' })
+    const frame = frameWith('', { width: 400, height: 120, heightMode: 'hug' })
+
+    await runCanvasWrite(canvasId, {
+      type: 'append-frame-html',
+      frameId: frame.id,
+      chunk: doc('<div style="height:410px">Done</div>'),
+      start: true,
+      done: true,
+      actor,
+    })
+    await settleFrameAutoFit(frame.id, 30_000)
+    expect(store.getFrame(frame.id)?.height).toBe(410)
+
+    await runCanvasWrite(canvasId, {
+      type: 'append-frame-html',
+      frameId: frame.id,
+      chunk: doc('<div style="height:530px">Idle</div>'),
+      start: true,
+      actor,
+    })
+    await settleIdleStreams(Date.now() + 300_000)
+    await settleFrameAutoFit(frame.id, 30_000)
+    expect(store.getFrame(frame.id)?.height).toBe(530)
   }, 60_000)
 })

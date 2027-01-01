@@ -3,6 +3,7 @@ import { useStore as useDraftStore } from 'zustand'
 import type { Frame } from '../../shared/types'
 import { api } from '../lib/api'
 import { editorSession, type EditorSession } from '../lib/editorSession'
+import { scheduleFrameAutoFit } from '../lib/frameAutoFit'
 import { beginFrameSave } from '../lib/frameSaves'
 import { recordUpdate, trackSave } from '../lib/history'
 import { t } from '../lib/i18n'
@@ -28,6 +29,7 @@ function submit(session: EditorSession, id: string, change: { html: string; stat
       const prior = writes.get(id)
       if (prior) await api.updateFrame(id, { html: value }, undefined, prior)
       else await api.updateFrame(id, { html: value })
+      if (!session.disposed && value.trim()) scheduleFrameAutoFit(id)
       if (htmlDrafts.getState()[id] !== change) return
       const saved = { state: 'saved' as const }
       htmlDrafts.setState({ [id]: saved })

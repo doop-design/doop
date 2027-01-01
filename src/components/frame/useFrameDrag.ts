@@ -7,7 +7,7 @@ import { useCamera } from '../../lib/camera'
 import { canvasSnapTargets, spacingPeers } from '../../lib/canvasSnap'
 import { isCanvasElement } from '../../lib/drawing'
 import { drawingDropFrame, moveDrawing } from '../../lib/drawingMove'
-import { movesHeight, movesWidth, type ResizeHandle } from '../../lib/elementResize'
+import type { ResizeHandle } from '../../lib/elementResize'
 import { requestFrame } from '../../lib/frameBridge'
 import { keepAnchorTurned, keepRatioAfterSnap, resizeFrameRect } from '../../lib/frameResize'
 import { gesture } from '../../lib/gesture'
@@ -436,12 +436,12 @@ export function useFrameDrag({
         const after: (typeof updates)[number]['after'] = reshaped ? { ...rect, html } : { ...rect }
         const before: (typeof updates)[number]['before'] = reshaped ? { ...g.orig, html: origHtml } : { ...g.orig }
         if (mode === 'resize') {
-          if (movesWidth(handle) && rect.width !== g.orig.width && f.widthMode === 'hug') {
+          if (rect.width !== g.orig.width && f.widthMode === 'hug') {
             before.widthMode = 'hug'
             after.widthMode = 'fixed'
             modeFixes[f.id] = { ...modeFixes[f.id], widthMode: 'fixed' }
           }
-          if (movesHeight(handle) && rect.height !== g.orig.height && f.heightMode === 'hug') {
+          if (rect.height !== g.orig.height && f.heightMode === 'hug') {
             before.heightMode = 'hug'
             after.heightMode = 'fixed'
             modeFixes[f.id] = { ...modeFixes[f.id], heightMode: 'fixed' }

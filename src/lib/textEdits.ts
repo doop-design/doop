@@ -3,6 +3,7 @@ import type { NamedText, TextMarkup } from '../frame-runtime/protocol'
 import { withUsedFonts } from './customFonts'
 import { beginMutation } from './editorMutation'
 import { saveElement, type ElementSave, type FrameElement } from './elementSaves'
+import { scheduleFrameAutoFit } from './frameAutoFit'
 import type { TextChange } from './frameSession'
 import { dropElementSteps, recordElement } from './history'
 import { isConflict } from './history/entries'
@@ -137,6 +138,7 @@ export function saveText(
     recordElement({ frameId, elementId: id, before, after, named: text.named }, discrete)
     useStore.getState().patchFrameLocal(frameId, { html: withUsedFonts(html) })
     save(edit, text, { html: after, was: before })
+    scheduleFrameAutoFit(frameId)
   }
   return { from: frame.html, to: html }
 }

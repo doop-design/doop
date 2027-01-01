@@ -16,6 +16,7 @@ vi.mock('../server/db/persist.ts', async () => (await import('./support/persistS
 
 const { store } = await import('../server/canvas/store.ts')
 const actions = await import('../server/canvas/actions.ts')
+const { autoFitFramesThrough, runCanvasWrite, settleIdleStreams } = await import('../server/canvas/canvasWrites.ts')
 const { buildMcpServer } = await import('../server/agents/mcp.ts')
 const { execTool, newRunState } = await import('../server/agents/resident.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
@@ -117,6 +118,7 @@ describe('frame sizing modes across MCP and resident tools', () => {
   })
 
   afterEach(async () => {
+    autoFitFramesThrough(undefined)
     store.canvases.delete(canvasId)
     await close()
   })
@@ -198,5 +200,71 @@ describe('frame sizing modes across MCP and resident tools', () => {
     )
     expect(residentClash.is_error).toBe(true)
     expect(expectText(residentClash.content)).toContain('either height or height_mode "hug"')
+  })
+
+  it('queues background auto-fit through runCanvasWrite for component writes and finished streams', async () => {
+    const queued: string[][] = []
+    autoFitFramesThrough((_canvasId, frameIds) => queued.push([...frameIds]))
+
+    const created = await runCanvasWrite(canvasId, {
+      type: 'create-component',
+      from: { kind: 'html', name: 'Chip', html: '<div style="width:120px;height:40px">Chip</div>' },
+      actor: actor(),
+    })
+    const mainId = created.component.mainFrameId!
+    expect(queued).toEqual([[mainId]])
+
+    await runCanvasWrite(canvasId, {
+      type: 'update-component',
+      component: created.component.id,
+      input: { name: 'RenamedChip' },
+      actor: actor(),
+    })
+    expect(queued).toHaveLength(1)
+
+    await runCanvasWrite(canvasId, {
+      type: 'update-component',
+      component: created.component.id,
+      input: { css: 'div { padding: 8px; }' },
+      actor: actor(),
+    })
+    expect(queued).toEqual([[mainId], [mainId]])
+
+    const frame = await runCanvasWrite(canvasId, {
+      type: 'create-frame',
+      input: { name: 'Streamed', width: 400, height: 200, heightMode: 'hug', html: '' },
+      actor: actor(),
+    })
+    const fid = frame!.id
+    await runCanvasWrite(canvasId, {
+      type: 'append-frame-html',
+      frameId: fid,
+      chunk: '<!doctype html><html><body><div>Hi</div></body></html>',
+      start: true,
+      done: true,
+      skipAutoFit: true,
+      actor: actor(),
+    })
+    expect(queued).toHaveLength(2)
+
+    await runCanvasWrite(canvasId, {
+      type: 'append-frame-html',
+      frameId: fid,
+      chunk: '<!doctype html><html><body><div>Hi</div></body></html>',
+      start: true,
+      done: true,
+      actor: actor(),
+    })
+    expect(queued).toEqual([[mainId], [mainId], [fid]])
+
+    await runCanvasWrite(canvasId, {
+      type: 'append-frame-html',
+      frameId: fid,
+      chunk: '<!doctype html><html><body><div>Idle',
+      start: true,
+      actor: actor(),
+    })
+    await settleIdleStreams(Date.now() + 300_000)
+    expect(queued).toEqual([[mainId], [mainId], [fid], [fid]])
   })
 })

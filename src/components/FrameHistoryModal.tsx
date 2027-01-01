@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Frame, FrameVersion, FrameVersionInfo } from '../../shared/types'
 import { api, errorMessage } from '../lib/api'
+import { hugAxesOf, scheduleFrameAutoFit } from '../lib/frameAutoFit'
 import { recordUpdate } from '../lib/history'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { noteEditFailed } from '../lib/tellEditFailed'
@@ -67,6 +68,7 @@ export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: (
       const { frame: after, replaced } = await api.restoreFrameVersion(frame.id, version.id)
       recordUpdate(frame.id, replaced, { html: after.html, width: after.width, height: after.height })
       useStore.getState().upsertFrame(after)
+      if (hugAxesOf(after)) scheduleFrameAutoFit(after.id)
       useStore.getState().pushNotice(t('panels.historyRestored', { name: after.name, when: timeAgo(version.savedAt) }))
       onClose()
     } catch (err) {
