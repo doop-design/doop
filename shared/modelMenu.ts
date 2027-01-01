@@ -35,6 +35,34 @@ export function openaiDisplayName(id: string, displayName: string | undefined): 
   return openaiModelName(id)
 }
 
+const CLAUDE_ID = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/
+const GEMINI_ID = /^gemini-(\d+(?:\.\d+)?)((?:-[a-z0-9.]+)+)$/
+
+const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
+
+/** Format known model IDs before the live catalog loads. Unknown IDs stay unchanged. */
+export function fallbackModelName(id: string, provider?: string): string {
+  if (!id) return id
+  if (provider === 'chatgpt' || provider === 'openai-key' || (!provider && OPENAI_ID.test(id))) {
+    return openaiModelName(id)
+  }
+  if (provider === 'anthropic-key' || !provider) {
+    const match = CLAUDE_ID.exec(id)
+    if (match) {
+      const [, tier = '', major = '', minor] = match
+      return `Claude ${capitalize(tier)} ${minor ? `${major}.${minor}` : major}`
+    }
+  }
+  if (provider === 'gemini-key' || !provider) {
+    const match = GEMINI_ID.exec(id)
+    if (match) {
+      const [, version = '', words = ''] = match
+      return ['Gemini', version, ...words.split('-').filter(Boolean).map(capitalize)].join(' ')
+    }
+  }
+  return id
+}
+
 export function openaiGeneration(id: string): [number, number] {
   const match = /^gpt-(\d+)(?:\.(\d+))?/.exec(id)
   return match ? [Number(match[1]), Number(match[2] ?? 0)] : [0, 0]

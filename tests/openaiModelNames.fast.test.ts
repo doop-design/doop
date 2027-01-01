@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { mergeCatalog } from '../server/models/modelCatalog.ts'
 import { AGENT_MODELS, modelFor } from '../server/models/openaiAgent.ts'
-import { openaiDisplayName, openaiGeneration, openaiModelName, type ModelOption } from '../shared/modelMenu.ts'
+import {
+  fallbackModelName,
+  openaiDisplayName,
+  openaiGeneration,
+  openaiModelName,
+  type ModelOption,
+} from '../shared/modelMenu.ts'
 
 /**
  * The OpenAI menu is the curated tiers plus whatever the provider's catalog
@@ -112,5 +118,25 @@ describe('mergeCatalog', () => {
   it('keeps curated-then-catalog order where ids name no generation', () => {
     const merged = mergeCatalog([option('b'), option('a')], [option('c'), option('a'), option('b')])
     expect(merged.map((m) => m.id)).toEqual(['b', 'a', 'c'])
+  })
+})
+
+describe('fallbackModelName', () => {
+  it('formats known provider ids before the live catalog loads', () => {
+    expect(fallbackModelName('gpt-6.3-astra', 'chatgpt')).toBe('GPT-6.3 Astra')
+    expect(fallbackModelName('o4-mini', 'openai-key')).toBe('o4 Mini')
+    expect(fallbackModelName('gpt-6.3-astra')).toBe('GPT-6.3 Astra')
+    expect(fallbackModelName('claude-opus-5-6', 'anthropic-key')).toBe('Claude Opus 5.6')
+    expect(fallbackModelName('claude-sonnet-5-20261001')).toBe('Claude Sonnet 5')
+    expect(fallbackModelName('gemini-4-hydrogen', 'gemini-key')).toBe('Gemini 4 Hydrogen')
+    expect(fallbackModelName('gemini-3.1-pro-preview')).toBe('Gemini 3.1 Pro Preview')
+  })
+
+  it('leaves unknown, custom, and default ids unchanged', () => {
+    expect(fallbackModelName('default')).toBe('default')
+    expect(fallbackModelName('my-custom-model', 'custom:acme')).toBe('my-custom-model')
+    expect(fallbackModelName('gpt-6.3-astra', 'custom:acme')).toBe('gpt-6.3-astra')
+    expect(fallbackModelName('provider/model')).toBe('provider/model')
+    expect(fallbackModelName('')).toBe('')
   })
 })

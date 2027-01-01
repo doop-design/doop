@@ -8,7 +8,14 @@
 import { create } from 'zustand'
 import { api } from './api'
 import { useStore } from './store'
-import { parseRunnerPick, resolveRunnerPick, type AgentRunners, type RunnerPick } from '../../shared/agentRunner'
+import {
+  parseRunnerPick,
+  resolveRunnerPick,
+  type AgentRunners,
+  type RunnerOption,
+  type RunnerPick,
+  type RunnerProvider,
+} from '../../shared/agentRunner'
 import { useEffect } from 'react'
 
 export const RUNNER_PICK_KEY = 'doop:agent-runner'
@@ -30,13 +37,29 @@ function storage(): Storage | undefined {
   }
 }
 
+function applyLiveCatalogs(
+  runners: AgentRunners,
+  catalogs: Partial<Record<RunnerProvider, RunnerOption[]>>,
+): AgentRunners {
+  return {
+    ...runners,
+    runners: runners.runners.map((runner) => {
+      const catalog = catalogs[runner.provider]
+      return catalog?.length ? { ...runner, models: catalog } : runner
+    }),
+  }
+}
+
 export const useRunnerPick = create<{
   stored: RunnerPick | null
   runners: AgentRunners | null
+  liveCatalogs: Partial<Record<RunnerProvider, RunnerOption[]>>
   setPick: (pick: RunnerPick) => void
+  setLiveCatalog: (provider: RunnerProvider, models: RunnerOption[]) => void
 }>((set) => ({
   stored: readStoredPick(storage()),
   runners: null,
+  liveCatalogs: {},
   setPick: (pick) => {
     try {
       storage()?.setItem(RUNNER_PICK_KEY, JSON.stringify(pick))
@@ -45,6 +68,14 @@ export const useRunnerPick = create<{
     }
     set({ stored: pick })
   },
+  setLiveCatalog: (provider, models) =>
+    set((state) => {
+      const liveCatalogs = { ...state.liveCatalogs, [provider]: models }
+      return {
+        liveCatalogs,
+        ...(state.runners ? { runners: applyLiveCatalogs(state.runners, liveCatalogs) } : {}),
+      }
+    }),
 }))
 
 /** Asks the server for the connections whenever a mount or a connection
@@ -58,8 +89,10 @@ export function useAgentRunners(): AgentRunners | null {
       (next) => {
         /* an answer without the list (an older server, a stubbed route) is
            nothing connected, never a crash in the composer */
-        if (!stale)
-          useRunnerPick.setState({ runners: { ...next, runners: Array.isArray(next?.runners) ? next.runners : [] } })
+        if (!stale) {
+          const base = { ...next, runners: Array.isArray(next?.runners) ? next.runners : [] }
+          useRunnerPick.setState({ runners: applyLiveCatalogs(base, useRunnerPick.getState().liveCatalogs) })
+        }
       },
       () => {},
     )
