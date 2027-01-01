@@ -23,9 +23,13 @@ export const INSTANCE_MARK = new RegExp(`\\s${DOOP_ATTR.instance}="([^"]+)" ${DO
 /** Does this document hold a written-out instance marked older than its component's markup? */
 function holdsInstancesBehind(html: string, defs: readonly ComponentDef[], lookup?: ReadOptions['lookup']): boolean {
   if ((!defs.length && !lookup) || !html.includes(DOOP_ATTR.instance)) return false
+  /* every marker asks the same definitions for its component: an index keeps a frame with many
+     instances from searching the whole list per marker (O(instances × components)) */
+  const byId = new Map<string, ComponentDef>()
+  for (const def of defs) if (!byId.has(def.id)) byId.set(def.id, def)
   for (const match of html.matchAll(INSTANCE_MARK)) {
     lookup?.(match[1]!)
-    const def = defs.find((candidate) => candidate.id === match[1])
+    const def = byId.get(match[1]!)
     if (def && !isDeleted(def) && !isHollow(def) && Number(match[2]) < renderRevOf(def)) return true
   }
   return false
