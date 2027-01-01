@@ -375,6 +375,11 @@ function relevantSelector(selector: string, { own, nested, ancestors }: SubtreeT
     if (first === 0 || !isOwn(first - 1)) return null
   }
   while (first > 0 && isOwn(first - 1)) first--
+  /* A sibling's left side has no ancestor to be checked against: when it names one of the main's
+     own elements in a state (`.toggle.is-on ~ .menu`) it is the rule's condition, not cut off. */
+  if (first > 0 && (compounds[first]!.combinator === '+' || compounds[first]!.combinator === '~')) {
+    while (first > 0 && (isOwn(first - 1) || inState(first - 1))) first--
+  }
   let prefix = keptAncestors(compounds, first, ancestors)
   /* what the main sits in is read first; a compound left over that names one of its own
      elements in another state stays in the selector as its condition */
@@ -446,7 +451,13 @@ function scopeSelector(selector: string, scope: string, prefix = ''): string {
   const where = `:where(${scope})`
   const lead = LEAD_COMPOUND.exec(selector)?.[0] ?? ''
   const before = prefix ? `${prefix} ` : ''
-  return `${before}${where} ${selector}, ${before}${lead}${where}${selector.slice(lead.length)}`
+  const scoped = `${before}${where} ${selector}`
+  /* When the selector moves to a sibling right after its first compound, scoping that first
+     compound to the instance would also match the instance's sibling — outside the component.
+     The descendant form keeps every styled element at or below the instance. */
+  const firstCombinator = compoundsOf(selector)[1]?.combinator
+  if (firstCombinator === '+' || firstCombinator === '~') return scoped
+  return `${scoped}, ${before}${lead}${where}${selector.slice(lead.length)}`
 }
 
 function isDocumentSelector(selector: string): boolean {
