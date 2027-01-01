@@ -1,6 +1,6 @@
 import { useShallow } from 'zustand/react/shallow'
 import { useStore as useDraftStore } from 'zustand'
-import { isElementId } from '../../shared/elementId'
+import { elementIdSelector, isElementId } from '../../shared/elementId'
 import { observePartField } from '../../shared/partFields'
 import {
   discardProperty,
@@ -30,10 +30,13 @@ import { trackComponentInteraction } from '../lib/componentEvents'
 import { editorSession } from '../lib/editorSession'
 import {
   changeInstance,
+  countInstanceOverrides,
   goToMain,
   exposeOnMain,
   bindingDefaults,
   browserPropertyTemplate,
+  hasInstanceOverrides,
+  hasLockedDescendant,
   slotDefault,
   isOuterInstance,
   simplePropertyTarget,
@@ -42,6 +45,7 @@ import {
   templateValue,
   type ComponentContext,
 } from '../lib/components'
+import { readDocument } from '../lib/layers'
 import { useT } from '../lib/i18n'
 import { isLayerLocked } from '../lib/layerEdits'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -183,6 +187,73 @@ function InstanceControls({
       ? slotDraftKey(frame.id, instanceId, context.part)
       : undefined
   const locked = !canEdit || isLayerLocked(frame, selector)
+  const resetKey = `${frame.id}:${instanceId}`
+  const [resettingKey, setResettingKey] = useState<string | null>(null)
+  const resetInfo = useMemo(() => {
+    if (!canEdit || !defs) return null
+    if (!writer) {
+      if (!hasInstanceOverrides(frame.html, defs, def, instanceId)) return null
+      return { mode: 'legacy' as const, count: 0, locked: hasLockedDescendant(frame.html, instanceId) }
+    }
+    if (!def.slots.length) {
+      const resetTarget = instanceResetTarget(frame.html, defs, instanceId)
+      if (!resetTarget) return null
+      const count = countInstanceOverrides(resetTarget.expectedInstance)
+      if (count === 0) return null
+      return {
+        mode: 'instance' as const,
+        count,
+        locked: hasLockedDescendant(frame.html, instanceId),
+        resetTarget,
+      }
+    }
+    if (!isOuterInstance(frame.html, def, instanceId) || !hasInstanceOverrides(frame.html, defs, def, instanceId))
+      return null
+    return {
+      mode: 'slot-owner' as const,
+      count: 0,
+      locked: hasLockedDescendant(frame.html, instanceId),
+    }
+  }, [canEdit, defs, writer, frame.html, def, instanceId])
+  const resetting = resettingKey === resetKey
+  const runReset = () => {
+    if (!resetInfo || resetting) return
+    setResettingKey(resetKey)
+    const clear = () => setResettingKey((current) => (current === resetKey ? null : current))
+    if (resetInfo.mode === 'legacy') {
+      const current = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+      if (!current) return clear()
+      void changeInstance(current, { instanceId, reset: true }).finally(clear)
+      return
+    }
+    if (!writer) return clear()
+    if (resetInfo.mode === 'instance') {
+      void saveInstanceChange(frame, writer, {
+        instanceId,
+        componentId: def.id,
+        revision: def.rev,
+        ...resetInfo.resetTarget,
+      }).finally(clear)
+      return
+    }
+    void saveInstanceChange(frame, writer, {
+      instanceId,
+      componentId: def.id,
+      revision: def.rev,
+      type: 'reset-component-slot-owner',
+    }).finally(clear)
+  }
+  const hasInstanceDraft = useDraftStore(editorSession().propertyDrafts, (s) => {
+    if (!resetInfo) return false
+    const entries = Object.values(s)
+    if (!entries.some(({ command }) => command.frameId === frame.id)) return false
+    const root = readDocument(frame.html).querySelector(elementIdSelector(instanceId))
+    return entries.some(
+      ({ command }) =>
+        command.frameId === frame.id &&
+        (command.instanceId === instanceId || !!root?.querySelector(elementIdSelector(command.instanceId))),
+    )
+  })
   const t = useT()
   return (
     <>
@@ -212,18 +283,35 @@ function InstanceControls({
           </div>
         )}
       </ComponentHeader>
-      {!isRoot && (
-        <Button
-          size="inline"
-          variant="link"
-          className="self-start"
-          onClick={() => {
-            trackComponentInteraction('select_instance')
-            useStore.getState().setSelectedElement({ frameId: frame.id, selector: rootSelector })
-          }}
-        >
-          {t('components.selectInstance')}
-        </Button>
+      {(!isRoot || resetInfo) && (
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-1">
+          {!isRoot && (
+            <Button
+              size="inline"
+              variant="link"
+              onClick={() => {
+                trackComponentInteraction('select_instance')
+                useStore.getState().setSelectedElement({ frameId: frame.id, selector: rootSelector })
+              }}
+            >
+              {t('components.selectInstance')}
+            </Button>
+          )}
+          {resetInfo && (
+            <Button
+              size="inline"
+              variant="link"
+              className="text-ink-soft hover:text-ink"
+              disabled={locked || resetInfo.locked || hasInstanceDraft || resetting}
+              onClick={runReset}
+            >
+              <HistoryIcon size="rail" />
+              {resetInfo.count > 0
+                ? t('components.resetAllCount', { count: resetInfo.count })
+                : t('components.resetAll')}
+            </Button>
+          )}
+        </div>
       )}
       {isRoot &&
         canEdit &&
