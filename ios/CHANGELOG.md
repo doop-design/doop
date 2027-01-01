@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/doop-design/doop/compare/ios-v0.2.0...ios-v0.2.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **ios:** align Live Activity spacing with Apple guidelines ([#1256](https://github.com/doop-design/doop/issues/1256)) ([6588509](https://github.com/doop-design/doop/commit/65885091dd3405d78991d1ffa490d7e5765545d3))
+* **ios:** give the current Live Activity status room to wrap ([#1259](https://github.com/doop-design/doop/issues/1259)) ([4974cc3](https://github.com/doop-design/doop/commit/4974cc3fd93fac92653edd281a7dc38f2230e5bc))
+
 ## [0.2.0](https://github.com/doop-design/doop/compare/ios-v0.1.4...ios-v0.2.0) (2026-12-18)
 
 

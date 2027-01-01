@@ -433,7 +433,7 @@
 					Metal,
 				);
 				SWIFT_OBJC_BRIDGING_HEADER = BlitzKit/include/doopblitz.h;
-				MARKETING_VERSION = 0.2.0; /* x-release-please-version */
+				MARKETING_VERSION = 0.2.1; /* x-release-please-version */
 				PRODUCT_BUNDLE_IDENTIFIER = design.doop.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -489,7 +489,7 @@
 					Metal,
 				);
 				SWIFT_OBJC_BRIDGING_HEADER = BlitzKit/include/doopblitz.h;
-				MARKETING_VERSION = 0.2.0; /* x-release-please-version */
+				MARKETING_VERSION = 0.2.1; /* x-release-please-version */
 				PRODUCT_BUNDLE_IDENTIFIER = design.doop.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -511,7 +511,7 @@
 				INFOPLIST_FILE = DoopActivity/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Doop Agent Status";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				MARKETING_VERSION = 0.2.0; /* x-release-please-version */
+				MARKETING_VERSION = 0.2.1; /* x-release-please-version */
 				PRODUCT_BUNDLE_IDENTIFIER = design.doop.ios.activity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -533,7 +533,7 @@
 				INFOPLIST_FILE = DoopActivity/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Doop Agent Status";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				MARKETING_VERSION = 0.2.0; /* x-release-please-version */
+				MARKETING_VERSION = 0.2.1; /* x-release-please-version */
 				PRODUCT_BUNDLE_IDENTIFIER = design.doop.ios.activity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
