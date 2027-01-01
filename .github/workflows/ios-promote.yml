@@ -17,7 +17,7 @@ permissions:
 jobs:
   verify:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       contents: read
       actions: read
@@ -59,7 +59,7 @@ jobs:
 
   review:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     environment: ios-release
     concurrency: ios-app-review
     timeout-minutes: 65

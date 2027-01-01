@@ -18,7 +18,7 @@ jobs:
        github.event.workflow_run.conclusion == 'success') ||
       (github.event_name == 'pull_request_target' &&
        (github.event.label == null || github.event.label.name == 'addons: run')))
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     environment: combined-ci
     timeout-minutes: 5
     steps:
