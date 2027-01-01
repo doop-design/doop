@@ -63,7 +63,7 @@ import {
   styleSavePending,
 } from './styles'
 import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
-import { clearTimeout, setTimeout } from './timers'
+import { cancelAnimationFrame, clearTimeout, requestAnimationFrame, setActivePreview, setTimeout } from './timers'
 import type { Rect } from './types'
 import type { InspectedLayer } from '../lib/frameBridge'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
@@ -404,6 +404,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     answer('doop:scroll-by-result', d.reqId, {})
   },
   'doop:cursor': (d) => setCanvasCursor(d.cursor),
+  'doop:active-preview': (d) => setActivePreview(d.on === true),
   'doop:edit': (d) => {
     if (!d.on || typeof d.x !== 'number' || typeof d.y !== 'number') return setEdit(!!d.on, d.protectInstances)
     const target = document.elementFromPoint(viewX(d.x), viewX(d.y))

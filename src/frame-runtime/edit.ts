@@ -29,6 +29,7 @@ import {
   setComposing,
   setEditing,
 } from './textSelection'
+import { wakePreviewAnimation } from './timers'
 import { takeMarks } from '../lib/markup'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { elementIdSelector, isElementId, newElementId } from '../../shared/elementId'
@@ -266,8 +267,10 @@ export function setEdit(on: boolean, protect = false): void {
   if (on === editing) return
   setEditing(on)
   applyCursor()
-  if (on) wearEditStyle()
-  else {
+  if (on) {
+    wakePreviewAnimation()
+    wearEditStyle()
+  } else {
     deactivate()
     clearHover()
     const st2 = document.querySelector('style[data-v-edit]')

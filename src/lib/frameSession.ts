@@ -176,6 +176,7 @@ export function createFrameSession(frameId: string, host: FrameHost) {
   let win: Window | null = null
   let port: MessagePort | null = null
   let cursor: string | null = null
+  let activePreview = false
 
   /* the document the iframe shows, those on their way there, and whether it has said it shows the last of them */
   let shown = nothing()
@@ -546,7 +547,10 @@ export function createFrameSession(frameId: string, host: FrameHost) {
     if ('about' in message && message.about) heard(message.about)
     switch (message.type) {
       case 'doop:frame-ready':
-        return start(from)
+        start(from)
+        // A reloaded runtime starts passive even when the selection hasn't changed.
+        if (activePreview) tell({ type: 'doop:active-preview', on: true })
+        return
       case 'doop:frame-updated':
         return measure()
       case 'doop:html-result':
@@ -630,6 +634,10 @@ export function createFrameSession(frameId: string, host: FrameHost) {
     note,
     startEdit,
     endEdit,
+    setActivePreview(on: boolean) {
+      activePreview = on
+      tell({ type: 'doop:active-preview', on })
+    },
     /** the canvas tool's cursor, worn over the document */
     setCursor(next: string) {
       if (!win || next === cursor) return

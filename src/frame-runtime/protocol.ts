@@ -21,6 +21,9 @@ import type { ImageCropQuery, ImageCropTarget } from './images'
 import type { PathInfo, PathQuery } from './paths'
 import type { Rect, Size } from './types'
 
+/* A snapshot reads every canvas and blob image, so it takes longer than a hit test. */
+export const SNAPSHOT_TIMEOUT_MS = 15_000
+
 /** a message with nothing besides its type */
 type NoFields = Record<never, never>
 
@@ -170,6 +173,8 @@ interface FrameCommands {
   'doop:bleed': { px: number }
   /** the canvas tool's cursor, worn over the document */
   'doop:cursor': { cursor: string }
+  /** let the selected macOS canvas frame animate at its native cadence */
+  'doop:active-preview': { on: boolean }
   /** text editing on or off; on at a point starts there with its text selected */
   /** `caret`: put the caret at the point rather than select the whole text */
   'doop:edit': { on: boolean; x?: number; y?: number; caret?: boolean; protectInstances?: boolean }

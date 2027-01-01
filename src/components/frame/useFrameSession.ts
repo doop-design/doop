@@ -11,6 +11,7 @@ import { frameComposer, frameSource } from '../../lib/frameCompose'
 import { commitFrameEdit } from '../../lib/frameMutations'
 import { createFrameSession, type FrameHost, type FrameSession, type RelayedMessage } from '../../lib/frameSession'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../../lib/layoutZoom'
+import { desktopPlatform } from '../../lib/shell'
 import { useStore } from '../../lib/store'
 import { beginTextEdit, nameText, noteShown, saveText, takesDocument } from '../../lib/textEdits'
 import { isTemporaryFrame } from './frameDuplicate'
@@ -102,6 +103,12 @@ export function useFrameSession({ frame, layoutZoom, iframeRef, surfaceRef }: Se
       ),
     [session, iframeRef],
   )
+
+  const macDesktop = desktopPlatform() === 'macos'
+  const activePreview = useStore((s) => macDesktop && s.selectedIds.length === 1 && s.selectedIds[0] === frame.id)
+  useEffect(() => {
+    if (macDesktop) session.setActivePreview(activePreview)
+  }, [session, macDesktop, activePreview])
 
   /* the store holds the frame's source: the canvas's component stylesheets and token values are
      composed into what the iframe shows, so a change of theirs is a change of the document */

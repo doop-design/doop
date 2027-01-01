@@ -10,9 +10,12 @@ import { installReplay } from './replay'
 import { installImageEvents } from './serialize'
 import { installSheets } from './sheets'
 import { installText } from './text'
+import { editing } from './textSelection'
+import { limitPreviewAnimation } from './timers'
 
 /* Listener registration order matters when prototype and editing handlers share an event. */
 
+if (document.currentScript?.hasAttribute('data-v-preview')) limitPreviewAnimation(() => editing)
 installReplay()
 installHold()
 installImageEvents()
