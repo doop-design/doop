@@ -71,7 +71,7 @@ export type Generator =
   | { ok: false; reason: string }
 
 export function serverImageGenEnabled(): boolean {
-  return Boolean(env.OPENAI_API_KEY || env.GEMINI_API_KEY || env.ARK_API_KEY)
+  return Boolean(env.OPENAI_API_KEY || env.GEMINI_API_KEY || env.ARK_API_KEY || env.IMAGINEART_API_KEY)
 }
 
 /* ---------------------------------------------------------------- */
@@ -313,6 +313,102 @@ function arkGenerator(apiKey: string, label: string, model: string): Generator {
 }
 
 /* ---------------------------------------------------------------- */
+/* ImagineArt: asynchronous submit, then poll for the image         */
+/* ---------------------------------------------------------------- */
+
+const IMAGINEART_ASPECTS: Record<ImageAspect, string> = {
+  square: '1:1',
+  landscape: '3:2',
+  portrait: '2:3',
+}
+
+/* the model's own prompt cap; checked before submitting, since a
+   submission is billed and must never be resent */
+const IMAGINEART_MAX_PROMPT_CHARS = 2000
+const IMAGINEART_POLL_MS = 3000
+const IMAGINEART_DEADLINE_MS = 10 * 60 * 1000
+
+interface ImagineArtGeneration {
+  data?: {
+    id?: string
+    status?: string
+    images?: { url?: string }[]
+    error?: { message?: string } | string
+    message?: string
+  }
+}
+
+function imagineArtGenerator(apiKey: string, label: string, model: string): Generator {
+  const base = env.IMAGINEART_API_URL.replace(/\/+$/, '')
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }
+  return {
+    ok: true,
+    label,
+    ...(label === 'server' ? { authHint: 'IMAGINEART_API_KEY' } : {}),
+    run: async (req) => {
+      if (req.prompt.length > IMAGINEART_MAX_PROMPT_CHARS)
+        throw new Error(
+          `ImagineArt prompts are capped at ${IMAGINEART_MAX_PROMPT_CHARS} characters; shorten the prompt and retry`,
+        )
+      const submitted = await fetch(`${base}/image/generate`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          input: { prompt: req.prompt, aspect_ratio: IMAGINEART_ASPECTS[req.aspect ?? 'square'] },
+        }),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      })
+      if (!submitted.ok) throw await responseError(submitted, 'ImagineArt')
+      const id = ((await submitted.json()) as ImagineArtGeneration).data?.id
+      if (!id) throw new Error('ImagineArt returned no generation id')
+      const deadline = Date.now() + IMAGINEART_DEADLINE_MS
+      for (;;) {
+        const res = await fetch(`${base}/generations/${encodeURIComponent(id)}/status`, {
+          headers,
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        })
+        if (res.status === 429) {
+          /* polls count toward the rate limit; wait as told (seconds or an
+             HTTP date), then keep polling — never poll early */
+          const retryAfter = res.headers.get('retry-after')
+          const seconds = Number(retryAfter)
+          const waitMs =
+            retryAfter && Number.isFinite(seconds)
+              ? seconds * 1000
+              : retryAfter && !Number.isNaN(Date.parse(retryAfter))
+                ? Date.parse(retryAfter) - Date.now()
+                : IMAGINEART_POLL_MS
+          const wait = Math.max(waitMs, IMAGINEART_POLL_MS)
+          if (Date.now() + wait > deadline) break
+          await new Promise((resolve) => setTimeout(resolve, wait))
+          continue
+        }
+        if (!res.ok) throw await responseError(res, 'ImagineArt')
+        const data = ((await res.json()) as ImagineArtGeneration).data
+        if (data?.status === 'completed') {
+          const url = data.images?.find((image) => image.url)?.url
+          if (!url) throw new Error('ImagineArt returned no image')
+          /* the result is a signed CDN link — fetch it through the SSRF
+             guard rather than trusting the host blindly */
+          const { fetchRemote } = await import('../assets/assets.ts')
+          return fetchRemote(url)
+        }
+        if (data?.status === 'failed') {
+          const detail = typeof data.error === 'string' ? data.error : (data.error?.message ?? data.message)
+          throw new Error(
+            detail ? `ImagineArt did not generate an image: ${detail.slice(0, 300)}` : 'ImagineArt generation failed',
+          )
+        }
+        if (Date.now() + IMAGINEART_POLL_MS > deadline) break
+        await new Promise((resolve) => setTimeout(resolve, IMAGINEART_POLL_MS))
+      }
+      throw new Error(`ImagineArt generation ${id} did not finish within 10 minutes`)
+    },
+  }
+}
+
+/* ---------------------------------------------------------------- */
 /* a custom provider's Images API: catalogue models via a gateway   */
 /* ---------------------------------------------------------------- */
 
@@ -439,7 +535,7 @@ function noImageProviderReason(accounts: PayerAccounts): string {
     const names = listed([...new Set(agents.map(accountName))])
     return `image generation is not available: ${connect}. The person’s ${names} connection cannot draw images, and this server’s own image keys only cover people who have connected no model account. ${DRAW_INSTEAD}`
   }
-  return `image generation is not available: ${connect} (this server’s operator has not set OPENAI_API_KEY, GEMINI_API_KEY or ARK_API_KEY). ${DRAW_INSTEAD}`
+  return `image generation is not available: ${connect} (this server’s operator has not set OPENAI_API_KEY, GEMINI_API_KEY, ARK_API_KEY or IMAGINEART_API_KEY). ${DRAW_INSTEAD}`
 }
 
 function openAiAccount(accounts: readonly ModelAccount[]): ModelAccount | undefined {
@@ -475,11 +571,12 @@ function nativeGenerator(option: ImageModelOption, accounts: readonly ModelAccou
       return account?.apiKey ? geminiGenerator(account.apiKey, 'Gemini', option.id) : undefined
     }
     case 'ark':
+    case 'imagineart':
       return undefined
   }
 }
 
-/** Ark has no personal key path. Configuring it explicitly opts into server billing. */
+/** Ark and ImagineArt have no personal key path. Configuring them explicitly opts into server billing. */
 function serverGenerator(option: ImageModelOption, own: boolean): Generator | undefined {
   switch (option.provider) {
     case 'openai':
@@ -491,6 +588,8 @@ function serverGenerator(option: ImageModelOption, own: boolean): Generator | un
       return own || !env.GEMINI_API_KEY ? undefined : geminiGenerator(env.GEMINI_API_KEY, 'server', option.id)
     case 'ark':
       return env.ARK_API_KEY ? arkGenerator(env.ARK_API_KEY, 'server', option.id) : undefined
+    case 'imagineart':
+      return env.IMAGINEART_API_KEY ? imagineArtGenerator(env.IMAGINEART_API_KEY, 'server', option.id) : undefined
   }
 }
 
@@ -508,6 +607,8 @@ function unavailableReason(option: ImageModelOption): string {
       return `${option.name} is not available: connect a Gemini API key in Settings (${OR_GATEWAY}), or pick another image model there. ${MEANWHILE}`
     case 'ark':
       return `${option.name} is not available on this server (its operator has not set ARK_API_KEY): ${OR_GATEWAY} in Settings, or pick another image model there. ${MEANWHILE}`
+    case 'imagineart':
+      return `${option.name} is not available on this server (its operator has not set IMAGINEART_API_KEY): ${OR_GATEWAY} in Settings, or pick another image model there. ${MEANWHILE}`
   }
 }
 
@@ -629,4 +730,4 @@ export async function generateImage(payerId: string | undefined, req: ImageReque
 }
 
 /* exported for tests */
-export const _internal = { requestBody, SIZES, ARK_SIZES, GEMINI_ASPECTS, chosenImageModel }
+export const _internal = { requestBody, SIZES, ARK_SIZES, GEMINI_ASPECTS, IMAGINEART_ASPECTS, chosenImageModel }
