@@ -126,7 +126,7 @@ page: [INDEX.md](INDEX.md).
 
   Which rules are kept for a component, how they are scoped, and `css_not_kept`:
   [component-model.md](component-model.md#component-css) (`extractComponentCss`'s `own`, `sortUnmatched`).
-  Tests: `componentCssEscapes.fast.test.ts`,
+  Tests: `componentCssSiblings.fast.test.ts`, `componentCssEscapes.fast.test.ts`,
   the state and script-added cases in `componentTools.chrome.test.ts`.
 
 - Rewriting a main (`update_component` html, `updateComponentIn`): `alignParts` reserves explicit part

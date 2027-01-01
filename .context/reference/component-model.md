@@ -160,6 +160,9 @@ read, and what reading loses, is in [components-and-tokens.md](components-and-to
   occasionally: a rule whose subject is inside a nested component is taken when its selector reaches
   there from one of the component's own elements (`.plan .btn`), and applies inside this component's
   instances only; a bare `.btn` is the nested component's to carry.
+- **A sibling condition** (`+`, `~`) is never cut off a selector: it stays in it (an own element in any state, a nested
+  component beside an inner element), or the rule is kept as written when anchored, or left out. One waiting on a sibling
+  of the root other than the main itself is always left out, as that sibling is outside the component.
 - **From the page around it**: inherited declarations and used custom properties from `html` / `body` / `:root` land
   on the instance root. Keyframes its rules use are carried under a name of the component's own
   (`<name>__<id>`). Stylesheet links and the Tailwind CDN script are carried as `head`.
