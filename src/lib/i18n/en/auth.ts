@@ -89,8 +89,10 @@ export const auth = {
     'Doop finishes connecting in the app, for the account signed in there. You can close this tab afterwards.',
   desktopConnectFailed: 'Could not hand the connection over to the doop app. Go back to the app and try again.',
 
-  /* the desktop app's server settings, behind the sign-in screen's cog */
+  /* the desktop app's server settings on the sign-in screen */
   serverSettings: 'Server settings',
+  serverConnectSelfHosted: 'Use a self-hosted server',
+  serverCurrent: 'Server: {host}',
   serverTitle: 'Doop server',
   serverLede: 'This app is connected to {host}. Enter another address to use a self-hosted Doop server.',
   serverLedeLoading: 'Enter the address of the Doop server this app should use.',

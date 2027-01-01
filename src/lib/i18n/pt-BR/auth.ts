@@ -87,6 +87,8 @@ export const auth: Catalog['auth'] = {
   desktopConnectFailed: 'Não foi possível passar a conexão para o app do doop. Volte ao app e tente de novo.',
 
   serverSettings: 'Configurações do servidor',
+  serverConnectSelfHosted: 'Usar um servidor auto-hospedado',
+  serverCurrent: 'Servidor: {host}',
   serverTitle: 'Servidor do Doop',
   serverLede: 'Este app está conectado a {host}. Informe outro endereço para usar um servidor Doop auto-hospedado.',
   serverLedeLoading: 'Informe o endereço do servidor Doop que este app deve usar.',

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { authClient } from '../lib/auth'
 import { authErrorCode, authErrorMessage } from '../lib/authError'
 import { BrandMark } from '../components/ui/brand-mark'
@@ -177,11 +177,22 @@ function emailChangeLine(t: Translate): { text: string; failed: boolean } | null
   return null
 }
 
+function AuthLayout({ inSheet, children }: { inSheet: boolean; children: ReactNode }) {
+  if (inSheet) return <>{children}</>
+  return (
+    <AuthScreen>
+      <div className="flex w-[min(400px,100%)] flex-col items-center gap-3">
+        {children}
+        <ServerSettings />
+      </div>
+    </AuthScreen>
+  )
+}
+
 export function AuthPage({
   initialMode,
   inSheet = false,
 }: { initialMode?: 'signin' | 'signup'; inSheet?: boolean } = {}) {
-  const Screen = inSheet ? Fragment : AuthScreen
   const t = useT()
   const oidc = useOidcConfig()
   const resetToken = location.pathname === '/auth/reset' ? new URLSearchParams(location.search).get('token') : null
@@ -354,7 +365,7 @@ export function AuthPage({
 
   if (autoRedirect && !error) {
     return (
-      <Screen>
+      <AuthLayout inSheet={inSheet}>
         <AuthCard
           inSheet={inSheet}
           title={t('auth.redirectingTo', { provider: oidc.displayName ?? '' })}
@@ -375,13 +386,12 @@ export function AuthPage({
             {t('auth.signInAnotherWay')}
           </Button>
         </AuthCard>
-      </Screen>
+      </AuthLayout>
     )
   }
 
   return (
-    <Screen>
-      {!inSheet && <ServerSettings />}
+    <AuthLayout inSheet={inSheet}>
       <AuthCard inSheet={inSheet} as="form" title={t(TITLES[mode])} onSubmit={submit}>
         {(!inSheet || mode === 'forgot' || mode === 'reset') && (
           <AuthCardText className="mb-2">
@@ -575,6 +585,6 @@ export function AuthPage({
           </Button>
         )}
       </AuthCard>
-    </Screen>
+    </AuthLayout>
   )
 }

@@ -84,8 +84,10 @@ export const auth: Catalog['auth'] = {
   desktopConnectBody: 'Doop 将在应用中为已登录的账号完成连接，之后你可以关闭此标签页。',
   desktopConnectFailed: '无法将连接传回 Doop 应用，请返回应用重试。',
 
-  /* the desktop app's server settings, behind the sign-in screen's cog */
+  /* the desktop app's server settings on the sign-in screen */
   serverSettings: '服务器设置',
+  serverConnectSelfHosted: '使用自托管服务器',
+  serverCurrent: '服务器：{host}',
   serverTitle: 'Doop 服务器',
   serverLede: '此应用当前连接到 {host}。如需使用自托管的 Doop 服务器，请输入其他地址。',
   serverLedeLoading: '输入此应用要连接的 Doop 服务器地址。',
