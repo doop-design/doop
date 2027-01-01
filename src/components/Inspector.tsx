@@ -63,7 +63,10 @@ import { trackExport, trackPngCopy } from '../lib/exportEvents'
 import { readFrameFill, styleGesture, type FrameFill, type StylePatch } from '../lib/frameBridge'
 import { isCanvasElement } from '../lib/drawing'
 import { SlotDraftRecovery } from './ComponentSection'
+import { DevModePanel } from './DevModePanel'
 import { FillSection } from './element/FillSection'
+import { Segmented, SegmentedItem } from './ui/segmented'
+import { isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
 
 /* the rail's filled buttons: a grey well, 28px, tall enough to hit on a phone */
 const fillBtn = 'h-7 rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep phone:min-h-10'
@@ -102,6 +105,7 @@ export function Inspector({
   /* what the frame actually renders at: a huge frame caps a large pick */
   const exportScale = fitExportScale(frame, exportSettings.scale)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [mode, setMode] = useState<'design' | 'dev'>('design')
   const [htmlCopy, setHtmlCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const copyTimer = useRef<number | null>(null)
@@ -122,6 +126,18 @@ export function Inspector({
     },
     [],
   )
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return
+      if (isTypingTarget(e.target) || isMenuTarget(e.target)) return
+      if (pressedKey(e) !== 'd') return
+      e.preventDefault()
+      setMode((prev) => (prev === 'design' ? 'dev' : 'design'))
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   async function copyHtml() {
     /* one timer only, so an older copy can't clear the newest tick early */
@@ -201,7 +217,22 @@ export function Inspector({
             frame's name does not bring it back until the rail opens it */}
         <PanelClose onClick={() => useStore.getState().closeProperties()} />
       </PanelHeader>
-      {frame.locked && (
+      <div className="border-b border-line-soft px-3 py-1.5">
+        <Segmented
+          value={mode}
+          onValueChange={(next) => setMode(next === 'dev' ? 'dev' : 'design')}
+          aria-label={t('inspector.modeToggle')}
+          className="w-full"
+        >
+          <SegmentedItem value="design" className="min-h-6 flex-1 py-1 text-center text-caption sm:flex-1">
+            {t('inspector.tabDesign')}
+          </SegmentedItem>
+          <SegmentedItem value="dev" className="min-h-6 flex-1 py-1 text-center text-caption sm:flex-1">
+            {t('inspector.tabDev')}
+          </SegmentedItem>
+        </Segmented>
+      </div>
+      {frame.locked && mode === 'design' && (
         <div className="flex items-center justify-between gap-2 border-b border-line-soft bg-sub py-1.5 pr-2 pl-3">
           <span
             className="flex min-w-0 items-center gap-1.5 text-label text-ink-soft"
@@ -219,166 +250,174 @@ export function Inspector({
           </Button>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <SlotDraftRecovery frameId={frame.id} />
-        <InspectorGroup title={t('inspector.groupDevelopment')}>
-          <FrameApprovalControl key={frame.id} frame={frame} hasUnsavedChanges={saveState === 'dirty'} />
-        </InspectorGroup>
-        {/* Reset the drafts together so a typed value never carries over to another frame. */}
-        <PropertyScrubContext.Provider key={frame.id} value={boxScrub}>
-          <InspectorGroup title={t('inspector.sectionPosition')}>
+      {mode === 'dev' ? (
+        <DevModePanel frame={frame} html={draft} />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <SlotDraftRecovery frameId={frame.id} />
+          <InspectorGroup title={t('inspector.groupDevelopment')}>
+            <FrameApprovalControl key={frame.id} frame={frame} hasUnsavedChanges={saveState === 'dirty'} />
+          </InspectorGroup>
+          {/* Reset the drafts together so a typed value never carries over to another frame. */}
+          <PropertyScrubContext.Provider key={frame.id} value={boxScrub}>
+            <InspectorGroup title={t('inspector.sectionPosition')}>
+              <div className="grid grid-cols-2 gap-1.5">
+                <NumberField
+                  label={t('inspector.xPosition')}
+                  prefix="X"
+                  unit="px"
+                  min={-Infinity}
+                  value={frame.x}
+                  className={boxField}
+                  onCommit={(x) => editBox({ x })}
+                />
+                <NumberField
+                  label={t('inspector.yPosition')}
+                  prefix="Y"
+                  unit="px"
+                  min={-Infinity}
+                  value={frame.y}
+                  className={boxField}
+                  onCommit={(y) => editBox({ y })}
+                />
+              </div>
+            </InspectorGroup>
+            <InspectorGroup
+              title={t('inspector.sectionLayout')}
+              action={<FrameSizeMenu frame={frame} onPick={(size) => commitMeta(size)} />}
+            >
+              <div className="grid grid-cols-2 gap-1.5">
+                <NumberField
+                  label={t('inspector.width')}
+                  prefix="W"
+                  unit="px"
+                  min={MIN_FRAME_SIZE}
+                  value={frame.width}
+                  className={boxField}
+                  onCommit={(width) => editBox({ width })}
+                />
+                <NumberField
+                  label={t('inspector.height')}
+                  prefix="H"
+                  unit="px"
+                  min={MIN_FRAME_SIZE}
+                  value={frame.height}
+                  className={boxField}
+                  onCommit={(height) => editBox({ height })}
+                />
+                <NumberField
+                  label={t('inspector.rotation')}
+                  prefix={<RotationIcon size="rail" />}
+                  unit="°"
+                  min={-Infinity}
+                  value={frame.rotation ?? 0}
+                  className={boxField}
+                  onCommit={(rotation) => editBox({ rotation: normalizeRotation(rotation) ?? 0 })}
+                />
+              </div>
+              <PrintDimensions frame={frame} />
+            </InspectorGroup>
+            {!frame.locked && !isCanvasElement(frame.html) && <FrameFillSection frame={frame} />}
+          </PropertyScrubContext.Provider>
+          <InspectorGroup title={t('inspector.groupExport')}>
             <div className="grid grid-cols-2 gap-1.5">
-              <NumberField
-                label={t('inspector.xPosition')}
-                prefix="X"
-                unit="px"
-                min={-Infinity}
-                value={frame.x}
-                className={boxField}
-                onCommit={(x) => editBox({ x })}
-              />
-              <NumberField
-                label={t('inspector.yPosition')}
-                prefix="Y"
-                unit="px"
-                min={-Infinity}
-                value={frame.y}
-                className={boxField}
-                onCommit={(y) => editBox({ y })}
-              />
+              <div className="col-span-2">
+                <ExportOptions value={exportSettings} onChange={setExportSettings} formats={FRAME_FORMATS} compact />
+              </div>
+              <Button
+                variant="bare"
+                className={cn(fillBtn, 'col-span-2 gap-1.5')}
+                title={exporting ? t('inspector.exportingTitle') : t('inspector.exportImageTitle')}
+                disabled={exporting}
+                aria-busy={exporting}
+                onClick={() => {
+                  trackExport(exportSettings.format, 1, 'inspector')
+                  if (exportSettings.format === 'pdf') void downloadFramesPdf(frame.canvasId, [frame])
+                  else void downloadFrameExport(frame, exportSettings.format, exportSettings.scale)
+                }}
+              >
+                {exporting ? <Spinner className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
+                {exporting ? t('inspector.exporting') : t('inspector.export')}
+              </Button>
+              <Button
+                variant="bare"
+                className={cn(fillBtn, 'col-span-2')}
+                title={t('inspector.copyPngTitle', { scale: formatExportScale(exportScale) })}
+                onClick={() => {
+                  trackPngCopy('frame', 'inspector')
+                  void copyFramePng(frame, exportSettings.scale)
+                }}
+              >
+                {t('inspector.copyPng')}
+              </Button>
+              <Button
+                variant="bare"
+                className={cn(fillBtn, 'col-span-2')}
+                title={t('inspector.copyImageUrlTitle')}
+                onClick={() => {
+                  navigator.clipboard
+                    .writeText(`${location.origin}/i/${frame.id}.png?scale=${exportScale}`)
+                    .then(() => {
+                      setCopiedUrl(true)
+                      window.setTimeout(() => setCopiedUrl(false), 1500)
+                    }, console.error)
+                }}
+              >
+                {copiedUrl ? t('common.copied') : t('inspector.copyImageUrl')}
+              </Button>
             </div>
           </InspectorGroup>
-          <InspectorGroup
-            title={t('inspector.sectionLayout')}
-            action={<FrameSizeMenu frame={frame} onPick={(size) => commitMeta(size)} />}
-          >
-            <div className="grid grid-cols-2 gap-1.5">
-              <NumberField
-                label={t('inspector.width')}
-                prefix="W"
-                unit="px"
-                min={MIN_FRAME_SIZE}
-                value={frame.width}
-                className={boxField}
-                onCommit={(width) => editBox({ width })}
-              />
-              <NumberField
-                label={t('inspector.height')}
-                prefix="H"
-                unit="px"
-                min={MIN_FRAME_SIZE}
-                value={frame.height}
-                className={boxField}
-                onCommit={(height) => editBox({ height })}
-              />
-              <NumberField
-                label={t('inspector.rotation')}
-                prefix={<RotationIcon size="rail" />}
-                unit="°"
-                min={-Infinity}
-                value={frame.rotation ?? 0}
-                className={boxField}
-                onCommit={(rotation) => editBox({ rotation: normalizeRotation(rotation) ?? 0 })}
-              />
-            </div>
-            <PrintDimensions frame={frame} />
-          </InspectorGroup>
-          {!frame.locked && !isCanvasElement(frame.html) && <FrameFillSection frame={frame} />}
-        </PropertyScrubContext.Provider>
-        <InspectorGroup title={t('inspector.groupExport')}>
-          <div className="grid grid-cols-2 gap-1.5">
-            <div className="col-span-2">
-              <ExportOptions value={exportSettings} onChange={setExportSettings} formats={FRAME_FORMATS} compact />
-            </div>
-            <Button
-              variant="bare"
-              className={cn(fillBtn, 'col-span-2 gap-1.5')}
-              title={exporting ? t('inspector.exportingTitle') : t('inspector.exportImageTitle')}
-              disabled={exporting}
-              aria-busy={exporting}
-              onClick={() => {
-                trackExport(exportSettings.format, 1, 'inspector')
-                if (exportSettings.format === 'pdf') void downloadFramesPdf(frame.canvasId, [frame])
-                else void downloadFrameExport(frame, exportSettings.format, exportSettings.scale)
-              }}
-            >
-              {exporting ? <Spinner className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
-              {exporting ? t('inspector.exporting') : t('inspector.export')}
-            </Button>
-            <Button
-              variant="bare"
-              className={cn(fillBtn, 'col-span-2')}
-              title={t('inspector.copyPngTitle', { scale: formatExportScale(exportScale) })}
-              onClick={() => {
-                trackPngCopy('frame', 'inspector')
-                void copyFramePng(frame, exportSettings.scale)
-              }}
-            >
-              {t('inspector.copyPng')}
-            </Button>
-            <Button
-              variant="bare"
-              className={cn(fillBtn, 'col-span-2')}
-              title={t('inspector.copyImageUrlTitle')}
-              onClick={() => {
-                navigator.clipboard.writeText(`${location.origin}/i/${frame.id}.png?scale=${exportScale}`).then(() => {
-                  setCopiedUrl(true)
-                  window.setTimeout(() => setCopiedUrl(false), 1500)
-                }, console.error)
-              }}
-            >
-              {copiedUrl ? t('common.copied') : t('inspector.copyImageUrl')}
-            </Button>
-          </div>
-        </InspectorGroup>
-        {/* a frame is its HTML: the editor is always there, last in the panel,
+          {/* a frame is its HTML: the editor is always there, last in the panel,
             so nobody has to find a toggle to see or change the code */}
-        <section className="flex min-h-0 flex-col">
-          <div className="border-b border-line-soft px-3 py-2">
-            <h3 className="mb-1.5 flex h-5 items-center text-label font-normal text-ink-soft">{t('inspector.code')}</h3>
-            {/* side by side at equal widths while both labels fit, else each on its own line */}
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                variant="bare"
-                className={cn(fillBtn, codeBtn)}
-                title={t('inspector.copyHtmlTitle')}
-                disabled={!htmlReady}
-                onClick={copyHtml}
-              >
-                <CopyIcon className="size-3.5" />
-                {htmlCopy === 'copied' ? t('common.copied') : t('common.copy')}
-              </Button>
-              <Button
-                variant="bare"
-                className={cn(fillBtn, codeBtn)}
-                title={t('inspector.exportHtmlTitle')}
-                onClick={() => downloadFrameHtml(frame, draft)}
-              >
-                <DownloadIcon className="size-3.5" />
-                {t('inspector.saveHtml')}
-              </Button>
+          <section className="flex min-h-0 flex-col">
+            <div className="border-b border-line-soft px-3 py-2">
+              <h3 className="mb-1.5 flex h-5 items-center text-label font-normal text-ink-soft">
+                {t('inspector.code')}
+              </h3>
+              {/* side by side at equal widths while both labels fit, else each on its own line */}
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  variant="bare"
+                  className={cn(fillBtn, codeBtn)}
+                  title={t('inspector.copyHtmlTitle')}
+                  disabled={!htmlReady}
+                  onClick={copyHtml}
+                >
+                  <CopyIcon className="size-3.5" />
+                  {htmlCopy === 'copied' ? t('common.copied') : t('common.copy')}
+                </Button>
+                <Button
+                  variant="bare"
+                  className={cn(fillBtn, codeBtn)}
+                  title={t('inspector.exportHtmlTitle')}
+                  onClick={() => downloadFrameHtml(frame, draft)}
+                >
+                  <DownloadIcon className="size-3.5" />
+                  {t('inspector.saveHtml')}
+                </Button>
+              </div>
+              {htmlCopy === 'failed' && (
+                <p className="pt-2 text-caption text-accent-ink">{t('inspector.copyHtmlFailed')}</p>
+              )}
             </div>
-            {htmlCopy === 'failed' && (
-              <p className="pt-2 text-caption text-accent-ink">{t('inspector.copyHtmlFailed')}</p>
-            )}
-          </div>
-          <div className="relative flex min-h-0 flex-col">
-            <Textarea
-              ref={textareaRef}
-              aria-label={t('inspector.editHtml')}
-              variant="code"
-              className="h-[320px] flex-none phone:h-auto phone:min-h-[160px] phone:flex-1"
-              value={htmlReady ? draft : ''}
-              readOnly={!htmlReady}
-              spellCheck={false}
-              placeholder={htmlReady ? '<!doctype html>…' : t('stage.pageLoading')}
-              onChange={(e) => onHtmlChange(e.target.value)}
-              onFocus={() => setEditing(true)}
-              onBlur={() => setEditing(false)}
-            />
-          </div>
-        </section>
-      </div>
+            <div className="relative flex min-h-0 flex-col">
+              <Textarea
+                ref={textareaRef}
+                aria-label={t('inspector.editHtml')}
+                variant="code"
+                className="h-[320px] flex-none phone:h-auto phone:min-h-[160px] phone:flex-1"
+                value={htmlReady ? draft : ''}
+                readOnly={!htmlReady}
+                spellCheck={false}
+                placeholder={htmlReady ? '<!doctype html>…' : t('stage.pageLoading')}
+                onChange={(e) => onHtmlChange(e.target.value)}
+                onFocus={() => setEditing(true)}
+                onBlur={() => setEditing(false)}
+              />
+            </div>
+          </section>
+        </div>
+      )}
       <footer className="flex flex-none items-center justify-between gap-2 border-t border-line-soft py-2 pr-2 pl-3">
         <span className="min-w-0 truncate text-caption text-ink-faint">
           {saveState === 'dirty'
