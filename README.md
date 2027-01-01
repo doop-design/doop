@@ -981,9 +981,9 @@ Steering happens at three layers (the same architecture paper.design uses, plus 
    with `set_status`, and point out HTML that arrived escaped; open human feedback rides along too.
 
 `get_guide` has one topic, `doop-instructions`, covering human feedback, the design brief, images,
-style guides and memory, redesigns, prototypes and exporting; extensions such as Linear add their
-own lines. The built-in Doop Agent gets the same text in its system prompt and most of the same
-tools; `tests/agentToolParity.test.ts` lists the MCP tools it does not have yet.
+style guides and memory, redesigns, prototypes and exporting. The built-in Doop Agent gets the same
+text in its system prompt and most of the same tools; `tests/agentToolParity.test.ts` lists the MCP
+tools it does not have yet.
 
 ### MCP tools
 

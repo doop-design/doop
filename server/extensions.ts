@@ -137,7 +137,7 @@ export interface ServerExtension {
   agentConnectionEvent?: string
   /** tools offered to every connected MCP agent */
   registerMcpTools?(server: McpServer, helpers: McpToolHelpers): void
-  /** bullet lines for the agent guide (get_guide) describing the tools */
+  /** @deprecated Ignored by get_guide; kept until optional add-ons drop it. */
   mcpGuideLines?: string[]
   /** run this integration's automation pull step; resolves to the run
    *  summary line ("3 new frames (9 already here)"), or to a result that

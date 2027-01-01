@@ -17,11 +17,6 @@ import { text, err } from '../responses.ts'
 import { searches } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
-/** What this server's integrations add to the main guide. */
-function extensionGuideLines(): string[] {
-  return extensions.flatMap((extension) => extension.mcpGuideLines ?? [])
-}
-
 export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): void {
   const { ownerId, roleOn, withRepoCardsNotice } = ctx
 
@@ -40,7 +35,7 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
       },
     },
     async ({ topic }) => {
-      const guide = guideFor(topic, extensionGuideLines())
+      const guide = guideFor(topic)
       if (topic !== 'export') return text(guide)
       const downloads = extensions.flatMap(({ publicFrameExport: file }) =>
         file ? [`format "${file.format}": ${file.description}`] : [],

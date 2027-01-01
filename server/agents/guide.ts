@@ -946,9 +946,6 @@ A design for print is a frame at its paper size plus the bleed, CMYK colors, and
 `,
 }
 
-/** One topic's text; the main guide takes the integrations this server has as a closing section. */
-export function guideFor(topic: GuideTopic, integrationLines: readonly string[] = []): string {
-  if (topic !== 'doop-instructions') return TOPIC_TEXT[topic]
-  if (!integrationLines.length) return DOOP_GUIDE
-  return `${DOOP_GUIDE}\n## Integrations on this server\n\n${integrationLines.join('\n')}\n`
+export function guideFor(topic: GuideTopic): string {
+  return topic === 'doop-instructions' ? DOOP_GUIDE : TOPIC_TEXT[topic]
 }
