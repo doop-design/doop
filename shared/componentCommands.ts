@@ -847,7 +847,7 @@ function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
           : 'find text is not in the template — read it with get_component. find + replace works on the template markup only; CSS is replaced whole through css',
       )
     if (count > 1) fail(`find text occurs ${count} times — include more context so it matches once`)
-    const html = def.template.replace(input.find, input.replace ?? '')
+    const html = def.template.replace(input.find, () => input.replace ?? '')
     if (newInlineData(html, def.template).length) fail('A replacement cannot add base64 data. Use an asset URL.')
     return slotsAsEdited(html, def.template)
   }

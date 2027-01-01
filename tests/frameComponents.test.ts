@@ -105,6 +105,14 @@ it('makes, changes, deletes and brings one back, and tells the room', async () =
   expect(JSON.stringify(sent)).toContain('made “Card” a component')
 })
 
+it('inserts find/replace text literally, including dollar-sign sequences', async () => {
+  const frame = screen()
+  await make(frame)
+  const { component } = await update({ find: 'Title', replace: 'Cost $& or $$' })
+  expect(component.template).toContain('>Cost $&amp; or $$</h2>')
+  expect(component.template).not.toContain('Cost Title')
+})
+
 it('makes one of markup, on the Components page there is by then', async () => {
   const from = { kind: 'html', name: 'Long', html: '<b class="long">Long</b>', css: '.long{color:red}.gone{}' } as const
   const own = { ...ids, components: ['clong00001'], frames: ['framelong1'], page: 'page-long' }
