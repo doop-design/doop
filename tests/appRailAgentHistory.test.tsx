@@ -103,8 +103,18 @@ it('keeps agent remove buttons tabbable and refetches canvases after clearing hi
 
   const removeAlpha = container.querySelector<HTMLButtonElement>('button[aria-label="Remove Alpha from history"]')!
   expect(removeAlpha).toBeTruthy()
-  expect(removeAlpha.className.split(/\s+/)).not.toContain('hidden')
+  const removeClasses = removeAlpha.className.split(/\s+/)
+  expect(removeClasses).not.toContain('hidden')
+  expect(removeClasses).toContain('cursor-pointer')
+  expect(removeClasses).toContain('relative')
+  expect(removeClasses).toContain('z-10')
   expect(removeAlpha.tabIndex).toBeGreaterThanOrEqual(0)
+
+  const timestamp = removeAlpha.parentElement?.querySelector('span')
+  expect(timestamp).toBeTruthy()
+  const timestampClasses = timestamp!.className.split(/\s+/)
+  expect(timestampClasses).toContain('pointer-events-none')
+  expect(timestampClasses).toContain('select-none')
 
   const canvasReadsBefore = mocks.call.mock.calls.filter(([key]) => key === 'GET /api/canvases').length
 

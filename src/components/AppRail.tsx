@@ -568,7 +568,7 @@ export function AppRail({
                   <Dot size="sm" className="bg-success" title={t('rail.workingNow')} />
                 ) : (
                   <span className="grid items-center justify-items-end">
-                    <span className="col-start-1 row-start-1 text-caption text-ink-faint transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 max-md:hidden">
+                    <span className="pointer-events-none col-start-1 row-start-1 select-none text-caption text-ink-faint transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 max-md:hidden">
                       {a.lastAt > 0 ? timeAgo(a.lastAt) : ''}
                     </span>
                     <IconButton
@@ -579,7 +579,7 @@ export function AppRail({
                         if (!clearAgent.isPending) clearAgent.mutate(a.name)
                       }}
                       aria-label={t('rail.removeAgent', { name: a.name })}
-                      className="col-start-1 row-start-1 size-5 rounded-tag text-ink-faint opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+                      className="relative z-10 col-start-1 row-start-1 size-5 rounded-tag text-ink-faint opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
                     >
                       <XIcon width={12} height={12} />
                     </IconButton>
