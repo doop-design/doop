@@ -206,7 +206,7 @@ it('deletes what an account made for itself, while a canvas it shared goes on', 
   /* a run of it with its card at work: the test server has no model to start one */
   await server.sql(
     `insert into tasks (id, canvas_id, agent_name, color, status, started_at, queued_by, queued_by_user_id, pipeline, stage)
-     values ('left-card', '${shared}', 'Doop', '#0177d3', 'Review it', 1, 'Weekly', '${leavingId}', 'ux', 0)`,
+     values ('left-card', '${shared}', 'Doop', '#0177d3', 'Review it', ${Date.now()}, 'Weekly', '${leavingId}', 'ux', 0)`,
   )
   const state = { stepIndex: 0, steps: automation.steps, taskId: 'left-card', sources: [], links: [], summaries: [] }
   await server.sql(
