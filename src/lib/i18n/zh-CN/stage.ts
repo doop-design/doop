@@ -211,7 +211,7 @@ export const stage: Catalog['stage'] = {
   replyTo: '回复 {name}',
   markResolved: '将此讨论标为已解决',
   resolveFailed: '无法解决评论。请重试。',
-  commentFailed: '评论未发送，请重新输入。',
+  commentFailed: '评论未发送，内容已保留，请重试。',
   editNotSaved: '其他人更改了此画框，你最后的更改未保存。',
   textReplaced: '其他人在你输入时更改了此文字，已保留你的版本。',
   undoTextChanged: '此文字之后已被更改，无法撤销该步骤。',

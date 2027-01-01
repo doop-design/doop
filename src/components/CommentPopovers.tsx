@@ -12,9 +12,10 @@ import { createPortal } from 'react-dom'
 import { colorFor, type ElementComment } from '../../shared/types'
 import { DEFAULT_ROLE_NAME } from '../../shared/agents'
 import { canEditComment } from '../../shared/comments'
-import { api, ApiError } from '../lib/api'
+import { api, ApiError, errorMessage } from '../lib/api'
 import { authClient } from '../lib/auth'
 import { useCommentReply, type PostReply } from '../hooks/use-comment-reply'
+import { useNewComment } from '../hooks/use-new-comment'
 import { useRoster } from '../hooks/use-roster'
 import { cn } from '@/lib/utils'
 import { canCommentOpenCanvas, canEditOpenCanvas, useStore } from '../lib/store'
@@ -34,6 +35,7 @@ import { useSkillMenu } from './SkillMenu'
 import { useT, type Translate } from '../lib/i18n'
 import { usePointerGesture } from './stage/usePointerGesture'
 import { CommentThreadLayer } from './FrameLabelLayer'
+import { isResidentLimit } from './TeamAllowance'
 
 export const PIN_SCALE = '-translate-x-1/2 -translate-y-1/2 [scale:calc(1/var(--zoom,1))]'
 
@@ -356,25 +358,36 @@ export function CommentPin({
   )
 }
 
+/** Stays open until the comment is posted, so a refused one can be sent again. */
 export function CommentComposer({
-  onSubmit,
-  onCancel,
-  initialText = '',
+  onPost,
+  onClose,
+  onNotice = (message) => useStore.getState().pushNotice(message),
   placeholder,
 }: {
   /** `mentions`: the people picked from the @ list (server/canvas/canvasPeople.ts) */
-  onSubmit: (text: string, mentions: string[]) => void
-  onCancel: () => void
-  initialText?: string
+  onPost: PostReply
+  onClose: () => void
+  onNotice?: (message: string) => void
   placeholder?: string
 }) {
   const t = useT()
-  const [text, setText] = useState(initialText)
+  async function post(text: string, picked: string[]) {
+    try {
+      await onPost(text, picked)
+    } catch (err) {
+      /* the wall explains a hit limit */
+      if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
+      else onNotice(errorMessage(err, t('stage.commentFailed')))
+      throw err
+    }
+  }
+  const { reply: text, onChange: setText, onSend, persistedPicks, sending } = useNewComment(post, onClose)
   const taRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => taRef.current?.focus(), [])
   /* Keyboard activation and links open a thread without an outside press.
      Only the mounted composer needs to watch for that change. */
-  const cancel = useEffectEvent(onCancel)
+  const cancel = useEffectEvent(onClose)
   useEffect(
     () =>
       useStore.subscribe((s, prev) => {
@@ -382,8 +395,8 @@ export function CommentComposer({
       }),
     [],
   )
-  const mentions = useMentionPicker({ value: text, onChange: setText, fieldRef: taRef })
-  const send = () => text.trim() && onSubmit(text, mentions.picked(text))
+  const mentions = useMentionPicker({ value: text, onChange: setText, fieldRef: taRef, persistedPicks })
+  const send = () => void onSend(mentions.picked(text))
   const canvasId = useStore((s) => s.canvas?.id)
   const skillMenu = useSkillMenu({ from: canvasId ? { canvasId } : undefined, text, setText, inputRef: taRef })
   /* @mention a resident agent to route the comment to it; without one the
@@ -394,12 +407,13 @@ export function CommentComposer({
   return (
     <div className="w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
       <div className="relative">
-        {skillMenu.menu}
+        {!sending && skillMenu.menu}
         <Textarea
           ref={taRef}
           variant="bare"
           className="min-h-[58px] desktop:text-body"
           value={text}
+          readOnly={sending}
           placeholder={placeholder ?? t('stage.commentOnElement')}
           {...skillMenu.inputProps}
           {...mentions.fieldProps}
@@ -412,14 +426,14 @@ export function CommentComposer({
             mentions.onCaret(e)
           }}
           onKeyDown={(e) => {
-            if (skillMenu.onKeyDown(e) || mentions.onKeyDown(e)) return
+            if (!sending && (skillMenu.onKeyDown(e) || mentions.onKeyDown(e))) return
             /* keys that finish an IME composition belong to it */
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send()
-            if (e.key === 'Escape') onCancel()
+            if (e.key === 'Escape') onClose()
           }}
         />
-        {mentions.list}
+        {!sending && mentions.list}
       </div>
       {!mentioned && canAskAgents && (
         /* Leave room inside the scrollport for the pills' shadow outlines and focus rings. */
@@ -431,7 +445,8 @@ export function CommentComposer({
               size="pill"
               className="border-dashed px-2 font-semibold text-ink-soft hover:border-brand hover:bg-transparent hover:text-brand"
               title={`${role.name} — ${role.blurb}`}
-              onClick={() => setText((current) => (current ? current.replace(/\s*$/, ' ') : '') + `@${role.id} `)}
+              disabled={sending}
+              onClick={() => setText((text ? text.replace(/\s*$/, ' ') : '') + `@${role.id} `)}
             >
               <RoleMark role={role} size={13} /> @{role.id}
             </Button>
@@ -449,10 +464,10 @@ export function CommentComposer({
           variant="solid"
           size="pill"
           className="px-3.5 py-[5px] text-label/4"
-          disabled={!text.trim()}
+          disabled={!text.trim() || sending}
           onClick={send}
         >
-          {t('stage.post')}
+          {sending ? t('stage.posting') : t('stage.post')}
         </Button>
       </div>
     </div>

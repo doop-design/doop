@@ -152,10 +152,8 @@ export function PrototypeComments({
     })
   }
 
-  function submit(text: string, mentions: string[]) {
-    if (!compose) return
-    const { hit, point } = compose
-    api
+  function post({ hit, point }: Compose, text: string, mentions: string[]) {
+    return api
       .addComment(frame.id, {
         selector: hit.selector,
         ...(hit.elementId ? { elementId: hit.elementId } : {}),
@@ -167,11 +165,6 @@ export function PrototypeComments({
         elementOrigin: { x: hit.rect.x, y: hit.rect.y },
       })
       .then(() => posthog.capture('element_comment_created', { via: 'prototype' }))
-      .catch((err: unknown) => {
-        if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-        else onNotice(errorMessage(err, t('stage.commentFailed')))
-      })
-    setCompose(null)
   }
 
   const world: CSSProperties & Record<'--zoom', number> = {
@@ -257,8 +250,9 @@ export function PrototypeComments({
         <ComposerPortal layer={threadLayer} at={compose.at}>
           <CommentComposer
             placeholder={compose.hit.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined}
-            onSubmit={submit}
-            onCancel={() => setCompose(null)}
+            onPost={(text, mentions) => post(compose, text, mentions)}
+            onClose={() => setCompose(null)}
+            onNotice={onNotice}
           />
         </ComposerPortal>
       )}

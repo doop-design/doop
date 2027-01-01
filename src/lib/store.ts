@@ -43,6 +43,9 @@ export interface CommentReplyDraft {
   failed?: boolean
 }
 
+/** Starts the draft id of a comment that has no thread yet. */
+export const NEW_COMMENT = 'new:'
+
 const EMPTY_COMMENT_REPLY_DRAFT: CommentReplyDraft = { text: '', mentions: [] }
 
 /** Keep send status across composer unmounts. */
@@ -404,7 +407,9 @@ function withComments(state: State, comments: ElementComment[]) {
   return {
     comments,
     openCommentThreadId: open && live(open) ? open : null,
-    commentReplyDrafts: Object.fromEntries(Object.entries(state.commentReplyDrafts).filter(([id]) => live(id))),
+    commentReplyDrafts: Object.fromEntries(
+      Object.entries(state.commentReplyDrafts).filter(([id]) => id.startsWith(NEW_COMMENT) || live(id)),
+    ),
   }
 }
 

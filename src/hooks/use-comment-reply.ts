@@ -7,22 +7,23 @@ export type PostReply = (text: string, mentions: string[]) => Promise<unknown>
 
 /** A pinned reply outlives its popover, including a pending send and the IDs
  * behind names picked from the mention list. */
-export function useCommentReply({ id, canvasId }: ElementComment, post: PostReply) {
+export function useCommentReply({ id, canvasId }: Pick<ElementComment, 'id' | 'canvasId'>, post: PostReply) {
   const draft = useStore((s) => s.commentReplyDrafts[id])
   const update = (change: (current: CommentReplyDraft) => CommentReplyDraft) =>
     useStore.getState().updateCommentReplyDraft(canvasId, id, change)
 
-  async function onSend(mentions: string[]) {
+  /** Whether the server has it. */
+  async function onSend(mentions: string[]): Promise<boolean> {
     const state = useStore.getState()
     const current = state.commentReplyDrafts[id]
-    if (state.canvas?.id !== canvasId || !current?.text.trim() || current.sending) return
+    if (state.canvas?.id !== canvasId || !current?.text.trim() || current.sending) return false
     const pending = { ...current, sending: Symbol(), failed: false }
     update(() => pending)
     try {
       await post(pending.text, mentions)
     } catch {
       update((d) => (d.sending === pending.sending ? { ...d, sending: undefined, failed: true } : d))
-      return
+      return false
     }
     /* The author can keep typing while the request is in flight. Only clear
        the exact draft we sent, and never touch a later request. */
@@ -30,6 +31,7 @@ export function useCommentReply({ id, canvasId }: ElementComment, post: PostRepl
       if (d.sending !== pending.sending) return d
       return d === pending ? { text: '', mentions: [] } : { ...d, sending: undefined }
     })
+    return true
   }
 
   return {

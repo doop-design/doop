@@ -8,6 +8,9 @@ page: [INDEX.md](INDEX.md).
 
 - Only one pin is open at a time. An outside click, Escape or another pin closes it. A pan leaves it open.
   Unsent replies and picked mentions stay in memory while the canvas is open and the thread is unresolved.
+- The box of a new comment (`CommentComposer`, on the canvas, a frame or a prototype screen) closes once the server has
+  the comment. A refused text stays in it. If the box was left meanwhile, the next one opened on the canvas starts with
+  that text (`src/hooks/use-new-comment.ts`). A text nobody posted goes with its box. Tests: `commentComposer.test.tsx`.
 - Hover or focus a pin to preview its comment. The preview and open thread share an author color adjusted for contrast.
 - Edit your own message in an open pin (`CommentThread`, `PATCH /api/comments/:id`). Save or Ctrl/Cmd+Enter
   corrects it, Escape cancels. The server requires comment access and the author's account. Agent requests and
