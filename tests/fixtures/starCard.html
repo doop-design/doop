@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: var(--paper);
+      }
+      #root {
+        display: flex;
+        justify-content: flex-end;
+        align-items: flex-end;
+        min-height: 100vh;
+        box-sizing: border-box;
+        padding: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { StarCardView } from '/src/components/StarCard.tsx'
+      import { isLocale, setLocale } from '/src/lib/i18n/index.ts'
+      import '/src/styles.css'
+
+      const requested = new URLSearchParams(location.search).get('locale')
+      if (isLocale(requested)) setLocale(requested)
+
+      createRoot(document.getElementById('root')).render(
+        React.createElement(StarCardView, { onLater: () => {}, onDismiss: () => {} }),
+      )
+    </script>
+  </body>
+</html>

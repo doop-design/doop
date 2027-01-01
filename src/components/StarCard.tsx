@@ -73,30 +73,41 @@ export function StarCardView({ onStar, onLater, onDismiss, className }: StarCard
       aria-labelledby="star-card-title"
       aria-describedby="star-card-body"
       className={cn(
-        'flex w-[300px] flex-col gap-3 rounded-panel bg-surface px-5 pt-4 pb-5 shadow-pop animate-[chip-in_0.2s_ease]',
+        'flex w-fit min-w-[min(300px,calc(100vw-32px))] max-w-[min(400px,calc(100vw-32px))] flex-col gap-3 rounded-panel bg-surface px-5 pt-4 pb-5 shadow-pop animate-[chip-in_0.2s_ease]',
         className,
       )}
     >
-      <header className="flex items-center justify-between">
-        <h2 id="star-card-title" className="flex items-center gap-2 text-lead font-semibold text-ink">
-          <StarIcon size="button" className="fill-warning text-warning-ink" aria-hidden />
+      <header className="flex items-center justify-between gap-2">
+        <h2 id="star-card-title" className="flex min-w-0 items-center gap-2 text-lead font-semibold text-ink">
+          <StarIcon size="button" className="shrink-0 fill-warning text-warning-ink" aria-hidden />
           {t('shell.starTitle')}
         </h2>
-        <IconButton size="sm" className="-mr-1" aria-label={t('shell.starDismiss')} onClick={onDismiss}>
+        <IconButton size="sm" className="-mr-1 shrink-0" aria-label={t('shell.starDismiss')} onClick={onDismiss}>
           <XIcon size="rail" />
         </IconButton>
       </header>
-      <p id="star-card-body" className="text-pretty text-body text-ink-soft">
+      {/* w-0 min-w-full stops the prose from inflating w-fit past 300px in shorter locales */}
+      <p id="star-card-body" className="w-0 min-w-full text-pretty text-body text-ink-soft">
         {t('shell.starBody')}
       </p>
-      <div className="flex gap-2">
-        <Button asChild variant="primary" size="md" className="flex-1 justify-center">
+      <div className="flex flex-wrap gap-2">
+        <Button
+          asChild
+          variant="primary"
+          size="md"
+          className="min-w-0 max-w-full grow-[999] shrink basis-auto justify-center whitespace-normal text-center"
+        >
           <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" onClick={onStar}>
             <StarIcon size="rail" aria-hidden />
             {t('shell.starAction')}
           </a>
         </Button>
-        <Button variant="default" size="md" onClick={onLater}>
+        <Button
+          variant="default"
+          size="md"
+          className="min-w-0 max-w-full grow shrink basis-auto justify-center whitespace-normal text-center"
+          onClick={onLater}
+        >
           {t('shell.starLater')}
         </Button>
       </div>
