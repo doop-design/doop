@@ -13,7 +13,7 @@ import { pushAll } from '../pushAll.ts'
 import type { Revision, EngineContext, InstanceState } from './context.ts'
 import { readMarker, clean, comparableOverrides, TAG_NAME, mergeInto, pruneOverrides } from './overrides.ts'
 import { parseHtmlFragment } from './parsers.ts'
-import { nestedInstanceId, renderInstance } from './render.ts'
+import { nestedInstanceId, renderInstance, rootDataAttr } from './render.ts'
 import { fragmentIn } from './tableMarkup.ts'
 import { templateRootShared, type PartInfo, partsOfShared } from './templates.ts'
 import {
@@ -178,12 +178,12 @@ function diffAttrs(
     const before = attrOf(base, name)
     const after = attrOf(incoming, name)
     if (before === after) continue
-    const enumProp =
-      isRoot && name.startsWith('data-')
-        ? def.props.find((prop) => prop.type === 'enum' && `data-${prop.name}` === name)
-        : undefined
-    if (enumProp && after !== undefined) (state.props ??= {})[enumProp.name] = after
-    else if (info?.attrProps.has(name) && after !== undefined) (state.props ??= {})[info.attrProps.get(name)!] = after
+    const rootAttrProp =
+      isRoot && name.startsWith('data-') ? def.props.find((prop) => rootDataAttr(prop) === name) : undefined
+    const boundProp = info?.attrProps.get(name)
+    if (rootAttrProp && (!boundProp || boundProp === rootAttrProp.name)) {
+      if (after !== undefined) (state.props ??= {})[rootAttrProp.name] = after
+    } else if (boundProp && after !== undefined) (state.props ??= {})[boundProp] = after
     else (into.attrs ??= {})[name] = after ?? null
   }
 }

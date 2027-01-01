@@ -745,7 +745,9 @@ function reportUnmatchedCss(store: ComponentCommandStore, def: ComponentDef, css
       message: `the CSS for “${def.name}” could not be read past: ${unread}. Rules from there on may be missing or wrong. Look for a quote, brace, bracket or comment that is not closed or not escaped, or text outside a rule; get_component shows the CSS as stored.`,
     })
   }
-  const variants = def.props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
+  const variants = def.props
+    .filter((prop) => prop.type === 'enum' || prop.type === 'boolean')
+    .map((prop) => `data-${prop.name}`)
   const { kept, dropped } = sortUnmatched(unmatchedSelectors(css, main.el, variants), main.el, variants)
   const listed = (selectors: string[]) => {
     const more = selectors.length - MAX_SELECTORS_NAMED

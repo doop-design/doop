@@ -34,6 +34,20 @@ export const WEB_FONTS: readonly WebFont[] = [
     category: 'sans',
     axes: 'ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900',
   },
+  { family: 'Onest', category: 'sans', axes: UPRIGHT },
+  { family: 'Geologica', category: 'sans', axes: UPRIGHT },
+  { family: 'PT Sans', category: 'sans', axes: 'ital,wght@0,400;0,700;1,400;1,700' },
+  { family: 'Golos Text', category: 'sans', axes: 'wght@400..900' },
+  { family: 'Unbounded', category: 'sans', axes: 'wght@200..900' },
+  { family: 'Montserrat', category: 'sans', axes: VARIABLE },
+  { family: 'Raleway', category: 'sans', axes: VARIABLE },
+  { family: 'Rubik', category: 'sans', axes: 'ital,wght@0,300..900;1,300..900' },
+  { family: 'Source Sans 3', category: 'sans', axes: 'ital,wght@0,200..900;1,200..900' },
+  { family: 'IBM Plex Sans', category: 'sans', axes: 'ital,wdth,wght@0,75..100,100..700;1,75..100,100..700' },
+  { family: 'Bricolage Grotesque', category: 'sans', axes: 'opsz,wdth,wght@12..96,75..100,200..800' },
+  { family: 'Syne', category: 'sans', axes: 'wght@400..800' },
+  { family: 'Oswald', category: 'sans', axes: 'wght@200..700' },
+  { family: 'Caveat', category: 'sans', axes: 'wght@400..700' },
   { family: 'Playfair Display', category: 'serif', axes: 'ital,wght@0,400..900;1,400..900' },
   { family: 'Lora', category: 'serif', axes: 'ital,wght@0,400..700;1,400..700' },
   {
@@ -44,6 +58,8 @@ export const WEB_FONTS: readonly WebFont[] = [
   { family: 'Source Serif 4', category: 'serif', axes: 'ital,opsz,wght@0,8..60,200..900;1,8..60,200..900' },
   { family: 'Fraunces', category: 'serif', axes: 'ital,opsz,wght@0,9..144,100..900;1,9..144,100..900' },
   { family: 'EB Garamond', category: 'serif', axes: 'ital,wght@0,400..800;1,400..800' },
+  { family: 'PT Serif', category: 'serif', axes: 'ital,wght@0,400;0,700;1,400;1,700' },
+  { family: 'Instrument Serif', category: 'serif', axes: 'ital@0;1' },
   { family: 'JetBrains Mono', category: 'mono', axes: 'ital,wght@0,100..800;1,100..800' },
   {
     family: 'IBM Plex Mono',
@@ -52,6 +68,7 @@ export const WEB_FONTS: readonly WebFont[] = [
   },
   { family: 'Geist Mono', category: 'mono', axes: UPRIGHT },
   { family: 'Fira Code', category: 'mono', axes: 'wght@300..700' },
+  { family: 'PT Mono', category: 'mono', axes: 'wght@400' },
 ]
 
 const GENERIC: Record<WebFontCategory, string> = { sans: 'sans-serif', serif: 'serif', mono: 'monospace' }
@@ -59,6 +76,26 @@ const GENERIC: Record<WebFontCategory, string> = { sans: 'sans-serif', serif: 's
 export function webFontByFamily(family: string): WebFont | undefined {
   const key = family.trim().toLowerCase()
   return WEB_FONTS.find((font) => font.family.toLowerCase() === key)
+}
+
+const STACK_ITEM_RE = /(?:[^,"']+|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')+/g
+
+function unquoteFamily(raw: string): string {
+  const trimmed = raw.trim()
+  const quoted =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  const unquoted = quoted ? trimmed.slice(1, -1).replace(/\\(.)/g, '$1') : trimmed
+  return unquoted.trim().replace(/\s+/g, ' ')
+}
+
+/** Resolves a family name or CSS `font-family` stack to its first matching roster entry. */
+export function resolveWebFont(family: string): WebFont | undefined {
+  for (const match of decodeQuotes(family).matchAll(STACK_ITEM_RE)) {
+    const found = webFontByFamily(unquoteFamily(match[0]))
+    if (found) return found
+  }
+  return undefined
 }
 
 /** A stack to write into `font-family`: the family, then its generic. */

@@ -7,6 +7,7 @@ import {
   USE_TAG,
   conditionHolds,
   isDeleted,
+  isPropName,
   renderRevOf,
   parseBindings,
   parseCondition,
@@ -14,10 +15,11 @@ import {
   serializeStyle,
   stableJson,
   type ComponentDef,
+  type ComponentProp,
   type InstanceOverrides,
   type PartOverride,
 } from '../components.ts'
-import { DOOP_ATTR } from '../doopAttrs.ts'
+import { DOOP_ATTR, DOOP_ATTR_PREFIX } from '../doopAttrs.ts'
 import { newElementId } from '../elementId.ts'
 import { opaqueRanges } from '../htmlTokens.ts'
 import { type Revision, type EngineContext, UnrenderableUse } from './context.ts'
@@ -25,7 +27,7 @@ import { reviveLostUses } from './lostUses.ts'
 import { TAG_NAME, persistedParts } from './overrides.ts'
 import { parseHtmlFragment } from './parsers.ts'
 import { setChildrenFromHtml } from './tableMarkup.ts'
-import { parseTemplateRoot } from './templates.ts'
+import { parseTemplateRoot, templateRootShared } from './templates.ts'
 import {
   type Element,
   type ChildNode,
@@ -212,15 +214,37 @@ function nestedIdOf(options: RenderOptions, outerKey: string | undefined): strin
   return nestedInstanceId(options.ownerId, `#${keyless.count++}`)
 }
 
+export function rootDataAttr(prop: ComponentProp): string | undefined {
+  if (prop.type !== 'enum' && prop.type !== 'boolean') return undefined
+  if (!isPropName(prop.name)) return undefined
+  const attr = `data-${prop.name}`
+  return attr.startsWith(DOOP_ATTR_PREFIX) ? undefined : attr
+}
+
+function rootAttrBoundToOther(def: Revision, attr: string, propName: string): boolean {
+  const templateRoot = templateRootShared(def.template)
+  if (!templateRoot) return false
+  const raw = attrOf(templateRoot, DOOP_ATTR.prop)
+  if (!raw) return false
+  return parseBindings(raw, templateRoot.tagName).some(
+    (binding) => binding.target === attr && binding.prop !== propName,
+  )
+}
+
 function markRoot(root: Element, def: Revision, instanceId: string, overrides: InstanceOverrides) {
   setAttr(root, DOOP_ATTR.instance, def.id)
   /* CSS-only changes leave the instance's markup revision unchanged. */
   setAttr(root, DOOP_ATTR.rev, String(renderRevOf(def)))
   setAttr(root, DOOP_ATTR.id, instanceId)
   for (const prop of def.props) {
-    if (prop.type !== 'enum') continue
+    const attr = rootDataAttr(prop)
+    if (!attr || rootAttrBoundToOther(def, attr, prop.name)) continue
     const value = propValue(def, overrides, prop.name)
-    if (value !== undefined) setAttr(root, `data-${prop.name}`, value)
+    if (prop.type === 'enum') {
+      if (value !== undefined) setAttr(root, attr, value)
+    } else {
+      setAttr(root, attr, conditionHolds({ prop: prop.name, negate: false }, value) ? 'true' : 'false')
+    }
   }
   const props = overrides.props ?? {}
   setAttr(root, DOOP_ATTR.props, Object.keys(props).length ? stableJson(props) : null)

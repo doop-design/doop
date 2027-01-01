@@ -315,7 +315,10 @@ export function parseCondition(value: string): Condition | null {
 }
 
 export function conditionHolds(condition: Condition, value: string | undefined): boolean {
-  const holds = condition.equals !== undefined ? value === condition.equals : value !== undefined && value !== 'false'
+  const holds =
+    condition.equals !== undefined
+      ? value === condition.equals
+      : value !== undefined && value !== 'false' && value.trim() !== ''
   return condition.negate ? !holds : holds
 }
 
