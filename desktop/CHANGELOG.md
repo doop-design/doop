@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.18.0](https://github.com/doop-design/doop/compare/desktop-v0.17.1...desktop-v0.18.0) (2027-01-01)
+
+
+### Features
+
+* **canvas:** add optional actors and shared component editing ([0a0ba73](https://github.com/doop-design/doop/commit/0a0ba731178f94cd791ebab5781793b0e53d6b0e))
+
+
+### Bug Fixes
+
+* **desktop:** zoom the canvas with a touchpad pinch on Linux ([#1254](https://github.com/doop-design/doop/issues/1254)) ([26ac32b](https://github.com/doop-design/doop/commit/26ac32b0a039c2dad2d96a3b22a7d81ee216a05e))
+
 ## [0.17.1](https://github.com/doop-design/doop/compare/desktop-v0.17.0...desktop-v0.17.1) (2026-12-14)
 
 
