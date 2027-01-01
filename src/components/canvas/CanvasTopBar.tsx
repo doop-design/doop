@@ -1,10 +1,14 @@
-import { useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { isJobWorker, roleByAgentName } from '../../../shared/agents'
 import { avatarUrl } from '../../../shared/avatar'
+import { useRoster } from '../../hooks/use-roster'
 import { api } from '../../lib/api'
 import { authClient } from '../../lib/auth'
 import { t as translate, useT } from '../../lib/i18n'
 import { getIdentity } from '../../lib/identity'
 import { presentStartFrame } from '../../lib/present'
+import { routeQuery } from '../../lib/queries'
 import { roleOf, useStore } from '../../lib/store'
 import { tellEditFailed } from '../../lib/tellEditFailed'
 import { cn } from '../../lib/utils'
@@ -52,6 +56,7 @@ export function CanvasTopBar({
   const connected = useStore((s) => s.connected)
   const role = useStore(roleOf)
   const actions = useBarActions({ guest, readOnly, dialogs })
+  const showConnectAi = useNeedsConnectAi({ guest, readOnly, connectOpen: dialogs.open.connect })
   const connectButton = cn(docked ? barPrimaryCompactBtn : barPrimaryBtn, 'shadow-ring')
 
   return (
@@ -106,10 +111,8 @@ export function CanvasTopBar({
       {layout === 'wide' ? (
         <div className="ml-auto flex flex-none items-center gap-2">
           <CanvasActionPills actions={actions} />
-          {/* the bar's one black action — it opens the MCP connection modal;
-              an agent connected through a view or comment link could not
-              change anything, so readers are not offered it */}
-          {!readOnly && (
+          {/* shown until the person connects an external agent or key; readers cannot edit */}
+          {showConnectAi && (
             <Button variant="primary" className={connectButton} onClick={dialogs.openConnect}>
               <PlusIcon className="size-3.5" strokeWidth={1.4} />
               {t('canvas.connectAi')}
@@ -118,7 +121,7 @@ export function CanvasTopBar({
         </div>
       ) : (
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {!readOnly && (
+          {showConnectAi && (
             <Button variant="primary" className={connectButton} onClick={dialogs.openConnect}>
               <PlusIcon className="size-3.5" strokeWidth={1.4} />
               <span className="max-sm:hidden">{t('canvas.connectAi')}</span>
@@ -134,6 +137,66 @@ export function CanvasTopBar({
       )}
     </TopBar>
   )
+}
+
+function useNeedsConnectAi({
+  guest,
+  readOnly,
+  connectOpen,
+}: {
+  guest: boolean
+  readOnly: boolean
+  connectOpen: boolean
+}): boolean {
+  const { data: session } = authClient.useSession()
+  const canConnect = !guest && !readOnly && !!session?.user.id
+  const allowance = useQuery({
+    ...routeQuery('GET /api/agent-allowance'),
+    enabled: canConnect,
+  })
+  const hasAllowanceConnection = allowance.data?.connected === true || allowance.data?.byoModel === true
+  const agentKeys = useQuery({
+    ...routeQuery('GET /api/agent-keys'),
+    enabled: canConnect && allowance.isSuccess && !hasAllowanceConnection,
+  })
+  const roster = useRoster()
+  const hasExternalPresence = useStore((s) =>
+    Object.values(s.presences).some(
+      (p) => p.kind === 'agent' && p.name !== '' && !roleByAgentName(p.name, roster) && !isJobWorker(p.name),
+    ),
+  )
+  const showConnectAi =
+    canConnect &&
+    allowance.isSuccess &&
+    !hasAllowanceConnection &&
+    agentKeys.isSuccess &&
+    agentKeys.data.length === 0 &&
+    !hasExternalPresence
+  const queryClient = useQueryClient()
+  const recheck = useCallback(() => {
+    void queryClient.fetchQuery({ ...routeQuery('GET /api/agent-allowance'), staleTime: 0 }).then(
+      (next) => {
+        if (!next.connected && !next.byoModel) {
+          void queryClient.invalidateQueries({ queryKey: routeQuery('GET /api/agent-keys').queryKey })
+        }
+      },
+      () => {},
+    )
+  }, [queryClient])
+  const wasConnectOpen = useRef(connectOpen)
+  useEffect(() => {
+    if (wasConnectOpen.current && !connectOpen && canConnect && !hasAllowanceConnection) recheck()
+    wasConnectOpen.current = connectOpen
+  }, [connectOpen, canConnect, hasAllowanceConnection, recheck])
+  useEffect(() => {
+    if (!canConnect) return
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recheck()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [canConnect, recheck])
+  return showConnectAi
 }
 
 /* what this person can do from the bar, for each layout to draw (CanvasActions) */
