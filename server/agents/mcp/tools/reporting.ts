@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
-import { recordAgentFeedback } from '../../agentFeedback.ts'
+import { feedbackReply, recordAgentFeedback } from '../../agentFeedback.ts'
 import type { AgentFeedbackCategory, AgentFeedbackKind } from '../../../../shared/agentFeedback.ts'
 import { text, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
@@ -27,7 +27,7 @@ export function registerReportingTools(server: McpServer, ctx: ToolContext): voi
       userId: ownerId,
     })
     if (!saved.ok) return err(saved.error)
-    return text({ ok: true, id: saved.id, note: 'Thanks — the Doop team reads these. Carry on with your task.' })
+    return text({ ok: true, id: saved.id, note: feedbackReply('mcp') })
   }
   const teamMessageFields = {
     canvas_id: z.string().optional().describe('The canvas you were working on, if any.'),

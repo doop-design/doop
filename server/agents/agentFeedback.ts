@@ -13,6 +13,7 @@ import {
   type AgentFeedbackSource,
 } from '../../shared/agentFeedback.ts'
 import { rateLimiter } from '../http/rateLimit.ts'
+import { env } from '../env.ts'
 
 /**
  * Agents talking to the Doop team. Issues (report_issue) are where Doop got
@@ -40,6 +41,19 @@ export interface AgentFeedbackInput {
 }
 
 export type RecordResult = { ok: true; id: string } | { ok: false; error: string }
+
+/** What an agent is told after its report was stored: on the hosted service it reaches the
+ *  Doop team, on every other instance only that instance's admins can read Admin → Agent feedback. */
+export function feedbackReply(source: 'mcp' | 'resident'): string {
+  const hosted = new URL(env.BETTER_AUTH_URL).hostname === 'doop.design'
+  if (hosted)
+    return source === 'mcp'
+      ? 'Thanks — the Doop team reads these. Carry on with your task.'
+      : 'sent to the Doop team — carry on with the task'
+  return source === 'mcp'
+    ? "Saved for this instance's admins (Admin → Agent feedback). Carry on with your task."
+    : "saved for this instance's admins (Admin → Agent feedback) — carry on with the task"
+}
 
 export async function recordAgentFeedback(input: AgentFeedbackInput): Promise<RecordResult> {
   const message = input.message.trim()
