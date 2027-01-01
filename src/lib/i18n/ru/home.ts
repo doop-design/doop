@@ -54,6 +54,7 @@ export const home: Catalog['home'] = {
   sharedBy: 'Доступ от {name}',
   edited: 'Изменено {time}',
   inWorkspace: 'В пространстве «{workspace}»',
+  inFolder: 'В папке «{folder}»',
   actionsFor: 'Действия с «{name}»',
   share: 'Поделиться',
   duplicating: 'Создание копии…',

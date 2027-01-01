@@ -1,4 +1,3 @@
-import type { FolderSummary } from '../../../shared/folders'
 import type { HomeScope } from '../../../shared/homeScope'
 import type { CanvasMeta } from '../../../shared/types'
 import type { PlainMessageKey } from '../../lib/i18n'
@@ -14,17 +13,9 @@ export const SORT_LABELS: Record<Sort, PlainMessageKey> = {
 export const isSort = (value: string): value is Sort => Object.hasOwn(SORT_LABELS, value)
 
 /** The canvases a view of Home lists, in order. */
-export function canvasesInView(
-  canvases: CanvasMeta[],
-  scope: HomeScope,
-  folders: FolderSummary[] | undefined,
-  sort: Sort,
-): CanvasMeta[] {
+export function canvasesInView<T extends CanvasMeta>(canvases: T[], scope: HomeScope, sort: Sort): T[] {
   const { workspaceId: ws, folderId } = scopeParts(scope)
-  /* a canvas in a folder this person cannot open (one they were invited to) shows on the top level */
-  const known = new Set((folders ?? []).map((f) => f.id))
-  const inView = (c: CanvasMeta) =>
-    folderId ? c.folderId === folderId : c.workspaceId === ws && (!c.folderId || (!!folders && !known.has(c.folderId)))
+  const inView = (c: CanvasMeta) => (folderId ? c.workspaceId === ws && c.folderId === folderId : c.workspaceId === ws)
   const list = canvases.filter((c) =>
     ws ? inView(c) : scope === 'mine' ? !c.shared : scope === 'shared' ? !!c.shared : true,
   )

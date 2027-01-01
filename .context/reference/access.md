@@ -234,8 +234,10 @@ work. Code: `shared/folders.ts`, `server/workspaces/folders.ts`, `server/workspa
   anywhere else in the workspace it serves the whole workspace (`serves` in
   `server/canvas/components/componentLibrary.ts`). `GET /api/workspaces/:id/libraries` lists each person the libraries
   they can open.
-- Home shows folders in the rail and as tiles, with a folder view, its Share dialog (read-only for anyone but admins; a
-  subfolder shows its top-level folder's) and "Move to folder…". New canvases, prompts and imports land in the folder in
+- Home shows folders in the rail and above the canvases, with a folder view, its Share dialog (read-only for anyone but admins; a
+  subfolder shows its top-level folder's) and "Move to folder…". A workspace's "All canvases" view lists every
+  accessible canvas in the workspace beneath its top-level folders (showing each canvas's folder label), and both
+  folders and canvases follow the Grid / List view switch. New canvases, prompts and imports land in the folder in
   view when the person may add there.
 - MCP has `list_folders`, `create_canvas { folder_id }`, folder ids and names on `list_canvases` rows, and in
   `server/agents/mcp/tools/folders.ts` `create_folder`, `update_folder` (its name), `delete_folder`, `duplicate_canvas`,

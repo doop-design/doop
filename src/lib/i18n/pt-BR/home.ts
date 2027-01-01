@@ -72,6 +72,7 @@ export const home: Catalog['home'] = {
   sharedBy: 'Compartilhado por {name}',
   edited: 'Editado {time}',
   inWorkspace: 'No workspace {workspace}',
+  inFolder: 'Na pasta {folder}',
 
   /* canvas actions */
   actionsFor: 'Ações de {name}',
