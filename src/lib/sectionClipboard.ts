@@ -6,7 +6,7 @@ import { copyPageName, pageFrames } from '../../shared/pages'
 import { remapFrameTargets } from '../../shared/prototype'
 import { DEFAULT_SECTION_PADDING, frameSection, sectionHierarchy, sectionParent } from '../../shared/sectionGeometry'
 import { MAX_SECTIONS } from '../../shared/sectionWrites'
-import type { CanvasSection, Frame } from '../../shared/types'
+import type { CanvasGuide, CanvasSection, Frame } from '../../shared/types'
 import { useCamera } from './camera'
 import { writeCanvasClipboard } from './canvasClipboard'
 import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY, SECTION_CLIP_KEY } from './clipboardKeys'
@@ -15,6 +15,7 @@ import { createFrameCopies, discardCopies } from './copiedFrames'
 import { beginMutation } from './editorMutation'
 import { isClipFrame, readFrameClip } from './frameClipboard'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
+import { putFrameGuides } from './guides'
 import { dropEntry, recordCreates, recordSectionCopy } from './history'
 import type { Command, Entry } from './history/entries'
 import { t } from './i18n'
@@ -26,7 +27,7 @@ import { selectedBranch } from './sections'
 import { canEditOpenCanvas, useStore } from './store'
 import { tellEditFailed } from './tellEditFailed'
 
-type Screen = ReturnType<typeof readFrameClip>[number] & Pick<Frame, 'hidden' | 'locked'>
+type Screen = ReturnType<typeof readFrameClip>[number] & Pick<Frame, 'hidden' | 'locked'> & { guides?: CanvasGuide[] }
 type Clip = { pageId?: string; sections: CanvasSection[]; frames: Screen[] }
 const GAP = 40
 const EPSILON = 1e-6
@@ -54,6 +55,7 @@ function snapshot(): Clip | undefined {
       rotation,
       hidden,
       locked,
+      guides: state.canvas?.guides?.filter((guide) => guide.frameId === id),
     })),
   }
 }
@@ -166,7 +168,7 @@ function createCopy(clip: Clip, at: Point | { inside: string }, explicitDrag = f
     const targets = clip.pageId ? { fromPageId: clip.pageId, toPageId: pageId, ids } : undefined
     const z = frontOf(frames) ?? 0
     const { results, linkFailed } = await createFrameCopies(
-      clip.frames.map(({ id, ...frame }, i) => ({
+      clip.frames.map(({ id, guides: _guides, ...frame }, i) => ({
         canvasId,
         sourceId: id,
         frame: {
@@ -205,24 +207,30 @@ function createCopy(clip: Clip, at: Point | { inside: string }, explicitDrag = f
     const live = useStore.getState()
     const received = new Set(live.canvas?.frames.map((f) => f.id))
     for (const frame of created) if (!received.has(frame.id)) live.upsertFrame(frame)
-    if (
-      live.activePageId !== pageId ||
-      live.selectedSectionIds !== initial.selectedSectionIds ||
-      live.selectedIds !== initial.selectedIds
+    /* Every copy succeeded, so `created` lines up with the clipboard's frames. */
+    const guidesSaved = Promise.all(
+      created.map((frame, i) => putFrameGuides(canvasId, clip.frames[i]?.guides ?? [], frame, frame.id, false)),
     )
-      return
-    if (selected.length) live.selectSections(selected)
-    else live.selectMany(created.map((f) => f.id))
-    if (!explicitDrag)
-      useStore.setState({
-        flyTo: {
-          section: { ...(sections[0] ?? parent!), ...bounds, ...dest },
-          reveal(before, after) {
-            edit.reveal = { before, after }
+    if (
+      live.activePageId === pageId &&
+      live.selectedSectionIds === initial.selectedSectionIds &&
+      live.selectedIds === initial.selectedIds
+    ) {
+      if (selected.length) live.selectSections(selected)
+      else live.selectMany(created.map((f) => f.id))
+      if (!explicitDrag)
+        useStore.setState({
+          flyTo: {
+            section: { ...(sections[0] ?? parent!), ...bounds, ...dest },
+            reveal(before, after) {
+              edit.reveal = { before, after }
+            },
+            at: Date.now(),
           },
-          at: Date.now(),
-        },
-      })
+        })
+    }
+    /* Inside the tracked save, so undo waits before it deletes the frames. */
+    await guidesSaved
   }
   mutation.submit(save(pageId).finally(slot.finish), { failure: { what: t('stage.sectionSaveFailed') } })
 }
@@ -249,6 +257,13 @@ export function pasteSections(at?: Point) {
   }
 }
 
+function isClipGuides(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    (value as Partial<CanvasGuide>[]).every((g) => (g?.axis === 'v' || g?.axis === 'h') && Number.isFinite(g.at))
+  )
+}
+
 function validLayout(value: unknown, branch: boolean): value is Clip {
   if (!value || typeof value !== 'object' || !('sections' in value) || !('frames' in value)) return false
   const { sections, frames } = value
@@ -259,6 +274,7 @@ function validLayout(value: unknown, branch: boolean): value is Clip {
     if (!isClipFrame(f) || f.width <= 0 || f.height <= 0) return false
     if ('hidden' in f && typeof f.hidden !== 'boolean') return false
     if ('locked' in f && typeof f.locked !== 'boolean') return false
+    if ('guides' in f && !isClipGuides(f.guides)) return false
     if (f.id !== undefined) {
       if (!f.id || ids.has(f.id)) return false
       ids.add(f.id)

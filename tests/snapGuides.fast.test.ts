@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { guideDelta, snapFrame, snapPointToGuides } from '../src/lib/snap'
+import { guideDelta, snapFrame, snapGuideAt, snapPointToGuides } from '../src/lib/snap'
 import { printSnapGuides } from '../src/lib/printGuides'
-import { isGuideId, sameGuide } from '../shared/guides'
+import { frameOffset, isGuideId, ownGuide, placeGuides, sameGuide } from '../shared/guides'
 import { pageRoutes } from '../shared/api/pages'
 import type { CanvasGuide, Frame } from '../shared/types'
 
@@ -142,5 +142,92 @@ describe('equal spacing while moving', () => {
     expect(snap.guides.some((g) => g.spacing)).toBe(false)
     const lone = snapFrame('move', { ...raw, y: 100 }, peers, 1, [], undefined, { peers })
     expect(lone.x).toBe(95)
+  })
+})
+
+describe('frame guide placement', () => {
+  const host = { id: 'f', x: 100, y: 200, width: 400, height: 300 }
+  const turned = { ...host, rotation: 10 }
+  const framed = (axis: 'v' | 'h', at: number, frameId = 'f', id = `${axis}${at}`): CanvasGuide => ({
+    id,
+    pageId: 'p',
+    axis,
+    at,
+    frameId,
+  })
+
+  it('places frame guides in canvas px with the frame span and keeps canvas guides of the page', () => {
+    const v = framed('v', 48)
+    const h = framed('h', 10)
+    const onPage = guide('v', 50)
+    const otherPage: CanvasGuide = { id: 'other', pageId: 'q', axis: 'h', at: 25 }
+    const otherPageFrame: CanvasGuide = { id: 'fOtherPage', pageId: 'q', axis: 'v', at: 20, frameId: 'f' }
+    const dropped = [framed('v', 10, 'missing'), framed('v', 401), framed('v', -1)]
+
+    expect(placeGuides([v, h, onPage, otherPage, otherPageFrame, ...dropped], 'p', [host])).toEqual([
+      { guide: v, axis: 'v', at: 148, span: { from: 200, to: 500 } },
+      { guide: h, axis: 'h', at: 210, span: { from: 100, to: 500 } },
+      { guide: onPage, axis: 'v', at: 50, span: null },
+      { guide: otherPageFrame, axis: 'v', at: 120, span: { from: 200, to: 500 } },
+    ])
+  })
+
+  it('drops frame guides on a rotated frame or when no page matches a canvas guide', () => {
+    expect(placeGuides([framed('v', 48), guide('v', 50)], null, [turned])).toEqual([])
+    expect(placeGuides([framed('v', 48)], 'p', [turned])).toEqual([])
+  })
+
+  it('turns a canvas guide over an unrotated frame into a frame guide', () => {
+    const g = guide('v', 148)
+    expect(ownGuide(g, host)).toEqual({ ...g, at: 48, frameId: 'f' })
+    expect(ownGuide(g, undefined)).toBe(g)
+    expect(ownGuide(g, turned)).toBe(g)
+    const outside = guide('v', 99.5)
+    expect(ownGuide(outside, host)).toBe(outside)
+    expect(ownGuide(outside, host).frameId).toBeUndefined()
+  })
+
+  it('keeps a guide snapped to a fractional frame edge as a frame guide', () => {
+    const frac = { id: 'f', x: 100.4, y: 200.6, width: 300.3, height: 150.7 }
+    const left = ownGuide(guide('v', 100.4), frac)
+    const right = ownGuide(guide('v', 400.7), frac)
+    expect(left).toEqual({ id: 'v100.4', pageId: 'p', axis: 'v', at: 0, frameId: 'f' })
+    expect(right).toEqual({ id: 'v400.7', pageId: 'p', axis: 'v', at: 300.3, frameId: 'f' })
+    expect(placeGuides([left, right], 'p', [frac])).toEqual([
+      { guide: left, axis: 'v', at: 100.4, span: { from: 200.6, to: 200.6 + 150.7 } },
+      { guide: right, axis: 'v', at: 400.7, span: { from: 200.6, to: 200.6 + 150.7 } },
+    ])
+
+    const frac3 = { id: 'f3', x: 100.444, y: 200.666, width: 300.336, height: 150.774 }
+    const left3 = ownGuide(guide('v', 100.44), frac3)
+    const right3 = ownGuide(guide('v', 400.78), frac3)
+    expect(left3).toEqual({ id: 'v100.44', pageId: 'p', axis: 'v', at: 0, frameId: 'f3' })
+    expect(right3).toEqual({ id: 'v400.78', pageId: 'p', axis: 'v', at: 300.34, frameId: 'f3' })
+    expect(placeGuides([left3, right3], 'p', [frac3]).map((p) => p.guide.id)).toEqual(['v100.44', 'v400.78'])
+  })
+
+  it('computes frameOffset for canvas and frame guides', () => {
+    expect(frameOffset(guide('v', 148), host)).toBe(48)
+    expect(frameOffset(guide('v', 50), host)).toBeNull()
+    expect(frameOffset(guide('v', 148), turned)).toBeNull()
+    expect(frameOffset(framed('v', 48), host)).toBe(48)
+    expect(frameOffset(framed('v', 48, 'other'), host)).toBeNull()
+    expect(frameOffset(framed('v', 401), host)).toBeNull()
+  })
+})
+
+describe('snapGuideAt', () => {
+  const box = { x: 48, y: 0, width: 100, height: 20 }
+
+  it('snaps to the nearest start, centre or end within tolerance', () => {
+    expect(snapGuideAt(45, 'v', [box], 1)).toEqual({ at: 48, box })
+    expect(snapGuideAt(96, 'v', [box], 1)).toEqual({ at: 98, box })
+    expect(snapGuideAt(150, 'v', [box], 1)).toEqual({ at: 148, box })
+    expect(snapGuideAt(30, 'v', [box], 1)).toEqual({ at: 30, box: null })
+  })
+
+  it('scales tolerance with zoom and snaps horizontal guides too', () => {
+    expect(snapGuideAt(45, 'v', [box], 4)).toEqual({ at: 45, box: null })
+    expect(snapGuideAt(8, 'h', [box], 1)).toEqual({ at: 10, box })
   })
 })

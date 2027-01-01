@@ -385,4 +385,162 @@ describe.skipIf(!findBrowserPath())('rulers and guides', { timeout: 30_000 }, ()
     await page.waitForSelector('[data-ruler="top"]')
     await page.waitForSelector('[data-guide]')
   })
+
+  it('saves a guide dropped on a frame as a frame guide and clips it to the frame', async () => {
+    await showRulers()
+    const inFrame = screen(120, 120)
+    await page.mouse.move(10, inFrame[1])
+    await page.mouse.down()
+    await page.mouse.move(...inFrame, { steps: 6 })
+    expect(await page.$eval('[data-guide-position]', (el) => el.textContent)).toBe('X 70')
+    await page.mouse.up()
+    await page.waitForSelector('[data-guide][data-axis="v"]')
+    await expect.poll(lastGuideRequest).toMatchObject({
+      method: 'PUT',
+      body: { pageId: 'first', axis: 'v', at: 70, frameId: 'f' },
+    })
+    const frameGuideId = (await state()).guides[0]!.id
+    const lineBox = await page.$eval(`[data-guide="${frameGuideId}"]`, (el) => {
+      const r = el.getBoundingClientRect()
+      return { top: r.top, height: r.height }
+    })
+    expect(lineBox).toEqual({ top: screen(0, FRAME.y)[1], height: FRAME.height })
+
+    const empty = screen(320, 360)
+    await drag([10, empty[1]], empty)
+    await expect.poll(lastGuideRequest).toMatchObject({
+      method: 'PUT',
+      body: { pageId: 'first', axis: 'v', at: 320 },
+    })
+    expect(lastGuideRequest()!.body).not.toHaveProperty('frameId')
+    const canvasGuideId = (await state()).guides.find((g) => g.id !== frameGuideId)!.id
+    const canvasBox = await page.$eval(`[data-guide="${canvasGuideId}"]`, (el) => {
+      const r = el.getBoundingClientRect()
+      return { top: r.top, height: r.height }
+    })
+    expect(canvasBox.top).toBeLessThan(lineBox.top)
+    expect(canvasBox.height).toBeGreaterThan(FRAME.height)
+  })
+
+  it('moves a frame guide with its frame without sending a guide request', async () => {
+    await showRulers()
+    const inFrame = screen(120, 120)
+    await drag([10, inFrame[1]], inFrame)
+    await page.waitForSelector('[data-guide][data-axis="v"]')
+    await expect.poll(lastGuideRequest).toMatchObject({ method: 'PUT', body: { frameId: 'f', at: 70 } })
+    const sentBefore = guideRequests.length
+    const beforeBox = await page.$eval('[data-guide]', (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.left + r.width / 2, top: r.top, height: r.height }
+    })
+
+    const title = screen(70, 40)
+    await drag(title, [title[0] + 60, title[1] + 40])
+    await expect.poll(() => [frame.x, frame.y]).toEqual([110, 90])
+
+    const afterBox = await page.$eval('[data-guide]', (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.left + r.width / 2, top: r.top, height: r.height }
+    })
+    expect(afterBox.x).toBeCloseTo(beforeBox.x + 60, 1)
+    expect(afterBox.top).toBeCloseTo(beforeBox.top + 40, 1)
+    expect(afterBox.height).toBe(FRAME.height)
+    expect(guideRequests).toHaveLength(sentBefore)
+  })
+
+  it('clicks and deletes a frame guide without sending on press-and-release', async () => {
+    await showRulers()
+    const inFrame = screen(120, 120)
+    await drag([10, inFrame[1]], inFrame)
+    await page.waitForSelector('[data-guide][data-axis="v"]')
+    await expect.poll(lastGuideRequest).toMatchObject({ method: 'PUT', body: { frameId: 'f', at: 70 } })
+    const id = (await state()).guides[0]!.id
+    const sentBefore = guideRequests.length
+
+    await page.mouse.click(...inFrame)
+    await page.waitForSelector('[data-guide][data-selected]')
+    expect(guideRequests).toHaveLength(sentBefore)
+    expect((await state()).guides[0]).toMatchObject({ id, frameId: 'f', at: 70 })
+
+    await page.keyboard.press('Delete')
+    await expect.poll(lastGuideRequest).toMatchObject({ method: 'DELETE', id })
+    await page.waitForFunction(() => !document.querySelector('[data-guide]'))
+
+    await page.evaluate(() => window.rulersHarness.undo())
+    await expect.poll(lastGuideRequest).toMatchObject({ method: 'PUT', id, body: { frameId: 'f', at: 70 } })
+  })
+
+  it('measures from the selected frame to a canvas guide while Alt is held', async () => {
+    const other: Frame = { ...FRAME, id: 'g', name: 'Other', x: 350, y: 50, width: 100, height: 150 }
+    await page.evaluate(
+      (f, o) => {
+        window.rulersHarness.seed({
+          id: 'c',
+          name: 'Rulers',
+          frames: [f, o],
+          pages: [{ id: 'first', name: 'Main' }],
+          guides: [{ id: 'vg', pageId: 'first', axis: 'v', at: 300 }],
+          createdAt: 0,
+          updatedAt: 0,
+        })
+      },
+      FRAME,
+      other,
+    )
+    await showRulers()
+    await page.waitForSelector('[data-guide="vg"]')
+    await page.evaluate(() => window.rulersHarness.select(['f']))
+
+    await page.keyboard.down('Alt')
+    await page.mouse.move(...screen(300, 300))
+    await page.waitForSelector('[data-measure-distance="x"]')
+    expect(await page.$eval('[data-measure-distance="x"]', (el) => el.textContent)).toBe('50')
+
+    await page.mouse.move(...screen(400, 120))
+    await expect.poll(() => page.$eval('[data-measure-distance="x"]', (el) => el.textContent)).toBe('100')
+    await page.keyboard.up('Alt')
+  })
+
+  it('snaps a dragged guide to an element edge in the frame and skips snap when Alt is held', async () => {
+    const withText: Frame = {
+      ...FRAME,
+      html: '<!doctype html><html><body style="margin:0;position:relative"><p style="position:absolute;left:48px;top:30px;width:100px;height:24px;margin:0">Hello</p></body></html>',
+    }
+    await page.evaluate((f) => {
+      window.rulersHarness.seed({
+        id: 'c',
+        name: 'Rulers',
+        frames: [f],
+        pages: [{ id: 'first', name: 'Main' }],
+        createdAt: 0,
+        updatedAt: 0,
+      })
+    }, withText)
+    await showRulers()
+
+    const nearLeft = screen(FRAME.x + 44, FRAME.y + 40)
+    await page.mouse.move(10, nearLeft[1])
+    await page.mouse.down()
+    await page.mouse.move(...nearLeft, { steps: 6 })
+    await page.waitForSelector('[data-snap-guide]')
+    await page.mouse.up()
+    await expect.poll(lastGuideRequest).toMatchObject({
+      method: 'PUT',
+      body: { pageId: 'first', axis: 'v', at: 48, frameId: 'f' },
+    })
+    await page.waitForFunction(() => !document.querySelector('[data-snap-guide]'))
+
+    const altAt = screen(FRAME.x + 44, FRAME.y + 60)
+    await page.keyboard.down('Alt')
+    await page.mouse.move(10, altAt[1])
+    await page.mouse.down()
+    await page.mouse.move(...altAt, { steps: 6 })
+    expect(await page.$('[data-snap-guide]')).toBeNull()
+    await page.mouse.up()
+    await page.keyboard.up('Alt')
+    await expect.poll(lastGuideRequest).toMatchObject({
+      method: 'PUT',
+      body: { pageId: 'first', axis: 'v', at: 44, frameId: 'f' },
+    })
+  })
 })
