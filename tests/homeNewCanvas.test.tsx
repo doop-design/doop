@@ -117,9 +117,11 @@ it.each([
   expect(mocks.navigate).toHaveBeenCalledWith('/c/new')
 })
 
-it('lists a canvas in a folder the person cannot open on the workspace’s top level', async () => {
+it('lists every accessible workspace canvas on All canvases, including unfiled, filed and directly invited ones', async () => {
   await openHome('?scope=ws:ws1')
   expect(text()).toContain('Loose')
+  expect(text()).toContain('Filed')
   expect(text()).toContain('Invited')
-  expect(text()).not.toContain('Filed')
+  expect(document.querySelector('[title="In the mine folder"]')).not.toBeNull()
+  expect(document.querySelector('[title*="closed"]')).toBeNull()
 })

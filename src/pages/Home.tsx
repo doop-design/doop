@@ -101,12 +101,17 @@ export function Home() {
     else if (folderGone) setScope(`ws:${scopedWorkspace}`, { replace: true })
   }, [workspaceGone, folderGone, scopedWorkspace, setScope])
 
-  const visible = useMemo(
-    () => canvasesInView(canvases ?? [], scope, folderList, sort),
-    [canvases, scope, sort, folderList],
-  )
+  const visible = useMemo(() => canvasesInView(canvases ?? [], scope, sort), [canvases, scope, sort])
+  const folderNames = useMemo(() => new Map((folderList ?? []).map((f) => [f.id, f.name])), [folderList])
+  const workspaceName = (canvas: CanvasMeta) =>
+    scopedWorkspace ? undefined : workspaces.find((w) => w.id === canvas.workspaceId)?.name
+  const folderName = (canvas: CanvasMeta) =>
+    scopedWorkspace && !scopedFolder && canvas.folderId ? folderNames.get(canvas.folderId) : undefined
   /* the folders shown above the canvases: the workspace's top-level ones, or the one in view's own */
   const shownFolders = scopedWorkspace ? (folderList ?? []).filter((f) => f.parentId === scopedFolder) : []
+  const showCanvasSection =
+    !lists.canvases.isLoadingError && canvases?.length !== 0 && (!canvases || visible.length > 0)
+  const splitSections = shownFolders.length > 0 && showCanvasSection
 
   return (
     <DashLayout className={railLayout}>
@@ -178,10 +183,17 @@ export function Home() {
             />
 
             {shownFolders.length > 0 && (
-              <FolderTiles
-                folders={shownFolders}
-                onOpen={(folder) => setScope(`ws:${folder.workspaceId}/${folder.id}`)}
-              />
+              <>
+                {splitSections && (
+                  <h3 className="mt-5 text-caption font-medium text-ink-faint">{t('folders.folders')}</h3>
+                )}
+                <FolderTiles
+                  folders={shownFolders}
+                  view={view}
+                  className={splitSections ? 'mt-2.5' : undefined}
+                  onOpen={(folder) => setScope(`ws:${folder.workspaceId}/${folder.id}`)}
+                />
+              </>
             )}
 
             {lists.canvases.isLoadingError ? null : canvases?.length === 0 ? (
@@ -202,18 +214,34 @@ export function Home() {
                 </p>
               )
             ) : view === 'grid' ? (
-              <CanvasGrid
-                canvases={visible}
-                loading={!canvases}
-                actionsOf={actionsOf}
-                workspaceName={(canvas) =>
-                  scopedWorkspace ? undefined : workspaces.find((w) => w.id === canvas.workspaceId)?.name
-                }
-                onClaim={claim.mutate}
-                onCreate={createCanvas}
-              />
+              <>
+                {splitSections && (
+                  <h3 className="mt-6 text-caption font-medium text-ink-faint">{t('folders.canvases')}</h3>
+                )}
+                <CanvasGrid
+                  canvases={visible}
+                  loading={!canvases}
+                  actionsOf={actionsOf}
+                  workspaceName={workspaceName}
+                  folderName={folderName}
+                  className={splitSections ? 'mt-2.5' : undefined}
+                  onClaim={claim.mutate}
+                  onCreate={createCanvas}
+                />
+              </>
             ) : (
-              <CanvasRows canvases={visible} actionsOf={actionsOf} />
+              <>
+                {splitSections && (
+                  <h3 className="mt-6 text-caption font-medium text-ink-faint">{t('folders.canvases')}</h3>
+                )}
+                <CanvasRows
+                  canvases={visible}
+                  actionsOf={actionsOf}
+                  workspaceName={workspaceName}
+                  folderName={folderName}
+                  className={splitSections ? 'mt-2.5' : undefined}
+                />
+              </>
             )}
           </div>
         </DashContent>

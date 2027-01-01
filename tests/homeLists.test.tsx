@@ -222,3 +222,56 @@ it('reads again on a change elsewhere that a first load may have missed', async 
   expect(page()).toContain('Shared')
   expect(button('Actions for Shared')).toBeTruthy()
 })
+
+it('shows all accessible workspace canvases with folder labels on workspace root', async () => {
+  canvases = [
+    { ...canvas('c1', 'Hero'), workspaceId: 'ws1', folderId: 'f1' },
+    { ...canvas('c2', 'Icons sheet'), workspaceId: 'ws1', folderId: 'f2' },
+    { ...canvas('c3', 'Personal'), workspaceId: undefined },
+  ]
+  await openHome('?scope=ws:ws1')
+  const main = document.querySelector('aside')!.nextElementSibling!
+  const headings = [...main.querySelectorAll('h3')].map((el) => el.textContent)
+  expect(headings).toEqual(['Folders', 'Canvases'])
+  expect(main.textContent).toContain('Design')
+  expect(main.textContent).toContain('Hero')
+  expect(main.textContent).toContain('Icons sheet')
+  expect(main.textContent).toContain('Icons')
+  expect(main.textContent).not.toContain('Personal')
+})
+
+it('applies the grid and list view toggle to both folders and canvases, including folder-only views', async () => {
+  canvases = [{ ...canvas('c1', 'Hero'), workspaceId: 'ws1', folderId: 'f1' }]
+  await openHome('?scope=ws:ws1')
+  const main = document.querySelector('aside')!.nextElementSibling!
+  expect([...main.querySelectorAll('[data-view]')].map((el) => el.getAttribute('data-view'))).toEqual(['grid', 'grid'])
+
+  await click('List view')
+  expect([...main.querySelectorAll('[data-view]')].map((el) => el.getAttribute('data-view'))).toEqual(['list', 'list'])
+  expect(main.textContent).toContain('Design')
+  expect(main.textContent).toContain('Hero')
+
+  await click('Grid view')
+  expect([...main.querySelectorAll('[data-view]')].map((el) => el.getAttribute('data-view'))).toEqual(['grid', 'grid'])
+
+  canvases = [canvas('c-other', 'Outside')]
+  await show(null)
+  await openHome('?scope=ws:ws1')
+  const folderOnly = document.querySelector('aside')!.nextElementSibling!
+  expect([...folderOnly.querySelectorAll('[data-view]')].map((el) => el.getAttribute('data-view'))).toEqual(['grid'])
+  await click('List view')
+  expect([...folderOnly.querySelectorAll('[data-view]')].map((el) => el.getAttribute('data-view'))).toEqual(['list'])
+})
+
+it('keeps folder views scoped to direct canvases and subfolders without repeating the folder label', async () => {
+  canvases = [
+    { ...canvas('c1', 'Hero'), workspaceId: 'ws1', folderId: 'f1' },
+    { ...canvas('c2', 'Nested'), workspaceId: 'ws1', folderId: 'f2' },
+  ]
+  await openHome('?scope=ws:ws1/f1')
+  const main = document.querySelector('aside')!.nextElementSibling!
+  expect(main.textContent).toContain('Icons')
+  expect(main.textContent).toContain('Hero')
+  expect(main.textContent).not.toContain('Nested')
+  expect(main.querySelector('[title="In the Design folder"]')).toBeNull()
+})

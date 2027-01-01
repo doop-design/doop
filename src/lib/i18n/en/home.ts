@@ -71,6 +71,7 @@ export const home = {
   sharedBy: 'Shared by {name}',
   edited: 'Edited {time}',
   inWorkspace: 'In the {workspace} workspace',
+  inFolder: 'In the {folder} folder',
 
   /* canvas actions */
   actionsFor: 'Actions for {name}',

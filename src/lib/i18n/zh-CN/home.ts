@@ -71,6 +71,7 @@ export const home: Catalog['home'] = {
   sharedBy: '由 {name} 共享',
   edited: '编辑于 {time}',
   inWorkspace: '位于 {workspace} 工作区',
+  inFolder: '位于 {folder} 文件夹',
 
   /* canvas actions */
   actionsFor: '{name} 的操作',
