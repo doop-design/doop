@@ -27,6 +27,7 @@ export const OPTIONS = {
   'delay-ms': { type: 'string' },
   quality: { type: 'string' },
   selector: { type: 'string', multiple: true },
+  element: { type: 'string' },
   'fail-on-problems': { type: 'boolean' },
   /* `wait --feedback` and `wait --comments` still run: both wait for comments, as `wait` alone does */
   feedback: { type: 'boolean' },
@@ -67,6 +68,7 @@ export interface Flags {
   'delay-ms'?: string
   quality?: string
   selector?: string[]
+  element?: string
   'fail-on-problems'?: boolean
   frame?: string
   timeout?: string

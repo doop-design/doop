@@ -30,11 +30,12 @@ function imageBlocks(image: Buffer, jpeg: boolean, note: string): ImageBlocks {
  *  the frame is as it was (`frameScreenshot`), at most 7000px wide and the top MAX_SHOT_HEIGHT. */
 export async function frameImageBlocks(
   f: Frame,
-  options: { finishAnimations?: boolean; delayMs?: number },
+  options: { finishAnimations?: boolean; delayMs?: number; layer?: string },
 ): Promise<ImageBlocks> {
   const image = await frameScreenshot(f, shotOf(f).scale, { maxHeight: MAX_SHOT_HEIGHT, ...options })
-  const note =
-    f.height > MAX_SHOT_HEIGHT
+  const note = options.layer
+    ? `Cropped to ${options.layer}. Take a whole-frame screenshot to clear the check.`
+    : f.height > MAX_SHOT_HEIGHT
       ? `Note: this frame is ${Math.round(f.height)}px tall — the screenshot shows only the top ${MAX_SHOT_HEIGHT}px.`
       : ''
   return imageBlocks(image, true, note)

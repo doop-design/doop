@@ -154,19 +154,18 @@ export async function frameScreenshot(
   scale: number,
   {
     maxHeight,
+    layer,
     delayMs,
     finishAnimations = delayMs === undefined,
-  }: { maxHeight?: number; finishAnimations?: boolean; delayMs?: number } = {},
+  }: { maxHeight?: number; layer?: string; finishAnimations?: boolean; delayMs?: number } = {},
 ): Promise<Buffer> {
   const crop = maxHeight !== undefined && maxHeight < frame.height ? maxHeight : ''
   const key = imageKey(frame.id, 'jpg', scale, SCREENSHOT_QUALITY, 'card', '', crop)
   /* the frame object itself, not a copy: what marks a whole document goes by identity (frameCompose.ts) */
-  const render = () =>
-    loadScreenshot().then(({ renderFrame }) =>
-      renderFrame(frame, scale, { type: 'jpeg', quality: SCREENSHOT_QUALITY, maxHeight, finishAnimations, delayMs }),
-    )
-  /* A natural capture is a fresh moment, never the card's cached still. */
-  if (!finishAnimations || delayMs !== undefined) return render()
+  const opts = { type: 'jpeg' as const, quality: SCREENSHOT_QUALITY, maxHeight, finishAnimations, delayMs, layer }
+  const render = () => loadScreenshot().then(({ renderFrame }) => renderFrame(frame, scale, opts))
+  /* Crops and live captures bypass the whole-frame card cache. */
+  if (layer || !finishAnimations || delayMs !== undefined) return render()
   /* Keep this render local because the card loads it from this origin. */
   const begin = () => {
     const rendering: Promise<Rendered> = render().then((buf) => ({ buf }))

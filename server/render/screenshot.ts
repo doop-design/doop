@@ -1072,7 +1072,7 @@ interface Clip {
 }
 
 /** Round outwards to keep partial pixels at layer edges, then clip to the frame. */
-async function layerClip(page: Page, selector: string, frame: Frame, scale: number): Promise<Clip> {
+async function layerClip(page: Page, selector: string, frame: Frame, scale: number, maxHeight?: number): Promise<Clip> {
   const box = await page.evaluate((sel: string) => {
     let el: Element | null
     try {
@@ -1100,7 +1100,7 @@ async function layerClip(page: Page, selector: string, frame: Frame, scale: numb
   const x = Math.max(0, Math.floor(box.left))
   const y = Math.max(0, Math.floor(box.top))
   const clipWidth = Math.min(width, Math.ceil(box.right)) - x
-  const budget = renderedHeight({ width: clipWidth, height }, scale)
+  const budget = renderedHeight({ width: clipWidth, height }, scale, maxHeight)
   return { x, y, width: clipWidth, height: Math.min(Math.ceil(box.bottom), height, y + budget) - y }
 }
 
@@ -1115,7 +1115,7 @@ async function screenshotOn(page: Page, frame: Frame, scale: number, opts: Rende
   if (opts.finishAnimations) await page.evaluate(finishAnimationsInPage).catch(() => {})
   const type = opts.type ?? 'png'
   const clip = opts.layer
-    ? await layerClip(page, opts.layer, frame, scale)
+    ? await layerClip(page, opts.layer, frame, scale, opts.maxHeight)
     : height < fullHeight
       ? { x: 0, y: 0, width, height }
       : undefined
