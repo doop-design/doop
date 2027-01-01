@@ -1,3 +1,4 @@
+import { randomId } from './randomId'
 import type { ActorEditPatch, EditAnswer, EditError, EditedFrame, FrameCommand, FramesEvent } from '../../actors/actor'
 import { ACTOR_EDIT_FIELDS, onlyFields } from '../../shared/actorEdits'
 import type { RouteAnswer } from '../../shared/api'
@@ -47,7 +48,7 @@ export function editOnActor(
   fallback: (error: unknown, requestId: string, ifUpdatedAt?: number) => Promise<Frame>,
   against: () => number | undefined,
 ): Promise<Edited> {
-  const requestId = crypto.randomUUID()
+  const requestId = randomId()
   noteOwnRequest(requestId)
   let sent: { ifUpdatedAt?: number } | undefined
   const version = () => (sent ??= { ifUpdatedAt: against() }).ifUpdatedAt

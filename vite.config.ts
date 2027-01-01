@@ -13,6 +13,14 @@ const apiPort = Number(process.env.PORT || 4400)
 const webPort = Number(process.env.VITE_PORT || 4300)
 const api = `http://localhost:${apiPort}`
 
+/* Opt-in network access to the dev web UI; unset, Vite stays on localhost. VITE_HOST (falling back
+   to the API server's HOST) is the listen address. VITE_ALLOWED_HOSTS adds comma-separated hostnames
+   Vite answers to beyond localhost and IPs. */
+const webHost = process.env.VITE_HOST?.trim() || process.env.HOST?.trim() || undefined
+const allowedHosts = process.env.VITE_ALLOWED_HOSTS?.split(',')
+  .map((host) => host.trim())
+  .filter(Boolean)
+
 const notTests = ['**/node_modules/**', '**/.claude/**']
 const serverTests = '{tests,addons/tests}/**/*.server.test.{ts,tsx}'
 const browserTests = '{tests,addons/tests}/**/*.browser.test.{ts,tsx}'
@@ -96,6 +104,8 @@ export default defineConfig({
   },
   server: {
     port: webPort,
+    ...(webHost ? { host: webHost } : {}),
+    ...(allowedHosts?.length ? { allowedHosts } : {}),
     /* cargo's build output is huge and, on Windows, its binaries stay locked
        while the shell runs (EBUSY); nothing under it is ever served by vite */
     watch: {
