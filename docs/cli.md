@@ -2,7 +2,7 @@
 
 `doop` is Doop from a shell, for coding agents (Claude Code, Codex, Cursor) and for scripts and CI. Frames and
 components are local files you edit with your own tools; screenshots and exports are written to disk. It works
-against doop.design and any self-hosted server, with an [agent key](../README.md#headless-agents-agent-keys).
+against doop.design and any self-hosted server, with an [agent key](agents.md#headless-agents-agent-keys).
 
 It complements the MCP server and does not replace it: MCP is the way in for chat clients and for agents
 without a shell.
