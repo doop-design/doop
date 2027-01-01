@@ -3,8 +3,8 @@
 # On every push to main, release-please opens (or refreshes) a "chore(main):
 # release x.y.z" PR that bumps package.json, updates CHANGELOG.md, and lists
 # the feat/fix commits since the last release. Merging that PR creates the
-# `vX.Y.Z` tag and a GitHub Release with those notes. Tag, notes and a
-# Discord post only — nothing is built or deployed from it.
+# `vX.Y.Z` tag and a GitHub Release with those notes, posts it to Discord and
+# publishes the server image (docker-image.yml). Nothing is deployed from it.
 #
 # The desktop shell is a second package (desktop/): commits touching it get
 # their own "chore(main): release desktop x.y.z" PR that bumps the version in
@@ -128,6 +128,16 @@ jobs:
             fi
             gh pr edit "$number" --repo "$repo" --remove-label 'autorelease: pending' --add-label 'autorelease: tagged'
           done
+
+  docker-image:
+    needs: release-please
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-image.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
 
   announce:
     needs: release-please

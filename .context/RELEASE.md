@@ -7,8 +7,8 @@ per package, driven by conventional commits (`release-please-config.json`,
 `.release-please-manifest.json`):
 
 - `.` (the web app) -> "chore(main): release x.y.z" bumps `package.json` + `CHANGELOG.md`;
-  merging it creates the `vX.Y.Z` tag and a GitHub Release. Tag, notes and a Discord post
-  (below) only - nothing is built or deployed from it.
+  merging it creates the `vX.Y.Z` tag and a GitHub Release, posts it to Discord and publishes the
+  server image (both below). Nothing is deployed from it.
 - `desktop/` -> "chore(main): release desktop x.y.z" bumps `desktop/package.json`,
   `src-tauri/tauri.conf.json`, `Cargo.toml` + `desktop/CHANGELOG.md`. It cannot bump
   `Cargo.lock`, so `desktop.yml` copies the shell's version line from `Cargo.toml` into the
@@ -50,11 +50,17 @@ the message and post nothing. To preview a post, or to announce a release by han
 
 ## Self-hosted server (Docker)
 
-No container release pipeline for the server app. Self-hosting is
+`.github/workflows/docker-image.yml` publishes the server image to `ghcr.io/<owner>/<repo>` for amd64 and
+arm64, tagged with the version and, for the newest release, `latest`. `release-please.yml` calls it when it cuts
+a web release. A manual run with a `vX.Y.Z` tag publishes that release again; without one it only builds.
+GitHub creates the package private, so an owner makes it public once, in the package's settings. The image is
+built without `VITE_POSTHOG_KEY`, so it has no browser analytics.
+
+Self-hosting from the repository is
 `docker compose up` (`docker-compose.yml` + `Dockerfile`) - builds the app image locally, runs it
 on port 4400 alongside a `postgres:16-alpine` container, and applies DB migrations at boot
 (`server/db/index.ts`). CI (`ci.yml`) validates every push/PR to `main` (typecheck, lint,
-format:check, build, test) but does not build or push a container image.
+format:check, build, test) but does not build a container image.
 The CI build uses `bun run --bun build` to match the `oven/bun` Docker build stage,
 where `node` commands run with Bun. Extension tests also build with both runtimes
 and run the Bun-built archive under Node, including its nested runtime dependencies.
