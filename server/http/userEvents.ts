@@ -28,6 +28,10 @@ export function subscribe(req: Request, res: Response): void {
   })
 }
 
+export function subscribedUserIds(): string[] {
+  return [...streams.keys()]
+}
+
 export function notifyUsers(userIds: Iterable<string>, event: UserEvent): void {
   const line = `data: ${JSON.stringify(event)}\n\n`
   for (const id of new Set(userIds)) for (const res of streams.get(id) ?? []) res.write(line)

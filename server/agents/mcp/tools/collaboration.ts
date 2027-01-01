@@ -4,6 +4,8 @@ import { store } from '../../../canvas/store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import * as actions from '../../../canvas/actions.ts'
 import * as persist from '../../../db/persist.ts'
+import { canvasesHeld, listedCanvasesFor } from '../../../workspaces/access.ts'
+import { notifyCanvasesTaskChange } from '../../../canvas/actions/tasks.ts'
 import { mentionedRole } from '../../../../shared/agents.ts'
 import { checkCommentRecipients } from '../../../canvas/canvasPeople.ts'
 import * as allowance from '../../../workspaces/allowance.ts'
@@ -151,6 +153,51 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
     async ({ canvas_id }) => {
       if (!(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       return text({ feedback: [], note: 'Retired. Read what people ask for with get_comments.' })
+    },
+  )
+
+  server.registerTool(
+    'clear_agent_history',
+    {
+      title: 'Clear agent history names',
+      description:
+        'Remove finished task history rows for specific agent names so stale or test agent names disappear from the sidebar and dashboard. Actively running tasks are never deleted. Pass an empty agent_names array to inspect remaining historical agent names without deleting anything.',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        agent_names: z
+          .array(z.string().trim().min(1))
+          .max(50)
+          .default([])
+          .describe(
+            'Finished task history agent names to remove from the sidebar/dashboard. Pass empty array to only inspect remaining historical agent names.',
+          ),
+        canvas_id: z
+          .string()
+          .optional()
+          .describe('Limit cleanup to a single editable canvas; omit to clean across all canvases you can edit.'),
+      },
+    },
+    async ({ agent_names, canvas_id }) => {
+      if (!ownerId) return err('authentication required')
+      let editable: string[]
+      if (canvas_id !== undefined) {
+        if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
+        editable = [canvas_id]
+      } else {
+        const listed = await listedCanvasesFor(ownerId)
+        editable = [
+          ...(await canvasesHeld(
+            ownerId,
+            listed.map(({ meta }) => meta.id),
+            'edit',
+          )),
+        ]
+      }
+      const removed = agent_names.length > 0 ? await persist.clearAgentHistory(editable, agent_names) : 0
+      if (removed > 0) await notifyCanvasesTaskChange(editable, [ownerId])
+      const work = await persist.readAgentWork(editable)
+      const remainingAgents = [...new Set([...work.values()].flatMap((entry) => entry.agents.map((a) => a.name)))]
+      return text({ ok: true, removed, remainingAgents })
     },
   )
 }

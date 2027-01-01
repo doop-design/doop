@@ -29,6 +29,7 @@ export const rail: Catalog['rail'] = {
   agents: 'Агенты',
   agentCanvases: { one: '{count} холст', few: '{count} холста', many: '{count} холстов', other: '{count} холста' },
   workingNow: 'сейчас в работе',
+  removeAgent: 'Убрать {name} из истории',
   connectAgent: 'Подключить агента',
   searchCanvases: 'Поиск холстов',
   results: 'Результаты',

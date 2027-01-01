@@ -29,6 +29,7 @@ export const rail: Catalog['rail'] = {
   agents: 'Agentes',
   agentCanvases: { one: '{count} canvas', other: '{count} canvases' },
   workingNow: 'trabalhando agora',
+  removeAgent: 'Remover {name} do histórico',
   connectAgent: 'Conectar um agente',
 
   searchCanvases: 'Buscar canvases',

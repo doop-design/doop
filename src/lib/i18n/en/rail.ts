@@ -28,6 +28,7 @@ export const rail = {
   agents: 'Agents',
   agentCanvases: { one: '{count} canvas', other: '{count} canvases' },
   workingNow: 'working right now',
+  removeAgent: 'Remove {name} from history',
   connectAgent: 'Connect an agent',
 
   searchCanvases: 'Search canvases',

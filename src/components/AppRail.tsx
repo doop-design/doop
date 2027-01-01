@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import type { CanvasMeta, WorkspaceSummary } from '../../shared/types'
 import type { FolderSummary } from '../../shared/folders'
+import { api } from '../lib/api'
 import { authClient } from '../lib/auth'
 import { navigate } from '../lib/navigate'
 import type { HomeScope } from '../../shared/homeScope'
@@ -50,6 +51,7 @@ import {
   WorkflowIcon,
   MegaphoneIcon,
   RocketIcon,
+  XIcon,
 } from './ui/icons'
 
 /** which row is lit: a home scope, a workspace or folder, or one of the other pages */
@@ -153,6 +155,10 @@ export function AppRail({
   }, [setDrawer])
   const [searching, setSearching] = useState(false)
   const [connecting, setConnecting] = useState(false)
+  const clearAgent = useMutation({
+    mutationFn: (name: string) => api.clearAgentHistory(name),
+    onError: (error) => console.error(error),
+  })
   /* a clock the render can read: an agent that just worked shows as live */
   const [now, setNow] = useState(0)
   useEffect(() => {
@@ -554,13 +560,30 @@ export function AppRail({
               key={a.name}
               as="div"
               density="rail"
+              className="group"
               title={t('rail.agentCanvases', { count: a.canvases })}
               icon={<AgentTile name={a.name} />}
               trailing={
                 a.lastAt > 0 && now - a.lastAt < LIVE_WINDOW ? (
                   <Dot size="sm" className="bg-success" title={t('rail.workingNow')} />
                 ) : (
-                  <span className="text-caption text-ink-faint">{a.lastAt > 0 ? timeAgo(a.lastAt) : ''}</span>
+                  <span className="grid items-center justify-items-end">
+                    <span className="pointer-events-none col-start-1 row-start-1 select-none text-caption text-ink-faint transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 max-md:hidden">
+                      {a.lastAt > 0 ? timeAgo(a.lastAt) : ''}
+                    </span>
+                    <IconButton
+                      size="sm"
+                      variant="quiet"
+                      disabled={clearAgent.isPending && clearAgent.variables === a.name}
+                      onClick={() => {
+                        if (!clearAgent.isPending) clearAgent.mutate(a.name)
+                      }}
+                      aria-label={t('rail.removeAgent', { name: a.name })}
+                      className="relative z-10 col-start-1 row-start-1 size-5 rounded-tag text-ink-faint opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+                    >
+                      <XIcon width={12} height={12} />
+                    </IconButton>
+                  </span>
                 )
               }
             >

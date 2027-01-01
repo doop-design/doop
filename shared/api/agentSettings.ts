@@ -114,6 +114,8 @@ export const agentSettingRoutes = {
   },
   'DELETE /api/agent-keys/:id': { answer: json<{ ok: true }>() },
 
+  'DELETE /api/agent-history/:name': { answer: json<{ ok: true; removed: number }>() },
+
   'GET /api/mcp-connections': { answer: json<McpConnectionInfo[]>() },
   'DELETE /api/mcp-connections/:clientId': { answer: json<{ ok: true }>() },
 

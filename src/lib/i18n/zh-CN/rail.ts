@@ -29,6 +29,7 @@ export const rail: Catalog['rail'] = {
   agents: 'Agent',
   agentCanvases: { one: '{count} 个画布', other: '{count} 个画布' },
   workingNow: '正在运行',
+  removeAgent: '从历史中移除 {name}',
   connectAgent: '连接 Agent',
 
   searchCanvases: '搜索画布',

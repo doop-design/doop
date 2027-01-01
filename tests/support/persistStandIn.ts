@@ -198,6 +198,7 @@ const standIn: Persist = {
   readOpenCards: async (canvasId) => openCardsOf(canvasId),
   taskCanvasId: async (id) => storedTasks.find((entry) => entry.task.id === id)?.canvasId,
   readAgentWork: async () => new Map(),
+  clearAgentHistory: async () => 0,
   canvasesWithOpenTasks: async () => new Set(),
   canvasesWithWaitingCards: async (ids) =>
     new Set(

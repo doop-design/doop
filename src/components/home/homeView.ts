@@ -14,12 +14,12 @@ export const SORT_LABELS: Record<Sort, PlainMessageKey> = {
 export const isSort = (value: string): value is Sort => Object.hasOwn(SORT_LABELS, value)
 
 /** The canvases a view of Home lists, in order. */
-export function canvasesInView(
-  canvases: CanvasMeta[],
+export function canvasesInView<T extends CanvasMeta>(
+  canvases: T[],
   scope: HomeScope,
   folders: FolderSummary[] | undefined,
   sort: Sort,
-): CanvasMeta[] {
+): T[] {
   const { workspaceId: ws, folderId } = scopeParts(scope)
   /* a canvas in a folder this person cannot open (one they were invited to) shows on the top level */
   const known = new Set((folders ?? []).map((f) => f.id))
