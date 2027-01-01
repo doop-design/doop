@@ -1,12 +1,9 @@
 import { useEffect, useState, type RefObject } from 'react'
-import type { AgentActivityKind } from '../../shared/types'
 import { useAgentMotion } from '../lib/agentMotion'
 import { useCamera } from '../lib/camera'
-import { useT } from '../lib/i18n'
 import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
 import type { StageInsets } from '../lib/viewFit'
-import { agentPhaseKey } from './AgentCursors'
 import { ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon } from './ui/icons'
 import { Pressable } from './ui/pressable'
 
@@ -16,14 +13,20 @@ interface HintState {
   clientId: string
   name: string
   color: string
-  kind: AgentActivityKind
+  thought: string | null
   edge: Edge
 }
 
 function sameHint(a: HintState | null, b: HintState | null): boolean {
   if (a === b) return true
   if (!a || !b) return false
-  return a.clientId === b.clientId && a.edge === b.edge && a.kind === b.kind && a.name === b.name && a.color === b.color
+  return (
+    a.clientId === b.clientId &&
+    a.edge === b.edge &&
+    a.thought === b.thought &&
+    a.name === b.name &&
+    a.color === b.color
+  )
 }
 
 function computeHint(el: HTMLElement | null, insets: StageInsets): HintState | null {
@@ -55,7 +58,7 @@ function computeHint(el: HTMLElement | null, insets: StageInsets): HintState | n
           clientId: target.clientId,
           name: presence.name,
           color: presence.color,
-          kind: target.kind,
+          thought: target.thought,
           edge,
         },
       }
@@ -91,7 +94,6 @@ export function AgentOffscreenHint({
   stageRef: RefObject<HTMLDivElement | null>
   insetsRef: RefObject<StageInsets>
 }) {
-  const t = useT()
   const [hint, setHint] = useState<HintState | null>(null)
 
   useEffect(() => {
@@ -135,7 +137,7 @@ export function AgentOffscreenHint({
       <span className="size-2 rounded-full" style={{ background: hint.color }} />
       <EdgeArrow edge={hint.edge} />
       <span>{hint.name}</span>
-      <span className="font-normal opacity-75">· {t(agentPhaseKey(hint.kind))}</span>
+      {hint.thought && <span className="max-w-[200px] truncate font-normal opacity-75">· {hint.thought}</span>}
     </Pressable>
   )
 }

@@ -75,7 +75,16 @@ export function agentTouch(
     p.model = nextModel
     modelChanged = true
   }
-  if (meta?.activity !== undefined) p.activity = meta.activity ?? undefined
+  if (meta?.activity !== undefined) {
+    const incoming = meta.activity
+    const keepThought =
+      incoming &&
+      !incoming.thought &&
+      p.activity?.thought &&
+      p.activity.frameId === incoming.frameId &&
+      Date.now() - p.activity.at <= 2500
+    p.activity = incoming ? (keepThought ? { ...incoming, thought: p.activity!.thought } : incoming) : undefined
+  }
   let statusChanged = false
   if (status !== undefined) {
     const next = status?.trim() || undefined

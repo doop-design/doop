@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shortModelLabel, isReadActivity } from '../shared/agentPresence'
+import { extractResidentThought, isReadActivity, normalizeThought, shortModelLabel } from '../shared/agentPresence'
 import { toolActivity } from '../server/agents/agentActivityMap'
 import {
   ACTIVE_MS,
@@ -7,7 +7,9 @@ import {
   FADE_MS,
   QUIET_MS,
   SETTLE_FLASH_MS,
+  clampRectToFrame,
   decayAgentTargets,
+  noteAgentActivity,
   noteFrameMutation,
   noteRemoteFrameActor,
   recomputeFrameWork,
@@ -72,6 +74,35 @@ describe('toolActivity', () => {
     })
     expect(toolActivity('reply_to_comment', { canvas_id: 'c1' })).toMatchObject({ kind: 'commenting', frameId: null })
     expect(toolActivity('set_status', { status: 'hi' })).toBeNull()
+    expect(toolActivity('edit_frame_html', { frame_id: 'f3', thought: '  Tightening CTA  ' })).toMatchObject({
+      kind: 'editing',
+      frameId: 'f3',
+      thought: 'Tightening CTA',
+    })
+    expect(toolActivity('edit_frame_html', { frame_id: 'f3' }, undefined, 'Fallback intent')).toMatchObject({
+      kind: 'editing',
+      frameId: 'f3',
+      thought: 'Fallback intent',
+    })
+  })
+})
+
+describe('thought normalization', () => {
+  it('cleans markdown noise and caps length', () => {
+    expect(normalizeThought('  > **Adding** `CTA` card\n\nnow  ')).toBe('Adding CTA card now')
+    expect(normalizeThought('   ')).toBeUndefined()
+    expect(normalizeThought(42)).toBeUndefined()
+    const long = normalizeThought('a'.repeat(120))
+    expect(long).toBeDefined()
+    expect(long!.length).toBeLessThanOrEqual(72)
+    expect(long!.endsWith('…')).toBe(true)
+  })
+
+  it('extracts the last concise sentence from resident text without code fences', () => {
+    expect(extractResidentThought(['Checking layout.\n```html\n<div>skip</div>\n```\nTightening hero contrast.'])).toBe(
+      'Tightening hero contrast.',
+    )
+    expect(extractResidentThought(['```css\n.a{}\n```'])).toBeUndefined()
   })
 })
 
@@ -85,6 +116,8 @@ describe('agentMotion lifecycle', () => {
     localPoint: null,
     worldPoint: { x: 80, y: 50 },
     kind: 'editing',
+    thought: null,
+    thoughtAt: 0,
     phase: 'active',
     updatedAt,
     settledAt: null,
@@ -225,5 +258,51 @@ describe('agentMotion lifecycle', () => {
     const deleted = syncTargetsToCanvas(moved.targets, { ...movedCanvas, frames: [] })
     expect(deleted.changed).toBe(true)
     expect(deleted.targets['agent:A']).toBeUndefined()
+  })
+
+  it('clamps overflowed rects and preserves a recent thought only on the same frame', () => {
+    expect(clampRectToFrame({ x: 20, y: 1200, width: 300, height: 180 }, { width: 400, height: 800 })).toEqual({
+      x: 20,
+      y: 792,
+      width: 300,
+      height: 8,
+    })
+
+    resetAgentMotion()
+    const f1: Frame = {
+      id: 'f1',
+      canvasId: 'c1',
+      name: 'Hero',
+      html: '',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'A',
+    }
+    const f2: Frame = { ...f1, id: 'f2', x: 500 }
+    const clientId = 'agent:k1'
+    useStore.setState({
+      canvas: { id: 'c1', name: 'c1', frames: [f1, f2] } as unknown as Canvas,
+      streams: {},
+      presences: { [clientId]: { clientId, name: 'A', color: '#C77800', kind: 'agent' } },
+    })
+
+    try {
+      noteAgentActivity(clientId, { kind: 'creating', frameId: 'f1', thought: 'Building hero card', at: Date.now() })
+      expect(useAgentMotion.getState().targets[clientId]?.thought).toBe('Building hero card')
+      expect(useAgentMotion.getState().targets[clientId]?.worldPoint.x).toBeCloseTo(112)
+      expect(useAgentMotion.getState().targets[clientId]?.worldPoint.y).toBeCloseTo(54)
+
+      noteAgentActivity(clientId, { kind: 'streaming', frameId: 'f1', at: Date.now() })
+      expect(useAgentMotion.getState().targets[clientId]?.thought).toBe('Building hero card')
+
+      noteAgentActivity(clientId, { kind: 'editing', frameId: 'f2', at: Date.now() })
+      expect(useAgentMotion.getState().targets[clientId]?.thought).toBeNull()
+    } finally {
+      resetAgentMotion()
+    }
   })
 })

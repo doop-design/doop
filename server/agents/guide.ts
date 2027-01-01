@@ -399,6 +399,7 @@ next to your name and logged to the activity feed.
 - Update it whenever your focus SHIFTS: "Reviewing the screenshot — fixing contrast".
 - Clear it (empty string) when you finish or hand off.
 - Keep it under ~80 characters and specific — "Tightening hero spacing" beats "working".
+- On edit, create, and check calls, pass the optional short \`thought\` param (≤72 chars, in the canvas language) explaining what you are changing right now and why; viewers see it briefly at your live cursor.
 
 Do not spam it: one update per phase of work, not one per tool call.
 

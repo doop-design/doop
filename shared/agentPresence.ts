@@ -59,3 +59,35 @@ export function shortModelLabel(raw: string | undefined): string | null {
 export function isReadActivity(kind: AgentActivityKind): boolean {
   return kind === 'reading' || kind === 'inspecting' || kind === 'screenshotting'
 }
+
+const MAX_THOUGHT_CHARS = 72
+
+export function normalizeThought(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const clean = raw
+    .replaceAll('`', '')
+    .replaceAll('**', '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/^\s*(?:[#>*-]+\s+)+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!clean) return undefined
+  return clean.length > MAX_THOUGHT_CHARS ? `${clean.slice(0, MAX_THOUGHT_CHARS - 1).trimEnd()}…` : clean
+}
+
+export function extractResidentThought(texts: readonly string[]): string | undefined {
+  const joined = texts.filter((part) => part.trim().length > 0).join('\n')
+  if (!joined) return undefined
+  const withoutCode = joined.replace(/```[\s\S]*?```/g, '\n')
+  const lines = withoutCode
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const lastLine = lines.at(-1)
+  if (!lastLine) return undefined
+  const parts = lastLine
+    .split(/(?<=[.!?])\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  return normalizeThought(parts.at(-1) ?? lastLine)
+}

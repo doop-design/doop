@@ -48,6 +48,7 @@ export async function execTool(
   canvasId: string,
   actor: ReturnType<typeof actions.resolveActor>,
   runState: RunState,
+  fallbackThought?: string,
 ): Promise<Anthropic.ToolResultBlockParam> {
   const checked = checkedInput(given.name, given.input)
   const block = checked.ok ? { ...given, input: checked.input } : given
@@ -99,7 +100,7 @@ export async function execTool(
             runOperation(`resident ${block.name}`, canvasId, () => {
               if (!BEFORE_ANSWER.has(block.name)) restOn(canvasId)
               if (!elsewhere) {
-                const activity = toolActivity(block.name, block.input)
+                const activity = toolActivity(block.name, block.input, undefined, fallbackThought)
                 if (activity) actions.touchActivity(canvasId, actor, activity)
               }
               return runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail)

@@ -245,7 +245,8 @@ page: [INDEX.md](INDEX.md).
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. When following ends without a move,
   the last followed view stays on screen. It cannot replace the saved page or camera until the
-  viewer moves the camera themselves. Active agents also render smooth screen-space cursors (`AgentCursors.tsx`),
+  viewer moves the camera themselves. Active agents also render smooth screen-space cursors (`AgentCursors.tsx`)
+  showing only name/model unless the agent supplies a live `thought` (silent fallback, no generic action verbs),
   section work outlines (`AgentWorkOverlay.tsx`) driven by iframe DOM diffs and server `agent:activity` events
   (`src/lib/agentMotion.ts`), semantic zoom LOD (`data-cursor-lod`), and an off-screen edge hint (`AgentOffscreenHint.tsx`).
   Tests include `follow.fast.test.ts`, `agentPresence.fast.test.ts`, and `pageCanvas.browser.test.ts`.

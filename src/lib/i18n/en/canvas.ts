@@ -154,16 +154,6 @@ export const canvas = {
   followIdle: 'waiting for its next frame',
   followOverview: 'Whole frame',
   followCursor: 'Focus work',
-  agentPhaseReading: 'Reading',
-  agentPhaseInspecting: 'Inspecting',
-  agentPhaseScreenshotting: 'Taking screenshot',
-  agentPhaseEditing: 'Editing',
-  agentPhaseStreaming: 'Streaming',
-  agentPhaseCreating: 'Creating',
-  agentPhaseDrafting: 'Drafting',
-  agentPhaseStyling: 'Styling',
-  agentPhaseGenerating: 'Generating',
-  agentPhaseCommenting: 'Commenting',
 
   /* rename yourself */
   displayNameTitle: 'Your display name',

@@ -1,5 +1,6 @@
 import { scopeTargets } from '../../shared/cardScope.ts'
 import { isAgentsTask } from '../../shared/agentIdentity.ts'
+import { extractResidentThought } from '../../shared/agentPresence.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from '../canvas/store.ts'
 import { onCanvasEvent } from '../canvas/events.ts'
@@ -474,6 +475,11 @@ async function runAgent(
 
           /* A token limit can still leave complete tool calls to answer. */
           if (toolBlocks.length > 0) {
+            const turnThought = extractResidentThought(
+              res.content
+                .filter((block): block is Anthropic.TextBlock => block.type === 'text')
+                .map((block) => block.text),
+            )
             /* Skip edits batched with an import. The model must inspect the imported design first. */
             const importInBatch = toolBlocks.some((block) => block.name === 'import_webpage')
             let importFailureInBatch: string | undefined
@@ -498,7 +504,7 @@ async function runAgent(
                   console.log(
                     `[resident] tool canvas=${canvasId} name=${block.name}${typeof target === 'string' ? ` frame=${target}` : ''}`,
                   )
-                  const result = await execTool(block, canvasId, actor, runState)
+                  const result = await execTool(block, canvasId, actor, runState, turnThought)
                   if (
                     block.name === 'import_webpage' &&
                     result.is_error &&

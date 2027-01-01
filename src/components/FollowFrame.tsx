@@ -1,7 +1,6 @@
 import { shortModelLabel } from '../../shared/agentPresence'
 import { useStore } from '../lib/store'
 import { agentFollowFrame, followedAgent, followedLeader } from '../lib/follow'
-import { agentPhaseKey } from './AgentCursors'
 import { AgentIcon } from './AgentIcon'
 import { XIcon } from './ui/icons'
 import { Pressable } from './ui/pressable'
@@ -27,7 +26,6 @@ export function FollowFrame() {
   if (!leader) return null
   const isAgent = leader.kind === 'agent'
   const shortModel = isAgent ? shortModelLabel(leader.model) : null
-  const phaseLabel = isAgent && !waiting && leader.activity ? t(agentPhaseKey(leader.activity.kind)) : null
   return (
     <div
       className="pointer-events-none absolute inset-0 z-[34] animate-[chip-in_0.2s_ease] rounded-tag border-[3px]"
@@ -46,11 +44,7 @@ export function FollowFrame() {
           )}
           {leader.name}
           {shortModel && <span className="font-normal opacity-80"> · {shortModel}</span>}
-          {waiting ? (
-            <span className="font-normal opacity-80"> · {t('canvas.followIdle')}</span>
-          ) : (
-            phaseLabel && <span className="font-normal opacity-85"> · {phaseLabel}</span>
-          )}
+          {waiting && <span className="font-normal opacity-80"> · {t('canvas.followIdle')}</span>}
         </span>
         {isAgent && !waiting && (
           <Pressable

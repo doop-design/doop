@@ -1,48 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { shortModelLabel } from '../../shared/agentPresence'
-import type { AgentActivityKind, Presence } from '../../shared/types'
+import type { Presence } from '../../shared/types'
 import { useAgentMotion, type AgentTarget } from '../lib/agentMotion'
-import { useT } from '../lib/i18n'
 import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
 import { AgentIcon } from './AgentIcon'
-
-type PhaseKey =
-  | 'canvas.agentPhaseReading'
-  | 'canvas.agentPhaseInspecting'
-  | 'canvas.agentPhaseScreenshotting'
-  | 'canvas.agentPhaseEditing'
-  | 'canvas.agentPhaseStreaming'
-  | 'canvas.agentPhaseCreating'
-  | 'canvas.agentPhaseDrafting'
-  | 'canvas.agentPhaseStyling'
-  | 'canvas.agentPhaseGenerating'
-  | 'canvas.agentPhaseCommenting'
-
-export function agentPhaseKey(kind: AgentActivityKind): PhaseKey {
-  switch (kind) {
-    case 'reading':
-      return 'canvas.agentPhaseReading'
-    case 'inspecting':
-      return 'canvas.agentPhaseInspecting'
-    case 'screenshotting':
-      return 'canvas.agentPhaseScreenshotting'
-    case 'editing':
-      return 'canvas.agentPhaseEditing'
-    case 'streaming':
-      return 'canvas.agentPhaseStreaming'
-    case 'creating':
-      return 'canvas.agentPhaseCreating'
-    case 'drafting':
-      return 'canvas.agentPhaseDrafting'
-    case 'styling':
-      return 'canvas.agentPhaseStyling'
-    case 'generating':
-      return 'canvas.agentPhaseGenerating'
-    case 'commenting':
-      return 'canvas.agentPhaseCommenting'
-  }
-}
 
 const AgentCursorItem = memo(function AgentCursorItem({
   target,
@@ -51,7 +13,6 @@ const AgentCursorItem = memo(function AgentCursorItem({
   target: AgentTarget
   presence: Presence
 }) {
-  const t = useT()
   const elRef = useRef<HTMLDivElement>(null)
   const prevGlideSeqRef = useRef(target.glideSeq)
   const posRef = useRef({
@@ -96,8 +57,8 @@ const AgentCursorItem = memo(function AgentCursorItem({
     p.sy = p.y
     p.tx = tx
     p.ty = ty
-    p.arc = Math.min(36, dist * 0.14)
-    p.duration = Math.max(260, Math.min(440, 220 + dist * 0.25))
+    p.arc = dist > 100 ? Math.min(24, (dist - 100) * 0.08) : 0
+    p.duration = Math.max(120, Math.min(240, 110 + dist * 0.14))
     p.startedAt = performance.now()
     const step = (now: number) => {
       const u = Math.min(1, (now - p.startedAt) / p.duration)
@@ -118,7 +79,6 @@ const AgentCursorItem = memo(function AgentCursorItem({
   }, [target.worldPoint, target.glideSeq])
 
   const model = shortModelLabel(presence.model)
-  const whisper = t(agentPhaseKey(target.kind))
 
   return (
     <div
@@ -165,14 +125,16 @@ const AgentCursorItem = memo(function AgentCursorItem({
         <span>{presence.name}</span>
         {model && <span className="agent-cursor-model font-normal opacity-85">· {model}</span>}
       </span>
-      <span
-        className={cn(
-          'agent-cursor-whisper absolute top-9 left-3.5 whitespace-nowrap rounded-tag bg-ink/85 px-1.5 py-0.5 text-micro font-medium text-paper shadow-pop transition-opacity duration-normal',
-          target.phase === 'active' ? 'opacity-100' : 'opacity-0',
-        )}
-      >
-        {whisper}
-      </span>
+      {target.thought && (
+        <span
+          className={cn(
+            'agent-cursor-whisper absolute top-9 left-3.5 max-w-[260px] truncate whitespace-nowrap rounded-tag bg-ink/85 px-1.5 py-0.5 text-micro font-medium text-paper shadow-pop transition-opacity duration-normal',
+            target.phase === 'active' ? 'opacity-100' : 'opacity-0',
+          )}
+        >
+          {target.thought}
+        </span>
+      )}
     </div>
   )
 })

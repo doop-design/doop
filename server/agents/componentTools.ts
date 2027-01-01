@@ -16,7 +16,7 @@ import { keyed } from '../../shared/schemaFields.ts'
 import { codeSchema, propSchema } from '../../shared/api/components.ts'
 import { activeComponents, USE_TAG, type ComponentDef } from '../../shared/components.ts'
 import type { Actor, Canvas, Frame } from '../../shared/types.ts'
-import type { ToolShape } from './agentToolShapes.ts'
+import { agentThought, type ToolShape } from './agentToolShapes.ts'
 import {
   catalog,
   catalogEntry,
@@ -265,6 +265,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       props: z.array(propSchema).optional().describe('Enum props, and metadata for bound ones'),
       auto_props: z.boolean().optional().describe('false = do not infer props'),
       code: codeSchema.optional(),
+      thought: agentThought,
     },
     async run(input, { canvas, actor }) {
       const shared = {
@@ -355,6 +356,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
         .min(1)
         .max(MAX_BATCH_COMPONENTS)
         .describe('In dependency order: a component another one nests comes first'),
+      thought: agentThought,
     },
     async run(input, { canvas, actor }) {
       const entries = (Array.isArray(input.components) ? input.components : []) as Record<string, unknown>[]
@@ -441,6 +443,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
         .string()
         .optional()
         .describe('Refuse if the description is no longer this (a new description does not move the revision)'),
+      thought: agentThought,
     },
     async run(input, { canvas, actor, canRead }) {
       if (input.html !== undefined && input.template !== undefined)

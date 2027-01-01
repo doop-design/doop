@@ -52,6 +52,7 @@ export function registerComponentTools(server: McpServer, ctx: ToolContext): voi
         })
         if (!outcome.ok) return err(outcome.error)
         const { data, note, frames } = outcome.result
+        if (frames?.[0]) arrive(canvasId, agent, toolActivity(tool.name, raw, frames[0].id))
         const libraryEvent = libraryFeatureEvent(tool.name, raw, data)
         if (libraryEvent) captureFeature(ownerId, libraryEvent, 'mcp', { canvas_id: canvasId })
         const result = note ? textWithNudge(data, note) : text(data)

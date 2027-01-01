@@ -303,6 +303,7 @@ export interface AgentActivity {
   frameId?: string | null
   selector?: string | null
   point?: { x: number; y: number }
+  thought?: string
   at: number
 }
 

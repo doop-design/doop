@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { store } from '../../../canvas/store.ts'
 import { inspectFrameInstances } from '../../../canvas/frames/frameRead.ts'
 import { frameHtmlParameters, hasHtmlRange, htmlPortion, INSPECTION_CONFLICT } from '../../frameHtmlRead.ts'
-import { replacedVersion, TOOL_SHAPES } from '../../agentToolShapes.ts'
+import { normalizeThought } from '../../../../shared/agentPresence.ts'
+import { replacedVersion, agentThought, TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { runCanvasWrite } from '../../../canvas/canvasWrites.ts'
 import { FIT_NEEDS_HTML, updateFrameMetaWithFit } from '../../frameFit.ts'
 import { imagesForFrames } from '../../../assets/assets.ts'
@@ -61,7 +62,7 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
         agent_name: agentName,
       },
     },
-    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, agent_name }) => {
+    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, thought, agent_name }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       if (fit_to_content && !html.trim()) return err(FIT_NEEDS_HTML)
       const created = await createDocument(canvas_id, {
@@ -73,6 +74,10 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
       })
       if (!created.ok) return 'inline' in created ? err(created.inline) : noCanvas(canvas_id)
       const { frame, version, fit, review } = created
+      const cleanThought = normalizeThought(thought)
+      if (cleanThought) {
+        arrive(canvas_id, agent_name, { kind: 'creating', frameId: frame.id, thought: cleanThought, at: Date.now() })
+      }
       const summary = { ...frameSummary(frame), version }
       const canvas = store.getCanvas(canvas_id)
       const result = withFitNote(
@@ -160,10 +165,16 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
         agent_name: agentName,
       },
     },
-    async ({ frame_id, html, version, fit_to_content, agent_name }) => {
+    async ({ frame_id, html, version, fit_to_content, thought, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
-      arrive(current.canvasId, agent_name, { kind: 'editing', frameId: current.id, at: Date.now() })
+      const cleanThought = normalizeThought(thought)
+      arrive(current.canvasId, agent_name, {
+        kind: 'editing',
+        frameId: current.id,
+        ...(cleanThought ? { thought: cleanThought } : {}),
+        at: Date.now(),
+      })
       const actor = actorFrom(agent_name)
       /* refused there if it adds inline data: every form the agent may have read the frame in
          counts as what it already held, so a rewrite of the full form carries over what the
@@ -216,13 +227,20 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         start: z.boolean().optional().describe('true on the first chunk — clears the frame and starts the live stream'),
         done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
         version: replacedVersion,
+        thought: agentThought,
         agent_name: agentName,
       },
     },
-    async ({ frame_id, html_chunk, start, done, version: replaced, agent_name }) => {
+    async ({ frame_id, html_chunk, start, done, version: replaced, thought, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
-      arrive(current.canvasId, agent_name, { kind: 'streaming', frameId: current.id, at: Date.now() })
+      const cleanThought = normalizeThought(thought)
+      arrive(current.canvasId, agent_name, {
+        kind: 'streaming',
+        frameId: current.id,
+        ...(cleanThought ? { thought: cleanThought } : {}),
+        at: Date.now(),
+      })
       const actor = actorFrom(agent_name)
       /* refused there if the chunk adds inline data, read joined to the end of the stream so
          far, with the wording for a chunk that only completes a block (server/canvas/canvasWrites.ts) */
@@ -273,11 +291,17 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         agent_name: agentName,
       },
     },
-    async ({ frame_id, old_str, new_str, agent_name }) => {
+    async ({ frame_id, old_str, new_str, thought, agent_name }) => {
       const f = await frameFor(frame_id, 'edit')
       if (!f) return noFrame(frame_id)
       if (!old_str) return err('old_str must be a non-empty exact HTML string')
-      arrive(f.canvasId, agent_name, { kind: 'editing', frameId: f.id, at: Date.now() })
+      const cleanThought = normalizeThought(thought)
+      arrive(f.canvasId, agent_name, {
+        kind: 'editing',
+        frameId: f.id,
+        ...(cleanThought ? { thought: cleanThought } : {}),
+        at: Date.now(),
+      })
       /* matched in whichever form the text was copied from, and checked for inline data the
          frame did not hold, where the frame's writes are run (server/canvas/canvasWrites.ts) */
       const edited = await runCanvasWrite(f.canvasId, {
@@ -319,11 +343,17 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         agent_name: agentName,
       },
     },
-    async ({ frame_id, agent_name, fit_to_content, ...patch }) => {
+    async ({ frame_id, agent_name, fit_to_content, thought, ...patch }) => {
       const found = await frameFor(frame_id, 'edit')
       const canvas = found && store.getCanvas(found.canvasId)
       if (!canvas) return noFrame(frame_id)
-      arrive(canvas.id, agent_name, { kind: 'editing', frameId: frame_id, at: Date.now() })
+      const cleanThought = normalizeThought(thought)
+      arrive(canvas.id, agent_name, {
+        kind: 'editing',
+        frameId: frame_id,
+        ...(cleanThought ? { thought: cleanThought } : {}),
+        at: Date.now(),
+      })
       const updated = await updateFrameMetaWithFit(canvas, frame_id, patch, fit_to_content, actorFrom(agent_name))
       if (!updated.ok) return err(updated.error)
       const { frame } = updated.value

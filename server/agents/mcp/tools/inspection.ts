@@ -2,6 +2,7 @@ import * as actions from '../../../canvas/actions.ts'
 import { reportCaughtToolError } from '../diagnostics.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { normalizeThought } from '../../../../shared/agentPresence.ts'
 import { frameScreenshotParameters, TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { inspectFrame } from '../../../render/screenshot.ts'
 import { versionRead } from '../../../canvas/frames/frameRewrite.ts'
@@ -34,13 +35,15 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         agent_name: agentName.optional(),
       },
     },
-    async ({ frame_id, selectors, agent_name }) => {
+    async ({ frame_id, selectors, thought, agent_name }) => {
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
+      const cleanThought = normalizeThought(thought)
       arrive(f.canvasId, agent_name, {
         kind: 'inspecting',
         frameId: f.id,
         ...(selectors?.[0] ? { selector: selectors[0] } : {}),
+        ...(cleanThought ? { thought: cleanThought } : {}),
         at: Date.now(),
       })
       try {
@@ -71,10 +74,16 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         agent_name: agentName.optional(),
       },
     },
-    async ({ frame_id, scale, delay_ms: delayMs, finish_animations: finishAnimations, agent_name }) => {
+    async ({ frame_id, scale, delay_ms: delayMs, finish_animations: finishAnimations, thought, agent_name }) => {
       const live = await frameFor(frame_id, 'view')
       if (!live) return noFrame(frame_id)
-      arrive(live.canvasId, agent_name, { kind: 'screenshotting', frameId: live.id, at: Date.now() })
+      const cleanThought = normalizeThought(thought)
+      arrive(live.canvasId, agent_name, {
+        kind: 'screenshotting',
+        frameId: live.id,
+        ...(cleanThought ? { thought: cleanThought } : {}),
+        at: Date.now(),
+      })
       /* a snapshot, so the picture and the text beside it are of one version: an edit landing
          while Chromium renders is not in either */
       const f = { ...live }

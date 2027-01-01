@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { agentKeyOf } from '../../shared/agentIdentity'
-import { isReadActivity } from '../../shared/agentPresence'
+import { isReadActivity, normalizeThought } from '../../shared/agentPresence'
 import { frameWorldPoint } from '../../shared/frameRotation'
 import { framePageId } from '../../shared/pages'
 import type { Actor, AgentActivity, AgentActivityKind, Canvas, Frame, Presence } from '../../shared/types'
@@ -24,6 +24,8 @@ export interface AgentTarget {
   localPoint: { x: number; y: number } | null
   worldPoint: { x: number; y: number }
   kind: AgentActivityKind
+  thought: string | null
+  thoughtAt: number
   phase: AgentMotionPhase
   updatedAt: number
   settledAt: number | null
@@ -45,7 +47,7 @@ export const QUIET_MS = 6500
 export const FADE_MS = 7800
 export const EDIT_SETTLE_MS = 2400
 export const SETTLE_FLASH_MS = 600
-const MUTATION_COALESCE_MS = 260
+const MUTATION_COALESCE_MS = 80
 const RECENT_ACTOR_MS = 4500
 
 interface AgentMotionState {
@@ -60,6 +62,22 @@ function clamp(v: number, min: number, max: number): number {
   return min > max ? min : Math.min(max, Math.max(min, v))
 }
 
+export function clampRectToFrame(rect: AgentRect, frame: Pick<Frame, 'width' | 'height'>): AgentRect {
+  if (rect.y >= frame.height) {
+    return {
+      x: clamp(rect.x, 8, Math.max(8, frame.width - 40)),
+      y: Math.max(0, frame.height - 8),
+      width: clamp(rect.width, 24, Math.max(24, frame.width - 16)),
+      height: Math.min(8, frame.height),
+    }
+  }
+  const x1 = clamp(rect.x, 0, frame.width)
+  const y1 = clamp(rect.y, 0, frame.height)
+  const x2 = clamp(rect.x + rect.width, Math.min(frame.width, x1 + 2), frame.width)
+  const y2 = clamp(rect.y + rect.height, Math.min(frame.height, y1 + 2), frame.height)
+  return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 }
+}
+
 function agentPointInFrame(
   frame: Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'rotation'>,
   rect: AgentRect | null,
@@ -67,15 +85,16 @@ function agentPointInFrame(
 ): { x: number; y: number } {
   if (point) return frameWorldPoint(point, frame)
   if (rect) {
+    const safe = clampRectToFrame(rect, frame)
     return frameWorldPoint(
       {
-        x: clamp(rect.x + rect.width * 0.72, 12, frame.width - 12),
-        y: clamp(rect.y + Math.min(rect.height * 0.45, 90), 12, frame.height - 12),
+        x: clamp(safe.x + safe.width * 0.72, 12, frame.width - 12),
+        y: clamp(safe.y + Math.min(safe.height * 0.45, 72), 12, frame.height - 12),
       },
       frame,
     )
   }
-  return frameWorldPoint({ x: frame.width * 0.65, y: Math.min(frame.height * 0.32, 220) }, frame)
+  return frameWorldPoint({ x: Math.min(frame.width * 0.28, 180), y: Math.min(frame.height * 0.18, 64) }, frame)
 }
 
 function sameFrameWorkList(a: AgentFrameWork[] | undefined, b: AgentFrameWork[]): boolean {
@@ -160,14 +179,15 @@ export function decayAgentTargets(
       continue
     }
     const phase: AgentMotionPhase = elapsed >= QUIET_MS ? 'fading' : elapsed >= ACTIVE_MS ? 'quieting' : 'active'
+    const thought = target.thought && now - target.thoughtAt >= ACTIVE_MS ? null : target.thought
     const settledAt =
       target.settledAt !== null
         ? target.settledAt
         : !isReadActivity(target.kind) && elapsed >= EDIT_SETTLE_MS && target.rect
           ? now
           : null
-    if (phase !== target.phase || settledAt !== target.settledAt) {
-      next[clientId] = { ...target, phase, settledAt }
+    if (phase !== target.phase || settledAt !== target.settledAt || thought !== target.thought) {
+      next[clientId] = { ...target, phase, settledAt, thought }
       changed = true
     } else {
       next[clientId] = target
@@ -259,11 +279,16 @@ export function noteAgentActivity(clientId: string, activity: AgentActivity | nu
   const prev = useAgentMotion.getState().targets[clientId]
   const sameFrame = prev?.frameId === frame.id
   const keepRect = sameFrame && !activity.point ? prev.rect : null
-  const seededRect =
+  const rawSeeded =
     keepRect ??
     (isReadActivity(activity.kind) && !activity.point && !activity.selector
       ? { x: 0, y: 0, width: frame.width, height: Math.min(frame.height, 900) }
       : null)
+  const seededRect = rawSeeded ? clampRectToFrame(rawSeeded, frame) : null
+  const incomingThought = normalizeThought(activity.thought) ?? null
+  const keepThought = !incomingThought && sameFrame && !!prev?.thought && now - prev.thoughtAt < ACTIVE_MS
+  const thought = incomingThought ?? (keepThought ? prev.thought : null)
+  const thoughtAt = incomingThought ? now : keepThought ? prev.thoughtAt : 0
   const localPoint = activity.point ?? null
   const worldPoint = localPoint ? agentPointInFrame(frame, null, localPoint) : agentPointInFrame(frame, seededRect)
   const target: AgentTarget = {
@@ -274,6 +299,8 @@ export function noteAgentActivity(clientId: string, activity: AgentActivity | nu
     localPoint,
     worldPoint,
     kind: activity.kind,
+    thought,
+    thoughtAt,
     phase: 'active',
     updatedAt: now,
     settledAt: null,
@@ -289,12 +316,15 @@ export function noteAgentActivity(clientId: string, activity: AgentActivity | nu
       if (!current || current.updatedAt !== stamp || current.frameId !== frame.id) return
       const liveFrame = resolveFrameAndPage(frame.id)?.frame
       if (!liveFrame) return
-      const rect: AgentRect = {
-        x: reply.rect.x,
-        y: reply.rect.y,
-        width: reply.rect.width,
-        height: reply.rect.height,
-      }
+      const rect = clampRectToFrame(
+        {
+          x: reply.rect.x,
+          y: reply.rect.y,
+          width: reply.rect.width,
+          height: reply.rect.height,
+        },
+        liveFrame,
+      )
       commitTarget(
         {
           ...current,
@@ -340,24 +370,28 @@ export function noteFrameMutation(frameId: string, rect: AgentRect) {
   const resolved = resolveFrameAndPage(frameId)
   if (!resolved) return
   const { frame, pageId } = resolved
+  const clamped = clampRectToFrame(rect, frame)
   const prev = useAgentMotion.getState().targets[clientId]
   if (
     prev &&
     prev.frameId === frameId &&
     prev.rect &&
     now - prev.updatedAt < MUTATION_COALESCE_MS &&
-    rectCenterDistance(prev.rect, rect) < 80
+    rectCenterDistance(prev.rect, clamped) < 80
   )
     return
+  const keepThought = prev?.frameId === frameId && !!prev.thought && now - prev.thoughtAt < ACTIVE_MS
   commitTarget(
     {
       clientId,
       frameId,
       pageId,
-      rect,
+      rect: clamped,
       localPoint: null,
-      worldPoint: agentPointInFrame(frame, rect),
+      worldPoint: agentPointInFrame(frame, clamped),
       kind: stream ? 'streaming' : (prev?.kind ?? 'editing'),
+      thought: keepThought ? prev.thought : null,
+      thoughtAt: keepThought ? prev.thoughtAt : 0,
       phase: 'active',
       updatedAt: now,
       settledAt: null,

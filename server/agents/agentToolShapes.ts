@@ -25,6 +25,14 @@ import { insightsInput, pagesInput } from '../integrations/posthog/insights.ts'
 /** A tool's parameters by name: what MCP registers and the Doop Agent turns into an object schema. */
 export type ToolShape = Record<string, z.ZodType>
 
+export const agentThought = z
+  .string()
+  .max(120)
+  .optional()
+  .describe(
+    'Optional short live thought (≤72 chars, in the canvas language) shown at your cursor — what you are doing right now and why, e.g. "Tightening CTA contrast" or "Adding pricing tier cards".',
+  )
+
 /** get_frame_screenshot also takes a scale. The resident picks its own. */
 export const frameScreenshotParameters = z.object({
   frame_id: z.string(),
@@ -43,6 +51,7 @@ export const frameScreenshotParameters = z.object({
     .describe(
       'Finish running finite CSS animations, transitions and Web Animations before capture (default true, or false when delay_ms is set). Loops, paused animations and script timers are left alone. Set false for a fresh capture without fast-forwarding.',
     ),
+  thought: agentThought,
 })
 
 const pageId = (description: string) => z.string().optional().describe(description)
@@ -257,12 +266,14 @@ export const TOOL_SHAPES = {
       .describe(
         `${FIT_ON.create} Needs the whole design in html: after streaming with append_frame_html, call update_frame with fit_to_content instead.`,
       ),
+    thought: agentThought,
   },
   set_frame_html: {
     frame_id: z.string(),
     html: z.string(),
     version: replacedVersion,
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
+    thought: agentThought,
   },
   export_layer: {
     frame_id: z.string(),
@@ -337,6 +348,7 @@ export const TOOL_SHAPES = {
       .max(20)
       .optional()
       .describe('CSS selectors to report on (up to 20 matches each) instead of the automatic outline'),
+    thought: agentThought,
   },
   edit_frame_html: {
     frame_id: z.string(),
@@ -346,6 +358,7 @@ export const TOOL_SHAPES = {
         'Exact text occurring once in the current HTML. Saving a <doop-use> adds an id and sorts props. For a prop edit, a unique substring such as label="Continue" is enough.',
       ),
     new_str: z.string().describe('Replacement text'),
+    thought: agentThought,
   },
   update_frame: {
     frame_id: z.string(),
@@ -358,6 +371,7 @@ export const TOOL_SHAPES = {
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.update),
     locked: z.boolean().optional().describe('true keeps humans from selecting, moving or deleting it'),
     rotation: z.number().optional().describe('Degrees clockwise about its centre; 0 straightens it'),
+    thought: agentThought,
   },
   set_frame_approval: {
     frame_id: z.string(),

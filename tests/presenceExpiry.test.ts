@@ -78,6 +78,29 @@ it('broadcasts agent:activity, model and explicit color on presence updates', ()
       activity: expect.objectContaining({ kind: 'editing', frameId: 'f1', selector: '#cta' }),
     }),
   )
+  agentTouch(canvasId, custom, 'f1', undefined, {
+    activity: { kind: 'streaming', frameId: 'f1', thought: 'Adding price tiers', at: Date.now() },
+  })
+  agentTouch(canvasId, custom, 'f1', undefined, {
+    activity: { kind: 'streaming', frameId: 'f1', at: Date.now() },
+  })
+  expect(broadcast).toHaveBeenLastCalledWith(
+    canvasId,
+    expect.objectContaining({
+      type: 'agent:activity',
+      activity: expect.objectContaining({ kind: 'streaming', frameId: 'f1', thought: 'Adding price tiers' }),
+    }),
+  )
+  agentTouch(canvasId, custom, 'f2', undefined, {
+    activity: { kind: 'editing', frameId: 'f2', at: Date.now() },
+  })
+  expect(broadcast).toHaveBeenLastCalledWith(
+    canvasId,
+    expect.objectContaining({
+      type: 'agent:activity',
+      activity: expect.not.objectContaining({ thought: expect.anything() }),
+    }),
+  )
 })
 
 it('gives up on a task that cannot be ended within the hour, and says so', async () => {

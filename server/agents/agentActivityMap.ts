@@ -1,3 +1,4 @@
+import { normalizeThought } from '../../shared/agentPresence.ts'
 import { elementIdSelector, isElementId } from '../../shared/elementId.ts'
 import type { AgentActivity, AgentActivityKind } from '../../shared/types.ts'
 
@@ -82,16 +83,23 @@ function pickSelector(record: Record<string, unknown>): string | null {
   return null
 }
 
-export function toolActivity(toolName: string, args: unknown, fallbackFrameId?: string | null): AgentActivity | null {
+export function toolActivity(
+  toolName: string,
+  args: unknown,
+  fallbackFrameId?: string | null,
+  fallbackThought?: string,
+): AgentActivity | null {
   const kind = kindForTool(toolName)
   if (!kind) return null
   const record = args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
   const frameId = typeof record.frame_id === 'string' && record.frame_id ? record.frame_id : (fallbackFrameId ?? null)
   const selector = pickSelector(record)
+  const thought = normalizeThought(record.thought) ?? normalizeThought(fallbackThought)
   return {
     kind,
     frameId,
     ...(selector ? { selector } : {}),
+    ...(thought ? { thought } : {}),
     at: Date.now(),
   }
 }
