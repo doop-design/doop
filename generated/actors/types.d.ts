@@ -106,6 +106,8 @@ type ActorEditPatch = Partial<
     Pick<ActorFrame, "name" | "x" | "y" | "width" | "height" | "html" | "hidden" | "locked" | "z">
 > & {
     rotation?: number | null
+    widthMode?: "fixed" | "hug" | null
+    heightMode?: "fixed" | "hug" | null
 }
 type ActorFont = {
     id: string
@@ -127,6 +129,8 @@ type ActorFrame = {
     y: number
     width: number
     height: number
+    widthMode?: "fixed" | "hug"
+    heightMode?: "fixed" | "hug"
     html: string
     createdAt: number
     updatedAt: number
@@ -683,11 +687,26 @@ type DryRunFrameMetaCommand =
       }
 type DryRunFrameMetaPatch = Partial<
     Pick<ActorFrame, "name" | "pageId" | "x" | "y" | "width" | "height" | "locked" | "rotation">
->
+> & {
+    widthMode?: "fixed" | "hug" | null
+    heightMode?: "fixed" | "hug" | null
+}
 type DryRunFramePatch = Partial<
     Pick<
         ActorFrame,
-        "name" | "pageId" | "x" | "y" | "width" | "height" | "html" | "hidden" | "locked" | "z" | "rotation"
+        | "name"
+        | "pageId"
+        | "x"
+        | "y"
+        | "width"
+        | "height"
+        | "widthMode"
+        | "heightMode"
+        | "html"
+        | "hidden"
+        | "locked"
+        | "z"
+        | "rotation"
     >
 >
 type DryRunFramesAnswer = {
@@ -843,6 +862,8 @@ type DryRunNewFrame = {
     y?: number
     width?: number
     height?: number
+    widthMode?: "fixed" | "hug"
+    heightMode?: "fixed" | "hug"
     html?: string
     demo?: boolean
     hidden?: boolean
@@ -899,6 +920,11 @@ type DryRunRefusal =
       }
     | {
           kind: "bad_rotation"
+      }
+    | {
+          kind: "bad_size_mode"
+          axis: "width" | "height"
+          value: unknown
       }
     | {
           kind: "streaming"

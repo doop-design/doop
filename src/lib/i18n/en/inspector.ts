@@ -36,6 +36,10 @@ export const inspector = {
   yPosition: 'Y position',
   width: 'Width',
   height: 'Height',
+  contentClipped: 'Content extends past frame',
+  fitOnce: 'Fit',
+  hugOverflow: 'Hug',
+  fitFailed: 'Couldn’t fit frame to its content.',
 
   // element panel
   tabDesign: 'Design',

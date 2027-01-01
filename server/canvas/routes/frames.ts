@@ -1,6 +1,8 @@
 import { recordOf } from '../../../shared/isRecord.ts'
 import { requestedStatus, isSignOff } from '../../../shared/frameStatuses.ts'
 import { normalizeRotation } from '../../../shared/frameRotation.ts'
+import { normalizeSizeMode } from '../../../shared/frameFields.ts'
+import { fitFrameNow } from '../../agents/frameFit.ts'
 import type { Canvas } from '../../../shared/types.ts'
 import type express from 'express'
 import * as actions from '../actions.ts'
@@ -50,7 +52,13 @@ export function mountFrameEditRoutes(app: express.Express): void {
       type: 'create-frame',
       uploaderId: user.id,
       browser: true,
-      input: { ...input, name: input.name || 'Frame', rotation: normalizeRotation(input.rotation) },
+      input: {
+        ...input,
+        name: input.name || 'Frame',
+        rotation: normalizeRotation(input.rotation),
+        widthMode: normalizeSizeMode(input.widthMode),
+        heightMode: normalizeSizeMode(input.heightMode),
+      },
       actor,
     })
     return created ?? refuse(404, 'canvas not found')
@@ -77,7 +85,7 @@ export function mountFrameEditRoutes(app: express.Express): void {
       if (through)
         return refuse(409, { error: FRAME_CHANGED, ...(through.conflict ? { frame: through.conflict } : {}) })
     }
-    const { actor: _tab, requestId: _id, expectedUpdatedAt, compact, rotation, ...patch } = body
+    const { actor: _tab, requestId: _id, expectedUpdatedAt, compact, rotation, widthMode, heightMode, ...patch } = body
     /* not the actor's to take after all: saved as any other edit, its version checked first */
     const current = retry ? await requireFrame(req, res, params.id, 'edit', expectedUpdatedAt) : frame
     if (!current) return SENT
@@ -85,13 +93,19 @@ export function mountFrameEditRoutes(app: express.Express): void {
     if (document !== undefined) patch.html = document
     else if (compact) return refuse(422, SEND_WHOLE)
     if (patch.pageId !== undefined && !hasPage(canvas, patch.pageId)) return refuse(400, 'page not found')
+    const metaPatch = {
+      ...patch,
+      ...(rotation === undefined ? {} : { rotation: normalizeRotation(rotation) }),
+      ...(widthMode === undefined ? {} : { widthMode: widthMode === 'hug' ? ('hug' as const) : ('fixed' as const) }),
+      ...(heightMode === undefined ? {} : { heightMode: heightMode === 'hug' ? ('hug' as const) : ('fixed' as const) }),
+    }
     const saved = await runCanvasWrite(current.canvasId, {
       type: 'write-frame',
       uploaderId: user.id,
       browser: true,
       frameId: params.id,
       /* a turn about the centre, stored in (-180, 180]; null or 0 straightens */
-      patch: rotation === undefined ? patch : { ...patch, rotation: normalizeRotation(rotation) },
+      patch: metaPatch,
       actor,
       /* checked by the gate for a quick answer, and again by the host as it writes */
       ...versionCheck(expectedUpdatedAt),
@@ -119,6 +133,15 @@ export function mountFrameHistoryRoutes(app: express.Express): void {
       ...versionCheck(body.expectedUpdatedAt),
     })
     return approved ?? refuse(404, 'frame not found')
+  })
+
+  on('POST /api/frames/:id/fit', frame('edit'), async ({ canvas, frame, body, actor }) => {
+    const result = await fitFrameNow(canvas, frame.id, body.axes, actor, { setMode: body.setMode })
+    if (!result.ok) return refuse(422, result.error)
+    return {
+      frame: result.value.frame,
+      ...(result.value.note ? { note: result.value.note } : {}),
+    }
   })
 
   on('POST /api/frames/:id/append', frame('edit'), async ({ frame, body, actor }) => {

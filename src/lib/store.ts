@@ -844,7 +844,11 @@ export const useStore = create<State>((set, get) => ({
       }
       const frames = canvas.frames.map((f) => {
         const local = locals.get(f.id)
-        return local ? { ...f, ...local } : f
+        if (!local) return f
+        const next = { ...f, ...local }
+        if ('widthMode' in local && local.widthMode !== 'hug') delete next.widthMode
+        if ('heightMode' in local && local.heightMode !== 'hug') delete next.heightMode
+        return next
       })
       const restack = Object.values(patches).some((patch) => 'z' in patch)
       return { canvas: { ...canvas, frames: restack ? sortByStack(frames) : frames }, ...guides }
@@ -1274,7 +1278,7 @@ function offPage(s: State, frameId: string, pageId: string): Partial<State> {
 
 /** Approval belongs to the room. Keep its rendering counter only when the versions agree. */
 function mergeRead(held: Frame, read: Frame): Frame {
-  const { rendered, approval, ...rest } = held
+  const { rendered, approval, widthMode: _w, heightMode: _h, ...rest } = held
   const { approval: _actorApproval, ...fields } = read
   return {
     ...rest,

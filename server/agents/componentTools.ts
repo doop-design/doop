@@ -50,6 +50,7 @@ import { readableSources, runCanvasWrite } from '../canvas/canvasWrites.ts'
 import type { ComponentView } from '../canvas/writeAnswers.ts'
 import { updateLibraryConsumers } from '../canvas/components/libraryUpdates.ts'
 import type { ComponentChange } from './changeChecks.ts'
+import { queueComponentMainFit } from './frameAutoFit.ts'
 
 /**
  * The component tools every agent gets, over MCP (server/agents/mcp.ts) or in the server
@@ -290,6 +291,8 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
         })
         const { component: def, inferred } = created
         const view = viewOr(canvas, def, created.view)
+        if (def.mainFrameId) queueComponentMainFit(canvas.id, [def.mainFrameId], actor)
+        const autoSized = input.width === undefined || input.height === undefined
         return {
           data: {
             ok: true,
@@ -298,7 +301,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
             ...inferredProps(inferred),
           },
           note: [
-            `The main is frame main_frame_id on the Components page. No instance was placed: to use it, write ${usageExample(def)} in a frame's HTML, or call insert_instance. Call get_frame_screenshot on main_frame_id, and fit that frame to it with update_frame's fit_to_content "both".${inferredNote(inferred)}`,
+            `The main is frame main_frame_id on the Components page. No instance was placed: to use it, write ${usageExample(def)} in a frame's HTML, or call insert_instance. ${autoSized ? 'Omitted width/height default to Hug mode and auto-fit to the component content.' : 'Call get_frame_screenshot on main_frame_id, and adjust with update_frame if needed.'}${inferredNote(inferred)}`,
             ...(optional(() => componentReuseNotes(canvas, def, shared.autoProps)) ?? []),
           ].join('\n'),
           frames: view.frames,
@@ -393,11 +396,13 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       )
       const failed = results.filter((result) => !result.ok)
       const usage = made.map((entry) => usageExample(entry.component)).join('\n')
+      const mainIds = made.flatMap((entry) => (entry.component.mainFrameId ? [entry.component.mainFrameId] : []))
+      if (mainIds.length) queueComponentMainFit(canvas.id, mainIds, actor)
       return {
         data: { ok: failed.length === 0, created: made.length, failed: failed.length, results },
         note: [
           made.length
-            ? `Made ${made.length} component${made.length === 1 ? '' : 's'} on the Components page. No instance was placed: compose screens from them with\n${usage}\nCall get_frame_screenshot on a main_frame_id or two, and fit a main to its content with update_frame's fit_to_content "both". Props each one inferred are in its inferred_props.`
+            ? `Made ${made.length} component${made.length === 1 ? '' : 's'} on the Components page. No instance was placed: compose screens from them with\n${usage}\nMains without explicit width/height use Hug mode and auto-fit to their content. Call get_frame_screenshot on a main_frame_id or two to review. Props each one inferred are in its inferred_props.`
             : 'Nothing was made.',
           ...(failed.length
             ? [
@@ -474,6 +479,9 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       })
       const { view: written, ...updated } = result
       const view = viewOr(canvas, result.component, written)
+      const contentChanged = html !== undefined || input.find !== undefined || input.css !== undefined
+      if (contentChanged && result.component.mainFrameId)
+        queueComponentMainFit(canvas.id, [result.component.mainFrameId], actor)
       /* on a library canvas the impact above counts this canvas alone: say who else follows it */
       const shared = followers?.() ?? []
       return {

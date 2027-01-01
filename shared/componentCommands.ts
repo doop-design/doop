@@ -771,16 +771,18 @@ export function writeNewMain(
   def: ComponentDef,
   root: string,
   rawCss: string,
-  width = 480 - 2 * MAIN_PADDING,
-  height = 240 - 2 * MAIN_PADDING,
+  width?: number,
+  height?: number,
 ): Frame {
   return store.unit(() => {
     const pageId = store.componentsPage()
     const frame = newFrame(store, {
       name: def.name,
       pageId,
-      width: width + 2 * MAIN_PADDING,
-      height: height + 2 * MAIN_PADDING,
+      width: (width ?? 480 - 2 * MAIN_PADDING) + 2 * MAIN_PADDING,
+      height: (height ?? 240 - 2 * MAIN_PADDING) + 2 * MAIN_PADDING,
+      ...(width === undefined ? { widthMode: 'hug' as const } : {}),
+      ...(height === undefined ? { heightMode: 'hug' as const } : {}),
       html: '',
     })
     if (!frame) fail('canvas not found')

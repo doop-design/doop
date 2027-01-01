@@ -10,6 +10,10 @@ export const frames = sqliteTable('frames', {
   y: real().notNull(),
   width: real().notNull(),
   height: real().notNull(),
+  /** How width tracks content (shared/frameFields.ts); unset is 'fixed' */
+  widthMode: text(),
+  /** How height tracks content (shared/frameFields.ts); unset is 'fixed' */
+  heightMode: text(),
   html: text().notNull(),
   createdAt: integer().notNull(),
   updatedAt: integer().notNull(),

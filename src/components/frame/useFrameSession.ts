@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useStore as useVanillaStore } from 'zustand'
+import { MAX_EXPORT_SIDE } from '../../../shared/exportScale'
 import { rotateVector } from '../../../shared/frameRotation'
 import type { Frame } from '../../../shared/types'
 import { unpark } from '../../hooks/use-parked-frames'
@@ -8,16 +9,29 @@ import { withUsedFonts } from '../../lib/customFonts'
 import { editorSession } from '../../lib/editorSession'
 import { documentRect } from '../../lib/frameBleed'
 import { frameComposer, frameSource } from '../../lib/frameCompose'
+import { fitFrameTracked } from '../../lib/frameFit'
 import { commitFrameEdit } from '../../lib/frameMutations'
+import { useFrameSaves } from '../../lib/frameSaves'
 import { createFrameSession, type FrameHost, type FrameSession, type RelayedMessage } from '../../lib/frameSession'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../../lib/layoutZoom'
-import { useStore } from '../../lib/store'
+import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { beginTextEdit, nameText, noteShown, saveText, takesDocument } from '../../lib/textEdits'
 import { isTemporaryFrame } from './frameDuplicate'
 
+const HUMAN_HUG_FIT_DELAY_MS = 350
+
+function hugAxesOf(frame: Frame): 'width' | 'height' | 'both' | null {
+  const w = frame.widthMode === 'hug'
+  const h = frame.heightMode === 'hug'
+  if (w && h) return 'both'
+  if (w) return 'width'
+  if (h) return 'height'
+  return null
+}
+
 /** The store's side of a frame's session (`FrameHost`): its document there, where its edits go and what they pick.
  *  A temporary frame is replaced by the saved one: what is edited in it goes nowhere. */
-function frameHost(frameId: string): FrameHost {
+function frameHost(frameId: string): FrameHost & { cancelAutoFit: () => void } {
   const compose = frameComposer()
   const stored = () => useStore.getState().canvas?.frames.find((f) => f.id === frameId)
   const streaming = () => !!useStore.getState().streams[frameId]
@@ -26,7 +40,27 @@ function frameHost(frameId: string): FrameHost {
     const { selectedElement } = useStore.getState()
     return selectedElement?.frameId === frameId && selectedElement.selector === selector
   }
+  let fitTimer = 0
+  const cancelAutoFit = () => {
+    if (fitTimer) window.clearTimeout(fitTimer)
+    fitTimer = 0
+  }
+  const scheduleHumanAutoFit = () => {
+    cancelAutoFit()
+    if (isTemporaryFrame(frameId) || streaming()) return
+    const current = stored()
+    if (!current || !hugAxesOf(current) || !canEditOpenCanvas(useStore.getState())) return
+    fitTimer = window.setTimeout(() => {
+      fitTimer = 0
+      const live = stored()
+      if (!live || streaming() || useFrameSaves.getState().pending[frameId]) return
+      const axes = hugAxesOf(live)
+      if (!axes || !canEditOpenCanvas(useStore.getState())) return
+      void fitFrameTracked(live, axes, { setMode: false, silent: true })
+    }, HUMAN_HUG_FIT_DELAY_MS)
+  }
   return {
+    cancelAutoFit,
     document() {
       const frame = stored()
       return frame ? documentOf(frame.html) : null
@@ -42,11 +76,33 @@ function frameHost(frameId: string): FrameHost {
       /* a newly used font brings its @font-face or its stylesheet link along: the frame then differs from the
          runtime's document, so it is posted back in and the face loads at once */
       commitFrameEdit(frameId, { html }, { html: withUsedFonts(source) }, discrete)
+      scheduleHumanAutoFit()
     },
     typing: () => beginTextEdit(frameId),
     nameText: (text, shown) => (isTemporaryFrame(frameId) ? shown : nameText(frameId, text, shown)),
-    saveText: (text, discrete) => (isTemporaryFrame(frameId) ? undefined : saveText(frameId, text, discrete)),
+    saveText: (text, discrete) => {
+      if (isTemporaryFrame(frameId)) return undefined
+      const changed = saveText(frameId, text, discrete)
+      if (changed) scheduleHumanAutoFit()
+      return changed
+    },
     shows: (source) => noteShown(frameId, source),
+    /* While streaming into a Hug frame, grow local dimensions smoothly without shrinking. */
+    contentSize(size) {
+      if (!streaming()) return
+      const frame = stored()
+      if (!frame) return
+      const patch: Partial<Frame> = {}
+      if (frame.widthMode === 'hug') {
+        const nextWidth = Math.min(MAX_EXPORT_SIDE, Math.ceil(size.width))
+        if (nextWidth > frame.width) patch.width = nextWidth
+      }
+      if (frame.heightMode === 'hug') {
+        const nextHeight = Math.min(MAX_EXPORT_SIDE, Math.ceil(size.height))
+        if (nextHeight > frame.height) patch.height = nextHeight
+      }
+      if (patch.width !== undefined || patch.height !== undefined) useStore.getState().patchFrameLocal(frameId, patch)
+    },
     activated(selector, was) {
       if (was === null || isPicked(was)) useStore.getState().pickElement({ frameId, selector })
     },
@@ -78,13 +134,19 @@ interface SessionOptions {
 /** The session of the mounted frame, held while its iframe is: connected to the runtime there and
  *  told when the canvas's document changes. */
 export function useFrameSession({ frame, layoutZoom, iframeRef, surfaceRef }: SessionOptions) {
-  const [session] = useState(() => createFrameSession(frame.id, frameHost(frame.id)))
+  const [{ session, cancelAutoFit }] = useState(() => {
+    const host = frameHost(frame.id)
+    return { session: createFrameSession(frame.id, host), cancelAutoFit: host.cancelAutoFit }
+  })
   /* the iframe's place in the frame, which it leaves while parked (useParkedFrames) */
   const homeRef = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
     const home = homeRef.current
-    return () => unpark(home)
-  }, [])
+    return () => {
+      cancelAutoFit()
+      unpark(home)
+    }
+  }, [cancelAutoFit])
 
   const relay = useEffectEvent((message: RelayedMessage) => {
     const iframe = iframeRef.current

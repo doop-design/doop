@@ -40,6 +40,7 @@ const { store } = await import('../server/canvas/store.ts')
 const { buildMcpServer } = await import('../server/agents/mcp.ts')
 const { findBrowserPath, loadFramePage } = await import('../server/render/screenshot.ts')
 const { FIT_HEIGHT_MAX, settleHeight } = await import('../server/agents/frameFit.ts')
+const { settleFrameAutoFit, wireFrameAutoFit } = await import('../server/agents/frameAutoFit.ts')
 const { holdNextMeasure } = await import('./measureGate.ts')
 
 const OWNER = 'fit-owner'
@@ -821,5 +822,75 @@ describe.skipIf(!findBrowserPath())('server renders', () => {
         await loaded.close()
       }
     }
+  }, 60_000)
+})
+
+describe.skipIf(!findBrowserPath())('frame sizing modes in a browser', () => {
+  session()
+
+  afterEach(() => {
+    wireFrameAutoFit(false)
+  })
+
+  it('auto-fits height_mode "hug" on append_frame_html done and edit_frame_html', async () => {
+    const created = await callTool('create_frame', {
+      canvas_id: canvasId,
+      name: 'StreamHug',
+      width: 400,
+      height_mode: 'hug',
+      html: '',
+    })
+    const frameId = (JSON.parse(created.content[0]!.text!) as { frame: { id: string } }).frame.id
+    const start = await callTool('append_frame_html', {
+      frame_id: frameId,
+      html_chunk: '<!doctype html><html><head></head><body style="margin:0"><div style="height:260px">One</div>',
+      start: true,
+    })
+    expect(start.isError).toBeFalsy()
+    const done = await callTool('append_frame_html', {
+      frame_id: frameId,
+      html_chunk: '<div style="height:310px">Two</div></body></html>',
+      done: true,
+    })
+    expect(done.isError).toBeFalsy()
+    expect(store.getFrame(frameId)?.height).toBe(570)
+    expect(store.getFrame(frameId)?.heightMode).toBe('hug')
+
+    const edited = await callTool('edit_frame_html', {
+      frame_id: frameId,
+      old_str: 'height:310px',
+      new_str: 'height:440px',
+    })
+    expect(edited.isError).toBeFalsy()
+    expect(store.getFrame(frameId)?.height).toBe(700)
+    expect(store.getFrame(frameId)?.heightMode).toBe('hug')
+  }, 60_000)
+
+  it('allows update_frame width_mode "hug" to expand wider while keeping fit_to_content shrink-only', async () => {
+    const html = doc('<div style="width:540px;height:80px;background:#111"></div>')
+    const wide = frameWith(html, { width: 300, height: 120 })
+    const legacy = await callTool('update_frame', { frame_id: wide.id, fit_to_content: 'width' })
+    expect(legacy.isError).toBe(true)
+
+    const hugged = await callTool('update_frame', { frame_id: wide.id, width_mode: 'hug' })
+    expect(hugged.isError).toBeFalsy()
+    expect(store.getFrame(wide.id)?.width).toBe(540)
+    expect(store.getFrame(wide.id)?.widthMode).toBe('hug')
+  }, 60_000)
+
+  it('auto-fits newly created component mains in the background when wired', async () => {
+    wireFrameAutoFit(true)
+    const created = await callTool('create_component', {
+      canvas_id: canvasId,
+      name: 'WideSelect',
+      html: '<div style="width:540px;height:64px;background:#eee">Option</div>',
+    })
+    expect(created.isError).toBeFalsy()
+    const mainId = (JSON.parse(created.content[0]!.text!) as { main_frame_id: string }).main_frame_id
+    await settleFrameAutoFit(mainId, 30_000)
+    const main = store.getFrame(mainId)!
+    expect(main.width).toBeGreaterThanOrEqual(540)
+    expect(main.widthMode).toBe('hug')
+    expect(main.heightMode).toBe('hug')
   }, 60_000)
 })

@@ -34,6 +34,10 @@ export const inspector: Catalog['inspector'] = {
   yPosition: 'Y 坐标',
   width: '宽度',
   height: '高度',
+  contentClipped: '内容超出画框范围',
+  fitOnce: '适应',
+  hugOverflow: '紧贴内容',
+  fitFailed: '无法将画框调整为内容尺寸。',
 
   // element panel
   tabDesign: '设计',

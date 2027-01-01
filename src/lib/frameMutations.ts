@@ -11,12 +11,20 @@ import { watchFrameFlags } from './theirSaves'
 /** Ordinary edits keep their optimistic value on failure. A late rollback of
  *  HTML or geometry could overwrite another edit. Report the first failure
  *  per command, and keep every request visible to undo until it settles. */
+function serializeFramePatch(after: FrameUpdate['after']): FrameUpdate['after'] {
+  let patch = after
+  /* A straight frame stores no rotation. JSON would drop an undefined field. */
+  if ('rotation' in patch && patch.rotation === undefined) patch = { ...patch, rotation: 0 }
+  /* Fixed mode is omitted at rest. Serialize clears explicitly so JSON keeps them. */
+  if ('widthMode' in patch && patch.widthMode === undefined) patch = { ...patch, widthMode: 'fixed' }
+  if ('heightMode' in patch && patch.heightMode === undefined) patch = { ...patch, heightMode: 'fixed' }
+  return patch
+}
+
 function persist(changes: FrameUpdate[]) {
   const mutation = beginMutation()
   for (const { frameId, after } of changes) {
-    /* A straight frame stores no rotation. JSON would drop an undefined field. */
-    const patch = 'rotation' in after && after.rotation === undefined ? { ...after, rotation: 0 } : after
-    mutation.submit(api.updateFrame(frameId, patch), {
+    mutation.submit(api.updateFrame(frameId, serializeFramePatch(after)), {
       failure: { what: t('inspector.saveFailed'), frameId },
     })
   }

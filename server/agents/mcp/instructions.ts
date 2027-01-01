@@ -10,7 +10,7 @@ You MUST call get_guide({ topic: "doop-instructions" }) before using other Doop 
 - Tokens: colors, fonts and sizes are var(--name) from the canvas's design tokens. No tokens yet: create_tokens before the first frame. Never a palette on a frame's :root.
 - Components: before the first screen, set up the canvas's component system with create_components (primitives like Button and Input, patterns like nav and card), then compose screens from it. Anything get_canvas lists goes in as <doop-use component="Name" …>, never redrawn.
 - Style guides: read the canvas's with get_guidelines before designing, and follow them.
-- Create with create_frame, then stream append_frame_html one section per call. Small changes: edit_frame_html. Rename, move, resize: update_frame.
+- Create with create_frame (use width_mode/height_mode: "hug" to fit content), then stream append_frame_html. Small edits: edit_frame_html. Move/resize: update_frame.
 - After every create or significant edit, call get_frame_screenshot and fix what looks wrong.
 - Keep every data-doop-* attribute when you rewrite markup: comments, links and prototype wiring hang on them.
 - A request naming a site or URL: call import_webpage FIRST and design from what is there; view_website is only for read-only inspection.

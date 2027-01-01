@@ -11,6 +11,8 @@ export const ACTOR_EDIT_FIELDS = [
   'y',
   'width',
   'height',
+  'widthMode',
+  'heightMode',
   'html',
   'hidden',
   'locked',

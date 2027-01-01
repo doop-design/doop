@@ -114,7 +114,17 @@ export function placeBeside(
  *  otherwise the run's placement (the comment's page, and beside its pin when the
  *  frame lands on that page). */
 export function createFrameInput(
-  raw: { name?: string; width?: number; height?: number; html: string; x?: number; y?: number; pageId?: string },
+  raw: {
+    name?: string
+    width?: number
+    height?: number
+    widthMode?: Frame['widthMode']
+    heightMode?: Frame['heightMode']
+    html: string
+    x?: number
+    y?: number
+    pageId?: string
+  },
   placement: FramePlacement | undefined,
   canvas: Canvas | undefined,
 ) {
@@ -126,6 +136,8 @@ export function createFrameInput(
   return {
     name: String(raw.name || 'Frame'),
     ...size,
+    ...(raw.widthMode ? { widthMode: raw.widthMode } : {}),
+    ...(raw.heightMode ? { heightMode: raw.heightMode } : {}),
     html: raw.html,
     ...(pageId ? { pageId } : {}),
     ...(chosen ?? beside),

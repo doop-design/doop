@@ -94,6 +94,8 @@ type FramePatch = FrameChanges & { html?: string }
 function unsetFields({ hidden, locked, approval }: Frame) {
   return {
     rotation: undefined,
+    widthMode: undefined,
+    heightMode: undefined,
     ...(hidden && { hidden: false }),
     ...(locked && { locked: false }),
     ...(approval && { approval: null }),

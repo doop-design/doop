@@ -5,7 +5,16 @@ import { inspectFrameInstances } from '../../../canvas/frames/frameRead.ts'
 import { frameHtmlParameters, hasHtmlRange, htmlPortion, INSPECTION_CONFLICT } from '../../frameHtmlRead.ts'
 import { replacedVersion, TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { runCanvasWrite } from '../../../canvas/canvasWrites.ts'
-import { FIT_NEEDS_HTML, updateFrameMetaWithFit } from '../../frameFit.ts'
+import {
+  FIT_AXES,
+  FIT_HUG_WIDTH_MAX,
+  FIT_NEEDS_HTML,
+  fitAxesForModes,
+  fitHuggedFrame,
+  fitWrittenFrame,
+  mergeFitAxes,
+  updateFrameMetaWithFit,
+} from '../../frameFit.ts'
 import { imagesForFrames } from '../../../assets/assets.ts'
 import { COMPOSE_CHECK } from '../../guide.ts'
 import { frameEditProblem, unbalancedProblem } from '../../../canvas/components/componentActions.ts'
@@ -61,11 +70,26 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
         agent_name: agentName,
       },
     },
-    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, agent_name }) => {
+    async ({
+      canvas_id,
+      pageId,
+      name,
+      html,
+      x,
+      y,
+      width,
+      height,
+      width_mode,
+      height_mode,
+      fit_to_content,
+      agent_name,
+    }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       if (fit_to_content && !html.trim()) return err(FIT_NEEDS_HTML)
+      if (width !== undefined && width_mode === 'hug') return err('pass either width or width_mode "hug", not both')
+      if (height !== undefined && height_mode === 'hug') return err('pass either height or height_mode "hug", not both')
       const created = await createDocument(canvas_id, {
-        input: { name, pageId, x, y, width, height },
+        input: { name, pageId, x, y, width, height, widthMode: width_mode, heightMode: height_mode },
         html,
         actor: actorFrom(agent_name),
         surface: 'mcp',
@@ -214,13 +238,18 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
           .describe('The next piece of HTML, appended to what has been sent so far. Raw markup — never escaped.'),
         start: z.boolean().optional().describe('true on the first chunk — clears the frame and starts the live stream'),
         done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
+        fit_to_content: z
+          .enum(FIT_AXES)
+          .optional()
+          .describe('Optional on the final chunk (done=true): size the frame to the completed content'),
         version: replacedVersion,
         agent_name: agentName,
       },
     },
-    async ({ frame_id, html_chunk, start, done, version: replaced, agent_name }) => {
+    async ({ frame_id, html_chunk, start, done, fit_to_content, version: replaced, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
+      if (fit_to_content && !done) return err('fit_to_content on append_frame_html requires done: true')
       const actor = actorFrom(agent_name)
       /* refused there if the chunk adds inline data, read joined to the end of the stream so
          far, with the wording for a chunk that only completes a block (server/canvas/canvasWrites.ts) */
@@ -241,15 +270,33 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         : append())
       if (!appended.ok && 'inline' in appended) return err(appended.inline)
       if (!appended.ok) return noFrame(frame_id)
-      const frame = appended.frame
+      const writtenFrame = appended.frame
+      const fitAxes = done
+        ? mergeFitAxes(fit_to_content, fitAxesForModes(writtenFrame.widthMode, writtenFrame.heightMode))
+        : undefined
+      const fitted = fitAxes
+        ? await fitWrittenFrame(
+            writtenFrame,
+            fitAxes,
+            actor,
+            writtenFrame.widthMode === 'hug' ? { growWidthTo: FIT_HUG_WIDTH_MAX } : undefined,
+          )
+        : undefined
+      const frame = fitted?.frame ?? writtenFrame
       /* a design the agent sent all of is one it has read */
       const version = hasSeen(frame, 0, authorOf(actor)) ? versionRead(frame) : undefined
       const htmlBytes = loadedHtmlLength(frame)
-      const result = withNotesFirst(
-        done
-          ? textWithNudge({ ok: true, streaming: false, htmlBytes, version }, `Stream complete. ${REVIEW_NUDGE}`)
-          : text({ ok: true, streaming: true, htmlBytes }),
-        await streamChunkNotes(frame, { start, done }),
+      const result = withFitNote(
+        withNotesFirst(
+          done
+            ? textWithNudge(
+                { ok: true, streaming: false, htmlBytes, version, width: frame.width, height: frame.height },
+                `Stream complete. ${REVIEW_NUDGE}`,
+              )
+            : text({ ok: true, streaming: true, htmlBytes }),
+          await streamChunkNotes(frame, { start, done }),
+        ),
+        fitted,
       )
       /* nudge only on the first chunk — mid-stream results should stay lean.
          The escape check rides along: the opening chunk decides the stream. */
@@ -290,12 +337,17 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         if ('unbalanced' in edited) return err(unbalancedProblem(edited.unbalanced, 'old_str', 'new_str'))
         return err('inline' in edited ? edited.inline : frameEditProblem(edited.problem, old_str, 'get_frame'))
       }
-      const frame = edited.frame
+      const actor = actorFrom(agent_name)
+      const fitted = await fitHuggedFrame(edited.frame, actor)
+      const frame = fitted?.frame ?? edited.frame
       return withPreview(
         await withStatusNudge(
-          withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame),
+          withFitNote(
+            withComponentNotes(textWithNudge({ ok: true, frame: frameSummary(frame) }, REVIEW_NUDGE), frame),
+            fitted,
+          ),
           frame.canvasId,
-          actorFrom(agent_name),
+          actor,
         ),
         frame.canvasId,
         [frame],
@@ -316,11 +368,36 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         agent_name: agentName,
       },
     },
-    async ({ frame_id, agent_name, fit_to_content, ...patch }) => {
+    async ({ frame_id, agent_name, width_mode, height_mode, fit_to_content, ...patch }) => {
       const found = await frameFor(frame_id, 'edit')
       const canvas = found && store.getCanvas(found.canvasId)
       if (!canvas) return noFrame(frame_id)
-      const updated = await updateFrameMetaWithFit(canvas, frame_id, patch, fit_to_content, actorFrom(agent_name))
+      const metaPatch = {
+        ...patch,
+        ...(width_mode !== undefined
+          ? { widthMode: width_mode }
+          : patch.width !== undefined && found.widthMode === 'hug'
+            ? { widthMode: 'fixed' as const }
+            : {}),
+        ...(height_mode !== undefined
+          ? { heightMode: height_mode }
+          : patch.height !== undefined && found.heightMode === 'hug'
+            ? { heightMode: 'fixed' as const }
+            : {}),
+      }
+      const enablingHug = fitAxesForModes(
+        width_mode === 'hug' ? 'hug' : undefined,
+        height_mode === 'hug' ? 'hug' : undefined,
+      )
+      const fit = mergeFitAxes(fit_to_content, found.html.trim() ? enablingHug : undefined)
+      const updated = await updateFrameMetaWithFit(
+        canvas,
+        frame_id,
+        metaPatch,
+        fit,
+        actorFrom(agent_name),
+        enablingHug ? { growWidthTo: FIT_HUG_WIDTH_MAX } : undefined,
+      )
       if (!updated.ok) return err(updated.error)
       const { frame } = updated.value
       const result = withFitNote(text({ ok: true, frame: frameSummary(frame) }), updated.value)

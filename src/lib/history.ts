@@ -45,6 +45,8 @@ function snapshot(f: WireFrame, html = f.html ?? ''): Snapshot {
     y: f.y,
     width: f.width,
     height: f.height,
+    widthMode: f.widthMode,
+    heightMode: f.heightMode,
     /* a hidden or locked frame comes back as it was when its deletion is undone */
     hidden: f.hidden,
     locked: f.locked,
@@ -271,6 +273,8 @@ export function recordShellRewrite(
     y: f.y,
     width: f.width,
     height: f.height,
+    widthMode: f.widthMode,
+    heightMode: f.heightMode,
     hidden: f.hidden,
   })
   const update = updateEntry(host.before.id, pick(host.before), pick(host.after))

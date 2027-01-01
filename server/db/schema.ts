@@ -353,6 +353,10 @@ export const frames = pgTable(
     y: doublePrecision('y').notNull(),
     width: doublePrecision('width').notNull(),
     height: doublePrecision('height').notNull(),
+    /** How width tracks content. Null means fixed. */
+    widthMode: text('width_mode'),
+    /** How height tracks content. Null means fixed. */
+    heightMode: text('height_mode'),
     /** A missing actor row was recovered before its assets. A restart must still repair them. */
     assetRefsPending: boolean('asset_refs_pending'),
     html: text('html').notNull(),

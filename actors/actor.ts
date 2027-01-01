@@ -19,7 +19,7 @@ import {
   runFrameMetaCommand,
   type FrameMetaOutcome,
 } from '../shared/frameMetaCommands.ts'
-import { approvalAfterDesignChange, nextVersion, normalizeFrameFields } from '../shared/frameFields.ts'
+import { approvalAfterDesignChange, isFrameSizeMode, nextVersion, normalizeFrameFields } from '../shared/frameFields.ts'
 import { restingHtml } from '../shared/frameRest.ts'
 import { ACTOR_EDIT_FIELDS, onlyFields } from '../shared/actorEdits.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
@@ -997,6 +997,8 @@ export type ActorFrame = {
   y: number
   width: number
   height: number
+  widthMode?: 'fixed' | 'hug'
+  heightMode?: 'fixed' | 'hug'
   html: string
   createdAt: number
   updatedAt: number
@@ -1058,6 +1060,8 @@ export type DryRunNewFrame = {
   y?: number
   width?: number
   height?: number
+  widthMode?: 'fixed' | 'hug'
+  heightMode?: 'fixed' | 'hug'
   html?: string
   demo?: boolean
   hidden?: boolean
@@ -1067,7 +1071,22 @@ export type DryRunNewFrame = {
 }
 
 export type DryRunFramePatch = Partial<
-  Pick<ActorFrame, 'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'html' | 'hidden' | 'locked' | 'z' | 'rotation'>
+  Pick<
+    ActorFrame,
+    | 'name'
+    | 'pageId'
+    | 'x'
+    | 'y'
+    | 'width'
+    | 'height'
+    | 'widthMode'
+    | 'heightMode'
+    | 'html'
+    | 'hidden'
+    | 'locked'
+    | 'z'
+    | 'rotation'
+  >
 >
 
 /** Mirrors FrameHtmlCommand in shared/frameCommands.ts. */
@@ -1161,7 +1180,10 @@ export type DryRunLibraryEffects = {
 
 export type DryRunFrameMetaPatch = Partial<
   Pick<ActorFrame, 'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'locked' | 'rotation'>
->
+> & {
+  widthMode?: 'fixed' | 'hug' | null
+  heightMode?: 'fixed' | 'hug' | null
+}
 
 export type DryRunUser = { id: string; name: string }
 
@@ -1270,6 +1292,7 @@ export type DryRunRefusal =
   | { kind: 'nothing' }
   | { kind: 'unknown_page'; pageId: string }
   | { kind: 'bad_rotation' }
+  | { kind: 'bad_size_mode'; axis: 'width' | 'height'; value: unknown }
   | { kind: 'streaming' }
   | { kind: 'unresolved' }
   | { kind: 'component'; message: string }
@@ -1848,7 +1871,7 @@ export type FrameCommand =
 /** Direct edits are limited to ACTOR_EDIT_FIELDS. The API handles page and approval changes. */
 export type ActorEditPatch = Partial<
   Pick<ActorFrame, 'name' | 'x' | 'y' | 'width' | 'height' | 'html' | 'hidden' | 'locked' | 'z'>
-> & { rotation?: number | null }
+> & { rotation?: number | null; widthMode?: 'fixed' | 'hug' | null; heightMode?: 'fixed' | 'hug' | null }
 
 /** If readback fails, the browser keeps its own HTML. */
 export type EditedFrame = Omit<ActorFrame, 'html'> & { html?: string }
@@ -2385,6 +2408,13 @@ function preparedEdit(request: BrowserEditRequest): PreparedEdit {
   }
   const patch: DryRunFramePatch = { ...(given as DryRunFramePatch) }
   if ('rotation' in given) patch.rotation = normalizeRotation(given.rotation) ?? 0
+  for (const key of ['widthMode', 'heightMode'] as const) {
+    if (!(key in given)) continue
+    const value = given[key]
+    if (value === null || value === 'fixed') patch[key] = 'fixed'
+    else if (value === 'hug') patch[key] = 'hug'
+    else return refuse(`${key} must be "fixed" or "hug"`)
+  }
   const { frameId, ifUpdatedAt } = request
   const editHash = hashOf(`edit:${canonicalJson([frameId, patch, ifUpdatedAt ?? null])}`)
   return { id, frameId, patch, editHash, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) }
@@ -2403,6 +2433,8 @@ function validFrame(frame: ActorFrame): ActorFrame {
   if (![frame.x, frame.y, frame.width, frame.height].every(Number.isFinite)) throw new Error('Invalid frame geometry')
   if (frame.z != null && !Number.isFinite(frame.z)) throw new Error('Invalid frame stacking order')
   if (frame.rotation != null && !Number.isFinite(frame.rotation)) throw new Error('Invalid frame rotation')
+  if (frame.widthMode != null && !isFrameSizeMode(frame.widthMode)) throw new Error('Invalid frame widthMode')
+  if (frame.heightMode != null && !isFrameSizeMode(frame.heightMode)) throw new Error('Invalid frame heightMode')
   return frame
 }
 

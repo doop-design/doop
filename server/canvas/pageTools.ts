@@ -73,7 +73,9 @@ export function checkFrameMeta(
   canvas: Canvas,
   patch: FrameMetaPatch,
   { allowEmpty = false } = {},
-): PageToolResult<FrameMetaPatch> {
+): PageToolResult<
+  ReturnType<typeof checkFrameMetaPatch> extends infer R ? (R extends { patch: infer P } ? P : never) : never
+> {
   const checked = checkFrameMetaPatch(
     patch,
     canvasPages(canvas).map((page) => page.id),
@@ -92,5 +94,7 @@ export function frameMetaError(refusal: FrameMetaRefusal, canvas: Canvas): strin
       return `no page ${refusal.pageId} on this canvas — the pages are: ${pageListText(canvas)}`
     case 'bad_rotation':
       return 'rotation must be a finite number of degrees'
+    case 'bad_size_mode':
+      return `${refusal.axis}_mode must be "fixed" or "hug"`
   }
 }

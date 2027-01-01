@@ -252,6 +252,8 @@ export async function applyUpdate(e: Command<'update'>, direction: Direction, gu
   /* a frame that was straight has no rotation to go back to: JSON drops
        an undefined field, so the server is told 0 to clear the turn */
   if ('rotation' in patch && patch.rotation === undefined) patch.rotation = 0
+  if ('widthMode' in patch && patch.widthMode === undefined) patch.widthMode = 'fixed'
+  if ('heightMode' in patch && patch.heightMode === undefined) patch.heightMode = 'fixed'
   const canvas = useStore.getState().canvas
   if (patch.pageId !== undefined && canvas) {
     const pages = canvasPages(canvas)

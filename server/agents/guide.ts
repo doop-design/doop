@@ -507,7 +507,9 @@ ${FRAME_STYLES}
 - Always reset: * { margin: 0; box-sizing: border-box; } and design to the exact frame size.
 - Size frames to their content: mobile screen 390×844, desktop page 1280×800, card or
   component 480×360, square social post 640×640. Set width/height on create_frame, or
-  adjust later with update_frame.
+  adjust later with update_frame. Use width_mode/height_mode ("fixed" or "hug") to make a
+  frame follow its content size automatically across writes and streamed edits; component
+  mains created without explicit width/height default to Hug and auto-fit.
 - Pages: a canvas is a set of pages, each its own board, listed by get_canvas with every
   frame's pageId. Put one screen in a frame and a body of work on a page: a second product
   surface, a platform (web vs. mobile), a round of explorations. create_canvas_page adds one

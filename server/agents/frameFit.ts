@@ -1,5 +1,6 @@
 import { MAX_EXPORT_SIDE } from '../../shared/exportScale.ts'
-import type { Actor, Canvas, Frame } from '../../shared/types.ts'
+import { isFrameSizeMode } from '../../shared/frameFields.ts'
+import type { Actor, Canvas, Frame, FrameSizeMode } from '../../shared/types.ts'
 import * as actions from '../canvas/actions.ts'
 import { checkpoint } from '../db/writes/journal.ts'
 import { runCanvasWrite } from '../canvas/canvasWrites.ts'
@@ -14,6 +15,9 @@ export type FitAxes = (typeof FIT_AXES)[number]
 
 /** The tallest a fit makes a frame: the export limit's side, past which a render is cut anyway. */
 export const FIT_HEIGHT_MAX = MAX_EXPORT_SIDE
+
+/** Maximum width an auto-hug fit may expand a frame to when widthMode is "hug". */
+export const FIT_HUG_WIDTH_MAX = 1440
 
 /** What every tool taking fit_to_content tells the agent about it. */
 const FIT_DESCRIPTION =
@@ -36,6 +40,33 @@ export function readFitAxes(value: unknown): PageToolResult<FitAxes | undefined>
   return FIT_AXES.some((axes) => axes === value)
     ? { ok: true, value: value as FitAxes }
     : { ok: false, error: 'fit_to_content must be "height", "width" or "both"' }
+}
+
+/** Validate width_mode / height_mode passed by an agent tool. */
+export function readSizeMode(
+  value: unknown,
+  field: 'width_mode' | 'height_mode',
+): PageToolResult<FrameSizeMode | undefined> {
+  if (value === undefined) return { ok: true, value: undefined }
+  return isFrameSizeMode(value) ? { ok: true, value } : { ok: false, error: `${field} must be "fixed" or "hug"` }
+}
+
+/** Axes that automatically hug content according to a frame's sizing modes. */
+export function fitAxesForModes(widthMode?: FrameSizeMode, heightMode?: FrameSizeMode): FitAxes | undefined {
+  const w = widthMode === 'hug'
+  const h = heightMode === 'hug'
+  if (w && h) return 'both'
+  if (w) return 'width'
+  if (h) return 'height'
+  return undefined
+}
+
+/** Union of two optional fit requests. */
+export function mergeFitAxes(a: FitAxes | undefined, b: FitAxes | undefined): FitAxes | undefined {
+  if (!a) return b
+  if (!b) return a
+  if (a === b) return a
+  return 'both'
 }
 
 const fitsHeight = (axes: FitAxes) => axes !== 'width'
@@ -130,13 +161,13 @@ export async function settleHeight(start: number, measure: HeightMeasure): Promi
 
 /** CSS fit-content supplies the starting width. At narrower breakpoints the unmodified
  * document may overflow it. Only return a width that Chromium observed to fit. */
-async function hugWidth(probe: ContentProbe, from: number, height: number): Promise<number> {
-  let width = Math.min(from, designPx(await probe.width(from, height)))
+async function hugWidth(probe: ContentProbe, from: number, height: number, maxWidth = from): Promise<number> {
+  let width = Math.min(maxWidth, designPx(await probe.width(maxWidth, height)))
   for (let attempt = 0; attempt < 6; attempt++) {
     const extra = (await probe.overflow(width, height)).width
     if (!extra) return width
-    if (width >= from) break
-    width = Math.min(from, width + extra)
+    if (width >= maxWidth) break
+    width = Math.min(maxWidth, width + extra)
   }
   throw new Error('Could not fit the content within the starting width. Set width explicitly.')
 }
@@ -170,31 +201,49 @@ const BOTH_PASSES = 3
 const OUTGROWS =
   'this design grows with its frame (parts sized in vh, such as a 100vh hero, push the rest below the viewport at any height): set height instead, or size those parts in px'
 
+interface FitOptions {
+  /** Allow hugging width to grow up to this cap (used for width_mode: "hug" and component mains). */
+  growWidthTo?: number
+}
+
 /** Load at the requested size because scripts may read the viewport at startup. */
-async function measuredSize(frame: Frame, from: FitSize, axes: FitAxes): Promise<PageToolResult<FitSize>> {
+async function measuredSize(
+  frame: Frame,
+  from: FitSize,
+  axes: FitAxes,
+  opts?: FitOptions,
+): Promise<PageToolResult<FitSize>> {
   if (!frame.html.trim()) return { ok: false, error: FIT_NEEDS_HTML }
   if (!(Number.isFinite(from.width) && from.width > 0 && Number.isFinite(from.height) && from.height > 0))
     return { ok: false, error: 'A fit needs positive frame dimensions.' }
-  const hug = (probe: ContentProbe, height: number) => hugWidth(probe, designPx(from.width), height)
+  const maxWidth =
+    opts?.growWidthTo && fitsWidth(axes)
+      ? Math.max(designPx(from.width), designPx(opts.growWidthTo))
+      : designPx(from.width)
+  const startWidth = fitsWidth(axes) && opts?.growWidthTo ? maxWidth : from.width
+  const hug = (probe: ContentProbe, height: number) => hugWidth(probe, designPx(from.width), height, maxWidth)
   try {
-    const candidate = await measureContent({ ...frame, ...from }, async (probe): Promise<PageToolResult<FitSize>> => {
-      let width = fitsWidth(axes) ? await hug(probe, from.height) : from.width
-      if (!fitsHeight(axes)) return { ok: true, value: { width, height: from.height } }
-      let height = from.height
-      for (let pass = 0; pass < BOTH_PASSES; pass++) {
-        const settled = await settleHeight(height, (at) => probe.height(width, at))
-        if (settled.kind !== 'fits') return { ok: false, error: OUTGROWS }
-        height = await fitScrollableHeight(probe, width, settled.height)
-        if (!fitsWidth(axes)) return { ok: true, value: { width, height } }
-        const rehugged = await hug(probe, height)
-        if (rehugged === width) return { ok: true, value: { width, height } }
-        width = rehugged
-      }
-      return {
-        ok: false,
-        error: `the content's width and height keep changing each other (a height media query or a width in vh): pass width or height and fit the other side`,
-      }
-    })
+    const candidate = await measureContent(
+      { ...frame, width: startWidth, height: from.height },
+      async (probe): Promise<PageToolResult<FitSize>> => {
+        let width = fitsWidth(axes) ? await hug(probe, from.height) : from.width
+        if (!fitsHeight(axes)) return { ok: true, value: { width, height: from.height } }
+        let height = from.height
+        for (let pass = 0; pass < BOTH_PASSES; pass++) {
+          const settled = await settleHeight(height, (at) => probe.height(width, at))
+          if (settled.kind !== 'fits') return { ok: false, error: OUTGROWS }
+          height = await fitScrollableHeight(probe, width, settled.height)
+          if (!fitsWidth(axes)) return { ok: true, value: { width, height } }
+          const rehugged = await hug(probe, height)
+          if (rehugged === width) return { ok: true, value: { width, height } }
+          width = rehugged
+        }
+        return {
+          ok: false,
+          error: `the content's width and height keep changing each other (a height media query or a width in vh): pass width or height and fit the other side`,
+        }
+      },
+    )
     if (!candidate.ok) return candidate
     const extra = await freshFrameOverflow({ ...frame, ...candidate.value })
     if ((fitsWidth(axes) && extra.width) || (fitsHeight(axes) && extra.height))
@@ -249,7 +298,12 @@ export async function updateFrameMetaWithFit(
   patch: FrameMetaPatch,
   fit: FitAxes | undefined,
   actor: Actor,
+  opts?: FitOptions,
 ): Promise<PageToolResult<FittedFrame>> {
+  if (patch.width !== undefined && patch.widthMode === 'hug')
+    return { ok: false, error: 'pass either width or width_mode "hug", not both' }
+  if (patch.height !== undefined && patch.heightMode === 'hug')
+    return { ok: false, error: 'pass either height or height_mode "hug", not both' }
   if (!fit) {
     const updated = await writeFrameMeta(canvas, frameId, patch, actor)
     return updated.ok ? { ok: true, value: { frame: updated.value } } : updated
@@ -267,6 +321,7 @@ export async function updateFrameMetaWithFit(
     snapshot,
     { width: patch.width ?? snapshot.width, height: patch.height ?? snapshot.height },
     fit,
+    opts,
   )
   if (!size.ok) return size
   const current = store.getFrame(frameId)
@@ -292,13 +347,42 @@ export async function updateFrameMetaWithFit(
 }
 
 /** Fitting runs after commit. Failure must leave the original write intact. */
-export async function fitWrittenFrame(frame: Frame, fit: FitAxes, actor: Actor): Promise<FittedFrame> {
+export async function fitWrittenFrame(
+  frame: Frame,
+  fit: FitAxes,
+  actor: Actor,
+  opts?: FitOptions,
+): Promise<FittedFrame> {
   await checkpoint()
   const canvas = store.getCanvas(frame.canvasId)
   const fitted = canvas
-    ? await updateFrameMetaWithFit(canvas, frame.id, {}, fit, actor)
+    ? await updateFrameMetaWithFit(canvas, frame.id, {}, fit, actor, opts)
     : { ok: false as const, error: 'the canvas is gone' }
   return fitted.ok
     ? fitted.value
     : { frame: store.getFrame(frame.id) ?? frame, note: `fit_to_content was not applied: ${fitted.error}` }
+}
+
+/** Refit any axes on `frame` currently set to "hug" once HTML is non-empty and not streaming. */
+export async function fitHuggedFrame(frame: Frame, actor: Actor, opts?: FitOptions): Promise<FittedFrame | undefined> {
+  const axes = fitAxesForModes(frame.widthMode, frame.heightMode)
+  if (!axes || !frame.html.trim() || actions.isFrameMidStream(frame.id)) return undefined
+  return fitWrittenFrame(frame, axes, actor, { growWidthTo: opts?.growWidthTo ?? FIT_HUG_WIDTH_MAX })
+}
+
+/** Measure and fit `frameId` immediately, optionally switching the fitted axis(es) to "hug". */
+export async function fitFrameNow(
+  canvas: Canvas,
+  frameId: string,
+  axes: FitAxes,
+  actor: Actor,
+  opts?: { setMode?: boolean },
+): Promise<PageToolResult<FittedFrame>> {
+  const patch: FrameMetaPatch = opts?.setMode
+    ? {
+        ...(fitsWidth(axes) ? { widthMode: 'hug' as const } : {}),
+        ...(fitsHeight(axes) ? { heightMode: 'hug' as const } : {}),
+      }
+    : {}
+  return updateFrameMetaWithFit(canvas, frameId, patch, axes, actor, { growWidthTo: FIT_HUG_WIDTH_MAX })
 }

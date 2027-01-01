@@ -548,6 +548,13 @@ export const api = {
       settled(...versions)
     }
   },
+  fitFrame: (frameId: string, axes: 'width' | 'height' | 'both', opts?: { setMode?: boolean }) =>
+    sendWhileBusy(() =>
+      call('POST /api/frames/:id/fit', {
+        id: frameId,
+        body: { axes, ...(opts?.setMode ? { setMode: true } : {}), actor: actor() },
+      }),
+    ),
   /** One element of a frame, by its `data-doop-id`: `html` in place of what it says, with `was` only while it says that.
    *  `at` is where it gets the id, in the frame as it was read at `version`, while nothing carries it there yet. */
   saveElement: (

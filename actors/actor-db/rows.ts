@@ -107,6 +107,8 @@ export interface FrameFieldsRow {
   y: number
   width: number
   height: number
+  widthMode: string | null
+  heightMode: string | null
   createdAt: number
   updatedAt: number
   updatedBy: string
@@ -127,6 +129,8 @@ export const FRAME_FIELDS = {
   y: frames.y,
   width: frames.width,
   height: frames.height,
+  widthMode: frames.widthMode,
+  heightMode: frames.heightMode,
   createdAt: frames.createdAt,
   updatedAt: frames.updatedAt,
   updatedBy: frames.updatedBy,
@@ -502,7 +506,7 @@ export function capturingFrames<T>(
 }
 
 const FIELDS_AND_LENGTH =
-  'SELECT "id", "canvasId", "pageId", "name", "x", "y", "width", "height", "createdAt", "updatedAt", "updatedBy", "demo", "hidden", "locked", "z", "rotation", "approval", length("html") AS "htmlLength" FROM frames WHERE "id" = ?'
+  'SELECT "id", "canvasId", "pageId", "name", "x", "y", "width", "height", "widthMode", "heightMode", "createdAt", "updatedAt", "updatedBy", "demo", "hidden", "locked", "z", "rotation", "approval", length("html") AS "htmlLength" FROM frames WHERE "id" = ?'
 
 export function frameRowAndLength(db: SqlDatabase, frameId: string): { row: RawRow; htmlLength: number } | undefined {
   const found = raw<RawRow & { htmlLength: number }>(db, FIELDS_AND_LENGTH, frameId)[0]
