@@ -26,6 +26,7 @@ describe('the work budget over HTTP', () => {
     frameId = frame.id
     const made = await owner.post(`/api/canvases/${canvasId}/components`, { name: 'Tag', frameId, element: 'tagone' })
     expect(made.status).toBe(200)
+    frameId = ((await made.json()) as { component: { mainFrameId: string } }).component.mainFrameId
   }, 60_000)
 
   afterAll(() => server?.stop())

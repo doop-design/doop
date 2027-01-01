@@ -85,10 +85,15 @@ it('makes, changes, deletes and brings one back, and tells the room', async () =
   sent = []
   const { changed, component } = await make(frame)
   expect(changed).toEqual([frame])
-  expect(component).toMatchObject({ id: 'ccard00001', name: 'Card', rev: 1, mainFrameId: frame.id })
+  expect(component).toMatchObject({ id: 'ccard00001', name: 'Card', rev: 1 })
+  expect(component.mainFrameId).not.toBe(frame.id)
+  const mainFrame = store.getFrame(component.mainFrameId!)!
+  expect(mainFrame.html).toContain('data-doop-component="ccard00001"')
+  expect(frame.html).toContain('data-doop-instance="ccard00001"')
+  expect(frame.html).not.toContain('data-doop-component="ccard00001"')
   const use = screen('<doop-use component="Card" id="inst01"></doop-use>')
   const redrawn = await update(REDRAWN)
-  expect(actions.peekComponentIssues(frame.id)).toMatchObject([{ code: 'css_not_kept' }])
+  expect(actions.peekComponentIssues(mainFrame.id)).toMatchObject([{ code: 'css_not_kept' }])
   expect(redrawn).toMatchObject({ component: { name: 'Wide card' }, propagation: { status: 'queued' } })
   await propagation.whenIdle()
   expect(use.html).toContain('class="card wide"')
@@ -168,10 +173,10 @@ it('makes many at once, each after the ones it may use, beside other writes of t
 
 it('gives a component a new main when its frame is deleted while the worker had it', async () => {
   const frame = screen()
-  await make(frame)
-  meanwhile(() => actions.deleteFrame(frame.id, user))
+  const { component: made } = await make(frame)
+  meanwhile(() => actions.deleteFrame(made.mainFrameId!, user))
   const { component } = await update({ css: '.card{color:blue}' })
-  expect(component.mainFrameId).not.toBe(frame.id)
+  expect(component.mainFrameId).not.toBe(made.mainFrameId)
   expect(store.getFrame(component.mainFrameId!)!.html).toContain('color:blue')
 })
 
@@ -181,10 +186,12 @@ it('works a change out again over what changed while the worker had it', async (
   meanwhile(edit)
   const { component } = await make(frame)
   expect(component.template).toContain('>Edited</h2>')
-  meanwhile(() => actions.updateFrame(frame.id, { html: frame.html.replace('plain text', 'Plain words') }, user))
+  const mainFrame = store.getFrame(component.mainFrameId!)!
+  meanwhile(() => actions.updateFrame(mainFrame.id, { html: `${mainFrame.html}<!-- moved -->` }, user))
   await update({ html: '<div class="card"><h2>Redrawn</h2></div>' })
   expect(jobsRun()).toEqual(['updateComponent', 'updateComponent'])
-  expect(frame.html).toMatch(/Redrawn<\/h2><\/div>Plain words/)
+  expect(mainFrame.html).toContain('Redrawn</h2>')
+  expect(mainFrame.html).toContain('<!-- moved -->')
 })
 
 it('leaves an element alone that is named by its place in a frame that changed meanwhile', async () => {
@@ -306,8 +313,10 @@ it('is refused with nothing written', async () => {
 
 it('is told to come back when the canvas keeps changing under it', async () => {
   const frame = screen()
-  await make(frame)
-  meanwhile(() => actions.updateFrame(frame.id, { html: frame.html.replace('text', 'texts') }, user), Infinity)
+  const { component } = await make(frame)
+  const mainFrame = store.getFrame(component.mainFrameId!)!
+  let n = 0
+  meanwhile(() => actions.updateFrame(mainFrame.id, { html: `${mainFrame.html}<!-- ${++n} -->` }, user), Infinity)
   const { rev } = store.getComponents(canvasId)[0]!
   await expect(update({ css: '.card{color:blue}' })).rejects.toThrow(RetryLaterError)
   expect(store.getComponents(canvasId)[0]!.rev).toBe(rev)
@@ -315,7 +324,7 @@ it('is told to come back when the canvas keeps changing under it', async () => {
 
 it('gives a component a main of its own where its frame no longer has it', async () => {
   const frame = screen()
-  await make(frame)
+  const { component: made } = await make(frame)
   store.saveComponent(canvasId, { ...store.getComponents(canvasId)[0]!, id: 'cother0001', name: 'Other' })
   const { html } = frame
   const input = { html: '<div class="other">Other</div>' }
@@ -325,7 +334,7 @@ it('gives a component a main of its own where its frame no longer has it', async
     input,
     actor: user,
   })
-  expect(component.mainFrameId).not.toBe(frame.id)
+  expect(component.mainFrameId).not.toBe(made.mainFrameId)
   expect(store.getFrame(component.mainFrameId!)!.html).toContain('class="other"')
   expect(frame.html).toBe(html)
 })

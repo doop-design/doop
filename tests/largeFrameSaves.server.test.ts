@@ -148,14 +148,16 @@ describe('over the agent API', () => {
     const { id } = await made(screen('Main', '<nav class="top" data-doop-id="mainnav"><p>Menu</p></nav>'))
     const from = { name: 'Nav', frameId: id, element: 'mainnav' }
     expect((await owner.post(`/api/canvases/${canvas.id}/components`, from)).status).toBe(200)
-    const { text } = await api('GET', `/frames/${id}/html`)
-    await save(id, text.replace('Menu</p>', 'Changed menu</p>'))
     const named = (defs: ComponentDef[] = []) => defs.find((def) => def.name === 'Nav')!
+    const mainId = named((await read()).components).mainFrameId!
+    expect(mainId).not.toBe(id)
+    const { text } = await api('GET', `/frames/${mainId}/html`)
+    await save(mainId, text.replace('Menu</p>', 'Changed menu</p>'))
     expect(named((await read()).components).template).toContain('Changed menu')
     /* the same document in another frame: the main stays where it is, this one shows an instance */
     const { id: second } = await made(screen('Second'))
     await save(second, text)
-    expect(named((await read()).components).mainFrameId).toBe(id)
+    expect(named((await read()).components).mainFrameId).toBe(mainId)
     expect((await frameNow(second)).html).not.toContain('data-doop-component="')
   })
 })
@@ -195,7 +197,7 @@ it.each([
   expect(read.html).toContain('<h1>Read</h1>')
   expect(full.html.length).toBeGreaterThan(300_000)
   expect(full.instances).toEqual(read.instances)
-  expect(read.instances?.length ?? 0).toBe(html.includes(ROW) ? 190 : 0)
+  expect(read.instances?.length ?? 0).toBe(html.includes(ROW) ? 190 + (html.includes('own001') ? 1 : 0) : 0)
   const file = await fetch(`${server.base}/api/v1/frames/${id}/html`, { headers: { Authorization: `Bearer ${key}` } })
   expect(file.headers.get('etag')).toBe(`"${updatedAt}"`)
   expect(await file.text()).toBe(read.html)
@@ -364,27 +366,31 @@ it('an element of it made a component, which is changed, put back, deleted and b
     return JSON.parse(text) as { component: ComponentDef; frames?: Frame[] }
   }
   const { component, frames } = await answered(owner.post(path, { name: 'Hero', frameId: id, element: 'hero01' }))
-  expect(component).toMatchObject({ name: 'Hero', mainFrameId: id, rev: 1 })
-  expect(frames![0]!.html).toContain(`data-doop-component="${component.id}"`)
+  expect(component).toMatchObject({ name: 'Hero', rev: 1 })
+  expect(component.mainFrameId).not.toBe(id)
+  expect(frames![0]!.html).toContain(`data-doop-instance="${component.id}"`)
+  expect((await frameNow(component.mainFrameId!)).html).toContain(`data-doop-component="${component.id}"`)
   const heading = async () => /<h2[^>]*>([^<]*)</.exec((await frameNow(id)).html)?.[1]
   const own = `${path}/${component.id}`
   await answered(owner.patch(own, { html: '<header class="hero"><h2>Changed</h2></header>' }))
-  expect(await heading()).toBe('Changed')
+  await expect.poll(heading, { timeout: 20_000 }).toBe('Changed')
   await answered(owner.post(`${own}/restore`, { rev: 1 }))
-  expect(await heading()).toBe('Hello')
+  await expect.poll(heading, { timeout: 20_000 }).toBe('Hello')
   expect((await owner.delete(own)).status).toBe(200)
   await answered(owner.post(`${own}/undelete`))
   const named = { canvas_id: canvas.id, component: 'Hero' }
   await tool('update_component', { ...named, find: 'Hello', replace: 'By an agent' })
-  expect(await heading()).toBe('By an agent')
+  await expect.poll(heading, { timeout: 20_000 }).toBe('By an agent')
   await tool('restore_component_version', { ...named, rev: 1 })
-  expect(await heading()).toBe('Hello')
+  await expect.poll(heading, { timeout: 20_000 }).toBe('Hello')
   await tool('delete_component', named)
   await tool('restore_component', named)
   const card = await owner.post(`/api/frames/${id}/element-id`, { selector: 'body > div:nth-of-type(1)' })
   const { elementId } = (await card.json()) as { elementId: string }
   await tool('create_component', { canvas_id: canvas.id, name: 'Card', frame_id: id, element: elementId })
-  expect((await read()).components!.find(({ name }) => name === 'Card')).toMatchObject({ mainFrameId: id })
+  const createdCard = (await read()).components!.find(({ name }) => name === 'Card')!
+  expect(createdCard.mainFrameId).not.toBe(id)
+  expect((await frameNow(createdCard.mainFrameId!)).html).toContain(`data-doop-component="${createdCard.id}"`)
 }, 60_000)
 
 it('every instance of a component cut loose, in every frame', async () => {

@@ -581,8 +581,12 @@ describe('an agent working with components', () => {
     expect(made.isError).toBe(false)
     expect(made.data).not.toHaveProperty('converted')
     expect(made.text).toContain(COPIES_STAY_PLAIN)
-    /* only the element itself became the component: every copy stays plain markup */
-    expect(store.getFrame(a)!.html).not.toContain('data-doop-instance')
+    /* the chosen element was replaced with an instance, its main moved to Components, and copies stay plain */
+    const mainFrameId = made.data.main_frame_id as string
+    expect(mainFrameId).not.toBe(a)
+    expect(store.getFrame(mainFrameId)!.html).toContain(`data-doop-component="${made.data.component.id}"`)
+    expect(store.getFrame(a)!.html).not.toContain('data-doop-component')
+    expect(store.getFrame(a)!.html.match(/data-doop-instance="/g)).toHaveLength(1)
     expect(store.getFrame(b)!.html).not.toContain('data-doop-instance')
 
     /* the agent replaces a copy itself, its own text as props */
@@ -625,7 +629,8 @@ describe('an agent working with components', () => {
     })
     expect(made.isError).toBe(false)
     expect(made.text).toContain(COPIES_STAY_PLAIN)
-    expect(store.getFrame(a)!.html).not.toContain('data-doop-instance')
+    expect(store.getFrame(a)!.html).not.toContain('data-doop-component')
+    expect(store.getFrame(a)!.html.match(/data-doop-instance="/g)).toHaveLength(1)
   })
 
   it('places instances and changes several in one write', async () => {
@@ -918,24 +923,35 @@ describe('an agent working with components', () => {
     expect(stat.rawCss).not.toContain('.hero')
   })
 
-  /* each component keeps the css written for it, and only that: two mains on one page whose
-     blocks share a selector do not take each other's rules */
   it('keeps one component’s css out of another’s on the same page', async () => {
     const canvas = newCanvas()
-    const page = await framed(
+    const aRes = await call('create_component', {
+      canvas_id: canvas.id,
+      name: 'A',
+      html: '<div class="item"><i class="chev">a</i></div>',
+      css: '.item[open] .chev { rotate: 90deg }',
+    })
+    const bRes = await call('create_component', {
+      canvas_id: canvas.id,
+      name: 'B',
+      html: '<div class="item"><i class="chev">b</i></div>',
+      css: '.item[open] .chev { color: red }',
+    })
+    expect(aRes.isError).toBe(false)
+    expect(bRes.isError).toBe(false)
+    const aDef = findComponent(canvas.id, 'A')!
+    const bDef = findComponent(canvas.id, 'B')!
+    const combined = await framed(
       canvas.id,
-      '<div class="item" data-doop-id="item-a"><i class="chev">a</i></div>' +
-        '<div class="item" data-doop-id="item-b"><i class="chev">b</i></div>',
+      `<!doctype html><html><head>` +
+        `<style data-doop-component-source="${aDef.id}">.item[open] .chev { rotate: 90deg }</style>` +
+        `<style data-doop-component-source="${bDef.id}">.item[open] .chev { color: red }</style>` +
+        `</head><body>` +
+        `<div class="item" data-doop-component="${aDef.id}"><i class="chev">a</i></div>` +
+        `<div class="item" data-doop-component="${bDef.id}"><i class="chev">b</i></div>` +
+        `</body></html>`,
     )
-    for (const [name, element, rule] of [
-      ['A', 'item-a', '.item[open] .chev { rotate: 90deg }'],
-      ['B', 'item-b', '.item[open] .chev { color: red }'],
-    ] as const) {
-      expect((await call('create_component', { canvas_id: canvas.id, name, frame_id: page, element })).isError).toBe(
-        false,
-      )
-      expect((await call('update_component', { canvas_id: canvas.id, component: name, css: rule })).isError).toBe(false)
-    }
+    expect(store.getFrame(combined)).toBeDefined()
     expect(findComponent(canvas.id, 'A')!.rawCss).toContain('rotate: 90deg')
     expect(findComponent(canvas.id, 'A')!.rawCss).not.toContain('color: red')
     expect(findComponent(canvas.id, 'B')!.rawCss).toContain('color: red')

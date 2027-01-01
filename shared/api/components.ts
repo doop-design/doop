@@ -182,7 +182,7 @@ export const componentRoutes = {
   /** the ones in use: the deleted ride along in the canvas itself */
   'GET /api/canvases/:id/components': { answer: json<ComponentInfo[]>() },
   'POST /api/canvases/:id/components': {
-    /** made from an element of a frame, which becomes its main, or from `html` */
+    /** made from an element of a frame (moved to the Components page, replaced with an instance), or from `html` */
     body: described.extend({
       frameId: z.string().optional(),
       element: z.string().optional(),

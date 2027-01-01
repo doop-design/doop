@@ -552,6 +552,38 @@ export function componentSourceCss(html: string): Map<string, string> {
   return new Map([...sources].map(([id, blocks]) => [id, blocks.reverse().join('\n')]))
 }
 
+export function detachedComponentCss(html: string, key: string): string {
+  if (!html.includes(DOOP_ATTR.detachedCss)) return ''
+  const blocks: string[] = []
+  walkElements(parse(html), (el) => {
+    if (el.tagName !== 'style') return
+    if (el.attrs.find((attr) => attr.name === DOOP_ATTR.detachedCss)?.value !== key) return
+    const text = el.childNodes[0]
+    if (text && 'value' in text) blocks.push(text.value)
+  })
+  if (!blocks.length) return ''
+  const scope = `:where([${DOOP_ATTR.detachedFrom}="${key}"])`
+  const unwrap = (list: CssNode[]): string =>
+    list
+      .map((node) => {
+        if (node.kind === 'group') return `${node.prelude}{${unwrap(node.nodes)}}`
+        if (node.kind === 'atomic') return node.text
+        const selectors = [
+          ...new Set(
+            selectorsOf(node.selector).map((sel) => {
+              const trimmed = sel.trim()
+              if (trimmed === scope) return ':root'
+              return trimmed.replaceAll(`${scope} `, '').replaceAll(scope, '').trim()
+            }),
+          ),
+        ].filter(Boolean)
+        return selectors.length ? `${selectors.join(', ')}{${node.body}}` : ''
+      })
+      .filter(Boolean)
+      .join('\n')
+  return unwrap(parseCss(blocks.reverse().join('\n')))
+}
+
 const usedFonts = (css: string) =>
   new Set(
     [...css.matchAll(/font(?:-family)?\s*:([^;}]+)/gi)].flatMap((match) =>

@@ -27,7 +27,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     page.evaluate(
       async (id) =>
         (await (await fetch(`/api/canvases/${id}`)).json()) as {
-          components?: { id: string; name: string; rev: number }[]
+          components?: { id: string; name: string; rev: number; mainFrameId?: string }[]
           frames: { id: string; html: string; updatedAt: number }[]
         },
       canvasId,
@@ -185,13 +185,14 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await until(async () => ((await canvas()).components?.length ?? 0) === 1, 'the component')
     const made = (await canvas()).components![0]!
     expect(made.name).toBe('Pill')
-    expect(await frameHtml()).toContain(`data-doop-component="${made.id}"`)
+    expect(made.mainFrameId).not.toBe(frameId)
+    expect(await frameHtml()).toContain(`data-doop-instance="${made.id}"`)
 
-    /* undo takes back this step, not whatever came before it, and redo links the main again */
+    /* undo takes back this step, not whatever came before it, and redo links the instance again */
     await shortcut('z')
-    await until(async () => !(await frameHtml()).includes('data-doop-component='), 'undo of the create')
+    await until(async () => !(await frameHtml()).includes('data-doop-instance='), 'undo of the create')
     await shortcut('z', true)
-    await until(async () => (await frameHtml()).includes(`data-doop-component="${made.id}"`), 'redo of the create')
+    await until(async () => (await frameHtml()).includes(`data-doop-instance="${made.id}"`), 'redo of the create')
   })
 
   it('lists it in the panel with a preview, and places it into the selected frame', async () => {
@@ -209,7 +210,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     page.on('request', countInsert)
     try {
       await page.click('[data-component-card="Pill"]')
-      expect(await frameHtml()).not.toContain(' data-doop-instance=')
+      expect((await frameHtml()).split(' data-doop-instance=')).toHaveLength(2)
       await Promise.all([
         page.waitForResponse(
           (response) => response.request().method() === 'POST' && response.url().endsWith('/instances'),
@@ -219,12 +220,12 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
           await clickByText('Insert instance')
         })(),
       ])
-      await until(async () => (await frameHtml()).includes(' data-doop-instance='), 'the instance')
+      await until(async () => (await frameHtml()).split(' data-doop-instance=').length === 3, 'the instance')
     } finally {
       page.off('request', countInsert)
     }
     expect(inserts).toHaveLength(1)
-    expect((await frameHtml()).split(' data-doop-instance=')).toHaveLength(2)
+    expect((await frameHtml()).split(' data-doop-instance=')).toHaveLength(3)
     expect(await frameHtml()).toContain('Buy now')
   })
 
@@ -445,9 +446,9 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       button: 'right',
     })
     await clickByText('Detach instance')
-    await until(async () => !(await frameHtml()).includes(' data-doop-instance='), 'the detach')
+    await until(async () => (await frameHtml()).split(' data-doop-instance=').length === 2, 'the detach')
     const html = await frameHtml()
-    expect(html).toContain(' data-doop-component=')
+    expect(html).toContain(' data-doop-instance=')
     expect(html.match(/live-update/g)!.length).toBeGreaterThanOrEqual(2)
 
     /* cut loose, it still wears the component's styles: a ghost-free dark pill on the page */
@@ -490,18 +491,33 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     await until(async () => (await name()) === 'Badge', 'the rename to save')
     await page.waitForSelector('[data-component-card="Badge"]')
 
-    /* the main's Layers row renames it too */
+    /* the main's Layers row on the Components page renames it too */
+    const mainFrameId = (await canvas()).components![0]!.mainFrameId!
+    await page.click('[data-component-card="Badge"] [data-component-menu]')
+    await clickByText('Go to main')
     await switchTab('Layers')
-    const mainRow = await page.evaluate((id) => {
-      const rows = [...document.querySelectorAll<HTMLElement>(`[data-row-key^="${id}|"]`)]
-      return rows.find((row) => row.querySelector('[data-component-icon="main"]'))?.dataset.rowKey ?? ''
-    }, frameId)
-    await page.click(`[data-row-key="${mainRow}"] > span:nth-of-type(3)`, { count: 2 })
+    await page.waitForSelector(`[data-row-key="${mainFrameId}"]`)
+    await page.evaluate((id) => {
+      document.querySelector<HTMLElement>(`[data-row-key="${id}"]`)?.click()
+    }, mainFrameId)
+    const mainRow = await page.waitForFunction(
+      (id) =>
+        [...document.querySelectorAll<HTMLElement>(`[data-row-key^="${id}|"]`)].find((row) =>
+          row.querySelector('[data-component-icon="main"]'),
+        )?.dataset.rowKey,
+      {},
+      mainFrameId,
+    )
+    const mainRowKey = (await mainRow.jsonValue()) as string
+    await page.click(`[data-row-key="${mainRowKey}"] > span:nth-of-type(3)`, { count: 2 })
     const rowField = 'input[aria-label="Item name"]'
     await page.waitForSelector(rowField)
     await page.keyboard.type('Tag')
     await page.keyboard.press('Enter')
     await until(async () => (await name()) === 'Tag', 'the rename from the layers row')
+    await page.click('[data-page-id]:first-child button')
+    await page.waitForSelector(`[data-row-key="${frameId}"]`)
+    await page.click(`[data-row-key="${frameId}"]`)
   })
 
   it('names an instance’s layer on its own from its Layers row, as Figma does', async () => {
@@ -642,13 +658,17 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         height: 80,
         html: '<!doctype html><html><head></head><body data-doop-canvas-element="true"><div data-doop-id="dotdot" data-doop-drawing="rect" style="width:80px;height:80px;background:#0177d3"></div></body></html>',
       })
-      const { component } = await post<{ component: { id: string } }>(`/api/canvases/${id}/components`, {
-        name: 'Dot',
-        frameId: frame.id,
-        element: 'dotdot',
-      })
-      return { frameId: frame.id, componentId: component.id }
+      const { component } = await post<{ component: { id: string; mainFrameId: string } }>(
+        `/api/canvases/${id}/components`,
+        {
+          name: 'Dot',
+          frameId: frame.id,
+          element: 'dotdot',
+        },
+      )
+      return { frameId: component.mainFrameId, componentId: component.id }
     }, canvasId)
+    await page.click('[data-page-id]:last-child button')
     const state = async () => {
       const data = await canvas()
       return {

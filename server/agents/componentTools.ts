@@ -251,12 +251,15 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'create_component',
     title: 'Create a component',
     description:
-      'Make a reusable component from new markup (html + css) or from an element already in a frame (frame_id + element). From markup, the main lands on the canvas\'s Components page and no instance is placed anywhere: to use it, write <doop-use component="…"> in a frame\'s HTML or call insert_instance. From an element (its data-doop-id from get_frame), that element stays where it is and becomes the main; other copies of it stay plain markup until you replace each with <doop-use> in edit_frame_html (insert_instance only adds one, it replaces nothing). Unless the markup already says otherwise, leaf text, image sources and link targets become props, named after what each element is (title, label, image, link, text) or its class; the result lists them. Name your own with data-doop-prop="label" (text), data-doop-prop="src:photo" (an image; on an <img> a bare name binds its src too), data-doop-prop="href:link,--accent:accent" (attributes, custom properties), data-doop-if="tone=ghost" or "show-icon" (conditional elements), data-doop-slot="actions" (content each instance supplies, add data-doop-slot-suggest="Button"). An enum prop in props sets data-<name> on the root, so variants are plain CSS: .btn[data-tone="ghost"] { … }. Give it a description saying when to use it: it is how the next agent knows.',
+      'Make a reusable component from new markup (html + css) or from an element already in a frame (frame_id + element). From markup, the main lands on the canvas\'s Components page and no instance is placed anywhere: to use it, write <doop-use component="…"> in a frame\'s HTML or call insert_instance. From an element (its data-doop-id from get_frame), the main also lands on the Components page and that element is replaced with an instance; other copies of it stay plain markup until you replace each with <doop-use> in edit_frame_html (insert_instance only adds one, it replaces nothing). Unless the markup already says otherwise, leaf text, image sources and link targets become props, named after what each element is (title, label, image, link, text) or its class; the result lists them. Name your own with data-doop-prop="label" (text), data-doop-prop="src:photo" (an image; on an <img> a bare name binds its src too), data-doop-prop="href:link,--accent:accent" (attributes, custom properties), data-doop-if="tone=ghost" or "show-icon" (conditional elements), data-doop-slot="actions" (content each instance supplies, add data-doop-slot-suggest="Button"). An enum prop in props sets data-<name> on the root, so variants are plain CSS: .btn[data-tone="ghost"] { … }. Give it a description saying when to use it: it is how the next agent knows.',
     readOnly: false,
     shape: {
       name: z.string().describe('Short and unique, e.g. "Button", "Pricing Card"'),
       description: z.string().optional().describe('When to use this. Later agents choose by it'),
-      frame_id: z.string().optional().describe('With element: make this existing element the main'),
+      frame_id: z
+        .string()
+        .optional()
+        .describe('With element: turn this existing element into an instance with its main on the Components page'),
       element: z.string().optional().describe("The element's data-doop-id from get_frame"),
       html: z.string().optional().describe('New markup, one root element'),
       css: z.string().optional().describe('With html: the rules it needs, unscoped; they get scoped for you'),
@@ -323,7 +326,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
           ...inferredProps(inferred),
         },
         note: [
-          `Use it with ${usageExample(component)}.${inferredNote(inferred)}`,
+          `The main is frame main_frame_id on the Components page, and the element in frame_id was replaced with an instance. Use it elsewhere with ${usageExample(component)}. Call get_frame_screenshot on main_frame_id, and fit that frame to it with update_frame's fit_to_content "both".${inferredNote(inferred)}`,
           COPIES_STAY_PLAIN,
           ...(optional(() => componentReuseNotes(canvas, component, shared.autoProps)) ?? []),
         ].join('\n'),
