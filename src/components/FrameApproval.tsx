@@ -67,13 +67,15 @@ export function FrameApprovalBadge({ frame, compact = false }: { frame: Frame; c
   return (
     <Badge
       tone={reopened ? 'banned' : 'outline'}
-      className="shrink-0"
+      /* in a frame's title the words give way (after the name, then to the
+         dot alone) so the tag stays within the frame's width */
+      className={compact ? 'shrink-0' : 'min-w-0 @max-[24px]/title:hidden'}
       title={`${label} · ${statusLine(t, frame)}`}
       aria-label={label}
       data-status={status.id}
     >
-      {reopened ? <ClockIcon className="size-3" aria-hidden /> : <StatusDot status={status} />}
-      {!compact && label}
+      {reopened ? <ClockIcon className="size-3 shrink-0" aria-hidden /> : <StatusDot status={status} />}
+      {!compact && <span className="truncate @max-[180px]/title:hidden">{label}</span>}
     </Badge>
   )
 }
