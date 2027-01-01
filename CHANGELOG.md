@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.22.0](https://github.com/doop-design/doop/compare/v0.21.0...v0.22.0) (2027-01-01)
+
+
+### Features
+
+* **canvas:** add nested sections for organizing design flows ([#1106](https://github.com/doop-design/doop/issues/1106)) ([5a47090](https://github.com/doop-design/doop/commit/5a470900f6ae937606317674d5c8165d081691d1))
+* **canvas:** report a canvas that waits long for its live connection ([#1203](https://github.com/doop-design/doop/issues/1203)) ([a56b947](https://github.com/doop-design/doop/commit/a56b947e2623536f2e0042b25f40cea6b9835a7d))
+* **canvas:** report edits that did not go through ([#1132](https://github.com/doop-design/doop/issues/1132)) ([8114be0](https://github.com/doop-design/doop/commit/8114be09c71cb0f2914f9e0a80df2f7208083b3b))
+* **editor:** add color libraries and streamline gradient dragging ([#1096](https://github.com/doop-design/doop/issues/1096)) ([2955179](https://github.com/doop-design/doop/commit/29551799f444bf13eb128150b0f6721f3c1a2466))
+* **images:** add Nano Banana 3 and 2.1 to Gemini image model family ([#1194](https://github.com/doop-design/doop/issues/1194)) ([1f9e7f8](https://github.com/doop-design/doop/commit/1f9e7f82062f0d7fb292a4fe51a3c7461c07f696))
+* **mcp:** batch image upload tickets and check font limits before upload ([#1264](https://github.com/doop-design/doop/issues/1264)) ([1d8481e](https://github.com/doop-design/doop/commit/1d8481e241b456286c9e0e4a0e1bb750ebbcabbb))
+* **mcp:** find and page through frame HTML with get_frame ([#1271](https://github.com/doop-design/doop/issues/1271)) ([65be5fc](https://github.com/doop-design/doop/commit/65be5fcd7cabf09a05a79cfc47065d1a2595776c))
+* **ops:** add an opt-in independent availability and exit monitor ([8149854](https://github.com/doop-design/doop/commit/8149854cd6812f2ad024732f1758b81033c42c6d))
+* **ops:** add an opt-in independent availability and exit monitor ([#1282](https://github.com/doop-design/doop/issues/1282)) ([d74d842](https://github.com/doop-design/doop/commit/d74d8426107143d8952de1d1fb4922ffc17a0aeb))
+
+
+### Bug Fixes
+
+* **accounts:** keep active people signed in and never open their canvas as a guest ([#1223](https://github.com/doop-design/doop/issues/1223)) ([aa2fa13](https://github.com/doop-design/doop/commit/aa2fa13a28c07494e6a65668156405e9dc6dd5ef))
+* **actors:** type-check the actor where its deploy stages it ([#1295](https://github.com/doop-design/doop/issues/1295)) ([0741649](https://github.com/doop-design/doop/commit/0741649fa4b8f7393b99e3a8a88dea5d74498c38))
+* **agents:** show current HTML after a missed frame edit ([#1272](https://github.com/doop-design/doop/issues/1272)) ([679b63b](https://github.com/doop-design/doop/commit/679b63b71c55ad9cc89b36cc0030c33c4e70fdfc))
+* **canvas:** delete a canvas's GitHub tokens and sync keys with it ([#1212](https://github.com/doop-design/doop/issues/1212)) ([4f7d017](https://github.com/doop-design/doop/commit/4f7d017e28116800d86bdb28271d95bee5bc30b8))
+* **canvas:** keep a drawn shape on screen until its frame shows it ([#1187](https://github.com/doop-design/doop/issues/1187)) ([7a9d245](https://github.com/doop-design/doop/commit/7a9d24530dc5161aeb6ec258062ed3eb97b91669))
+* **comments:** keep new comment pins on the canvas ([#1204](https://github.com/doop-design/doop/issues/1204)) ([194b466](https://github.com/doop-design/doop/commit/194b466a200bde276c31c5552c3700b3febcfac2))
+* **components:** detach, style and reset an instance after its text was edited ([#1189](https://github.com/doop-design/doop/issues/1189)) ([6dc77d9](https://github.com/doop-design/doop/commit/6dc77d95ca45d9cbaafaba1e47768d9a5711a6f5))
+* **components:** keep assigned enum values when options change ([#1269](https://github.com/doop-design/doop/issues/1269)) ([559c4b1](https://github.com/doop-design/doop/commit/559c4b14dc2879f62bcbab958df6bd6553172321))
+* **deps:** align actor and S3 dependencies after the grouped update ([#1270](https://github.com/doop-design/doop/issues/1270)) ([c81eceb](https://github.com/doop-design/doop/commit/c81eceb1abfb60e959909d62a6e2fd316f1c54c4))
+* **desktop:** zoom the canvas with a touchpad pinch on Linux ([#1254](https://github.com/doop-design/doop/issues/1254)) ([26ac32b](https://github.com/doop-design/doop/commit/26ac32b0a039c2dad2d96a3b22a7d81ee216a05e))
+* **editor:** keep a picked layer the same one when somebody else changes its frame ([#1246](https://github.com/doop-design/doop/issues/1246)) ([f0e7b2c](https://github.com/doop-design/doop/commit/f0e7b2cdd83c3630e59895e59acbd7660cace691))
+* **editor:** preserve section paint and undo across picker edits ([#1311](https://github.com/doop-design/doop/issues/1311)) ([1f89acb](https://github.com/doop-design/doop/commit/1f89acbb07ce539771d86483897401fb80bfd412))
+* **editor:** show a page's designs together once they are drawn ([#1202](https://github.com/doop-design/doop/issues/1202)) ([0cdc91d](https://github.com/doop-design/doop/commit/0cdc91d6fb58d2645079b7ea994251c843fa5552))
+* **frames:** keep compact pages within the browser worker expansion budget ([#1278](https://github.com/doop-design/doop/issues/1278)) ([994a60b](https://github.com/doop-design/doop/commit/994a60b59c7e44cea25c09a94a38f481883087ac))
+* **mcp:** log request and tool failures and remove Glassray ([#1268](https://github.com/doop-design/doop/issues/1268)) ([6a4b807](https://github.com/doop-design/doop/commit/6a4b807685beac133fb27c72c48569ebe38521a8))
+* **player:** scroll tall desktop frames in auto scaling ([#1260](https://github.com/doop-design/doop/issues/1260)) ([d6fdd38](https://github.com/doop-design/doop/commit/d6fdd387928aee6ece0085c132a3bffeb4c0bfe0))
+* **server:** keep deleted frames deleted while a save is on its way ([#1240](https://github.com/doop-design/doop/issues/1240)) ([74a3d1e](https://github.com/doop-design/doop/commit/74a3d1e2aef27c6355777418582106e992f3891e))
+* **webhooks:** connect to the address that was checked ([#1231](https://github.com/doop-design/doop/issues/1231)) ([a9301d0](https://github.com/doop-design/doop/commit/a9301d0709d0f7cc18676a33eb640c6a97305777))
+
+
+### Performance
+
+* **components:** persist direct dependencies and actor frame references ([#1275](https://github.com/doop-design/doop/issues/1275)) ([8d00295](https://github.com/doop-design/doop/commit/8d00295674ebebbbd3958c5ab45db7f8564208dd))
+* **components:** skip unrelated frames when editing components and updating libraries ([#1280](https://github.com/doop-design/doop/issues/1280)) ([103eb74](https://github.com/doop-design/doop/commit/103eb7421877450440943e8f231e2d37dff67e9d))
+* **server:** duplicate a canvas from its stored frames ([#1247](https://github.com/doop-design/doop/issues/1247)) ([4c89b32](https://github.com/doop-design/doop/commit/4c89b32917d5d56ef1eee4b10d255cc6a5fd6253))
+* **server:** open a canvas without its frame html unless a route reads it ([#1242](https://github.com/doop-design/doop/issues/1242)) ([7f21fd4](https://github.com/doop-design/doop/commit/7f21fd4c2e37fba424fe765cbb2e8ca55af31194))
+
+
+### Documentation
+
+* **accounts:** prune sign-in and model connection comments ([#1213](https://github.com/doop-design/doop/issues/1213)) ([cbe4e31](https://github.com/doop-design/doop/commit/cbe4e31c8b7b2598e72506fdc3b73ccbd77af612))
+* **agents:** correct frame delivery and style guide wording ([#1227](https://github.com/doop-design/doop/issues/1227)) ([5a0e1cc](https://github.com/doop-design/doop/commit/5a0e1cc4282194cf84ebb49ca560859352bd9be9))
+* **agents:** trim provider and resident task comments ([#1216](https://github.com/doop-design/doop/issues/1216)) ([df30dda](https://github.com/doop-design/doop/commit/df30ddab6fc8cae5d3d226ba2be57331dfd69aed))
+* **api:** remove stale response and frame delivery examples ([#1226](https://github.com/doop-design/doop/issues/1226)) ([f122e6d](https://github.com/doop-design/doop/commit/f122e6da109905af248c46fe8ceb85660c4680f3))
+* **auth:** trim desktop, CLI and editor sign-in comments ([#1224](https://github.com/doop-design/doop/issues/1224)) ([0908b48](https://github.com/doop-design/doop/commit/0908b483fdc48072e3163fcb4fc9e393bc5170ac))
+* **canvas:** correct frame playback and history comments ([#1230](https://github.com/doop-design/doop/issues/1230)) ([2a05f3e](https://github.com/doop-design/doop/commit/2a05f3e857b3be94959beacd8b0722d1af30e7c2))
+* **canvas:** prune redundant comments and correct style guide instructions ([#1208](https://github.com/doop-design/doop/issues/1208)) ([0509122](https://github.com/doop-design/doop/commit/0509122134cb5010ce8e35a60bd269e62a7a30c7))
+* **canvas:** trim component and frame storage comments ([#1220](https://github.com/doop-design/doop/issues/1220)) ([1a059c1](https://github.com/doop-design/doop/commit/1a059c16b185cfcdae70b0ee0dc96f107e53de28))
+* **editor:** clarify frame readiness and remove stale store comments ([#1218](https://github.com/doop-design/doop/issues/1218)) ([6fb5245](https://github.com/doop-design/doop/commit/6fb5245102d730a7e93d316363b93388e5eb4da3))
+* **editor:** prune layer editing and style transfer comments ([#1215](https://github.com/doop-design/doop/issues/1215)) ([34b6b35](https://github.com/doop-design/doop/commit/34b6b35028471c76f0410c6888968a44619117e7))
+* **editor:** prune stage, panel and prototype comments ([#1222](https://github.com/doop-design/doop/issues/1222)) ([fa0b785](https://github.com/doop-design/doop/commit/fa0b785d4a9c057ef447e8267a5e39f9b4005568))
+* **editor:** remove long UI and runtime walkthroughs ([#1234](https://github.com/doop-design/doop/issues/1234)) ([cfeb0c6](https://github.com/doop-design/doop/commit/cfeb0c61b1ede230ed490280e25bad2bc5c9881d))
+* **ops:** correct stall attribution and heartbeat comments ([#1228](https://github.com/doop-design/doop/issues/1228)) ([9916b24](https://github.com/doop-design/doop/commit/9916b24ea5a75b2fe8042a7f6dd7c1d51ba3bdd7))
+* remove long comment blocks from core modules ([#1232](https://github.com/doop-design/doop/issues/1232)) ([793c5f7](https://github.com/doop-design/doop/commit/793c5f7fa14a24c9579c061c69fa29113e0d6908))
+* **render:** prune screenshot, import and export comments ([#1217](https://github.com/doop-design/doop/issues/1217)) ([256651c](https://github.com/doop-design/doop/commit/256651c02c559d7502cc9fb0e660b51294ba1c42))
+* **server:** clarify workspace and integration access comments ([#1221](https://github.com/doop-design/doop/issues/1221)) ([81a1191](https://github.com/doop-design/doop/commit/81a119100227f8ad35f129857d9d1f5ed69ca3ed))
+* **server:** condense actor and persistence comments ([#1225](https://github.com/doop-design/doop/issues/1225)) ([8b11531](https://github.com/doop-design/doop/commit/8b11531653d6110a7e9b3e3488e3211d683b432c))
+* **server:** prune stale canvas store and schema comments ([#1210](https://github.com/doop-design/doop/issues/1210)) ([a75de6f](https://github.com/doop-design/doop/commit/a75de6fc6c2aeb35e6d8636b66a94af3f6095636))
+* **server:** remove long walkthroughs and keep short safety notes ([#1235](https://github.com/doop-design/doop/issues/1235)) ([ad13888](https://github.com/doop-design/doop/commit/ad13888bec2882bacc3ad997b8776198899ebe28))
+* **shared:** prune component engine and canvas type comments ([#1211](https://github.com/doop-design/doop/issues/1211)) ([57824db](https://github.com/doop-design/doop/commit/57824db760a8650ac20f21ead503cd3770444786))
+* **shared:** remove long implementation summaries ([#1233](https://github.com/doop-design/doop/issues/1233)) ([f007fb7](https://github.com/doop-design/doop/commit/f007fb765d404a4e757cf25e96822c0485a288ee))
+
 ## [0.21.0](https://github.com/doop-design/doop/compare/v0.20.0...v0.21.0) (2026-12-29)
 
 
