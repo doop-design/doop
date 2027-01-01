@@ -50,7 +50,7 @@ export interface CustomProviderConfig {
 }
 
 export const MAX_CUSTOM_PROVIDERS = 10
-const MAX_CUSTOM_MODELS = 50
+export const MAX_CUSTOM_MODELS = 50
 const MAX_CUSTOM_HEADERS = 10
 const MAX_NAME = 60
 const MAX_URL = 500

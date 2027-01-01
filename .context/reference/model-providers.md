@@ -112,7 +112,10 @@ page: [INDEX.md](INDEX.md).
   headers in `custom_headers` (sealed; migration 0051), so on/off, the default, the composer pick and
   disconnect are the ordinary account routes. `POST /api/custom-providers` adds, `PUT
   /api/custom-providers/:kind` edits (a key or headers left out are kept, empty clears them);
-  `/models` lists the endpoint's ids and `/test` runs one turn that must call a tool, both rationed per
+  `/models` lists the endpoint's ids into a tick-list the form shows with Select all / Clear, so each
+  listed model is switched on or off (a ticked one keeps its Sees images and max output tokens; Add
+  model still adds an id by hand for an endpoint that lists none), and `/test` runs one turn that
+  must call a tool, both rationed per
   person and able to use an edited provider's stored secrets. Every request goes through
   `customProviderFetch`: https to public addresses only, DNS pinned per request, no redirects, 32 MB
   response cap; `DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS` admits private hosts and http for a self-hosted
