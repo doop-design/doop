@@ -1,5 +1,6 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
+import { USE_TAG } from '../../../shared/components.ts'
 import type { Frame } from '../../../shared/types.ts'
 import { attrOf, isElement, kidsOf, measureTree } from './componentEngine.ts'
 import { parse } from '../workBudget.ts'
@@ -32,6 +33,7 @@ const NOT_CANDIDATES = new Set([
   'title',
   'meta',
   'link',
+  USE_TAG,
 ])
 
 function collectShapes(frames: readonly CandidateFrame[]): {

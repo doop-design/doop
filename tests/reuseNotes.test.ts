@@ -173,10 +173,14 @@ describe('reuse inside components', () => {
     expect(created.note).toContain('update_component “Sidebar” with a <doop-use> for each')
     expect(created.note).toContain('auto_props=false')
     /* built from nested instances, the same main says nothing */
-    await run('create_component', { name: 'NavItem', html: row('Overview', '12'), css: '.nav-item{display:flex}' })
+    await run('create_component', {
+      name: 'NavItem',
+      html: '<a class="nav-item" href="#"><span data-doop-slot="label">Overview</span></a>',
+      css: '.nav-item{display:flex}',
+    })
     const nested = await run('create_component', {
       name: 'Rail',
-      html: `<aside class="rail"><doop-use component="NavItem"></doop-use><doop-use component="NavItem"></doop-use><doop-use component="NavItem"></doop-use></aside>`,
+      html: `<aside class="rail"><doop-use component="NavItem">Alpha</doop-use><doop-use component="NavItem">Beta</doop-use><doop-use component="NavItem">Gamma</doop-use></aside>`,
       css: '.rail{display:flex}',
     })
     expect(nested.note).not.toContain('REUSE')
