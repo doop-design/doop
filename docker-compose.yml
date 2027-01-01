@@ -13,6 +13,12 @@ services:
       SIGNUP_EMAIL_DOMAINS: ${SIGNUP_EMAIL_DOMAINS:-}
       # interface language for anyone who has not picked one: en (default) | pt-BR | zh-CN | ru
       DEFAULT_LOCALE: ${DEFAULT_LOCALE:-}
+      # Set BUCKET for S3-compatible storage. Move existing uploads first (see README).
+      BUCKET: ${BUCKET:-}
+      ACCESS_KEY_ID: ${ACCESS_KEY_ID:-}
+      SECRET_ACCESS_KEY: ${SECRET_ACCESS_KEY:-}
+      ENDPOINT: ${ENDPOINT:-}
+      REGION: ${REGION:-auto}
       # optional — see .env.example for everything else (SMTP, ANTHROPIC_API_KEY, …)
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CONTEXT_DEV_API_KEY: ${CONTEXT_DEV_API_KEY:-}
