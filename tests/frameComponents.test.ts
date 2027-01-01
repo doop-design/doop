@@ -13,6 +13,7 @@ const { ComponentError, deleteComponent } = await import('../server/canvas/compo
 const propagation = await import('../server/canvas/frames/propagation.ts')
 const { createComponentFromHtml } = await import('../server/canvas/frames/frameComponents.ts')
 const { RetryLaterError } = await import('../server/lib/retryLater.ts')
+const { renderedHtml } = await import('./rendered.ts')
 
 const user: Actor = { name: 'Ada', kind: 'user', color: '#2743ee' }
 const agent: Actor = { name: 'Bot', kind: 'agent', color: '#2743ee' }
@@ -79,6 +80,68 @@ const REDRAWN = {
   name: 'Wide card',
   props: [{ name: 'title', type: 'text' as const }],
 }
+
+it('keeps a pasted layer’s carried styles on the component it makes, without folding them back on an edit', async () => {
+  const carried = [
+    ':is([data-doop-carried-scope="s"], [data-doop-carried-scope="s"] *):is(.card) { color: red; }',
+    ':is([data-doop-carried-scope="other"], [data-doop-carried-scope="other"] *):is(.card) { color: green; }',
+  ].join('\n')
+  const frame = screen(
+    `<!doctype html><html><head><style data-doop-carried="">${carried}</style></head><body><div class="card" data-doop-id="card01" data-doop-carried-scope="s"><h2>Title</h2></div></body></html>`,
+  )
+  const { component } = await make(frame)
+  expect(component.rawCss).toContain('color: red')
+  expect(component.rawCss).not.toContain('color: green')
+  expect(component.css).toContain('color: red')
+  expect(component.css).not.toContain('color: green')
+  const edited = component.rawCss!.replace('color: red', 'color: blue')
+  const updated = await update({ css: edited })
+  await propagation.whenIdle()
+  expect(updated.component.rawCss).toContain('color: blue')
+  expect(updated.component.rawCss).not.toContain('color: red')
+  expect(updated.component.rawCss!.match(/color: blue/g)).toHaveLength(1)
+})
+
+it('keeps a pasted layer’s carried rules in cascade order against a later page rule', async () => {
+  const carried = ':is([data-doop-carried-scope="s"], [data-doop-carried-scope="s"] *):is(.card) { color: red; }'
+  const frame = screen(
+    `<!doctype html><html><head><style data-doop-carried="">${carried}</style><style>.card.card { color: blue; }</style></head><body><div class="card" data-doop-id="card01" data-doop-carried-scope="s"><h2>Title</h2></div></body></html>`,
+  )
+  const { component } = await make(frame)
+  expect(component.rawCss).toContain('color: red')
+  expect(component.rawCss).toContain('color: blue')
+  expect(component.rawCss!.indexOf('color: red')).toBeLessThan(component.rawCss!.indexOf('color: blue'))
+  expect(component.css.indexOf('color: red')).toBeLessThan(component.css.indexOf('color: blue'))
+  const main = store.getFrame(frame.id)!.html
+  expect(main.indexOf('data-doop-component-source="ccard00001"')).toBeLessThan(main.indexOf('data-doop-carried=""'))
+  expect(main.indexOf('data-doop-component-source="ccard00001"')).toBeLessThan(main.indexOf('.card.card'))
+
+  const edited = component.rawCss!.replace('color: red', 'color: orange')
+  const updated = await update({ css: edited })
+  await propagation.whenIdle()
+  expect(updated.component.rawCss!.indexOf('color: orange')).toBeLessThan(
+    updated.component.rawCss!.indexOf('color: blue'),
+  )
+  expect(updated.component.css.indexOf('color: orange')).toBeLessThan(updated.component.css.indexOf('color: blue'))
+})
+
+it('keeps a pasted layer’s carried styles when a component is made from an element inside it', async () => {
+  const carried = ':is([data-doop-carried-scope="s"], [data-doop-carried-scope="s"] *):is(.title) { color: red; }'
+  const frame = screen(
+    `<!doctype html><html><head><style data-doop-carried="">${carried}</style></head><body><div class="card" data-doop-carried-scope="s"><h2 class="title" data-doop-id="title01">Title</h2></div></body></html>`,
+  )
+  const { component } = await runCanvasWrite(canvasId, {
+    type: 'create-component',
+    from: { kind: 'element', name: 'Heading', frameId: frame.id, element: 'title01' },
+    actor: user,
+    ids: { ...ids, components: ['chead00001'] },
+  })
+  expect(component.template).toContain('data-doop-carried-scope="s"')
+  expect(component.rawCss).toContain('color: red')
+  expect(component.css).toContain('color: red')
+  const page = screen(`<!doctype html><html><head></head><body><doop-use component="Heading"></doop-use></body></html>`)
+  expect(renderedHtml(page.id)).toContain('color: red')
+})
 
 it('makes, changes, deletes and brings one back, and tells the room', async () => {
   const frame = screen()

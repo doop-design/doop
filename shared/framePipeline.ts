@@ -1,11 +1,12 @@
 import { serializeOuter } from 'parse5'
 import { sameMarkup, sameMarkupList } from './attrAngles.ts'
-import { componentSourceCss, extractComponentCss, frameHeadTags, frameStylesheets } from './componentCss.ts'
+import { componentSourceCss, extractComponentCss, frameHeadTags, frameStyleBlocks } from './componentCss.ts'
 import {
   attrOf,
   contextOfDefs,
   derivePropsAndSlots,
   expandUses,
+  findAllMarked,
   findMarked,
   prepareInstances,
   previousEnumValues,
@@ -32,6 +33,7 @@ import {
 import { componentClosure, sourceOf } from './frameCompose.ts'
 import type { FrameMap } from './frameMap.ts'
 import { hostIconLinks } from './hostedIcons.ts'
+import { placeInHead } from './htmlSlots.ts'
 import { refuseUnclosedUses } from './writeRefusal.ts'
 import { rendersWhole } from './frameRest.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
@@ -164,12 +166,14 @@ function prepareMains(
   const moved: ComponentDef[] = []
   const claimed = new Set<string>()
   const edits: { start: number; end: number; text: string }[] = []
+  const sourceBlocks: string[] = []
   /* each parses the whole frame, so once per call, not once per main: a frame
      holding hundreds of mains re-parsed itself hundreds of times per propagation */
-  let sheetCache: string | undefined
+  let blocksCache: ReturnType<typeof frameStyleBlocks> | undefined
   let headCache: string[] | undefined
   let sourceCache: Map<string, string> | undefined
-  const sheet = () => (sheetCache ??= frameStylesheets(html))
+  const styleBlocks = () => (blocksCache ??= frameStyleBlocks(html))
+  const carriedBlocks = () => styleBlocks().filter((block) => block.carried)
   const sources = () => (sourceCache ??= componentSourceCss(html))
   /* in the URL form the frame is saved in, whatever form the main arrived in */
   const hosted = (text: string) => (store.iconOrigin ? hostIconLinks(text, store.iconOrigin) : text)
@@ -211,7 +215,18 @@ function prepareMains(
       continue
     }
     const variants = def.props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
-    const extracted = extractComponentCss(sheet(), found.el, id, variants, sources().get(id))
+    const own = sources().get(id)
+    const firstMain = def.rev === 0
+    const carried = firstMain ? carriedBlocks() : []
+    if (firstMain && carried.length && own === undefined) {
+      const migrated = extractComponentCss('', found.el, id, variants, undefined, carried).rawCss.trim()
+      if (migrated) sourceBlocks.push(`<style ${DOOP_ATTR.componentSource}="${id}">\n${hosted(migrated)}\n</style>`)
+    }
+    /* a pasted layer's carried rules are folded in only for the first save that snapshots them;
+       afterwards the component's own source block holds the copy and the frame's carried block
+       stays out of every later extraction (#613) */
+    const sheetBlocks = firstMain && own === undefined ? styleBlocks() : styleBlocks().filter((block) => !block.carried)
+    const extracted = extractComponentCss('', found.el, id, variants, own, sheetBlocks)
     const css = hosted(extracted.css)
     const rawCss = hosted(extracted.rawCss)
     const head = headTags()
@@ -242,7 +257,17 @@ function prepareMains(
     store.saveComponent(saved)
     moved.push(saved)
   }
-  return { html: edits.length ? splice(html, edits) : html, changed, moved }
+  let nextHtml: string
+  const sourceText = sourceBlocks.length ? `${sourceBlocks.join('\n')}\n` : ''
+  if (sourceText) {
+    /* put the snapshot where the pasted layer's sheet sits, so the component's rules keep the
+       cascade order they had on the main's frame (before or after the page's own rules) */
+    const anchor = findAllMarked(html, DOOP_ATTR.carried).find((found) => found.el.tagName === 'style')?.start
+    if (anchor !== undefined) edits.push({ start: anchor, end: anchor, text: sourceText })
+    nextHtml = edits.length ? splice(html, edits) : html
+    if (anchor === undefined) nextHtml = placeInHead(nextHtml, sourceText, 'end')
+  } else nextHtml = edits.length ? splice(html, edits) : html
+  return { html: nextHtml, changed, moved }
 }
 
 export function rederiveFromMains(

@@ -582,6 +582,10 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
   const inferred = store.unit(() => {
     store.saveComponent(def)
     setAttr(el, DOOP_ATTR.component, def.id)
+    if (attrOf(el, DOOP_ATTR.carriedScope) === undefined) {
+      const mark = carriedScopeAbove(el)
+      if (mark !== undefined) setAttr(el, DOOP_ATTR.carriedScope, mark)
+    }
     stampParts(el)
     const bound = input.autoProps !== false && !hasBindings(el) ? inferBindings(el) : []
     const html = splice(frame.html, [{ start: located.start, end: located.end, text: serializeOuter(el) }])
@@ -593,6 +597,18 @@ export function createFromElement(store: ComponentCommandStore, input: CreateFro
 }
 
 const clip = (text: string | undefined) => text?.slice(0, MAX_COMPONENT_DESCRIPTION)
+
+/** The passed layer's scope mark around an element picked inside it, so its new main keeps the
+ *  carried rules the layer gave it. */
+function carriedScopeAbove(el: Element): string | undefined {
+  let node = el.parentNode
+  while (node && 'tagName' in node) {
+    const mark = attrOf(node as Element, DOOP_ATTR.carriedScope)
+    if (mark !== undefined) return mark
+    node = node.parentNode
+  }
+  return undefined
+}
 
 function hasBindings(el: Element): boolean {
   /* on a <doop-use> it binds nothing, so it is no sign the author named their props */

@@ -74,6 +74,50 @@ describe('a main element', () => {
     expect(saved.css).toContain(`[${DOOP_ATTR.instance}="${def.id}"]`)
   })
 
+  it('migrates a pasted layer’s carried rules into a new component, without folding them back on later edits', () => {
+    const canvas = store.createCanvas('carried component')
+    const def = blankComponent({ name: 'Card', by: 'Tester' })
+    store.saveComponent(canvas.id, def)
+    const carried = [
+      ':is([data-doop-carried-scope="s"], [data-doop-carried-scope="s"] *):is(.card) { color: red; }',
+      ':is([data-doop-carried-scope="other"], [data-doop-carried-scope="other"] *):is(.card) { color: green; }',
+    ].join('\n')
+    const main = actions.createFrame(canvas.id, { name: 'Card', html: '' }, actor)!
+    actions.updateFrame(
+      main.id,
+      {
+        html: `<!doctype html><html><head><style data-doop-carried="">${carried}</style></head><body><div class="card" data-doop-carried-scope="s" ${DOOP_ATTR.component}="${def.id}"><h2>Hi</h2></div></body></html>`,
+      },
+      actor,
+    )
+    const saved = current(canvas.id, def.id)
+    expect(saved.rawCss).toContain('color: red')
+    expect(saved.rawCss).not.toContain('color: green')
+    expect(saved.css).toContain('color: red')
+    expect(saved.css).not.toContain('color: green')
+    expect(store.getFrame(main.id)!.html).toContain(`data-doop-component-source="${def.id}"`)
+
+    const page = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
+    actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"></doop-use>`) }, actor)
+    expect(renderedHtml(page.id)).toContain('color: red')
+    expect(renderedHtml(page.id)).not.toContain('color: green')
+
+    /* editing the component's own stylesheet must not pull the old carried copy back in */
+    const before = store.getFrame(main.id)!.html
+    const edited = before.replace(
+      /(<style data-doop-component-source="[^"]+">)([\s\S]*?)(<\/style>)/,
+      (_, open: string, css: string, close: string) => `${open}${css.replace('color: red', 'color: blue')}${close}`,
+    )
+    actions.updateFrame(main.id, { html: edited }, actor)
+    const updated = current(canvas.id, def.id)
+    expect(updated.rawCss).toContain('color: blue')
+    expect(updated.rawCss).not.toContain('color: red')
+    expect(updated.rawCss.match(/color: blue/g)).toHaveLength(1)
+
+    actions.updateFrame(main.id, { html: edited.replace('Hi', 'Hello') }, actor)
+    expect(current(canvas.id, def.id).rawCss.match(/color: blue/g)).toHaveLength(1)
+  })
+
   it('copied elsewhere is an instance, not a second main', () => {
     const { canvas, def, mainFrame, page } = setup()
     const mainHtml = /<button[\s\S]*<\/button>/.exec(framed(mainFrame.id))![0]
