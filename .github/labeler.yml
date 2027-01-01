@@ -1,0 +1,36 @@
+# `area:` labels from the paths a pull request touches, applied by the Labels workflow.
+#
+# Pull requests only: an issue has no changed files, and arrives from its form already labelled.
+# Coarse on purpose. A file list per feature goes stale every refactor; a folder does not.
+
+'area: desktop':
+  - changed-files:
+      - any-glob-to-any-file: ['desktop/**', '*-extension/**', '*-plugin/**']
+
+'area: mobile':
+  - changed-files:
+      - any-glob-to-any-file: ['ios/**', 'android/**']
+
+'area: self-hosting':
+  - changed-files:
+      - any-glob-to-any-file: ['docker-compose*.yml', 'Dockerfile*', 'docs/**', 'release/**']
+
+'area: ci':
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**', 'scripts/**']
+
+'area: mcp':
+  - changed-files:
+      - any-glob-to-any-file: ['server/mcp*.ts', 'server/*Tool*.ts']
+
+'area: agents':
+  - changed-files:
+      - any-glob-to-any-file: ['server/*agent*.ts', 'shared/agent*.ts', 'workers/**']
+
+'area: canvas':
+  - changed-files:
+      - any-glob-to-any-file: ['src/frame-runtime/**', 'shared/frame*.ts', 'src/pages/CanvasPage.tsx']
+
+'area: ui':
+  - changed-files:
+      - any-glob-to-any-file: ['src/components/**', 'src/pages/**', 'src/styles.css']
