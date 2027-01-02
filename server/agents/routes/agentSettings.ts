@@ -7,7 +7,7 @@ import * as allowance from '../../workspaces/allowance.ts'
 import * as modelAccounts from '../../models/modelAccounts.ts'
 import { getLocalAgentPreference } from '../../models/localAgentPreferences.ts'
 import { getCliAgentPreferences } from '../../models/cliAgentPreferences.ts'
-import { antigravityCloudWorkerFor } from '../../models/antigravityCloudRuns.ts'
+import { antigravityEnabledFor } from '../../models/antigravityAccounts.ts'
 import { isLocalProvider, localAgentKindOf } from '../../../shared/localAgent.ts'
 import { imageModelAvailability } from '../imageGen.ts'
 import { setImagePref } from '../imagePrefs.ts'
@@ -19,7 +19,7 @@ import { isRunnerProvider, type RunnerProvider } from '../../../shared/agentRunn
 
 /** Whether work can be sent to this connection now: it is connected, and on. */
 async function runs(userId: string, provider: RunnerProvider): Promise<boolean | undefined> {
-  if (provider === 'antigravity-cloud') return Boolean(antigravityCloudWorkerFor(userId))
+  if (provider === 'antigravity-cloud') return antigravityEnabledFor(userId)
   const local = localAgentKindOf(provider)
   if (local === 'claude') return (await getLocalAgentPreference(userId)).enabled
   if (local) return (await getCliAgentPreferences(userId))[local].enabled

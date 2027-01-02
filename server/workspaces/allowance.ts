@@ -1,6 +1,6 @@
 import { env } from '../env.ts'
 import { readConnections, usableAccount, type Connections } from '../models/agentDefaults.ts'
-import { antigravityCloudWorkerFor } from '../models/antigravityCloudRuns.ts'
+import { antigravityEnabledFor } from '../models/antigravityAccounts.ts'
 import { desc, eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import { residentUsage } from '../db/schema.ts'
@@ -44,8 +44,8 @@ async function usedCount(userId: string): Promise<number> {
 }
 
 export async function getAllowance(userId: string): Promise<Allowance> {
-  const antigravityCloud = Boolean(antigravityCloudWorkerFor(userId))
-  const [connected, used, connections] = await Promise.all([
+  const [antigravityCloud, connected, used, connections] = await Promise.all([
+    antigravityEnabledFor(userId),
     hasOwnAgent(userId),
     usedCount(userId),
     readConnections(userId).catch((): Connections => ({

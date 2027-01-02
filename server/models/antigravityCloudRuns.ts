@@ -181,6 +181,43 @@ class AntigravityCloudRuns {
     }
   }
 
+  async startWithRunner(
+    userId: string,
+    request: LocalHarnessRequest,
+    runFn: (
+      job: { id: string; token: string },
+      signal: AbortSignal,
+    ) => Promise<{ success: boolean; text: string; limitReached?: boolean }>,
+  ) {
+    const id = randomUUID()
+    const run: Run = {
+      userId,
+      request,
+      token: randomBytes(32).toString('hex'),
+      expiresAt: Date.now() + ANTIGRAVITY_CLOUD_TIMEOUT_MS,
+      active: true,
+      tail: Promise.resolve(),
+    }
+    this.runs.set(id, run)
+    const signal = AbortSignal.any([
+      AbortSignal.timeout(ANTIGRAVITY_CLOUD_TIMEOUT_MS),
+      ...(request.signal ? [request.signal] : []),
+    ])
+    try {
+      return await runFn({ id, token: run.token }, signal)
+    } catch {
+      return {
+        success: false,
+        text: 'Antigravity run failed or timed out. Check your connection before retrying; earlier canvas edits may already have completed.',
+        fromDoop: true,
+      }
+    } finally {
+      run.active = false
+      await run.tail
+      this.runs.delete(id)
+    }
+  }
+
   async execute(
     id: string,
     token: string,

@@ -1,3 +1,7 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 const mocks = vi.hoisted(() => ({
@@ -165,9 +169,70 @@ describe('accountsView', () => {
     })
     try {
       const view = await accountsView('alice')
-      expect(view.antigravityCloud).toEqual({ tier: 'Google AI Ultra', defaultModel: 'Gemini Neon' })
+      expect(view.antigravityCloud).toMatchObject({
+        enabled: true,
+        managed: true,
+        tier: 'Google AI Ultra',
+        defaultModel: 'Gemini Neon',
+      })
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  it('tracks embedded per-user Antigravity enablement and model picks in accountsView and listRunners', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'doop-agy-runners-'))
+    try {
+      const userId = 'embedded-alice'
+      const userHash = createHash('sha256').update(userId).digest('hex').slice(0, 32)
+      const userDir = join(dataDir, userHash)
+      mkdirSync(join(userDir, 'home', '.gemini'), { recursive: true })
+      writeFileSync(
+        join(userDir, 'state.json'),
+        JSON.stringify({
+          enabled: true,
+          model: 'gemini-4-neon',
+          effort: 'medium',
+          tier: 'Google AI Pro',
+          connectedAt: 100,
+        }),
+      )
+      stubEnv('DOOP_ANTIGRAVITY_DATA_DIR', dataDir)
+      stubEnv('AGY_BIN', join(dataDir, 'missing-agy'))
+      mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
+      mocks.accounts.mockResolvedValue([])
+
+      const onRunners = await listRunners(userId)
+      expect(onRunners.runners).toEqual([
+        expect.objectContaining({
+          provider: 'antigravity-cloud',
+          model: 'gemini-4-neon',
+          effort: 'medium',
+          online: true,
+        }),
+      ])
+
+      writeFileSync(
+        join(userDir, 'state.json'),
+        JSON.stringify({
+          enabled: false,
+          model: 'gemini-4-neon',
+          effort: 'medium',
+          tier: 'Google AI Pro',
+          connectedAt: 100,
+        }),
+      )
+      const offView = await accountsView(userId)
+      expect(offView.antigravityCloud).toMatchObject({
+        enabled: false,
+        tier: 'Google AI Pro',
+        model: 'gemini-4-neon',
+        effort: 'medium',
+      })
+      const offRunners = await listRunners(userId)
+      expect(offRunners.runners).toEqual([])
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
     }
   })
 })

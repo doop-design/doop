@@ -2,7 +2,8 @@ import type { Request, Response } from 'express'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type ContentBlock } from '@modelcontextprotocol/sdk/types.js'
-import { antigravityCloudRuns, antigravityCloudWorkerFor } from '../antigravityCloudRuns.ts'
+import { antigravityCloudRuns } from '../antigravityCloudRuns.ts'
+import { antigravityEnabledFor } from '../antigravityAccounts.ts'
 import { store } from '../../canvas/store.ts'
 import { canEditCanvas } from '../../workspaces/access.ts'
 import { isBanned } from '../../accounts/auth.ts'
@@ -13,7 +14,7 @@ export async function handleAntigravityCloudMcp(req: Request<{ id: string }>, re
   const token = req.headers.authorization?.replace(/^Bearer /, '') ?? ''
   const run = antigravityCloudRuns.authorized(id, token)
   const canExecute = async () => {
-    if (!run || !antigravityCloudWorkerFor(run.userId)) return false
+    if (!run || !(await antigravityEnabledFor(run.userId))) return false
     const canvas = await store.load(run.request.canvasId)
     return !!canvas && (await canEditCanvas(run.userId, canvas)) && !(await isBanned(run.userId))
   }

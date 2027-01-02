@@ -32,6 +32,17 @@ export interface ModelAccountStatus {
   custom?: CustomProviderConfig & { headerNames: string[]; hasKey: boolean }
 }
 
+export interface AntigravityCloudStatus {
+  enabled: boolean
+  /** true when provisioned via legacy DOOP_ANTIGRAVITY_WORKERS rather than browser sign-in */
+  managed?: boolean
+  tier?: string
+  model?: string
+  effort?: string
+  defaultModel?: string
+  models?: { id: string; name: string; blurb: string; efforts?: string[] }[]
+}
+
 /** The Settings pane's view: every connected account, on or off, and which connection runs work
  *  nobody picked one for. Every change answers with it, so the pane re-renders from the answer. */
 export interface ModelAccounts {
@@ -41,13 +52,15 @@ export interface ModelAccounts {
   chatgptEnabled: boolean
   /** false when the server has no MISTRAL_OAUTH_CLIENT_ID configured */
   mistralSubEnabled: boolean
+  /** true when the embedded Antigravity CLI is installed and browser sign-in is enabled */
+  antigravityEnabled?: boolean
   /** the menu each provider's picker offers: curated for the built-in
    *  kinds, as listed for each connected custom provider */
   menus: Partial<Record<ModelAccountKind, ModelOption[]>>
   /** false when the server has switched custom providers off */
   customProviders?: boolean
-  /** operator-configured Antigravity ACP sidecar for this account */
-  antigravityCloud?: { tier?: string; defaultModel?: string }
+  /** connected Antigravity account (embedded browser sign-in or legacy sidecar worker) */
+  antigravityCloud?: AntigravityCloudStatus
 }
 
 /** The connected provider's live model list, or the curated menu when the
@@ -105,6 +118,15 @@ export const modelAccountRoutes = {
   'DELETE /api/model-account/chatgpt/device': { answer: json<{ ok: true }>() },
   'POST /api/model-account/mistral-sub/authorize': { answer: json<SignIn>() },
   'POST /api/model-account/mistral-sub': { body: redirect, answer: accounts },
+
+  'POST /api/model-account/antigravity/authorize': { answer: json<{ url: string }>() },
+  'DELETE /api/model-account/antigravity/authorize': { answer: json<{ ok: true }>() },
+  'POST /api/model-account/antigravity': { body: z.object({ code: anyText }), answer: accounts },
+  'PATCH /api/model-account/antigravity': {
+    body: z.object({ enabled: orIgnored(z.boolean()), effort: anyText.optional(), model: anyText.optional() }),
+    answer: accounts,
+  },
+  'DELETE /api/model-account/antigravity': { answer: accounts },
 
   'POST /api/model-account/openai-key': withKey,
   'POST /api/model-account/anthropic-key': withKey,

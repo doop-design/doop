@@ -7,7 +7,7 @@ import {
 } from '../../shared/modelMenu.ts'
 import { localProviderOn, readConnections, usableAccount, type Connections } from './agentDefaults.ts'
 import { NO_CLI_AGENTS } from './cliAgentPreferences.ts'
-import { antigravityCloudRuns, antigravityCloudWorkerFor } from './antigravityCloudRuns.ts'
+import { antigravityEnabledFor, startAntigravityRun } from './antigravityAccounts.ts'
 import { localAgentRuns, type LocalHarnessRequest } from './localAgentRuns.ts'
 import {
   CLI_AGENT_NAMES,
@@ -480,11 +480,11 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
     console.error('[doop-agent] could not read the connected model accounts', err)
     return { plan: { enabled: false, model: 'default' }, accounts: [], default: undefined }
   })
-  const agyWorker = antigravityCloudWorkerFor(payerId)
+  const agyEnabled = await antigravityEnabledFor(payerId)
   const picked =
     pick &&
     (pick.provider === 'antigravity-cloud'
-      ? Boolean(agyWorker)
+      ? agyEnabled
       : localAgentKindOf(pick.provider)
         ? localProviderOn(connections, pick.provider)
         : usableAccount(connections, pick.provider))
@@ -492,7 +492,7 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
   /* the pick's model and effort apply only to the connection it named */
   const own = picked ? pick : undefined
   if (provider === 'antigravity-cloud') {
-    if (!agyWorker) return null
+    if (!agyEnabled) return null
     const run = { model: own?.model, effort: own?.effort }
     const label = run.model
       ? `Antigravity (${run.model}${run.effort ? `, ${run.effort}` : ''})`
@@ -501,7 +501,7 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
       provider: 'antigravity-cloud',
       label,
       userId: payerId,
-      runHarness: (req) => antigravityCloudRuns.start(payerId, agyWorker, req, run),
+      runHarness: (req) => startAntigravityRun(payerId, req, run),
       run: () =>
         Promise.reject(
           new Error(

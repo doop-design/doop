@@ -13,7 +13,7 @@ import { agentDefaults } from '../db/schema.ts'
 import { getAccounts, runsAgent, type ModelAccount } from './modelAccounts.ts'
 import { getLocalAgentPreference } from './localAgentPreferences.ts'
 import { getCliAgentPreferences, NO_CLI_AGENTS, type CliAgentPreferences } from './cliAgentPreferences.ts'
-import { antigravityCloudWorkerFor } from './antigravityCloudRuns.ts'
+import { antigravityEnabledFor } from './antigravityAccounts.ts'
 import { isRunnerProvider, type RunnerProvider } from '../../shared/agentRunner.ts'
 import {
   CLI_AGENTS,
@@ -70,7 +70,7 @@ export interface Connections {
 }
 
 export async function readConnections(userId: string): Promise<Connections> {
-  const [plan, cli, accounts, stored] = await Promise.all([
+  const [plan, cli, accounts, stored, antigravityOn] = await Promise.all([
     getLocalAgentPreference(userId),
     getCliAgentPreferences(userId),
     getAccounts(userId),
@@ -79,18 +79,13 @@ export async function readConnections(userId: string): Promise<Connections> {
       console.error('[doop-agent] could not read the default connection', err)
       return undefined
     }),
+    antigravityEnabledFor(userId).catch(() => false),
   ])
   return {
     plan,
     cli,
     accounts,
-    default: resolveDefault(
-      stored,
-      plan.enabled,
-      accounts,
-      cliAgentsOn(cli),
-      Boolean(antigravityCloudWorkerFor(userId)),
-    ),
+    default: resolveDefault(stored, plan.enabled, accounts, cliAgentsOn(cli), antigravityOn),
   }
 }
 

@@ -6,9 +6,10 @@ import { useLocalAgent } from '../lib/localAgent'
 import { posthog } from '../lib/posthog'
 import { isDesktopShell } from '../lib/shell'
 import { CliAgentRow, useCliAgentConnected } from './CliAgentRow'
-import { AvailableRow, ConnectionRow, ConnectionSection } from './ConnectionTable'
+import { AvailableRow, ConnectionSection } from './ConnectionTable'
 import { CustomProviderForm } from './CustomProviderForm'
 import { LocalClaudeRow } from './LocalClaude'
+import { AntigravityRow } from './models/AntigravityRow'
 import { ChatgptRow } from './models/ChatgptRow'
 import { CustomProviderRow } from './models/CustomProviderRow'
 import { KeyRow } from './models/KeyRow'
@@ -69,6 +70,9 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
     ...(view.mistralSubEnabled !== false
       ? [{ connected: !!accountOf('mistral-sub'), node: <MistralSubRow key="mistral-sub" page={page} /> }]
       : []),
+    ...(view.antigravityCloud || view.antigravityEnabled
+      ? [{ connected: Boolean(view.antigravityCloud), node: <AntigravityRow key="antigravity-cloud" page={page} /> }]
+      : []),
     keyRow('openai-key', 'openai', t('models.openaiKeyTitle'), t('models.openaiKeyShort'), 'sk-…'),
     keyRow('openrouter-key', 'openrouter', t('models.openrouterKeyTitle'), t('models.openrouterKeyShort'), 'sk-or-…'),
     keyRow('gemini-key', 'gemini', t('models.geminiKeyTitle'), t('models.geminiKeyShort'), 'AIza…'),
@@ -113,36 +117,6 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       const node = <CustomProviderRow key={kind} page={page} account={account} custom={custom} onEdit={onEdit} />
       return [{ connected: true, node }]
     }),
-    ...(view.antigravityCloud
-      ? [
-          {
-            connected: true,
-            node: (
-              <ConnectionRow
-                key="antigravity-cloud"
-                mark={<AppIcon brand="gemini" />}
-                name="Antigravity"
-                sub={
-                  view.antigravityCloud.tier
-                    ? `${t('models.antigravityCloudShort')} · ${view.antigravityCloud.tier}`
-                    : t('models.antigravityCloudShort')
-                }
-                state="on"
-                isDefault={page.isDefault('antigravity-cloud')}
-                busy={page.busy}
-                model={
-                  view.antigravityCloud.defaultModel ? (
-                    <span className="block truncate text-right text-label text-ink-faint max-md:text-left">
-                      {view.antigravityCloud.defaultModel}
-                    </span>
-                  ) : null
-                }
-                onMakeDefault={() => void page.makeDefault('antigravity-cloud')}
-              />
-            ),
-          },
-        ]
-      : []),
   ]
   /* A connected custom provider must leave room to add another. */
   if (view.customProviders !== false) {

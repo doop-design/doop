@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { extname, join, sep } from 'node:path'
@@ -66,16 +67,193 @@ function defaultCommand(): CommandSpec {
   return { executable: process.env.AGY_BIN || 'agy', args: [] }
 }
 
-function workerEnv(): Record<string, string | undefined> {
+function workerEnv(homeDir?: string): Record<string, string | undefined> {
   // Deliberate allowlist: never forward worker secrets, API keys, or app credentials into agy.
   return {
     // eslint-disable-next-line eslint-js/no-restricted-syntax
     PATH: process.env.PATH,
     // eslint-disable-next-line eslint-js/no-restricted-syntax
-    HOME: process.env.HOME,
+    HOME: homeDir ?? process.env.HOME,
+    ...(homeDir
+      ? {
+          XDG_CONFIG_HOME: join(homeDir, '.config'),
+          XDG_DATA_HOME: join(homeDir, '.local', 'share'),
+          XDG_CACHE_HOME: join(homeDir, '.cache'),
+        }
+      : {}),
     LANG: 'C.UTF-8',
     NO_BROWSER: 'true',
   }
+}
+
+const LOGIN_URL_RE = /https:\/\/accounts\.google\.com\/o\/oauth2\/auth\S+/
+const LOGIN_START_TIMEOUT_MS = 15_000
+const LOGIN_IDLE_TIMEOUT_MS = 10 * 60_000
+const LOGIN_COMPLETE_TIMEOUT_MS = 30_000
+const LOGOUT_TIMEOUT_MS = 5_000
+
+export interface PendingCliLogin {
+  url: string
+  complete(code: string): Promise<void>
+  cancel(): void
+}
+
+/** Check whether the Antigravity CLI binary is installed and executable. */
+export function isAntigravityCliInstalled(command = defaultCommand()): boolean {
+  const exe = command.executable
+  const check = (candidate: string) => {
+    try {
+      accessSync(candidate, constants.X_OK)
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (exe.includes('/') || exe.includes('\\')) return check(exe)
+  // Standalone Docker worker: ships without server/env.ts.
+  // eslint-disable-next-line eslint-js/no-restricted-syntax
+  const pathEnv = process.env.PATH ?? ''
+  const dirs = [...pathEnv.split(':').filter(Boolean), '/usr/local/bin', '/opt/homebrew/bin']
+  return dirs.some((dir) => check(join(dir, exe)))
+}
+
+/** Start `agy login --no-browser` in an isolated per-user home dir and return its Google OAuth URL. */
+export async function startAntigravityCliLogin(homeDir: string, command = defaultCommand()): Promise<PendingCliLogin> {
+  await mkdir(homeDir, { recursive: true, mode: 0o700 })
+  const child = spawn(command.executable, [...command.args, 'login', '--no-browser'], {
+    cwd: homeDir,
+    env: workerEnv(homeDir),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let output = ''
+  let closed = false
+  let exitCode: number | null = null
+  let finished = false
+  const closeWaiters: Array<(code: number | null) => void> = []
+
+  const resolveClosed = (code: number | null) => {
+    if (closed) return
+    closed = true
+    exitCode = code
+    for (const waiter of closeWaiters.splice(0)) waiter(code)
+  }
+
+  child.stderr?.resume()
+  child.stdin?.on('error', () => {})
+  child.on('error', () => resolveClosed(null))
+  child.on('close', (code) => resolveClosed(code))
+
+  const idleTimer = setTimeout(() => {
+    finished = true
+    stopChild(child)
+  }, LOGIN_IDLE_TIMEOUT_MS)
+  idleTimer.unref()
+
+  const url = await new Promise<string>((resolve, reject) => {
+    let settled = false
+    const fail = (err: Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(startTimer)
+      clearTimeout(idleTimer)
+      finished = true
+      child.stdout?.off('data', onData)
+      stopChild(child)
+      reject(err)
+    }
+    const startTimer = setTimeout(
+      () => fail(new Error('Antigravity CLI did not print a sign-in link in time.')),
+      LOGIN_START_TIMEOUT_MS,
+    )
+    const onData = (chunk: Buffer | string) => {
+      output += String(chunk)
+      if (output.length > 64_000) {
+        fail(new Error('Antigravity CLI sign-in output exceeded limit.'))
+        return
+      }
+      const match = LOGIN_URL_RE.exec(output)
+      if (match && !settled) {
+        settled = true
+        clearTimeout(startTimer)
+        child.stdout?.off('data', onData)
+        resolve(match[0])
+      }
+    }
+    child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', onData)
+    child.once('error', () => fail(new Error('Antigravity CLI could not start.')))
+    child.once('close', () => fail(new Error('Antigravity CLI exited before printing a sign-in link.')))
+  })
+
+  const cancel = () => {
+    clearTimeout(idleTimer)
+    if (finished) return
+    finished = true
+    stopChild(child)
+  }
+
+  const complete = async (rawInput: string): Promise<void> => {
+    if (finished) throw new Error('Sign-in expired — click Connect again.')
+    const trimmed = rawInput.trim()
+    if (!trimmed) throw new Error('Paste the authorization code or callback URL.')
+    if (trimmed.length > 4096 || /[\r\n\0]/.test(trimmed)) {
+      throw new Error('Authorization code contains invalid characters.')
+    }
+    clearTimeout(idleTimer)
+    finished = true
+    const code = await new Promise<number | null>((resolve, reject) => {
+      const done = (result: number | null) => {
+        clearTimeout(completeTimer)
+        resolve(result)
+      }
+      const completeTimer = setTimeout(() => {
+        stopChild(child)
+        reject(new Error('Antigravity sign-in timed out — click Connect again.'))
+      }, LOGIN_COMPLETE_TIMEOUT_MS)
+      if (closed) {
+        done(exitCode)
+        return
+      }
+      closeWaiters.push(done)
+      try {
+        child.stdin?.write(`${trimmed}\n`)
+        child.stdin?.end()
+      } catch {
+        clearTimeout(completeTimer)
+        reject(new Error('Antigravity sign-in session ended — click Connect again.'))
+      }
+    })
+    if (code !== 0) {
+      throw new Error('Google sign-in was rejected or expired. Try connecting again.')
+    }
+  }
+
+  return { url, complete, cancel }
+}
+
+/** Best-effort logout inside a user's isolated Antigravity home directory. */
+export async function logoutAntigravityCli(homeDir: string, command = defaultCommand()): Promise<void> {
+  await new Promise<void>((resolve) => {
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve()
+    }
+    const child = spawn(command.executable, [...command.args, 'logout'], {
+      cwd: homeDir,
+      env: workerEnv(homeDir),
+      stdio: 'ignore',
+    })
+    const timer = setTimeout(() => {
+      stopChild(child)
+      done()
+    }, LOGOUT_TIMEOUT_MS)
+    timer.unref()
+    child.on('error', done)
+    child.on('close', done)
+  })
 }
 
 const DOOP_MCP_TOOLS = new Set(['call_mcp_tool', 'list_resources', 'read_resource'])
@@ -142,6 +320,7 @@ export async function runAntigravityAcp(
   origin: string,
   signal: AbortSignal,
   command = defaultCommand(),
+  homeDir?: string,
 ): Promise<RunResult> {
   const directory = await mkdtemp(join(tmpdir(), 'doop-agy-'))
   try {
@@ -156,7 +335,7 @@ export async function runAntigravityAcp(
         [...command.args, 'acp', '--agent', 'doop-canvas', '--disable-telemetry'],
         {
           cwd: directory,
-          env: workerEnv(),
+          env: workerEnv(homeDir),
           stdio: ['pipe', 'pipe', 'pipe'],
         },
       )
@@ -417,16 +596,17 @@ export async function runAntigravityAcp(
 }
 
 /** Query available account models and subscription tier via a short-lived `agy acp` handshake. */
-async function probeAntigravityModels(
+export async function probeAntigravityModels(
   signal: AbortSignal,
   command = defaultCommand(),
+  homeDir?: string,
 ): Promise<AntigravityModelsResponse> {
   const directory = await mkdtemp(join(tmpdir(), 'doop-agy-models-'))
   try {
     return await new Promise<AntigravityModelsResponse>((resolve, reject) => {
       const child = spawn(command.executable, [...command.args, 'acp', '--disable-telemetry'], {
         cwd: directory,
-        env: workerEnv(),
+        env: workerEnv(homeDir),
         stdio: ['pipe', 'pipe', 'pipe'],
       })
       let settled = false
@@ -514,10 +694,11 @@ async function probeAntigravityModels(
 }
 
 /** Generate one image via agy's built-in `image-generator` subagent under strict deny permissions. */
-async function runAntigravityImageGen(
+export async function runAntigravityImageGen(
   req: AntigravityImageRequest,
   signal: AbortSignal,
   command = defaultCommand(),
+  homeDir?: string,
 ): Promise<ImageResult> {
   const directory = await mkdtemp(join(tmpdir(), 'doop-agy-img-'))
   let brainDir: string | undefined
@@ -540,6 +721,7 @@ async function runAntigravityImageGen(
           command.executable,
           [
             ...command.args,
+            '--no-server',
             '-p',
             prompt,
             '--model',
@@ -551,7 +733,7 @@ async function runAntigravityImageGen(
             '--print-timeout',
             '120s',
           ],
-          { cwd: directory, env: workerEnv(), stdio: ['ignore', 'pipe', 'pipe'] },
+          { cwd: directory, env: workerEnv(homeDir), stdio: ['ignore', 'pipe', 'pipe'] },
         )
         let out = ''
         let bytes = 0
@@ -606,7 +788,9 @@ async function runAntigravityImageGen(
       return { ok: false, status: 502, error: 'Antigravity did not return a valid generation session.' }
     }
 
-    const brainRoot = await realpath(join(homedir(), '.gemini', 'antigravity-cli', 'brain')).catch(() => undefined)
+    const brainRoot = await realpath(join(homeDir ?? homedir(), '.gemini', 'antigravity-cli', 'brain')).catch(
+      () => undefined,
+    )
     if (!brainRoot) {
       return { ok: false, status: 502, error: 'Antigravity image output directory was not found.' }
     }
