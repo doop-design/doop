@@ -28,7 +28,10 @@ export function refuseWhileTyping(frame: Frame) {
 /** Refuses a write that puts an agent's design in place of the frame's, while somebody types in that. */
 export function refuseOverTyping(command: CanvasWrite) {
   if (command.type !== 'write-frame' && command.type !== 'append-frame-html') return
-  const replaces = command.type === 'write-frame' ? command.replace : command.start && command.actor.kind === 'agent'
+  const replaces =
+    command.type === 'write-frame'
+      ? command.replace || command.requireIdle
+      : command.start && command.actor.kind === 'agent'
   const frame = replaces ? store.getFrame(command.frameId) : undefined
   if (frame) refuseWhileTyping(frame)
 }

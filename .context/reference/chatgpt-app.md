@@ -77,7 +77,7 @@ keeps serving all entries in `RETIRED_PREVIEW_URIS` for existing chats. It serve
 `text/html;profile=mcp-app` (the MCP Apps standard, which ChatGPT now speaks) with ChatGPT's
 original `openai/*` aliases set as well:
 
-- Who is told about it (`embedsPreview`): only clients known to show the card inside the
+- The general endpoint uses `embedsPreview` to tell only clients known to show the card inside the
   conversation, ChatGPT (`openai-mcp`, OAuth application `ChatGPT`) and Claude
   (`Anthropic/ClaudeAI`, `claude-ai`, OAuth applications `Claude` and `Doop for Claude Desktop`).
   Every other client gets the tools without the `_meta` link, and results without
@@ -86,7 +86,12 @@ original `openai/*` aliases set as well:
   Codex) would see the card's data and nothing of the tool's answer. The resource
   itself is served to everyone, so cards already rendered keep loading. A new host that embeds
   cards is added to `EMBEDDING_CLIENTS` by both of its names.
-- Tools that carry it: `get_canvas`, `set_frame_html`, `edit_frame_html`, `update_frame`,
+- The design-only Claude endpoint always advertises the card for `get_canvas`, `create_frame`,
+  `edit_frame_html` and `get_frame_screenshot`. Its `&card&selfContained` JPEGs use a separate
+  cache. Chromium loads no external assets and runs no frame scripts. A screenshot with a JPEG
+  repeats the preview as structured JSON only for clients in `EMBEDDING_CLIENTS`. The text preview
+  and JPEG stay together in `content` for all clients.
+- On the general endpoint the tools that carry it are `get_canvas`, `set_frame_html`, `edit_frame_html`, `update_frame`,
   `get_frame_screenshot`, `import_webpage`. Each adds `structuredContent:
   CanvasPreview` (`{ canvas: {id,name,url}, frames: [{id,name,width,height,image_url,url,empty}]
   }`). The compact `get_canvas` response omits the card. `create_frame` starts with an empty frame
@@ -106,6 +111,10 @@ original `openai/*` aliases set as well:
   `openai:set_globals`, `openExternal`). The handshake messages were taken from
   `@modelcontextprotocol/ext-apps` rather than bundling it, so there is no build step.
   Colors come from the host's `--color-*` tokens with Doop fallbacks.
+- The card takes `structuredContent` first, then JSON text blocks (including a flat canvas overview)
+  and finally an inline JPEG or PNG. If a single linked image fails it can display the inline screenshot
+  with the same frame link. It builds links from IDs on the Doop origin. On failure, cancellation
+  or 15 seconds without a result it shows recovery guidance and still accepts a late result.
 - Image loads are metered: the card runs in a sandbox iframe that sends no Doop cookies, so each
   uncached render counts against the anonymous per-IP budget (`PREVIEW_RENDERS_PER_MIN`, 12).
   Three things keep it inside that budget: `get_frame_screenshot` and the card's default URL share

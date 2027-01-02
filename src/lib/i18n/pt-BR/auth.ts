@@ -65,6 +65,9 @@ export const auth: Catalog['auth'] = {
   consentTitle: 'Conectar {name}?',
   consentTitleGeneric: 'Conecte seu agente',
   consentSignedInAs: 'Sessão iniciada como {email}',
+  consentDesignScope:
+    'Este conector pode ler seu perfil, listar e visualizar os canvases disponíveis, ler o HTML dos quadros e criar e editar designs onde você tiver permissão. Ele não pode compartilhar nem excluir canvases. Quem tiver o link da imagem de um quadro poderá ver a prévia mais recente.',
+  consentRedirect: 'Depois de aprovar, você voltará para {host}.',
   consentScope:
     'Este agente poderá ler seu perfil e ler, criar, editar e excluir designs nos canvases que você pode acessar. As alterações dele serão atribuídas à sua conta.',
   consentExpired: 'Esta solicitação de conexão expirou. Comece de novo pelo seu agente.',

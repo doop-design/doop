@@ -8,13 +8,14 @@ import type { Frame } from '../../shared/types.ts'
    below must bump the version or linked users keep the old card. A chat
    that holds a retired URI fails with "Failed to fetch template", so a
    bumped version is ADDED to RETIRED_PREVIEW_URIS, never replaced. */
-const PREVIEW_VERSION = 5
+const PREVIEW_VERSION = 6
 export const FRAME_PREVIEW_URI = `ui://doop/frame-preview-${PREVIEW_VERSION}.html`
 const RETIRED_PREVIEW_URIS: readonly string[] = [
   'ui://doop/frame-preview-1.html',
   'ui://doop/frame-preview-2.html',
   'ui://doop/frame-preview-3.html',
   'ui://doop/frame-preview-4.html',
+  'ui://doop/frame-preview-5.html',
 ]
 const PREVIEW_MIME = 'text/html;profile=mcp-app'
 
@@ -205,6 +206,12 @@ export function framePreviewHtml(): string {
 (function () {
   var root = document.getElementById('root');
   var latest = null;
+  var origin = ${JSON.stringify(new URL(origin()).origin)};
+  var waiting = setTimeout(function () {
+    if (latest) return;
+    root.innerHTML = '<p class="empty" role="status">Still waiting for Doop. If the tool has finished, ask for a new preview.</p>';
+    reportSize();
+  }, 15000);
   /* Each image is a metered render on the public /i/ route (12 per minute per
      anonymous IP, and the sandbox iframe sends no cookies). Showing at most
      this many keeps a cold canvas inside that budget; the rest are one click away. */
@@ -238,18 +245,21 @@ export function framePreviewHtml(): string {
     notify('ui/notifications/size-changed', { width: Math.ceil(document.documentElement.scrollWidth), height: Math.ceil(document.documentElement.scrollHeight) });
   }
 
-  function render(data) {
+  function render(data, fallback) {
     if (!data || !data.canvas) { root.innerHTML = '<p class="empty">Nothing to preview yet.</p>'; reportSize(); return; }
     var frames = Array.isArray(data.frames) ? data.frames : [];
+    var total = data.total;
+    var note = frames.some(function (f) { return f.image_url.includes('&selfContained'); })
+      ? ' · Static preview without scripts or linked assets' : '';
     /* one frame shown: the button opens it, not the canvas around it. With
        several, it opens the canvas and each frame has its own Open link. */
     var single = frames.length === 1 && frames[0].url ? frames[0] : null;
     var target = single ? single.url : data.canvas.url;
     var html = '<div class="head"><div><div class="title">' + esc(data.canvas.name || 'Canvas') + '</div>' +
-      '<div class="sub">' + (frames.length === 1 ? '1 frame' : frames.length + ' frames') + ' · Doop</div></div>' +
+      '<div class="sub">' + (total === 1 ? '1 frame' : total + ' frames') + ' · Doop' + note + '</div></div>' +
       '<button class="open" type="button" data-href="' + esc(target) + '" title="' + esc(single ? 'Open ' + single.name + ' in Doop' : 'Open the canvas in Doop') + '">Open in Doop</button></div>';
     if (single && !single.image_url) html += '<p class="empty">Captured during playback</p>';
-    else if (!frames.length) html += '<p class="empty">This canvas has no frames yet.</p>';
+    else if (!total) html += '<p class="empty">This canvas has no frames yet.</p>';
     else {
       var shown = frames.slice(0, MAX_SHOWN);
       html += '<div class="grid' + (frames.length === 1 ? ' one' : '') + '">';
@@ -263,8 +273,8 @@ export function framePreviewHtml(): string {
         html += '<div class="card"><a href="' + esc(f.url) + '" data-href="' + esc(f.url) + '" title="Open ' + esc(f.name) + ' in Doop">' + shot + '</a>' +
           '<div class="meta"><b>' + esc(f.name) + '</b><div class="side"><span>' + esc(f.width) + '×' + esc(f.height) + '</span>' + openLink + '</div></div></div>';
       }
-      if (frames.length > shown.length) {
-        var rest = frames.length - shown.length;
+      if (total > shown.length) {
+        var rest = total - shown.length;
         html += '<a class="card more" href="' + esc(data.canvas.url) + '" data-href="' + esc(data.canvas.url) + '">+' + rest + ' more frame' + (rest === 1 ? '' : 's') + '<span>Open in Doop</span></a>';
       }
       html += '</div>';
@@ -273,15 +283,22 @@ export function framePreviewHtml(): string {
     var links = root.querySelectorAll('[data-href]');
     for (var j = 0; j < links.length; j++) links[j].addEventListener('click', function (e) { e.preventDefault(); open(this.getAttribute('data-href')); });
     var imgs = root.querySelectorAll('img');
-    for (var k = 0; k < imgs.length; k++) watch(imgs[k]);
+    for (var k = 0; k < imgs.length; k++) watch(imgs[k], single && fallback);
     reportSize();
   }
 
   /* A failed load is almost always the render budget (HTTP 429 from /i/):
      keep the slot, say so, and offer a retry rather than dropping the frame. */
-  function watch(img) {
+  function watch(img, fallback) {
     img.addEventListener('load', reportSize);
-    img.addEventListener('error', function () { missing(img); });
+    img.addEventListener('error', function () {
+      if (!fallback) return missing(img);
+      var copy = img.cloneNode(false);
+      copy.onload = reportSize;
+      copy.onerror = function () { copy.replaceWith(img); missing(img); };
+      copy.src = fallback;
+      img.replaceWith(copy);
+    }, { once: true });
   }
   function missing(img) {
     var box = document.createElement('div');
@@ -307,19 +324,86 @@ export function framePreviewHtml(): string {
     reportSize();
   }
 
-  function apply(data, source) {
-    if (!data || typeof data !== 'object' || data === latest) return;
+  function unavailable() {
+    clearTimeout(waiting);
+    if (latest) return;
+    root.innerHTML = '<p class="empty" role="status">Preview unavailable. Ask for a full canvas preview or a new screenshot.</p>';
+    reportSize();
+  }
+
+  function validId(id) { return typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id); }
+  function asPreview(data) {
+    if (!data || !Array.isArray(data.frames)) return;
+    var canvas = data.canvas || data;
+    if (!validId(canvas.id)) return;
+    var url = origin + '/c/' + canvas.id;
+    var frames = [];
+    for (var i = 0; i < data.frames.length; i++) {
+      var f = data.frames[i];
+      if (!f || !validId(f.id) || !Number.isFinite(f.width) || !Number.isFinite(f.height)) return;
+      var image = origin + '/i/' + f.id + '.jpg?';
+      var params = new URLSearchParams(data.canvas && typeof f.image_url === 'string' && f.image_url.startsWith(image)
+        ? f.image_url.slice(image.length) : '');
+      var version = typeof f.updatedAt === 'string' ? Date.parse(f.updatedAt) : f.updatedAt;
+      if (params.has('v')) version = Number(params.get('v'));
+      if (data.canvas && f.image_url === '') image = '';
+      else if (validId(params.get('capture'))) image += 'capture=' + params.get('capture');
+      else {
+        image += 'scale=1&quality=${SCREENSHOT_QUALITY}&v=' + (Number.isFinite(version) ? version : Date.now()) + '&card';
+        if (params.has('selfContained')) image += '&selfContained';
+      }
+      frames.push({ id: f.id, name: typeof f.name === 'string' ? f.name : 'Frame', width: f.width, height: f.height, url: url + '?frame=' + f.id,
+        image_url: image, empty: f.empty === true || f.htmlBytes === 0 });
+    }
+    var total = Number.isSafeInteger(data.total_frames) && data.total_frames > frames.length ? data.total_frames : frames.length;
+    return { canvas: { name: typeof canvas.name === 'string' ? canvas.name : 'Canvas', url: url }, frames: frames, total: total };
+  }
+
+  function apply(data, fallback) {
+    if (data && data === latest) return true;
+    var preview = asPreview(data);
+    if (!preview) return false;
+    clearTimeout(waiting);
     latest = data;
-    render(data);
+    render(preview, data.inline_region ? undefined : fallback);
+    return true;
+  }
+
+  function toolResult(result) {
+    if (!result || result.isError) return unavailable();
+    var blocks = Array.isArray(result.content) ? result.content : [];
+    var image = blocks.find(function (b) {
+      return b && b.type === 'image' && (b.mimeType === 'image/jpeg' || b.mimeType === 'image/png') &&
+        typeof b.data === 'string' && b.data.length > 0;
+    });
+    var fallback = image && 'data:' + image.mimeType + ';base64,' + image.data;
+    if (apply(result.structuredContent, fallback)) return;
+    for (var block of blocks) {
+      if (!block || block.type !== 'text' || typeof block.text !== 'string') continue;
+      try { if (apply(JSON.parse(block.text), fallback)) return; } catch {}
+    }
+    if (!image) return unavailable();
+    clearTimeout(waiting);
+    latest = image;
+    var img = document.createElement('img');
+    img.className = 'shot';
+    img.alt = 'Doop frame screenshot';
+    img.style.maxHeight = '480px';
+    img.onload = reportSize;
+    img.onerror = function () { if (latest === image) { latest = null; unavailable(); } };
+    img.src = fallback;
+    root.replaceChildren(img);
+    reportSize();
   }
 
   /* MCP Apps: the host posts JSON-RPC into the frame */
   window.addEventListener('message', function (e) {
     var m = e && e.data;
-    if (!m || m.jsonrpc !== '2.0') return;
+    if (e.source !== window.parent || !m || m.jsonrpc !== '2.0') return;
     if (m.id != null && bridge.pending[m.id]) { var done = bridge.pending[m.id]; delete bridge.pending[m.id]; if (m.error) done.reject(m.error); else done.resolve(m.result); return; }
     if (m.method === 'ping' && m.id != null) { post({ jsonrpc: '2.0', id: m.id, result: {} }); return; }
-    if (m.method === 'ui/notifications/tool-result' && m.params && m.params.structuredContent) apply(m.params.structuredContent, 'tool-result');
+    if (m.method === 'ui/notifications/tool-result') toolResult(m.params);
+    if (m.method === 'ui/notifications/tool-cancelled') unavailable();
     if (m.method === 'ui/notifications/host-context-changed' && m.params && m.params.theme) setTheme(m.params.theme);
   });
   request('ui/initialize', { appInfo: { name: 'Doop frame preview', version: '1' }, appCapabilities: {}, protocolVersion: '2026-01-26' })
@@ -329,7 +413,7 @@ export function framePreviewHtml(): string {
       if (result && result.hostContext && result.hostContext.theme) setTheme(result.hostContext.theme);
       reportSize();
     })
-    .catch(function () { /* the host refused the handshake: stay unconnected so links fall back to window.open */ });
+    .catch(unavailable);
 
   /* ChatGPT's original API: the result is on window.openai; updates announce
      themselves with openai:set_globals. A remounted card may get no new
@@ -338,7 +422,7 @@ export function framePreviewHtml(): string {
     var api = window.openai;
     if (!api) return;
     if (api.theme) setTheme(api.theme);
-    if (api.toolOutput) apply(api.toolOutput, 'toolOutput');
+    if (api.toolOutput) apply(api.toolOutput);
   }
   window.addEventListener('openai:set_globals', fromGlobals);
   fromGlobals();

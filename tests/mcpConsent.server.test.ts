@@ -100,6 +100,26 @@ describe('MCP authorize consent', () => {
     expect(await named.json()).toEqual({ name: 'Claude Code' })
   })
 
+  it('requires design consent on a resource-only request and rejects mismatched or ambiguous resources', async () => {
+    const person = await new Client(server).signUp('consent-design@test.dev', 'Designer')
+    const client = await register()
+    const resource = server.base + '/mcp/claude'
+    const request = authorizePath(client, pkce().challenge, { resource })
+    const consent = await authorize(person, request)
+    expect(consent.pathname).toBe('/oauth/consent')
+    expect(consent.searchParams.get('scope')?.split(' ')).toContain('doop:design')
+    const answer = await person.post('/api/mcp-consent', { accept: false, oauth_query: oauthQuery(consent) })
+    const denied = new URL(((await answer.json()) as { redirectURI: string }).redirectURI)
+    expect(denied.searchParams.get('error')).toBe('access_denied')
+    expect(denied.searchParams.has('code')).toBe(false)
+    for (const path of [
+      request + '&resource=' + encodeURIComponent(server.base + '/mcp'),
+      authorizePath(client, pkce().challenge, { resource: server.base + '/mcp', scope: 'openid doop:design' }),
+      authorizePath(client, pkce().challenge, { resource: 'https://example.org/mcp/claude' }),
+    ])
+      expect((await person.navigate(path)).status).toBe(400)
+  })
+
   it('issues a code once approved, keeps the state, and asks no more for the same client and scopes', async () => {
     const person = await new Client(server).signUp('consent-once@test.dev', 'Once')
     const clientId = await register()

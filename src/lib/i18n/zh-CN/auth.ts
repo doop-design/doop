@@ -63,6 +63,9 @@ export const auth: Catalog['auth'] = {
   consentTitle: '连接 {name}？',
   consentTitleGeneric: '连接你的 Agent',
   consentSignedInAs: '当前登录：{email}',
+  consentDesignScope:
+    '此连接器可以读取你的个人资料、列出和预览你有权访问的画布、读取画框的 HTML 源码，并在你有相应权限时创建和编辑设计。它不能分享或删除画布。任何拥有画框图片链接的人都可以查看最新预览。',
+  consentRedirect: '授权后将返回 {host}。',
   consentScope:
     '该 Agent 将有权读取你的个人资料，并在你可访问的画布上读取、创建、编辑和删除设计。其更改将记在你的名下。',
   consentExpired: '此连接请求已过期，请从你的 Agent 重新发起。',

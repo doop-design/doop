@@ -8,7 +8,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { isAgentKeySecret, verifyAgentKey } from '../../accounts/agentKeys.ts'
 import { touchMcpToken } from '../../accounts/mcpConnections.ts'
-import { MCP_SCOPES, mcpGrant } from '../../accounts/mcpOAuth.ts'
+import { CLAUDE_PATH, CLAUDE_SCOPES, MCP_SCOPES, mcpGrant } from '../../accounts/mcpOAuth.ts'
 import { getUserName, isBanned } from '../../accounts/auth.ts'
 import { agentConnectionEvent } from '../../extensions.ts'
 import { captureDaily, captureThrottled } from '../../ops/analytics.ts'
@@ -64,6 +64,7 @@ export async function serveMcpRequest(
   req: Request,
   res: Response,
   buildMcpServer: (owner?: string, ownerId?: string, clientName?: string, diagnostics?: McpDiagnostics) => McpServer,
+  surface: 'general' | 'claude' = 'general',
 ) {
   const diagnostics = observeMcpRequest(req, res)
   if (req.method !== 'POST') {
@@ -83,7 +84,7 @@ export async function serveMcpRequest(
      else falls through to the OAuth gate below. */
   const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]
   let session: { userId?: string | null; clientId?: string | null } | null
-  if (bearer && isAgentKeySecret(bearer)) {
+  if (surface === 'general' && bearer && isAgentKeySecret(bearer)) {
     session = await verifyAgentKey(bearer)
     if (!session) {
       res.status(401).json({
@@ -96,7 +97,7 @@ export async function serveMcpRequest(
   } else {
     /* OAuth gate: the 401 + WWW-Authenticate header is what triggers the
        browser approval flow in MCP clients (RFC 9728 discovery). */
-    const grant = bearer ? await mcpGrant(bearer).catch(diagnostics.grantFailed) : null
+    const grant = bearer ? await mcpGrant(bearer, surface).catch(diagnostics.grantFailed) : null
     if (grant) touchMcpToken(grant.id)
     session = grant
   }
@@ -108,14 +109,16 @@ export async function serveMcpRequest(
   const anonymous = !session && isAnonymousDiscovery(req.body)
   if (!session && !anonymous) {
     const origin = `${req.protocol}://${req.get('host')}`
+    const path = surface === 'claude' ? CLAUDE_PATH : '/mcp'
+    const scopes = surface === 'claude' ? CLAUDE_SCOPES : MCP_SCOPES
     /* RFC 6750 §3.1: no error attribute when no token was presented; with a
        token that did not validate, invalid_token tells ChatGPT to re-link
        rather than retry. Both the header and `_meta` carry the challenge —
        ChatGPT offers Connect only when it finds it in both. */
     const challenge = [
       'Bearer realm="doop"',
-      `resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
-      `scope="${MCP_SCOPES.join(' ')}"`,
+      `resource_metadata="${origin}/.well-known/oauth-protected-resource${path}"`,
+      `scope="${scopes.join(' ')}"`,
       ...(bearer ? ['error="invalid_token"', 'error_description="The access token is expired or not valid"'] : []),
     ].join(', ')
     res

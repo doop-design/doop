@@ -51,10 +51,18 @@ Who may open a canvas, share links, workspace membership, folders and approvers 
   (`MCP_REFRESH_TOKEN_TTL_S` in `server/accounts/mcpTokens.ts`). A refresh rotates: the refresh token it
   used is retired, and one used again after 30 s (`refreshTokenReuseInterval`, for a client that
   retries a refresh whose answer it lost) ends every token of that grant. Access tokens are
-  opaque rows (`oauth_opaque_access_token`), never JWTs: `legacyOAuthRequest` drops the
-  `resource` an MCP client sends, which is what would make the provider issue a JWT, so
-  Disconnect ends a token at once; `/mcp` reads the row itself (`mcpGrant`: not expired or
-  revoked, client not disabled, session not ended). Tokens and client secrets are stored as the
+  opaque rows (`oauth_opaque_access_token`). `legacyOAuthRequest` maps the canonical `/mcp/claude`
+  resource to `doop:design` before removing the resource parameter to keep tokens opaque.
+  Only the design resource advertises that scope. Issuer discovery keeps the general scopes
+  for clients that request the entire list. Use the canonical public URL for the design endpoint.
+  The registration response returns requested scopes or the general defaults. The provider stores
+  eligible scopes separately. A client registered before the design scope needs a fresh registration
+  for that endpoint. Each grant still requires its own consent.
+  The provider binds this consent to a separate reference ID through code exchange and refresh.
+  `mcpGrant` checks both reference and scope on every call. The design grant works only at
+  `/mcp/claude`. A general grant or agent key works only at `/mcp`. Disconnect revokes all grants
+  for the signed-in person and client ID immediately. Revoked or expired tokens, disabled clients
+  and ended sessions fail the check. Tokens and client secrets are stored as the
   base64url SHA-256 of the value (`storedToken`). Tables: `oauth_client`, `oauth_refresh_token`,
   `oauth_opaque_access_token` (with Doop's `last_used_at`), `oauth_client_consent`, `jwks`, and
   the provider's unused `oauth_resource`, `oauth_client_resource`, `oauth_client_assertion`.

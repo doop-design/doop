@@ -1,0 +1,15 @@
+{
+  "name": "doop-design",
+  "description": "Design and refine screens on a shared Doop canvas.",
+  "owner": {
+    "name": "Doop",
+    "url": "https://doop.design"
+  },
+  "plugins": [
+    {
+      "name": "doop",
+      "source": "./claude-plugin",
+      "description": "Create, preview and edit app screens and landing pages in Doop Cloud."
+    }
+  ]
+}

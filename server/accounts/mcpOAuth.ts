@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
+import type { BetterAuthPlugin } from 'better-auth'
+import { createAuthMiddleware } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
 import { oauthProvider, verifyOAuthQueryParams } from '@better-auth/oauth-provider'
 import { and, eq, gt, isNull } from 'drizzle-orm'
@@ -8,6 +10,7 @@ import { db } from '../db/index.ts'
 import { oauthAccessToken, oauthClient, session } from '../db/authSchema.ts'
 import { MCP_REFRESH_TOKEN_TTL_S } from './mcpTokens.ts'
 import { SIGN_IN_PATH } from '../../shared/signInPath.ts'
+import { recordOf } from '../../shared/isRecord.ts'
 
 /* Keep the legacy OAuth endpoints working for clients that cached discovery URLs before the provider migration. */
 
@@ -15,6 +18,9 @@ const CONSENT_PATH = '/oauth/consent'
 
 /** Clients must request offline_access to receive a refresh token. */
 export const MCP_SCOPES = ['openid', 'profile', 'email', 'offline_access']
+export const CLAUDE_PATH = '/mcp/claude'
+const DESIGN_SCOPE = 'doop:design'
+export const CLAUDE_SCOPES = [...MCP_SCOPES, DESIGN_SCOPE]
 
 /** Register JWT signing before the OAuth provider. */
 export function mcpOAuthPlugins() {
@@ -24,7 +30,13 @@ export function mcpOAuthPlugins() {
     oauthProvider({
       loginPage: SIGN_IN_PATH,
       consentPage: CONSENT_PATH,
-      scopes: MCP_SCOPES,
+      scopes: CLAUDE_SCOPES,
+      advertisedMetadata: { scopes_supported: MCP_SCOPES },
+      postLogin: {
+        page: CONSENT_PATH,
+        shouldRedirect: () => false,
+        consentReferenceId: ({ scopes }) => (scopes.includes(DESIGN_SCOPE) ? CLAUDE_PATH : undefined),
+      },
       grantTypes: ['authorization_code', 'refresh_token'],
       refreshTokenExpiresIn: MCP_REFRESH_TOKEN_TTL_S,
       /* Concurrent refreshes or a lost response must not revoke the entire grant. */
@@ -36,6 +48,26 @@ export function mcpOAuthPlugins() {
       /* Allow non-loopback HTTP callbacks on HTTP installations for compatibility with local networks. */
       allowInsecureRedirectUri: () => env.BETTER_AUTH_URL.startsWith('http://'),
     }),
+    {
+      id: 'doop-mcp-registration',
+      hooks: {
+        after: [
+          {
+            matcher: (ctx) => ctx.path === '/oauth2/register',
+            handler: createAuthMiddleware(async (ctx) => {
+              const result = recordOf(ctx.context.returned)
+              if (typeof result.scope !== 'string' || typeof result.client_id !== 'string') return
+              const requested = recordOf(ctx.body).scope
+              const scopes = typeof requested === 'string' ? requested.split(/\s+/) : MCP_SCOPES
+              result.scope = result.scope
+                .split(' ')
+                .filter((scope) => scopes.includes(scope))
+                .join(' ')
+            }),
+          },
+        ],
+      },
+    } satisfies BetterAuthPlugin,
   ]
 }
 
@@ -51,7 +83,11 @@ export interface McpGrant {
 }
 
 /** Look up opaque tokens on each call so disconnecting a client takes effect immediately. */
-export async function mcpGrant(bearer: string, now = new Date()): Promise<McpGrant | null> {
+export async function mcpGrant(
+  bearer: string,
+  surface: 'general' | 'claude' = 'general',
+  now = new Date(),
+): Promise<McpGrant | null> {
   if (!bearer) return null
   const [row] = await db
     .select({
@@ -61,6 +97,8 @@ export async function mcpGrant(bearer: string, now = new Date()): Promise<McpGra
       disabled: oauthClient.disabled,
       sessionId: oauthAccessToken.sessionId,
       sessionExpiresAt: session.expiresAt,
+      referenceId: oauthAccessToken.referenceId,
+      scopes: oauthAccessToken.scopes,
     })
     .from(oauthAccessToken)
     .innerJoin(oauthClient, eq(oauthClient.clientId, oauthAccessToken.clientId))
@@ -73,6 +111,8 @@ export async function mcpGrant(bearer: string, now = new Date()): Promise<McpGra
       ),
     )
   if (!row?.userId || row.disabled) return null
+  if ((row.referenceId ?? null) !== (surface === 'claude' ? CLAUDE_PATH : null)) return null
+  if (row.scopes.includes(DESIGN_SCOPE) !== (surface === 'claude')) return null
   if (row.sessionId && (!row.sessionExpiresAt || row.sessionExpiresAt < now)) return null
   return { id: row.id, userId: row.userId, clientId: row.clientId }
 }
@@ -81,16 +121,23 @@ export async function mcpGrant(bearer: string, now = new Date()): Promise<McpGra
  * Derive the client from the signed query. Verify it with the auth context's secret, which may be generated in
  * development.
  */
-export async function consentClient(oauthQuery: string, secret: string): Promise<{ name: string } | null> {
+export async function consentClient(oauthQuery: string, secret: string) {
   const query = oauthQuery.replace(/^\?/, '')
   if (!query || !(await verifyOAuthQueryParams(query, secret))) return null
-  const clientId = new URLSearchParams(query).get('client_id')
+  const params = new URLSearchParams(query)
+  const clientId = params.get('client_id')
   if (!clientId) return null
   const [client] = await db
     .select({ name: oauthClient.name, disabled: oauthClient.disabled })
     .from(oauthClient)
     .where(eq(oauthClient.clientId, clientId))
-  return client && !client.disabled ? { name: client.name ?? 'An agent' } : null
+  if (!client || client.disabled) return null
+  const name = client.name ?? 'An agent'
+  if (!params.get('scope')?.split(' ').includes(DESIGN_SCOPE)) return { name }
+  const redirect = params.get('redirect_uri')
+  if (!redirect || !URL.canParse(redirect)) return null
+  const url = new URL(redirect)
+  return { name, designOnly: true, redirectHost: url.host || url.protocol }
 }
 
 const AUTH = '/api/auth'
@@ -230,7 +277,7 @@ export function registrationBody(body: string): string {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return body
   const registration = { ...(parsed as Record<string, unknown>) }
   if (typeof registration.scope === 'string') {
-    const offered = registration.scope.split(/\s+/).filter((scope) => MCP_SCOPES.includes(scope))
+    const offered = registration.scope.split(/\s+/).filter((scope) => CLAUDE_SCOPES.includes(scope))
     if (offered.length) registration.scope = offered.join(' ')
     else delete registration.scope
   }
@@ -258,10 +305,34 @@ function sendOn(req: NodeRequest, body: string, contentType: string): void {
   req.body = body
 }
 
-function withoutResource(search: string): string {
+async function oauthSearch(search: string, authorize: boolean): Promise<string> {
   const params = new URLSearchParams(search)
-  if (!params.has('resource')) return search
+  const resources = params.getAll('resource')
   params.delete('resource')
+  if (!authorize) return params.size ? '?' + params.toString() : ''
+  if (resources.length > 1 || params.getAll('scope').length > 1)
+    throw new OAuthRequestError('Ambiguous MCP resource or scope')
+  const resource = resources[0]
+  const design = resource === env.BETTER_AUTH_URL + CLAUDE_PATH
+  if (!design && resource && URL.canParse(resource) && new URL(resource).pathname.replace(/\/$/, '') === CLAUDE_PATH)
+    throw new OAuthRequestError('Use the canonical Doop design connector URL')
+  const scope = params.get('scope')
+  if (design && scope) {
+    const scopes = new Set(scope.split(/\s+/).filter(Boolean))
+    scopes.add(DESIGN_SCOPE)
+    params.set('scope', [...scopes].join(' '))
+  } else if (scope?.split(/\s+/).includes(DESIGN_SCOPE) && resources.length) {
+    throw new OAuthRequestError('The design scope requires the Claude resource')
+  } else if (!scope && params.has('client_id')) {
+    const [client] = await db
+      .select({ scopes: oauthClient.scopes })
+      .from(oauthClient)
+      .where(eq(oauthClient.clientId, params.get('client_id')!))
+    const registered = client?.scopes ?? MCP_SCOPES
+    const original = registered.filter((s) => s !== DESIGN_SCOPE)
+    if (design) params.set('scope', [...original, DESIGN_SCOPE].join(' '))
+    else if (original.length) params.set('scope', original.join(' '))
+  }
   const rest = params.toString()
   return rest ? `?${rest}` : ''
 }
@@ -276,7 +347,7 @@ export async function legacyOAuthRequest(req: NodeRequest): Promise<void> {
   const asked = at === -1 ? url : url.slice(0, at)
   const path = currentAuthPath(asked)
   let search = at === -1 ? '' : url.slice(at)
-  if (path === AUTHORIZE_PATH || path === TOKEN_PATH) search = withoutResource(search)
+  if (path === AUTHORIZE_PATH || path === TOKEN_PATH) search = await oauthSearch(search, path === AUTHORIZE_PATH)
   req.url = path + search
   if (req.method !== 'POST') return
   if (asked === OLD_SSO_START) return sendOn(req, ssoStartBody(await rawBody(req)), 'application/json')

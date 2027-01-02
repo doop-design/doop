@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { settleFonts } from '../server/render/renderFonts.ts'
 import { findBrowserPath, openIsolatedPage, renderFrame } from '../server/render/screenshot.ts'
@@ -79,6 +80,29 @@ const linkedFace = (fontDelay: number): Frame =>
   frame(`<link rel="stylesheet" href="/a/face.css?font-delay=${fontDelay}">`)
 
 describe.skipIf(!findBrowserPath())('font readiness in server renders', () => {
+  it('renders local styles without running scripts or loading stylesheets, fonts or images in a self-contained preview', async () => {
+    const design = frame(
+      '<link rel="stylesheet" href="/a/face.css">' +
+        `<style>@font-face{${FACE.replace('{delay}', '0')}} html{background:#0f0 url(/a/asset.png)}</style>` +
+        '<script>document.documentElement.style.backgroundColor="#f00"</script>',
+    )
+    const requests: string[] = []
+    const record = (req: http.IncomingMessage) => requests.push(new URL(req.url ?? '/', origin).pathname)
+    const background = async (selfContained: boolean) => {
+      const image = await renderFrame(design, 1, { selfContained, finishAnimations: true })
+      return sharp(image).extract({ left: 300, top: 70, width: 1, height: 1 }).removeAlpha().raw().toBuffer()
+    }
+    server.on('request', record)
+    try {
+      expect(await background(true)).toEqual(Buffer.from([0, 255, 0]))
+      expect(requests).toEqual([])
+      expect(await background(false)).toEqual(Buffer.from([255, 0, 0]))
+      expect(requests).toEqual(expect.arrayContaining(['/a/face.css', '/a/font.woff2', '/a/asset.png']))
+    } finally {
+      server.off('request', record)
+    }
+  }, 30_000)
+
   it('captures a face from a linked stylesheet whose file arrives after load', async () => {
     const withFont = await renderFrame(inlineFace(0))
     const fallback = await renderFrame(frame('<style>@font-face{font-family:Probe;src:url(/a/none.woff2)}</style>'))

@@ -10,7 +10,7 @@ its writes end up.
 
 ### Connecting
 
-Each HTTP request to `/mcp` builds a fresh server and discards it with the response. Doop remembers the
+Each HTTP request to `/mcp` or `/mcp/claude` builds a fresh server and discards it with the response. Doop remembers the
 client name by a hash of the credential and falls back to the registered OAuth application name.
 Each call identifies its own canvas directly or through a frame.
 
@@ -26,6 +26,21 @@ The app's Connect AI dialog walks a person through each client:
 | Any other MCP client     | The URL plus sign-in, or an agent key                                                |
 | Headless (CI, n8n, ...)  | An agent key                                                                         |
 | A shell (the `doop` CLI) | An agent key; frame HTML over `/api/v1`, every other tool over plain HTTP            |
+
+### Claude design connector
+
+The [Claude plugin](../../claude-plugin/README.md) connects to `/mcp/claude`. Its
+[seven tools](../../server/agents/mcp/claude.ts) use the same permission checks and canvas writes as the
+general server. They cover listing and creating canvases, reading a canvas or frame, taking a screenshot,
+creating one static screen and editing it in place. They require OAuth. A separate consent reference
+keeps the resulting tokens confined to this endpoint through refresh. The full catalog below applies to `/mcp`.
+
+An edit requires the version from the frame read. A stale edit leaves the frame unchanged.
+Previewable results carry JSON text. Structured data matches it when present. A screenshot omits
+structured data alongside a JPEG outside the embedding allowlist so Claude Code receives the image.
+The embedded MCP App can also render
+a text-only canvas from the general endpoint. Image links are public by possession. The design connector
+renders without scripts or network requests and caches those images separately.
 
 ### Signing in
 

@@ -336,6 +336,13 @@ See the Android README for setup, tests and release signing.
 
 ## Connect Claude
 
+The [Doop plugin for Claude](claude-plugin/README.md) uses a separate design connector at
+`/mcp/claude`. It offers seven tools for finding canvases, creating and previewing screens
+and editing the same frame. It requires its own sign-in on a server running this version.
+The plugin targets Doop Cloud. Enable one Doop connection per chat.
+
+### Connect the full tool set
+
 Choose **Connect AI → Claude → Add to Claude**. On hosted Doop, this opens Claude's
 connector form with Doop's name and server URL filled in. Confirm it, sign in to
 Doop, then start a new Claude chat and paste the canvas prompt from the dialog.

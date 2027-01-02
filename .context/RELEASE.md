@@ -180,6 +180,24 @@ in `.github/actions/setup-desktop`:
   the feed; it starts from its old WebKit store, as it was before the switch.
   release-please bumps the Chromium `tauri.conf.json` and `Cargo.toml` with the WebKit shell's.
 
+## Claude plugin and remote connector
+
+`bun run build:claude-plugin` packages [claude-plugin](../claude-plugin/README.md) as
+`claude-plugin/dist/doop.zip` for private testing. The repository marketplace at
+`.claude-plugin/marketplace.json` points to the source folder. Check both with
+`claude plugin validate ./claude-plugin --profile directory --strict` and
+`claude plugin validate ./.claude-plugin/marketplace.json --strict`.
+
+The plugin targets `https://doop.design/mcp/claude`. On installations using canvas actors, update
+the actor runtime before enabling this route. Its write handler must honor `requireIdle` even
+after a server restart. Check that the streaming agent can finish after an edit is refused.
+Verify the live seven-tool catalog, consent,
+create → preview → edit on the same frame, refresh and revocation in Claude web and Desktop Chat.
+Check both the existing general connector and the restricted connector separately. Capture real
+responses for the listing. Follow [Anthropic's directory process](https://claude.com/docs/directory/publish)
+for the remote connector and companion plugin, using the same publisher and endpoint.
+The plugin submission uses the GitHub folder at a reviewed revision. The build has no publishing step.
+
 ## Claude Desktop extension
 
 `bun run build:claude-extension` packages `claude-extension/manifest.json`, the Doop logo,

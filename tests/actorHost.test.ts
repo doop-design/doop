@@ -1079,6 +1079,43 @@ describe.skipIf(!ACTORS)('every command family on the actor host', { timeout: 24
     await same()
   })
 
+  it('keeps a same-name edit out of an active stream even after the host loses its copy', async () => {
+    const actor = { ...doop, name: 'Claude' }
+    const append = (chunk: string, done: boolean) =>
+      both((_side, frames) => ({
+        type: 'append-frame-html',
+        frameId: frames.Other!,
+        actor,
+        chunk,
+        start: !done,
+        done,
+        inline: 'mcp',
+      }))
+    alike(await append('<main><p>Join</p>', false))
+    const id = pair.actor.frames.Other!
+    memoryStreams.dropStream(id)
+    const edit = await both((_side, frames) => ({
+      type: 'write-frame',
+      frameId: frames.Other!,
+      patch: { html: page('<main><p>Subscribe</p></main>') },
+      ifUpdatedAt: store.getFrame(frames.Other!)!.updatedAt,
+      requireIdle: true,
+      actor,
+      inline: 'mcp',
+    }))
+    for (const side of sides) {
+      expect(String(edit[side].error)).toMatch(/streaming/)
+      expect(store.getFrame(pair[side].frames.Other!)!.html).toContain('Join')
+    }
+    expect((await actors.CanvasActor.get(claimed.id).frameStreams([id])).streaming).toEqual([id])
+    const finished = await append('<footer>Done</footer></main>', true)
+    for (const side of sides) {
+      expect(finished[side].error).toBeUndefined()
+      expect(store.getFrame(pair[side].frames.Other!)!.html).toMatch(/Join.*Done/s)
+    }
+    await same()
+  })
+
   it('puts another agent’s design in an abandoned stream’s place at the version it was made for', async () => {
     const codex: Actor = { name: 'Codex', kind: 'agent', color: '#111' }
     alike(

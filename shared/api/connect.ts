@@ -40,7 +40,7 @@ export const connectRoutes = {
    *  signed: a 404 once it has expired */
   'GET /api/mcp-consent': {
     query: z.object({ oauth_query: orIgnored(z.string()) }),
-    answer: json<{ name: string }>(),
+    answer: json<{ name: string; designOnly?: boolean; redirectHost?: string }>(),
   },
   'POST /api/mcp-consent': {
     body: z.object({ accept: z.boolean('Choose whether to connect.'), oauth_query: orIgnored(z.string()) }),

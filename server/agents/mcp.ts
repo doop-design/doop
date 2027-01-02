@@ -4,6 +4,7 @@ import type { Request, Response } from 'express'
 import { registerFramePreview } from './chatgptApp.ts'
 import { loadToolTargets } from './toolLoads.ts'
 import { createToolContext } from './mcp/context.ts'
+import { CLAUDE_INSTRUCTIONS, registerClaudeTools } from './mcp/claude.ts'
 import { INSTRUCTIONS } from './mcp/instructions.ts'
 import { serveMcpRequest } from './mcp/http.ts'
 import type { McpDiagnostics } from './mcp/diagnostics.ts'
@@ -31,6 +32,23 @@ export { mcpAgentKey } from './mcp/context.ts'
 
 export function handleMcpRequest(req: Request, res: Response) {
   return serveMcpRequest(req, res, buildMcpServer)
+}
+
+export function handleClaudeMcpRequest(req: Request, res: Response) {
+  return serveMcpRequest(req, res, buildClaudeMcpServer, 'claude')
+}
+
+export function buildClaudeMcpServer(
+  owner?: string,
+  ownerId?: string,
+  clientName?: string,
+  diagnostics?: McpDiagnostics,
+): McpServer {
+  const server = new McpServer({ name: 'doop', version: packageJson.version }, { instructions: CLAUDE_INSTRUCTIONS })
+  loadToolTargets(server, diagnostics)
+  registerFramePreview(server)
+  registerClaudeTools(server, createToolContext(owner, ownerId, clientName, true))
+  return server
 }
 
 /** owner is the connecting user's display name (for attribution); ownerId is
