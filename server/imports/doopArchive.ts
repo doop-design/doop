@@ -24,6 +24,7 @@ import {
 import { parseArchiveManifest } from './doopArchiveManifest.ts'
 import { MAX_FONT_BYTES } from '../../shared/fonts.ts'
 import { MAX_FOLDER_DEPTH, type FolderAccess } from '../../shared/folders.ts'
+import { composeFrameHtml } from '../../shared/frameCompose.ts'
 import { stackOf } from '../../shared/frameStack.ts'
 import { canvasPages } from '../../shared/pages.ts'
 import { remapFrameTargets, remapStoredTargets } from '../../shared/prototype.ts'
@@ -34,6 +35,8 @@ import { libraryOfCanvas, readFaces, type FontRow } from '../assets/fontLibrary.
 import { FontLimitError, addFont } from '../assets/fonts.ts'
 import { backendFor, placeCanvas } from '../canvas/canvasBackend.ts'
 import { newCanvasHome } from '../canvas/canvasPlacement.ts'
+import { deleteCanvas } from '../canvas/actions/canvases.ts'
+import { resourcesOf } from '../canvas/frames/frameCompose.ts'
 import { componentLinksFollowing, copySources, type StoredCopy } from '../canvas/frames/frameCopies.ts'
 import { setHtml, unloadHtml } from '../canvas/frames/frameHtml.ts'
 import { MAX_PARSE_HERE } from '../canvas/frames/frameMaps.ts'
@@ -49,7 +52,7 @@ import { InputError } from '../http/inputError.ts'
 import { notifyUsers } from '../http/userEvents.ts'
 import { canvasesHeld, folderAccess, mayFileIn } from '../workspaces/access.ts'
 import { billingEnabled } from '../workspaces/billing.ts'
-import { createFolder, foldersIn, setGrant } from '../workspaces/folders.ts'
+import { createFolder, deleteFolder, foldersIn, setGrant, type FolderRecord } from '../workspaces/folders.ts'
 import { workspaceActive } from '../workspaces/workspaceBilling.ts'
 import { memberRole } from '../workspaces/workspaceMembers.ts'
 import {
@@ -574,8 +577,9 @@ async function restoreFolders(
   userId: string,
   importerIsMember: boolean,
   warnings: string[],
-): Promise<{ map: Map<string, string>; created: number }> {
+): Promise<{ map: Map<string, string>; created: number; records: FolderRecord[] }> {
   const map = new Map<string, string>()
+  const records: FolderRecord[] = []
   const remaining = [...folders]
   let created = 0
   for (let pass = 0; pass < MAX_FOLDER_DEPTH + 2 && remaining.length; pass++) {
@@ -595,6 +599,7 @@ async function restoreFolders(
       if (made !== 'too_deep') {
         await grantRestrictedFolderImporter(made, effectiveAccess, userId, importerIsMember)
         map.set(folder.id, made.id)
+        records.push(made)
         created += 1
       }
       remaining.splice(i, 1)
@@ -608,11 +613,12 @@ async function restoreFolders(
     if (made !== 'too_deep') {
       await grantRestrictedFolderImporter(made, rootAccess, userId, importerIsMember)
       map.set(folder.id, made.id)
+      records.push(made)
       created += 1
       warnings.push(`Folder "${folder.name}" had a missing parent and was placed at the workspace root.`)
     }
   }
-  return { map, created }
+  return { map, created, records }
 }
 
 async function checkTargetWorkspace(userId: string, workspaceId: string, folderId?: string): Promise<void> {
@@ -779,333 +785,358 @@ export async function importDoopArchive(
   /* Phase B: persist workspace, folders, assets, canvases and library publications. */
   let foldersCreated = 0
   let folderIdMap = new Map<string, string>()
-
-  if (manifest.kind === 'workspace') {
-    const wsSpec = manifest.workspace!
-    if (shouldCreateWorkspace) {
-      const created = await createImportedWorkspace(user.id, {
-        name: options.name?.trim() || wsSpec.name,
-        libraryPublish: wsSpec.libraryPublish,
-        linkSharing: wsSpec.linkSharing,
-        frameStatuses: wsSpec.frameStatuses,
-        approvals: wsSpec.approvals,
-        personalCanvases: wsSpec.personalCanvases,
-      })
-      targetWorkspaceId = created.id
-      targetWorkspaceName = created.name
-      workspaceCreated = true
-    }
-    const restored = await restoreFolders(targetWorkspaceId!, wsSpec.folders, user.id, importerIsMember, warnings)
-    folderIdMap = restored.map
-    foldersCreated = restored.created
-  }
-
-  const fontScope = targetWorkspaceId ? { workspaceId: targetWorkspaceId } : { personal: true as const }
-  const assetMap = new Map<string, { id: string; ext: string }>()
-  let fontsImported = 0
-  let assetsImported = 0
-
-  for (const { font, buf } of stagedFonts) {
-    try {
-      const added = await addFont(fontScope, user, buf, font.fileName)
-      const mapped = assetRefFromUrl(added.url)
-      if (mapped) assetMap.set(font.assetId, mapped)
-      fontsImported += 1
-    } catch (err) {
-      const reason = err instanceof FontLimitError || err instanceof InputError ? err.message : 'font import failed'
-      warnings.push(`Font "${font.family}" was not added to the library: ${reason}`)
-      const detected = sniffFont(buf)
-      if (detected && !assetMap.has(font.assetId)) {
-        const stored = await storeAsset(buf, detected, { ownerId: user.id, uploadedBy: user.name })
-        assetMap.set(font.assetId, { id: stored.id, ext: stored.ext })
-        assetsImported += 1
-      }
-    }
-  }
-
-  for (const asset of stagedBinaryAssets) {
-    if (assetMap.has(asset.id)) continue
-    const stored = await storeAsset(asset.buf, asset.detected, { ownerId: user.id, uploadedBy: user.name })
-    assetMap.set(asset.id, { id: stored.id, ext: stored.ext })
-    assetsImported += 1
-  }
-
-  /* Pre-allocate every CSS asset id before rewriting so chained and cyclic stylesheet links resolve. */
-  const pendingCss: { newId: string; text: string }[] = []
-  for (const asset of stagedCssAssets) {
-    if (assetMap.has(asset.id)) continue
-    const newId = nanoid(10)
-    assetMap.set(asset.id, { id: newId, ext: 'css' })
-    pendingCss.push({ newId, text: asset.buf.toString('utf8') })
-  }
-  for (const css of pendingCss) {
-    const rewritten = rewriteAssetUrls(css.text, assetMap)
-    await storeAsset(
-      Buffer.from(rewritten, 'utf8'),
-      { mime: 'text/css', ext: 'css' },
-      { id: css.newId, ownerId: user.id, uploadedBy: user.name },
-    )
-    assetsImported += 1
-  }
-
-  const now = Date.now()
+  let createdFolders: FolderRecord[] = []
   const importedCanvases: DoopArchiveImportResult['canvases'] = []
   const createdCanvases = new Map<string, Canvas>()
+  let fontsImported = 0
+  let assetsImported = 0
   let commentsImported = 0
   let versionsImported = 0
 
-  for (const { src, newCanvasId, frameIdMap, rawFrames, rawVersions } of stagedCanvases) {
-    const frameHtmls: { spec: ArchivedFrame; html: string }[] = []
-    let totalChars = 0
-
-    for (const { spec, raw } of rawFrames) {
-      const rewritten = rewriteAssetUrls(raw, assetMap)
-      const html = spec.stored ? remapStoredTargets(rewritten, frameIdMap) : remapFrameTargets(rewritten, frameIdMap)
-      totalChars += html.length
-      frameHtmls.push({ spec, html })
+  try {
+    if (manifest.kind === 'workspace') {
+      const wsSpec = manifest.workspace!
+      if (shouldCreateWorkspace) {
+        const created = await createImportedWorkspace(user.id, {
+          name: options.name?.trim() || wsSpec.name,
+          libraryPublish: wsSpec.libraryPublish,
+          linkSharing: wsSpec.linkSharing,
+          frameStatuses: wsSpec.frameStatuses,
+          approvals: wsSpec.approvals,
+          personalCanvases: wsSpec.personalCanvases,
+        })
+        targetWorkspaceId = created.id
+        targetWorkspaceName = created.name
+        workspaceCreated = true
+      }
+      const restored = await restoreFolders(targetWorkspaceId!, wsSpec.folders, user.id, importerIsMember, warnings)
+      folderIdMap = restored.map
+      foldersCreated = restored.created
+      createdFolders = restored.records
     }
-    const small = totalChars <= MAX_PARSE_HERE && frameHtmls.every(({ spec }) => !spec.stored)
 
-    const components = src.components?.map((def) => {
-      const linked = componentLinksFollowing(def, frameIdMap)
-      const rewritten = rewriteComponentAssets(linked, assetMap)
-      const mappedSource =
-        rewritten.source &&
-        canvasIdMap.has(rewritten.source.canvasId) &&
-        (!rewritten.source.library || canPublishLibraries)
-          ? { ...rewritten.source, canvasId: canvasIdMap.get(rewritten.source.canvasId)! }
-          : undefined
-      const { communityOrigin: _origin, source: _source, ...clean } = rewritten
-      return {
-        ...clean,
-        ...(mappedSource ? { source: mappedSource } : {}),
-        mainFrameId: clean.mainFrameId ? (frameIdMap.get(clean.mainFrameId) ?? null) : null,
+    const fontScope = targetWorkspaceId ? { workspaceId: targetWorkspaceId } : { personal: true as const }
+    const assetMap = new Map<string, { id: string; ext: string }>()
+
+    for (const { font, buf } of stagedFonts) {
+      try {
+        const added = await addFont(fontScope, user, buf, font.fileName)
+        const mapped = assetRefFromUrl(added.url)
+        if (mapped) assetMap.set(font.assetId, mapped)
+        fontsImported += 1
+      } catch (err) {
+        const reason = err instanceof FontLimitError || err instanceof InputError ? err.message : 'font import failed'
+        warnings.push(`Font "${font.family}" was not added to the library: ${reason}`)
+        const detected = sniffFont(buf)
+        if (detected && !assetMap.has(font.assetId)) {
+          const stored = await storeAsset(buf, detected, { ownerId: user.id, uploadedBy: user.name })
+          assetMap.set(font.assetId, { id: stored.id, ext: stored.ext })
+          assetsImported += 1
+        }
+      }
+    }
+
+    for (const asset of stagedBinaryAssets) {
+      if (assetMap.has(asset.id)) continue
+      const stored = await storeAsset(asset.buf, asset.detected, { ownerId: user.id, uploadedBy: user.name })
+      assetMap.set(asset.id, { id: stored.id, ext: stored.ext })
+      assetsImported += 1
+    }
+
+    /* Pre-allocate every CSS asset id before rewriting so chained and cyclic stylesheet links resolve. */
+    const pendingCss: { newId: string; text: string }[] = []
+    for (const asset of stagedCssAssets) {
+      if (assetMap.has(asset.id)) continue
+      const newId = nanoid(10)
+      assetMap.set(asset.id, { id: newId, ext: 'css' })
+      pendingCss.push({ newId, text: asset.buf.toString('utf8') })
+    }
+    for (const css of pendingCss) {
+      const rewritten = rewriteAssetUrls(css.text, assetMap)
+      await storeAsset(
+        Buffer.from(rewritten, 'utf8'),
+        { mime: 'text/css', ext: 'css' },
+        { id: css.newId, ownerId: user.id, uploadedBy: user.name },
+      )
+      assetsImported += 1
+    }
+
+    const now = Date.now()
+    const preparedCanvases: {
+      canvas: Canvas
+      stored: Map<string, StoredCopy>
+      folderId: string | undefined
+      decisionRows: (typeof t.decisions.$inferInsert)[]
+      commentRows: (typeof t.comments.$inferInsert)[]
+      versionRows: (typeof t.frameVersions.$inferInsert)[]
+    }[] = []
+
+    for (const { src, newCanvasId, frameIdMap, rawFrames, rawVersions } of stagedCanvases) {
+      const frameHtmls: { spec: ArchivedFrame; html: string }[] = []
+      let totalChars = 0
+
+      for (const { spec, raw } of rawFrames) {
+        const rewritten = rewriteAssetUrls(raw, assetMap)
+        const html = spec.stored ? remapStoredTargets(rewritten, frameIdMap) : remapFrameTargets(rewritten, frameIdMap)
+        totalChars += html.length
+        frameHtmls.push({ spec, html })
+      }
+      const small = totalChars <= MAX_PARSE_HERE && frameHtmls.every(({ spec }) => !spec.stored)
+
+      const components = src.components?.map((def) => {
+        const linked = componentLinksFollowing(def, frameIdMap)
+        const rewritten = rewriteComponentAssets(linked, assetMap)
+        const mappedSource =
+          rewritten.source &&
+          canvasIdMap.has(rewritten.source.canvasId) &&
+          (!rewritten.source.library || canPublishLibraries)
+            ? { ...rewritten.source, canvasId: canvasIdMap.get(rewritten.source.canvasId)! }
+            : undefined
+        const { communityOrigin: _origin, source: _source, ...clean } = rewritten
+        return {
+          ...clean,
+          ...(mappedSource ? { source: mappedSource } : {}),
+          mainFrameId: clean.mainFrameId ? (frameIdMap.get(clean.mainFrameId) ?? null) : null,
+          updatedAt: now,
+          updatedBy: user.name,
+        }
+      })
+
+      const guidelines: GuidelineDoc[] | undefined = src.guidelines?.map((doc) => ({
+        ...doc,
+        markdown: rewriteAssetUrls(doc.markdown, assetMap),
         updatedAt: now,
         updatedBy: user.name,
-      }
-    })
+      }))
+      const tokens = src.tokens?.map((token) => ({ ...token, updatedAt: now, updatedBy: user.name }))
+      const pages = src.pages?.map(({ startFrameId, background, sections, ...page }) => {
+        const start = startFrameId && frameIdMap.get(startFrameId)
+        return {
+          ...page,
+          ...(sections?.length ? { sections: sections.map((section) => ({ ...section })) } : {}),
+          ...(start ? { startFrameId: start } : {}),
+          ...(background ? { background: rewriteAssetUrls(background, assetMap) } : {}),
+        }
+      })
+      const folderId =
+        manifest.kind === 'workspace'
+          ? src.folderId
+            ? folderIdMap.get(src.folderId)
+            : undefined
+          : options.workspaceId
+            ? options.folderId
+            : undefined
+      const thumbnailFrameId = src.thumbnailFrameId ? frameIdMap.get(src.thumbnailFrameId) : undefined
+      const previewFrameId = src.previewFrameId ? frameIdMap.get(src.previewFrameId) : undefined
 
-    const guidelines: GuidelineDoc[] | undefined = src.guidelines?.map((doc) => ({
-      ...doc,
-      markdown: rewriteAssetUrls(doc.markdown, assetMap),
-      updatedAt: now,
-      updatedBy: user.name,
-    }))
-    const tokens = src.tokens?.map((token) => ({ ...token, updatedAt: now, updatedBy: user.name }))
-    const pages = src.pages?.map(({ startFrameId, background, sections, ...page }) => {
-      const start = startFrameId && frameIdMap.get(startFrameId)
-      return {
-        ...page,
-        ...(sections?.length ? { sections: sections.map((section) => ({ ...section })) } : {}),
-        ...(start ? { startFrameId: start } : {}),
-        ...(background ? { background: rewriteAssetUrls(background, assetMap) } : {}),
-      }
-    })
-    const folderId =
-      manifest.kind === 'workspace'
-        ? src.folderId
-          ? folderIdMap.get(src.folderId)
-          : undefined
-        : options.workspaceId
-          ? options.folderId
-          : undefined
-    const thumbnailFrameId = src.thumbnailFrameId ? frameIdMap.get(src.thumbnailFrameId) : undefined
-    const previewFrameId = src.previewFrameId ? frameIdMap.get(src.previewFrameId) : undefined
-
-    const canvas: Canvas = {
-      id: newCanvasId,
-      name: (manifest.kind === 'canvas' && options.name?.trim()) || src.name || 'Imported canvas',
-      ownerId: user.id,
-      createdAt: now,
-      updatedAt: now,
-      frames: [],
-      ...(pages?.length ? { pages } : {}),
-      ...(src.guides?.length ? { guides: src.guides.map((guide) => ({ ...guide, id: nanoid(10) })) } : {}),
-      ...(src.printColors?.length ? { printColors: src.printColors } : {}),
-      ...(src.tokenThemes?.length ? { tokenThemes: [...src.tokenThemes] } : {}),
-      ...(src.decisionCaptureEnabled !== undefined ? { decisionCaptureEnabled: src.decisionCaptureEnabled } : {}),
-      ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
-      ...(targetWorkspaceId && folderId ? { folderId } : {}),
-      ...(thumbnailFrameId ? { thumbnailFrameId } : {}),
-      ...(previewFrameId ? { previewFrameId } : {}),
-      ...(components?.length ? { components } : {}),
-      ...(tokens?.length ? { tokens } : {}),
-      ...(guidelines?.length ? { guidelines } : {}),
-    }
-
-    const frames: Frame[] = []
-    const stored = new Map<string, StoredCopy>()
-    for (const { spec, html } of frameHtmls) {
-      const id = frameIdMap.get(spec.id)!
-      const frame: Frame = {
-        id,
-        canvasId: newCanvasId,
-        ...(spec.pageId ? { pageId: spec.pageId } : {}),
-        name: spec.name,
-        x: spec.x,
-        y: spec.y,
-        width: spec.width,
-        height: spec.height,
-        ...(spec.rotation ? { rotation: spec.rotation } : {}),
-        z: stackOf(spec),
-        ...(spec.hidden ? { hidden: true } : {}),
-        ...(spec.locked ? { locked: true } : {}),
-        ...(spec.demo ? { demo: true } : {}),
-        approval: null,
-        html: '',
+      const canvas: Canvas = {
+        id: newCanvasId,
+        name: (manifest.kind === 'canvas' && options.name?.trim()) || src.name || 'Imported canvas',
+        ownerId: user.id,
         createdAt: now,
         updatedAt: now,
-        updatedBy: user.name,
+        frames: [],
+        ...(pages?.length ? { pages } : {}),
+        ...(src.guides?.length ? { guides: src.guides.map((guide) => ({ ...guide, id: nanoid(10) })) } : {}),
+        ...(src.printColors?.length ? { printColors: src.printColors } : {}),
+        ...(src.tokenThemes?.length ? { tokenThemes: [...src.tokenThemes] } : {}),
+        ...(src.decisionCaptureEnabled !== undefined ? { decisionCaptureEnabled: src.decisionCaptureEnabled } : {}),
+        ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+        ...(targetWorkspaceId && folderId ? { folderId } : {}),
+        ...(thumbnailFrameId ? { thumbnailFrameId } : {}),
+        ...(previewFrameId ? { previewFrameId } : {}),
+        ...(components?.length ? { components } : {}),
+        ...(tokens?.length ? { tokens } : {}),
+        ...(guidelines?.length ? { guidelines } : {}),
       }
-      if (small) setHtml(frame, html)
-      else {
-        unloadHtml(frame)
-        const storedAssets = new Set<string>(extractAssetIds(html))
-        if (spec.stored && components?.length) {
-          for (const assetId of assetsNamed(newCanvasId, { source: html, defs: components })) storedAssets.add(assetId)
-          for (const def of components) collectComponentAssets(storedAssets, def)
-        }
-        stored.set(id, { html, assets: storedAssets })
-      }
-      frames.push(frame)
-    }
-    canvas.frames = frames
 
-    const backend = placeCanvas(canvas)
-    keep()
-    const copied = await persist.saveCanvasCopy(canvas, stored)
-    backend.begin(canvas.id, copied)
-    store.add(canvas)
-    createdCanvases.set(canvas.id, canvas)
-
-    if (src.decisions?.length) {
-      await db.insert(t.decisions).values(
-        src.decisions.map((d) => ({
-          id: nanoid(10),
-          canvasId: newCanvasId,
-          text: d.text,
-          summary: d.summary ?? null,
-          source: d.source,
-          frameId: d.frameId ? (frameIdMap.get(d.frameId) ?? null) : null,
-          fromName: d.from,
-          agentName: d.agentName ?? null,
-          at: d.at,
-        })),
-      )
-    }
-
-    if (src.comments?.length) {
-      const sorted = [...src.comments].sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId) || a.at - b.at)
-      const commentIdMap = new Map<string, string>()
-      const rows = sorted.map((c) => {
-        const id = nanoid(10)
-        commentIdMap.set(c.id, id)
-        return {
+      const resources = resourcesOf(canvas)
+      const frames: Frame[] = []
+      const stored = new Map<string, StoredCopy>()
+      for (const { spec, html } of frameHtmls) {
+        const id = frameIdMap.get(spec.id)!
+        const frame: Frame = {
           id,
           canvasId: newCanvasId,
-          frameId: c.frameId ? (frameIdMap.get(c.frameId) ?? null) : null,
-          elementId: c.elementId ?? null,
-          elementOrigin: c.elementOrigin ?? null,
-          selector: null,
-          snippet: c.snippet,
-          pageId: c.pageId ?? null,
-          x: c.x ?? null,
-          y: c.y ?? null,
-          fromName: c.from,
-          fromUserId: null,
-          authorKind: c.authorKind ?? null,
-          editedAt: c.editedAt ?? null,
-          text: c.text,
-          at: c.at,
-          forAgent: false,
-          targetAgent: c.targetAgent ?? null,
-          claimedBy: null,
-          claimedAt: null,
-          failedAt: null,
-          failureReason: null,
-          resolvedBy: c.resolvedBy ?? null,
-          resolvedAt: c.resolvedAt ?? null,
-          parentId: c.parentId ? (commentIdMap.get(c.parentId) ?? null) : null,
+          ...(spec.pageId ? { pageId: spec.pageId } : {}),
+          name: spec.name,
+          x: spec.x,
+          y: spec.y,
+          width: spec.width,
+          height: spec.height,
+          ...(spec.rotation ? { rotation: spec.rotation } : {}),
+          z: stackOf(spec),
+          ...(spec.hidden ? { hidden: true } : {}),
+          ...(spec.locked ? { locked: true } : {}),
+          ...(spec.demo ? { demo: true } : {}),
+          approval: null,
+          html: '',
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: user.name,
         }
-      })
-      await db.insert(t.comments).values(rows)
-      commentsImported += rows.length
-    }
-
-    if (rawVersions.length) {
-      const keptVersions: (typeof t.frameVersions.$inferInsert)[] = rawVersions.map(
-        ({ version, mappedFrameId, raw }) => {
-          const html = remapStoredTargets(rewriteAssetUrls(raw, assetMap), frameIdMap)
-          return {
-            id: nanoid(10),
-            frameId: mappedFrameId,
-            canvasId: newCanvasId,
-            html,
-            width: version.width,
-            height: version.height,
-            savedAt: version.savedAt,
-            savedBy: version.savedBy,
-            savedByKind: version.savedByKind ?? null,
+        if (small) setHtml(frame, html)
+        else {
+          unloadHtml(frame)
+          const storedAssets = new Set<string>(extractAssetIds(html))
+          if (spec.stored && components?.length) {
+            for (const assetId of assetsNamed(newCanvasId, { source: html, defs: components }, (doc) =>
+              composeFrameHtml(doc, resources),
+            )) {
+              storedAssets.add(assetId)
+            }
+            for (const def of components) collectComponentAssets(storedAssets, def)
           }
-        },
-      )
-      await db.insert(t.frameVersions).values(keptVersions)
-      versionsImported += keptVersions.length
+          stored.set(id, { html, assets: storedAssets })
+        }
+        frames.push(frame)
+      }
+      canvas.frames = frames
+
+      const decisionRows: (typeof t.decisions.$inferInsert)[] = src.decisions?.length
+        ? src.decisions.map((d) => ({
+            id: nanoid(10),
+            canvasId: newCanvasId,
+            text: d.text,
+            summary: d.summary ?? null,
+            source: d.source,
+            frameId: d.frameId ? (frameIdMap.get(d.frameId) ?? null) : null,
+            fromName: d.from,
+            agentName: d.agentName ?? null,
+            at: d.at,
+          }))
+        : []
+
+      let commentRows: (typeof t.comments.$inferInsert)[] = []
+      if (src.comments?.length) {
+        const sorted = [...src.comments].sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId) || a.at - b.at)
+        const commentIdMap = new Map<string, string>()
+        commentRows = sorted.map((c) => {
+          const id = nanoid(10)
+          commentIdMap.set(c.id, id)
+          return {
+            id,
+            canvasId: newCanvasId,
+            frameId: c.frameId ? (frameIdMap.get(c.frameId) ?? null) : null,
+            elementId: c.elementId ?? null,
+            elementOrigin: c.elementOrigin ?? null,
+            selector: null,
+            snippet: c.snippet,
+            pageId: c.pageId ?? null,
+            x: c.x ?? null,
+            y: c.y ?? null,
+            fromName: c.from,
+            fromUserId: null,
+            authorKind: c.authorKind ?? null,
+            editedAt: c.editedAt ?? null,
+            text: c.text,
+            at: c.at,
+            forAgent: false,
+            targetAgent: c.targetAgent ?? null,
+            claimedBy: null,
+            claimedAt: null,
+            failedAt: null,
+            failureReason: null,
+            resolvedBy: c.resolvedBy ?? null,
+            resolvedAt: c.resolvedAt ?? null,
+            parentId: c.parentId ? (commentIdMap.get(c.parentId) ?? null) : null,
+          }
+        })
+      }
+
+      const versionRows: (typeof t.frameVersions.$inferInsert)[] = rawVersions.length
+        ? rawVersions.map(({ version, mappedFrameId, raw }) => {
+            const html = remapStoredTargets(rewriteAssetUrls(raw, assetMap), frameIdMap)
+            return {
+              id: nanoid(10),
+              frameId: mappedFrameId,
+              canvasId: newCanvasId,
+              html,
+              width: version.width,
+              height: version.height,
+              savedAt: version.savedAt,
+              savedBy: version.savedBy,
+              savedByKind: version.savedByKind ?? null,
+            }
+          })
+        : []
+
+      preparedCanvases.push({ canvas, stored, folderId, decisionRows, commentRows, versionRows })
     }
 
-    importedCanvases.push({
-      id: newCanvasId,
-      name: canvas.name,
-      ...(folderId ? { folderId } : {}),
-      frameCount: frames.length,
-    })
-  }
-
-  if (manifest.kind === 'workspace' && canPublishLibraries && manifest.workspace?.libraryComponents?.length) {
-    const seen = new Set<string>()
     const libraryValues: (typeof t.libraryComponents.$inferInsert)[] = []
     const publishedByCanvas = new Map<string, LibraryComponent[]>()
-    for (const lib of manifest.workspace.libraryComponents) {
-      const mappedCanvasId = canvasIdMap.get(lib.canvasId)
-      if (!mappedCanvasId) continue
-      const key = `${mappedCanvasId}:${lib.id}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      const remappedNested = lib.nested
-        ? Object.fromEntries(
-            Object.entries(lib.nested).flatMap(([compId, oldCanvasId]) => {
-              const target = canvasIdMap.get(oldCanvasId)
-              return target ? [[compId, target]] : []
-            }),
-          )
-        : undefined
-      const nested = remappedNested && Object.keys(remappedNested).length ? remappedNested : undefined
-      const entry: LibraryComponent = {
-        canvasId: mappedCanvasId,
-        id: lib.id,
-        name: lib.name,
-        description: lib.description,
-        template: rewriteAssetUrls(lib.template, assetMap),
-        css: rewriteAssetUrls(lib.css, assetMap),
-        rawCss: rewriteAssetUrls(lib.rawCss, assetMap),
-        head: lib.head.map((item) => rewriteAssetUrls(item, assetMap)),
-        props: rewritePropsAssets(lib.props, assetMap),
-        slots: lib.slots,
-        ...(lib.code ? { code: lib.code } : {}),
-        ...(nested ? { nested } : {}),
-        rev: lib.rev,
-        publishedAt: lib.publishedAt,
-        publishedBy: lib.publishedBy,
+    if (manifest.kind === 'workspace' && canPublishLibraries && manifest.workspace?.libraryComponents?.length) {
+      const seen = new Set<string>()
+      for (const lib of manifest.workspace.libraryComponents) {
+        const mappedCanvasId = canvasIdMap.get(lib.canvasId)
+        if (!mappedCanvasId) continue
+        const key = `${mappedCanvasId}:${lib.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        const remappedNested = lib.nested
+          ? Object.fromEntries(
+              Object.entries(lib.nested).flatMap(([compId, oldCanvasId]) => {
+                const target = canvasIdMap.get(oldCanvasId)
+                return target ? [[compId, target]] : []
+              }),
+            )
+          : undefined
+        const nested = remappedNested && Object.keys(remappedNested).length ? remappedNested : undefined
+        const entry: LibraryComponent = {
+          canvasId: mappedCanvasId,
+          id: lib.id,
+          name: lib.name,
+          description: lib.description,
+          template: rewriteAssetUrls(lib.template, assetMap),
+          css: rewriteAssetUrls(lib.css, assetMap),
+          rawCss: rewriteAssetUrls(lib.rawCss, assetMap),
+          head: lib.head.map((item) => rewriteAssetUrls(item, assetMap)),
+          props: rewritePropsAssets(lib.props, assetMap),
+          slots: lib.slots,
+          ...(lib.code ? { code: lib.code } : {}),
+          ...(nested ? { nested } : {}),
+          rev: lib.rev,
+          publishedAt: lib.publishedAt,
+          publishedBy: lib.publishedBy,
+        }
+        libraryValues.push({
+          ...entry,
+          code: lib.code ?? null,
+          nested: nested ?? null,
+        })
+        const list = publishedByCanvas.get(mappedCanvasId)
+        if (list) list.push(entry)
+        else publishedByCanvas.set(mappedCanvasId, [entry])
       }
-      libraryValues.push({
-        ...entry,
-        code: lib.code ?? null,
-        nested: nested ?? null,
-      })
-      const list = publishedByCanvas.get(mappedCanvasId)
-      if (list) list.push(entry)
-      else publishedByCanvas.set(mappedCanvasId, [entry])
     }
+
+    for (const { canvas, stored, folderId, decisionRows, commentRows, versionRows } of preparedCanvases) {
+      const backend = placeCanvas(canvas)
+      keep()
+      const copied = await persist.saveCanvasCopy(canvas, stored)
+      backend.begin(canvas.id, copied)
+      store.add(canvas)
+      createdCanvases.set(canvas.id, canvas)
+
+      if (decisionRows.length) await db.insert(t.decisions).values(decisionRows)
+      if (commentRows.length) {
+        await db.insert(t.comments).values(commentRows)
+        commentsImported += commentRows.length
+      }
+      if (versionRows.length) {
+        await db.insert(t.frameVersions).values(versionRows)
+        versionsImported += versionRows.length
+      }
+
+      importedCanvases.push({
+        id: canvas.id,
+        name: canvas.name,
+        ...(folderId ? { folderId } : {}),
+        frameCount: canvas.frames.length,
+      })
+    }
+
     if (libraryValues.length) {
       await db.insert(t.libraryComponents).values(libraryValues).onConflictDoNothing()
       for (const [mappedCanvasId, entries] of publishedByCanvas) {
@@ -1115,6 +1146,20 @@ export async function importDoopArchive(
         setPublication(canvas, entries)
       }
     }
+  } catch (err) {
+    for (const id of [...createdCanvases.keys()].reverse()) {
+      await deleteCanvas(id).catch(() => {})
+    }
+    for (const folder of [...createdFolders].reverse()) {
+      await deleteFolder(folder).catch(() => {})
+    }
+    if (workspaceCreated && targetWorkspaceId) {
+      await db
+        .delete(t.workspaces)
+        .where(eq(t.workspaces.id, targetWorkspaceId))
+        .catch(() => {})
+    }
+    throw err
   }
 
   notifyUsers([user.id], { type: 'canvases' })

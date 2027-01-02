@@ -41,6 +41,8 @@ const { createFolder, foldersIn, setFolderAccess } = await import('../server/wor
 const { addMember } = await import('../server/workspaces/workspaceMembers.ts')
 const { canvasRole } = await import('../server/workspaces/access.ts')
 const { publishedOn } = await import('../server/canvas/components/componentLibrary.ts')
+const { composedHtml } = await import('../server/canvas/frames/frameCompose.ts')
+const { unloadHtml } = await import('../server/canvas/frames/frameHtml.ts')
 const { createImportedWorkspace, getWorkspace } = await import('../server/workspaces/workspaces.ts')
 const { ArchiveAccessError, exportCanvasArchive, exportWorkspaceArchive, importDoopArchive } =
   await import('../server/imports/doopArchive.ts')
@@ -1010,5 +1012,222 @@ describe('doopArchive export and import', () => {
     expect(await db.select({ id: t.canvases.id }).from(t.canvases)).toEqual(beforeCanvases)
     expect(await db.select({ id: t.assets.id }).from(t.assets)).toEqual(beforeAssets)
     expect([...objects.keys()]).toEqual(beforeObjects)
+  })
+
+  it('imports stored frames with components when viewAssetsThrough(composedHtml) is active', async () => {
+    const cssPng = await storeAsset(
+      PNG_1X1,
+      { mime: 'image/png', ext: 'png' },
+      { ownerId: owner.id, uploadedBy: owner.name },
+    )
+    const srcCanvasId = 'stored-src-canvas'
+    const srcFrameId = 'stored-src-frame'
+    const frameHtml = `<i ${DOOP_ATTR.instance}="cmp-stored"></i>`
+    const frame: Frame = {
+      id: srcFrameId,
+      canvasId: srcCanvasId,
+      name: 'Stored Frame',
+      x: 0,
+      y: 0,
+      width: 640,
+      height: 480,
+      html: '',
+      createdAt: 10,
+      updatedAt: 20,
+      updatedBy: owner.name,
+    }
+    unloadHtml(frame)
+    const canvas: Canvas = {
+      id: srcCanvasId,
+      name: 'Stored Component Canvas',
+      ownerId: owner.id,
+      createdAt: 10,
+      updatedAt: 20,
+      components: [
+        {
+          id: 'cmp-stored',
+          name: 'Styled Box',
+          description: 'Uses CSS asset only',
+          template: '<div class="bg"></div>',
+          css: `.bg{background:url(/a/${cssPng.id}.png)}`,
+          rawCss: `.bg{background:url(/a/${cssPng.id}.png)}`,
+          head: [],
+          props: [],
+          slots: [],
+          rev: 1,
+          mainFrameId: null,
+          history: [],
+          createdAt: 10,
+          updatedAt: 20,
+          updatedBy: owner.name,
+        },
+      ],
+      frames: [frame],
+    }
+
+    await persist.saveCanvasCopy(canvas, new Map([[srcFrameId, { html: frameHtml, assets: new Set([cssPng.id]) }]]))
+    store.add(canvas)
+
+    const exported = await exportCanvasArchive(srcCanvasId)
+    expect(exported).toBeDefined()
+    const zip = await JSZip.loadAsync(exported!.zip)
+    const manifest = parseArchiveManifest(JSON.parse(await zip.file('manifest.json')!.async('string')))
+    expect(manifest.canvases[0]!.frames[0]!.stored).toBe(true)
+
+    try {
+      persist.viewAssetsThrough(composedHtml)
+      const imported = await importDoopArchive(exported!.zip, { id: 'stored-importer', name: 'Stored Importer' })
+      expect(imported.canvases).toHaveLength(1)
+      const newCanvas = store.getCanvas(imported.canvases[0]!.id)!
+      const newFrameId = newCanvas.frames[0]!.id
+      const remappedMatch = /\/a\/([A-Za-z0-9_-]+)\.png/.exec(newCanvas.components?.[0]?.css ?? '')
+      expect(remappedMatch).toBeTruthy()
+      const remappedId = remappedMatch![1]!
+      expect(remappedId).not.toBe(cssPng.id)
+
+      const refs = await db.select().from(t.assetRefs).where(eq(t.assetRefs.frameId, newFrameId))
+      expect(refs.map((row) => row.assetId)).toContain(remappedId)
+    } finally {
+      persist.viewAssetsThrough((_id, html) => html)
+    }
+  })
+
+  it('rolls back created canvases and folders when persistence fails mid-import', async () => {
+    const srcOwner = { id: 'rb-src-owner', name: 'RB Src' }
+    const destOwner = { id: 'rb-dest-owner', name: 'RB Dest' }
+
+    const srcWs = await createImportedWorkspace(srcOwner.id, {
+      name: 'Rollback Source',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'allowed',
+    })
+    const parent = await createFolder(srcWs.id, 'RB Parent', null, srcOwner.id)
+    if (parent === 'too_deep') throw new Error('unexpected depth')
+    const child = await createFolder(srcWs.id, 'RB Child', parent.id, srcOwner.id)
+    if (child === 'too_deep') throw new Error('unexpected depth')
+
+    const c1: Canvas = {
+      id: 'rb-src-c1',
+      name: 'RB First',
+      ownerId: srcOwner.id,
+      workspaceId: srcWs.id,
+      folderId: parent.id,
+      createdAt: 10,
+      updatedAt: 20,
+      frames: [
+        {
+          id: 'rb-src-f1',
+          canvasId: 'rb-src-c1',
+          name: 'F1',
+          x: 0,
+          y: 0,
+          width: 300,
+          height: 200,
+          html: '<div>First</div>',
+          createdAt: 10,
+          updatedAt: 20,
+          updatedBy: srcOwner.name,
+        },
+      ],
+    }
+    const c2: Canvas = {
+      id: 'rb-src-c2',
+      name: 'RB Second',
+      ownerId: srcOwner.id,
+      workspaceId: srcWs.id,
+      folderId: child.id,
+      createdAt: 11,
+      updatedAt: 21,
+      frames: [
+        {
+          id: 'rb-src-f2',
+          canvasId: 'rb-src-c2',
+          name: 'F2',
+          x: 0,
+          y: 0,
+          width: 300,
+          height: 200,
+          html: '<div>Second</div>',
+          createdAt: 11,
+          updatedAt: 21,
+          updatedBy: srcOwner.name,
+        },
+      ],
+    }
+    await persist.saveCanvasCopy(c1, new Map())
+    await persist.saveCanvasCopy(c2, new Map())
+    store.add(c1)
+    store.add(c2)
+    await db.insert(t.decisions).values({
+      id: 'rb-dec-1',
+      canvasId: c2.id,
+      text: 'Trigger failure on second canvas',
+      source: 'chat',
+      frameId: 'rb-src-f2',
+      fromName: srcOwner.name,
+      at: 30,
+    })
+
+    const exported = await exportWorkspaceArchive(srcWs.id, srcOwner.id)
+    expect(exported).toBeDefined()
+
+    const destWs = await createImportedWorkspace(destOwner.id, {
+      name: 'Rollback Dest',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'allowed',
+    })
+    const existingFolder = await createFolder(destWs.id, 'Keep Folder', null, destOwner.id)
+    if (existingFolder === 'too_deep') throw new Error('unexpected depth')
+    const existingCanvas: Canvas = {
+      id: 'rb-keep-c1',
+      name: 'Keep Canvas',
+      ownerId: destOwner.id,
+      workspaceId: destWs.id,
+      folderId: existingFolder.id,
+      createdAt: 10,
+      updatedAt: 20,
+      frames: [],
+    }
+    await persist.saveCanvasCopy(existingCanvas, new Map())
+    store.add(existingCanvas)
+
+    const beforeCanvases = await db
+      .select({ id: t.canvases.id })
+      .from(t.canvases)
+      .where(eq(t.canvases.workspaceId, destWs.id))
+    const beforeFolders = await db
+      .select({ id: t.folders.id })
+      .from(t.folders)
+      .where(eq(t.folders.workspaceId, destWs.id))
+    const beforeDecisions = await db.select({ id: t.decisions.id }).from(t.decisions)
+
+    const origInsert = db.insert.bind(db)
+    const insertSpy = vi.spyOn(db, 'insert').mockImplementation((table: Parameters<typeof db.insert>[0]) => {
+      if (table === t.decisions) throw new Error('simulated decision write failure')
+      return origInsert(table)
+    })
+    try {
+      await expect(
+        importDoopArchive(exported!.zip, destOwner, { workspaceId: destWs.id, mergeWorkspace: true }),
+      ).rejects.toThrow('simulated decision write failure')
+    } finally {
+      insertSpy.mockRestore()
+    }
+
+    expect(
+      await db.select({ id: t.canvases.id }).from(t.canvases).where(eq(t.canvases.workspaceId, destWs.id)),
+    ).toEqual(beforeCanvases)
+    expect(await db.select({ id: t.folders.id }).from(t.folders).where(eq(t.folders.workspaceId, destWs.id))).toEqual(
+      beforeFolders,
+    )
+    expect(await db.select({ id: t.decisions.id }).from(t.decisions)).toEqual(beforeDecisions)
+    const liveDestCanvases = [...store.canvases.values()].filter((c) => c.workspaceId === destWs.id).map((c) => c.id)
+    expect(liveDestCanvases).toEqual([existingCanvas.id])
   })
 })

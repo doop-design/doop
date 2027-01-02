@@ -46,11 +46,12 @@ const assetsShown = (canvasId: string, html: string) => extractAssetIds(assetVie
 export function assetsNamed(
   canvasId: string,
   { source, defs }: { source: string; defs: readonly ComponentDef[] },
+  view: (html: string) => string = (html) => assetView(canvasId, html),
 ): Set<string> {
   const markup = defs.map(
     ({ id, template, props }) => `<i ${DOOP_ATTR.instance}="${id}"></i>${template}${JSON.stringify(props)}`,
   )
-  return assetsShown(canvasId, [source, ...markup].join('\n'))
+  return extractAssetIds(view([source, ...markup].join('\n')))
 }
 
 /** Make a frame's `asset_refs` those of this HTML, the frame as it renders. They are recomputed whole
