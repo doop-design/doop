@@ -151,6 +151,7 @@ rl.once('line', () => {
       NO_PROXY: process.env.NO_PROXY,
       no_proxy: process.env.no_proxy,
       NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
+      NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY,
     }),
   );
   process.exit(0);
@@ -163,6 +164,7 @@ rl.once('line', () => {
     stubEnv('NO_PROXY', 'internal.example')
     stubEnv('no_proxy', undefined)
     stubEnv('NODE_EXTRA_CA_CERTS', '/etc/ssl/custom-ca.pem')
+    stubEnv('NODE_USE_ENV_PROXY', '1')
 
     const pending = await startAntigravityCliLogin(home, { executable: script, args: [] })
     await pending.complete('ok-code')
@@ -170,6 +172,7 @@ rl.once('line', () => {
     expect(recorded.HTTPS_PROXY).toBe('http://proxy.internal:8443')
     expect(recorded.http_proxy).toBe('http://proxy.internal:8080')
     expect(recorded.NODE_EXTRA_CA_CERTS).toBe('/etc/ssl/custom-ca.pem')
+    expect(recorded.NODE_USE_ENV_PROXY).toBe('1')
     expect(recorded.NO_PROXY?.split(',')).toEqual(['internal.example', '127.0.0.1', 'localhost'])
     expect(recorded.no_proxy?.split(',')).toEqual(['internal.example', '127.0.0.1', 'localhost'])
   })

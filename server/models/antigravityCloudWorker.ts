@@ -77,6 +77,7 @@ const FORWARDED_NET_ENV = [
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
   'NODE_EXTRA_CA_CERTS',
+  'NODE_USE_ENV_PROXY',
 ] as const
 
 function withLocalNoProxy(value: string | undefined): string {
