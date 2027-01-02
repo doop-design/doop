@@ -92,6 +92,8 @@ export type CreateFrameCommand = {
   uploaderId?: string
   /** The surface determines which inline data the host must reject. */
   inline?: Surface
+  /** Webpage imports drop unextractable third-party base64 after uploading supported assets. */
+  stripUnextractableInline?: true
 }
 
 export type WriteFrameCommand = {
@@ -735,12 +737,17 @@ function prepareFrameWrite(canvasId: string, command: CreateFrameCommand | Write
     return Promise.resolve(answered(canvasId, command, saveBrowserFrame(canvasId, frame, command), {}))
   const html = command.type === 'create-frame' ? command.input.html : command.patch.html
   if (!html || (command.type === 'write-frame' && !frame)) return
-  const assets = frameAssets(canvasId, html, () => (frame ? storedHtmlOf(frame) : ''), { keep: command.browser })
+  const assets = frameAssets(canvasId, html, () => (frame ? storedHtmlOf(frame) : ''), {
+    keep: command.browser,
+    stripUnextractable: command.type === 'create-frame' && command.stripUnextractableInline,
+  })
   if (!assets) return
   const save = () => assets.save(command.actor.name, command.uploaderId)
   if (command.type === 'create-frame') {
     const input = { ...command.input, html: assets.html }
-    return save().then(() => dispatch(canvasId, { ...command, input, inline: undefined }))
+    return save().then(() =>
+      dispatch(canvasId, { ...command, input, inline: undefined, stripUnextractableInline: undefined }),
+    )
   }
   const patch = { ...command.patch, html: assets.html }
   // Do not let an upload overwrite an intervening edit.

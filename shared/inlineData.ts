@@ -22,8 +22,13 @@ export const EMBEDDED = 'embedded/base64'
 /** Use a high threshold to avoid classifying ordinary identifiers and integrity hashes as files. */
 export const EMBEDDED_MIN_LENGTH = 4096
 
-const DATA_URI =
-  /data:\s*([a-z0-9.+_-]+\/[a-z0-9.+_-]+)?(?:;\s*[a-z0-9_-]+(?:=(?:"[^"]*"|'[^']*'|[^;,"'()\s]*))?)*;\s*base64\s*,([a-z0-9+/=_-]*)/gi
+const SEMI = String.raw`(?:;|\\(?:0{0,4}3b(?:[\t\n\f\r ]|(?![0-9a-f]))|00003b[\t\n\f\r ]?|;)|&#(?:59|x0*3b);)`
+const COMMA = String.raw`(?:,|\\(?:0{0,4}2c(?:[\t\n\f\r ]|(?![0-9a-f]))|00002c[\t\n\f\r ]?|,)|&#(?:44|x0*2c);)`
+const HAS_BASE64_DATA = new RegExp(`${SEMI}\\s*base64\\s*${COMMA}`, 'i')
+const DATA_URI = new RegExp(
+  String.raw`data:\s*([a-z0-9.+_-]+\/[a-z0-9.+_-]+)?(?:${SEMI}\s*[a-z0-9_-]+(?:=(?:"[^"]*"|'[^']*'|[^;,"'()\s\\]*))?)*${SEMI}\s*base64\s*${COMMA}([a-z0-9+/=_-]*)`,
+  'gi',
+)
 const DESCRIPTOR = /\s+(?:\d+w|(?:\d+\.)?\d+x)\s*(?=,|["'&])/iy
 
 // Inline styles can spell a quote as &quot;, &apos; or a numeric entity.
@@ -34,7 +39,7 @@ const QUOTE_LENGTH = 6
  * CSS and HTML values can contain wrapped base64. An unquoted src ends at
  * whitespace, even if the following attribute looks like more base64. */
 function* dataUris(text: string) {
-  if (!/;\s*base64\s*,/i.test(text)) return
+  if (!HAS_BASE64_DATA.test(text)) return
   const pattern = new RegExp(DATA_URI)
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const start = match.index
@@ -159,7 +164,7 @@ interface Base64Run {
 /** Every run of at least `EMBEDDED_MIN_LENGTH` base64 characters. One pass over the text: a
  *  pattern with a minimum length walks each shorter run again from every one of its
  *  characters. */
-function base64Runs(text: string): Base64Run[] {
+export function base64Runs(text: string): Base64Run[] {
   const runs: Base64Run[] = []
   let at = 0
   while (at < text.length) {

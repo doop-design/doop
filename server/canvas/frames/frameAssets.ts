@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { base64DataUris, newInlineData } from '../../../shared/inlineData.ts'
+import { base64DataUris, base64Runs, EMBEDDED_MIN_LENGTH, newInlineData } from '../../../shared/inlineData.ts'
 import { MAX_FONT_BYTES } from '../../../shared/fonts.ts'
 import { imageType, MAX_ASSET_BYTES, storeInlineAssets, type AssetMeta } from '../../assets/assets.ts'
 import { env } from '../../env.ts'
@@ -36,18 +36,30 @@ function inlineFile(canvasId: string, mime: string, payload: string) {
   return { asset: { ...type, id, size: buf.length }, buf }
 }
 
+function stripEmbeddedBase64Runs(html: string): string {
+  if (html.length < EMBEDDED_MIN_LENGTH) return html
+  const runs = base64Runs(html)
+  if (!runs.length) return html
+  const parts: string[] = []
+  let at = 0
+  for (const run of runs) {
+    parts.push(html.slice(at, run.start))
+    at = run.end
+  }
+  return parts.join('') + html.slice(at)
+}
+
 /** Resolve URLs before uploading anything. Design Sync compares this form
  * with the last snapshot, even after a restart. An asset URL grants public
  * access, so the ID must be unguessable and specific to this canvas.
  *
- * `keep` is for a document a person's editor sends: what no asset can be made of stays in it,
- * where any other write is refused. Undo sends back what a frame held before an edit or a
- * delete, and nothing here can tell that from new data: refusing it loses their work. */
+ * `keep` retains unextractable data for human editor saves (e.g. undo).
+ * `stripUnextractable` drops it on webpage imports so third-party sites still import. */
 export function frameAssets(
   canvasId: string,
   html: string,
   held: string | (() => string) = '',
-  { keep = false }: { keep?: boolean } = {},
+  { keep = false, stripUnextractable = false }: { keep?: boolean; stripUnextractable?: boolean } = {},
 ) {
   const files = new Map<string, { asset: AssetMeta; buf: Buffer }>()
   const urls = new Map<string, string>()
@@ -63,14 +75,24 @@ export function frameAssets(
       const file = delimited ? inlineFile(canvasId, mime, payload) : undefined
       if (!file) {
         if (keep) continue
+        if (stripUnextractable) {
+          parts.push(html.slice(at, start))
+          at = end
+          continue
+        }
         throw new WriteRefusedError(INLINE_REFUSAL)
       }
       const { id, ext } = file.asset
-      files.set(id, file)
-      if (files.size > MAX_FILES) {
+      if (!files.has(id) && files.size >= MAX_FILES) {
         if (keep) return
+        if (stripUnextractable) {
+          parts.push(html.slice(at, start))
+          at = end
+          continue
+        }
         throw new WriteRefusedError(`A frame can import at most ${MAX_FILES} different inline files at once.`)
       }
+      files.set(id, file)
       // A captured page can have a <base> pointing at a different site.
       url = `${env.BETTER_AUTH_URL}/a/${id}.${ext}`
       urls.set(uri, url)
@@ -78,11 +100,13 @@ export function frameAssets(
     parts.push(html.slice(at, start), url)
     at = end
   }
-  const rewritten = at ? parts.join('') + html.slice(at) : html
+  let rewritten = at ? parts.join('') + html.slice(at) : html
+  if (stripUnextractable) rewritten = stripEmbeddedBase64Runs(rewritten)
   if (!keep && newInlineData(rewritten, existing).length) throw new WriteRefusedError(INLINE_REFUSAL)
-  if (!files.size) return
+  if (!files.size && rewritten === html) return
   return {
     html: rewritten,
-    save: (uploadedBy: string, ownerId?: string) => storeInlineAssets(files, { canvasId, uploadedBy, ownerId }),
+    save: (uploadedBy: string, ownerId?: string) =>
+      files.size ? storeInlineAssets(files, { canvasId, uploadedBy, ownerId }) : Promise.resolve(),
   }
 }

@@ -96,6 +96,35 @@ describe('an import that writes inside a request or a tool call', () => {
     expect(frame).toMatchObject({ name: 'Captured', width: 800, height: 600 })
     expect(sent.map((message) => message.type)).toContain('frame:created')
   })
+
+  it('extracts CSS-escaped inline PNGs and strips unextractable base64 during webpage import only', async () => {
+    const validPngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64')
+    const blob = 'H4sI' + 'Ab3+/9zQ'.repeat(650)
+    const dirtyHtml =
+      `<html><head><style>.icon{background-image:url('data:image/png\\3b base64,${validPngB64}')}` +
+      `@font-face{src:url('data:application/vnd.ms-fontobject;base64,AAAA')}</style></head>` +
+      `<body data-blob="${blob}"><link rel="icon" href="data:image/x-icon;base64,AAABAAE="></body></html>`
+    const upload = vi.spyOn(await import('../server/assets/assets.ts'), 'storeInlineAssets').mockResolvedValue()
+    const prev = captured.page
+    captured.page = { title: 'Bitrix page', width: 1280, height: 800, html: dirtyHtml }
+    try {
+      await expect(
+        runCanvasWrite(canvasId, { type: 'create-frame', input: { name: 'Raw', html: dirtyHtml }, actor: person }),
+      ).rejects.toThrow(/base64/)
+
+      const request = openTransaction()
+      const { frame } = await request.run(() =>
+        createImportedWebpageFrame({ canvasId, url: 'https://ekosmotr.ru/', actor: person }),
+      )
+      await request.commit()
+      expect(upload).toHaveBeenCalledOnce()
+      expect(frame?.html).toMatch(/\/a\/[\w-]+\.png'/)
+      expect(frame?.html).not.toContain('base64')
+      expect(frame?.html).not.toContain(blob)
+    } finally {
+      captured.page = prev
+    }
+  })
 })
 
 describe('an import that lands frame after frame in the background', () => {

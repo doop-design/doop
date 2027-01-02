@@ -35,6 +35,7 @@ vi.mock('../server/assets/fonts.ts', async (importOriginal) => {
 })
 
 const { inlineDataRefusal } = await import('../server/canvas/frames/inlineData.ts')
+const { frameAssets, INLINE_REFUSAL } = await import('../server/canvas/frames/frameAssets.ts')
 const { newInlineData } = await import('../shared/inlineData.ts')
 const actions = await import('../server/canvas/actions.ts')
 const { store } = await import('../server/canvas/store.ts')
@@ -80,6 +81,45 @@ describe('newInlineData', () => {
       BBBB'>`
     expect(newInlineData(html)).toMatchObject([{ mime: 'image/png' }])
     expect(newInlineData(html.replace('BBBB', 'CCCC'), html)).toHaveLength(1)
+  })
+
+  it('recognizes CSS-escaped and HTML-entity delimiters without matching longer hex escapes', () => {
+    expect(newInlineData(`background-image:url('data:image/png\\3b base64,AAAA')`)).toEqual([
+      { mime: 'image/png', bytes: 3 },
+    ])
+    expect(newInlineData(`background-image:url('data:image/png\\00003b base64,AAAA')`)).toEqual([
+      { mime: 'image/png', bytes: 3 },
+    ])
+    expect(newInlineData(`background-image:url('data:image/png\\;base64,AAAA')`)).toEqual([
+      { mime: 'image/png', bytes: 3 },
+    ])
+    expect(newInlineData(`background-image:url('data:image/png\\3b base64\\2c AAAA')`)).toEqual([
+      { mime: 'image/png', bytes: 3 },
+    ])
+    expect(newInlineData(`<img src="data:image/png&#59;base64,AAAA">`)).toEqual([{ mime: 'image/png', bytes: 3 }])
+    expect(newInlineData(`<img src="data:image/png&#x3b;base64,AAAA">`)).toEqual([{ mime: 'image/png', bytes: 3 }])
+    expect(newInlineData(`background-image:url('data:image/png\\3bbbase64,AAAA')`)).toEqual([])
+  })
+
+  it('extracts CSS-escaped PNG URIs and strips unextractable inline data only when enabled', () => {
+    const validPngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64')
+    const svgB64 = Buffer.from('\uFEFF<!-- icon --><svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64')
+    const blob = 'H4sI' + 'Ab3+/9zQ'.repeat(650)
+    const html =
+      `<style>.a{background-image:url('data:image/png\\3b base64,${validPngB64}')}</style>` +
+      `<img src="data:image/svg+xml;base64,${svgB64}">` +
+      `<link rel="icon" href="data:image/x-icon;base64,AAABAAE=">` +
+      `<style>@font-face{src:url('data:application/vnd.ms-fontobject;base64,AAAA')}</style>` +
+      `<div data-blob="${blob}"></div>`
+
+    expect(() => frameAssets('c1', html)).toThrow(INLINE_REFUSAL)
+    const cleaned = frameAssets('c1', html, '', { stripUnextractable: true })
+    expect(cleaned).toBeDefined()
+    expect(cleaned!.html).toMatch(/\/a\/[\w-]+\.png'/)
+    expect(cleaned!.html).toMatch(/\/a\/[\w-]+\.svg"/)
+    expect(cleaned!.html).not.toContain('base64')
+    expect(cleaned!.html).not.toContain(blob)
+    expect(newInlineData(cleaned!.html)).toEqual([])
   })
 })
 

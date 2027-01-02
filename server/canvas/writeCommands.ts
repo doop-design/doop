@@ -50,8 +50,9 @@ export function documentCommandOf({ actor, ...command }: DocumentWrite): FrameHt
   if (command.type === 'edit-frame-html' || command.type === 'edit-element') return { ...command, ...writer }
   const { browser: keepInline, uploaderId: _uploaderId, ...rest } = command
   if (rest.type === 'write-frame') return { ...rest, ...writer, keepInline }
-  const { id = nanoid(10), ...input } = rest.input
-  return { ...rest, ...writer, frameId: id, input, keepInline }
+  const { stripUnextractableInline: _strip, ...createRest } = rest
+  const { id = nanoid(10), ...input } = createRest.input
+  return { ...createRest, ...writer, frameId: id, input, keepInline }
 }
 
 /** The commands about a frame's details. */
