@@ -9,6 +9,7 @@ import {
   downloadFrameExports,
   downloadFramesPdf,
   downloadFramesPrintPdf,
+  saveCanvasArchive,
   type PrintPdfOptions,
 } from '../lib/frameExport'
 import { DEFAULT_BLEED_MM } from '../../shared/printSizes'
@@ -59,11 +60,15 @@ function checklistCopy(t: Translate, destination: string, count: number, target?
  * reading order. An integration can open its own dialog immediately.
  */
 export function ExportModal({
+  canvasId,
+  canvasName,
   frames,
   initialSelection,
   readOnly = true,
   onClose,
 }: {
+  canvasId?: string
+  canvasName?: string
   /** every frame on the current page, in layer order */
   frames: Frame[]
   /** frame ids checked when the modal opens; empty checks them all */
@@ -94,6 +99,9 @@ export function ExportModal({
   const [colorSaveError, setColorSaveError] = useState(false)
   const [waitingForColors, setWaitingForColors] = useState(false)
   const [print, setPrint] = useState<PrintPdfOptions>({ bleedMm: DEFAULT_BLEED_MM, cropMarks: true, pdfx: 'x4' })
+  const [includeComments, setIncludeComments] = useState(true)
+  const [includeVersions, setIncludeVersions] = useState(true)
+  const [exportingArchive, setExportingArchive] = useState(false)
   const pdfLimit = paged ? MAX_PDF_FRAMES : undefined
   const {
     selected,
@@ -168,12 +176,29 @@ export function ExportModal({
     navigate('/integrations')
   }
 
-  if (!frames.length) {
+  async function runArchiveExport() {
+    const id = canvasId ?? frames[0]?.canvasId
+    if (!id || exportingArchive) return
+    setExportingArchive(true)
+    const ok = await saveCanvasArchive(id, canvasName || 'canvas', {
+      comments: includeComments,
+      versions: includeVersions,
+    })
+    setExportingArchive(false)
+    if (ok) onClose()
+  }
+
+  if (!frames.length && destination !== 'doop-archive') {
     return (
       <Modal size="sm" onClose={onClose}>
         <ModalTitle>{t('panels.exportNothing')}</ModalTitle>
         <ModalLede>{t('panels.exportNothingLede')}</ModalLede>
         <ModalActions>
+          {canvasId && (
+            <Button variant="primary" onClick={() => setDestination('doop-archive')}>
+              {t('panels.exportArchiveEmptyAction')}
+            </Button>
+          )}
           <Button variant="ghost" onClick={onClose}>
             {t('common.close')}
           </Button>
@@ -203,9 +228,53 @@ export function ExportModal({
             blurb: t('panels.exportPrintSourceBlurb'),
             icon: <AppIcon brand="pdf" />,
           },
+          ...(canvasId || frames[0]?.canvasId
+            ? [
+                {
+                  id: 'doop-archive',
+                  title: t('panels.exportArchiveSource'),
+                  blurb: t('panels.exportArchiveSourceBlurb'),
+                  icon: <AppIcon brand="doop-archive" />,
+                },
+              ]
+            : []),
           ...targets.filter((item) => !item.first),
         ]}
       />
+    )
+  } else if (destination === 'doop-archive') {
+    body = (
+      <>
+        <ImportStepHeader
+          icon={<AppIcon brand="doop-archive" size={40} />}
+          title={t('panels.exportArchiveTitle')}
+          lede={t('panels.exportArchiveLede')}
+        />
+        <div className="mt-5 grid gap-3 rounded-panel bg-surface p-4 shadow-ring">
+          <label className="flex cursor-pointer items-center gap-2.5 text-copy text-ink">
+            <Checkbox
+              checked={includeComments}
+              disabled={exportingArchive}
+              onChange={(event) => setIncludeComments(event.target.checked)}
+            />
+            {t('panels.exportArchiveIncludeComments')}
+          </label>
+          <label className="flex cursor-pointer items-center gap-2.5 text-copy text-ink">
+            <Checkbox
+              checked={includeVersions}
+              disabled={exportingArchive}
+              onChange={(event) => setIncludeVersions(event.target.checked)}
+            />
+            {t('panels.exportArchiveIncludeVersions')}
+          </label>
+        </div>
+        <p className="mt-2.5 px-0.5 text-caption text-ink-faint">{t('panels.exportArchiveHint')}</p>
+        <ImportStepFooter backDisabled={exportingArchive} onBack={() => setDestination(null)}>
+          <Button variant="primary" disabled={exportingArchive} onClick={() => void runArchiveExport()}>
+            {exportingArchive ? t('home.exportingArchive') : t('panels.exportArchiveAction')}
+          </Button>
+        </ImportStepFooter>
+      </>
     )
   } else if (target?.connectStep) {
     body = target.connectStep(() => setDestination(null), openIntegrations)

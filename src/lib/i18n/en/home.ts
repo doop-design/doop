@@ -191,4 +191,13 @@ export const home = {
   moveCanvas: 'Move canvas',
   moveFailed: 'Couldn’t move the canvas',
   deleteFailed: 'Couldn’t delete the canvas',
+  exportArchive: 'Export backup (.doop.zip)',
+  exportingArchive: 'Preparing backup…',
+  archiveExported: 'Backup downloaded',
+  archiveExportFailed: 'Couldn’t export backup',
+  exportWorkspace: 'Export (.doop.zip)',
+  exportingWorkspace: 'Exporting…',
+  archiveCanvasImported: 'Imported “{name}”',
+  archiveWorkspaceImported: 'Imported workspace “{name}”',
+  archiveImportedWarnings: '{message} ({count} warnings)',
 } as const

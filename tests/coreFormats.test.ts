@@ -9,7 +9,13 @@ vi.mock('../src/integrations/optionalFormats', () => ({ optionalFormats: [] }))
 vi.mock('../src/integrations/optionalMessages', () => ({ en: {}, ptBR: {}, zhCN: {}, ru: {} }))
 
 it('offers the standard sources and handles ordinary drops with no extra integrations', () => {
-  expect(importSources().map((source) => source.id)).toEqual(['website', 'storybook', 'liveapp', 'github'])
+  expect(importSources().map((source) => source.id)).toEqual([
+    'website',
+    'doop-archive',
+    'storybook',
+    'liveapp',
+    'github',
+  ])
   const pdf = new File([], 'page.pdf', { type: 'application/pdf' })
   const svg = new File([], 'vector.svg', { type: 'image/svg+xml' })
   expect(splitIncoming([pdf, svg])).toEqual({ images: [], pdfs: [pdf], vectors: [svg], markup: null })

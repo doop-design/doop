@@ -1,6 +1,16 @@
 import { useId, type JSX } from 'react'
 import { cn } from '@/lib/utils'
-import { CodeIcon, ImageIcon, PdfIcon, PuzzleIcon, RadioTowerIcon, ServerIcon, VectorIcon, WebIcon } from './icons'
+import {
+  CodeIcon,
+  DownloadIcon,
+  ImageIcon,
+  PdfIcon,
+  PuzzleIcon,
+  RadioTowerIcon,
+  ServerIcon,
+  VectorIcon,
+  WebIcon,
+} from './icons'
 import canvaLogo from './brand/canva.svg'
 import linearLogo from './brand/linear.svg'
 import linearArt from './brand/app/linear.svg'
@@ -384,6 +394,7 @@ export type AppIconBrand =
   | 'jpg'
   | 'svg'
   | 'html'
+  | 'doop-archive'
 
 /* the tile's light: a hairline edge, a highlight along the top, a soft drop */
 const APP_TILE_SHADOW =
@@ -517,6 +528,7 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
   jpg: { tile: '#0891b2', art: chromeGlyph(ImageIcon) },
   svg: { tile: '#d97706', art: chromeGlyph(VectorIcon) },
   html: { tile: '#2563eb', art: chromeGlyph(CodeIcon) },
+  'doop-archive': { tile: '#18181b', art: chromeGlyph(DownloadIcon) },
   /* Slack's four colors, one per quadrant of the mark */
   slack: {
     tile: '#fff',

@@ -203,4 +203,11 @@ export const workspace: Catalog['workspace'] = {
   cursorHelpMiddle: 'e adicione um servidor MCP personalizado. Mescle a entrada',
   cursorHelpAfter:
     'na sua configuração MCP, mantendo os servidores existentes. Se o Doop já estiver conectado por um plugin, use essa conexão.',
+  backupTitle: 'Backup e migração',
+  backupDescription:
+    'Exporte todos os canvases, pastas, bibliotecas de componentes, fontes personalizadas e ativos deste workspace como um arquivo .doop.zip portátil para backup ou migração para outro servidor Doop.',
+  backupAction: 'Baixar workspace (.doop.zip)',
+  backupExporting: 'Preparando arquivo do workspace…',
+  backupExported: 'Arquivo do workspace baixado',
+  backupFailed: 'Não foi possível exportar o workspace',
 }

@@ -194,4 +194,13 @@ export const home: Catalog['home'] = {
   moveCanvas: 'Mover canvas',
   moveFailed: 'Não foi possível mover o canvas',
   deleteFailed: 'Não foi possível excluir o canvas',
+  exportArchive: 'Exportar backup (.doop.zip)',
+  exportingArchive: 'Preparando backup…',
+  archiveExported: 'Backup baixado',
+  archiveExportFailed: 'Não foi possível exportar o backup',
+  exportWorkspace: 'Exportar (.doop.zip)',
+  exportingWorkspace: 'Exportando…',
+  archiveCanvasImported: '“{name}” importado',
+  archiveWorkspaceImported: 'Workspace “{name}” importado',
+  archiveImportedWarnings: '{message} ({count} avisos)',
 }

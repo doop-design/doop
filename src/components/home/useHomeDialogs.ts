@@ -6,6 +6,7 @@ import type { CanvasMeta, ClientCanvas } from '../../../shared/types'
 interface OpenDialogs {
   connect: boolean
   import: boolean
+  importArchive: boolean
   createWorkspace: boolean
   /** the upgrade wall, aimed at one workspace, with what they were doing */
   upgrade: { workspaceId: string; reason?: string } | null
@@ -29,6 +30,7 @@ export interface HomeDialogsState {
 const fromUrl = (): OpenDialogs => ({
   connect: false,
   import: false,
+  importArchive: false,
   createWorkspace: new URLSearchParams(location.search).get('workspace') === 'new',
   upgrade: null,
   share: null,

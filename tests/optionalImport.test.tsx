@@ -48,7 +48,14 @@ afterEach(() => {
 
 it('lists a file reader without requiring an integration settings card', () => {
   const sources = importSources()
-  expect(sources.map((source) => source.id)).toEqual(['website', 'storybook', 'example', 'liveapp', 'github'])
+  expect(sources.map((source) => source.id)).toEqual([
+    'website',
+    'doop-archive',
+    'storybook',
+    'example',
+    'liveapp',
+    'github',
+  ])
   expect(sources.find((source) => source.id === 'example')?.blurb).toBe('Example file')
 })
 

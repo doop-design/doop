@@ -161,4 +161,13 @@ export const home: Catalog['home'] = {
   moveCanvas: 'Переместить холст',
   moveFailed: 'Не удалось переместить холст',
   deleteFailed: 'Не удалось удалить холст',
+  exportArchive: 'Экспортировать резервную копию (.doop.zip)',
+  exportingArchive: 'Подготовка архива…',
+  archiveExported: 'Архив скачан',
+  archiveExportFailed: 'Не удалось экспортировать архив',
+  exportWorkspace: 'Экспорт (.doop.zip)',
+  exportingWorkspace: 'Экспорт…',
+  archiveCanvasImported: 'Импортирован холст «{name}»',
+  archiveWorkspaceImported: 'Импортировано пространство «{name}»',
+  archiveImportedWarnings: '{message} (предупреждений: {count})',
 }

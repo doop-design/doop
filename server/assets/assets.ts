@@ -148,12 +148,12 @@ export async function createAsset(
   return storeAsset(buf, type, meta)
 }
 
-type Upload = { canvasId?: string; ownerId?: string; uploadedBy: string }
+type Upload = { id?: string; canvasId?: string; ownerId?: string; uploadedBy: string }
 
 /** Store bytes whose type the caller has already established (images via
  *  createAsset, fonts via server/assets/fonts.ts) under a fresh /a/ id. */
 export async function storeAsset(buf: Buffer, type: { mime: string; ext: string }, meta: Upload): Promise<AssetMeta> {
-  const asset = { id: nanoid(10), mime: type.mime, ext: type.ext, size: buf.length }
+  const asset = { id: meta.id ?? nanoid(10), mime: type.mime, ext: type.ext, size: buf.length }
   await writeAsset(buf, asset, meta)
   return asset
 }

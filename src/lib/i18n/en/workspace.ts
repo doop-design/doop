@@ -204,4 +204,11 @@ export const workspace = {
   cursorHelpMiddle: 'panel and add a custom MCP server. Merge this',
   cursorHelpAfter:
     'entry into your MCP configuration, keeping any existing servers. If Doop is already connected through a plugin, use that connection.',
+  backupTitle: 'Backup & migration',
+  backupDescription:
+    'Export every canvas, folder, component library, custom font and asset in this workspace as a portable .doop.zip archive for backup or moving to another Doop server.',
+  backupAction: 'Download workspace (.doop.zip)',
+  backupExporting: 'Preparing workspace archive…',
+  backupExported: 'Workspace archive downloaded',
+  backupFailed: 'Couldn’t export the workspace',
 } as const

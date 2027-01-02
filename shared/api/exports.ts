@@ -36,4 +36,20 @@ export const exportRoutes = {
     }),
     answer: sent('application/pdf'),
   },
+  /** a portable `.doop.zip` archive of a whole canvas */
+  'GET /api/canvases/:id/export.doop.zip': {
+    query: z.object({
+      comments: orIgnored(z.enum(['0', '1'])),
+      versions: orIgnored(z.enum(['0', '1'])),
+    }),
+    answer: sent('application/zip'),
+  },
+  /** a portable `.doop.zip` archive of a whole workspace */
+  'GET /api/workspaces/:id/export.doop.zip': {
+    query: z.object({
+      comments: orIgnored(z.enum(['0', '1'])),
+      versions: orIgnored(z.enum(['0', '1'])),
+    }),
+    answer: sent('application/zip'),
+  },
 } satisfies RouteTable

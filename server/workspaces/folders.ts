@@ -158,6 +158,7 @@ export async function createFolder(
   name: string,
   parentId: string | null,
   by: string,
+  access: FolderAccess = 'edit',
 ): Promise<FolderRecord | 'too_deep'> {
   const now = Date.now()
   const folder: FolderRecord = {
@@ -165,7 +166,7 @@ export async function createFolder(
     workspaceId,
     parentId,
     name,
-    access: 'edit',
+    access: parentId ? 'edit' : access,
     createdBy: by,
     createdAt: now,
     updatedAt: now,

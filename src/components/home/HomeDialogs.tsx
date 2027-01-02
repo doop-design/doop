@@ -10,11 +10,13 @@ import { scopeParts } from '../AppRail'
 import { ConnectModal } from '../ConnectModal'
 import { FolderNameModal, FolderShareModal, MoveToFolderModal } from '../FolderModals'
 import { SourcePicker } from '../ImportSources'
+import { DoopArchiveSection } from '../import/DoopArchiveSection'
 import { importSources } from '../importSourceList'
 import { ShareModal } from '../ShareModal'
 import { ConfirmDialog } from '../ui/alert-dialog'
 import { Modal } from '../ui/modal'
 import { CreateWorkspaceModal, MoveCanvasModal, UpgradeModal } from '../WorkspaceModals'
+import { openCanvas } from './openCanvas'
 import { RenameCanvasModal } from './RenameCanvasModal'
 import type { HomeDialogsState } from './useHomeDialogs'
 
@@ -75,6 +77,33 @@ export function HomeDialogs({
       {open.import && (
         <Modal size="lg" showClose onClose={() => show({ import: false })}>
           <SourcePicker sources={importSources()} onPick={onImport} />
+        </Modal>
+      )}
+      {open.importArchive && (
+        <Modal size="lg" showClose onClose={() => show({ importArchive: false })}>
+          <DoopArchiveSection
+            workspaceId={scopeParts(scope).workspaceId}
+            folderId={scopeParts(scope).folderId}
+            onBack={() => show({ importArchive: false, import: true })}
+            onPaywall={(workspaceId) =>
+              show({ importArchive: false, upgrade: { workspaceId, reason: t('home.reasonAddCanvas') } })
+            }
+            onImported={(result) => {
+              show({ importArchive: false })
+              void client.invalidateQueries()
+              const base =
+                result.kind === 'workspace' && result.workspace
+                  ? t('home.archiveWorkspaceImported', { name: result.workspace.name })
+                  : t('home.archiveCanvasImported', { name: result.canvases[0]?.name ?? 'canvas' })
+              showToast(
+                result.warnings.length
+                  ? t('home.archiveImportedWarnings', { message: base, count: result.warnings.length })
+                  : base,
+              )
+              if (result.kind === 'workspace' && result.workspace) setScope(`ws:${result.workspace.id}`)
+              else if (result.canvases[0]) openCanvas(result.canvases[0].id, result.canvases[0].name)
+            }}
+          />
         </Modal>
       )}
       {open.share && (

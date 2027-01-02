@@ -28,6 +28,7 @@ import { Toast } from '../components/ui/toast'
 import { useOnboardingAsk } from '../hooks/use-onboarding'
 import { useUrlParam } from '../hooks/use-url-param'
 import { api, errorMessage } from '../lib/api'
+import { downloadWorkspaceArchive } from '../lib/frameExport'
 import { authClient } from '../lib/auth'
 import { useT } from '../lib/i18n'
 import { pressedKey } from '../lib/keys'
@@ -39,6 +40,7 @@ export function Home() {
   const { workspaceId: scopedWorkspace, folderId: scopedFolder } = scopeParts(scope)
   const [sort, setSort] = useState<Sort>('updated')
   const [view, setView] = useState<HomeView>('grid')
+  const [exportingWorkspace, setExportingWorkspace] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   /* the rail's "Ask Doop" and ⌘/ hand the keyboard to the composer */
   const [composerFocusAt, setComposerFocusAt] = useState(0)
@@ -168,6 +170,23 @@ export function Home() {
               setSort={setSort}
               view={view}
               setView={setView}
+              exportingWorkspace={exportingWorkspace}
+              onExportWorkspace={
+                currentWorkspace
+                  ? () => {
+                      if (exportingWorkspace) return
+                      setExportingWorkspace(true)
+                      showToast(t('home.exportingArchive'))
+                      void downloadWorkspaceArchive(currentWorkspace.id, currentWorkspace.name)
+                        .then((result) =>
+                          showToast(
+                            result.ok ? t('home.archiveExported') : (result.message ?? t('home.archiveExportFailed')),
+                          ),
+                        )
+                        .finally(() => setExportingWorkspace(false))
+                    }
+                  : undefined
+              }
               show={show}
             />
 
