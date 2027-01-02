@@ -6,13 +6,12 @@ import { navigate } from '../lib/navigate'
 import { readingOrder } from '../../shared/frameOrder'
 import { MAX_PDF_FRAMES } from '../../shared/pdfLimits'
 import {
-  downloadCanvasArchive,
   downloadFrameExports,
   downloadFramesPdf,
   downloadFramesPrintPdf,
+  saveCanvasArchive,
   type PrintPdfOptions,
 } from '../lib/frameExport'
-import { useStore } from '../lib/store'
 import { DEFAULT_BLEED_MM } from '../../shared/printSizes'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useExportTargets } from '../integrations/optionalIntegrations'
@@ -181,19 +180,12 @@ export function ExportModal({
     const id = canvasId ?? frames[0]?.canvasId
     if (!id || exportingArchive) return
     setExportingArchive(true)
-    const { pushNotice } = useStore.getState()
-    pushNotice(t('home.exportingArchive'), { busy: true })
-    const result = await downloadCanvasArchive(id, canvasName || 'canvas', {
+    const ok = await saveCanvasArchive(id, canvasName || 'canvas', {
       comments: includeComments,
       versions: includeVersions,
     })
     setExportingArchive(false)
-    pushNotice(
-      result.ok
-        ? t('panels.exportReady', { name: result.fileName ?? `${canvasName || 'canvas'}.doop.zip` })
-        : (result.message ?? t('home.archiveExportFailed')),
-    )
-    if (result.ok) onClose()
+    if (ok) onClose()
   }
 
   if (!frames.length && destination !== 'doop-archive') {

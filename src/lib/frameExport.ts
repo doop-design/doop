@@ -468,6 +468,23 @@ export function downloadCanvasArchive(
   return downloadArchiveUrl(url, `${safeName(canvasName) || 'canvas'}.doop.zip`)
 }
 
+/** Download a portable `.doop.zip` archive and report progress/outcome via notices. */
+export async function saveCanvasArchive(
+  canvasId: string,
+  canvasName: string,
+  options: ArchiveDownloadOptions = {},
+): Promise<boolean> {
+  const { pushNotice } = useStore.getState()
+  pushNotice(t('home.exportingArchive'), { busy: true })
+  const result = await downloadCanvasArchive(canvasId, canvasName, options)
+  pushNotice(
+    result.ok
+      ? t('panels.exportReady', { name: result.fileName ?? `${canvasName}.doop.zip` })
+      : (result.message ?? t('home.archiveExportFailed')),
+  )
+  return result.ok
+}
+
 /** Download a portable `.doop.zip` archive containing a whole workspace. */
 export function downloadWorkspaceArchive(
   workspaceId: string,

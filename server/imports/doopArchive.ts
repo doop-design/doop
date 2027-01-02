@@ -23,7 +23,7 @@ import {
 } from '../../shared/doopArchive.ts'
 import { parseArchiveManifest } from './doopArchiveManifest.ts'
 import { MAX_FONT_BYTES } from '../../shared/fonts.ts'
-import { MAX_FOLDER_DEPTH } from '../../shared/folders.ts'
+import { MAX_FOLDER_DEPTH, type FolderAccess } from '../../shared/folders.ts'
 import { stackOf } from '../../shared/frameStack.ts'
 import { canvasPages } from '../../shared/pages.ts'
 import { remapFrameTargets, remapStoredTargets } from '../../shared/prototype.ts'
@@ -33,12 +33,14 @@ import { sniffFont } from '../assets/fontFile.ts'
 import { libraryOfCanvas, readFaces, type FontRow } from '../assets/fontLibrary.ts'
 import { FontLimitError, addFont } from '../assets/fonts.ts'
 import { backendFor, placeCanvas } from '../canvas/canvasBackend.ts'
+import { newCanvasHome } from '../canvas/canvasPlacement.ts'
 import { componentLinksFollowing, copySources, type StoredCopy } from '../canvas/frames/frameCopies.ts'
 import { setHtml, unloadHtml } from '../canvas/frames/frameHtml.ts'
 import { MAX_PARSE_HERE } from '../canvas/frames/frameMaps.ts'
 import { store } from '../canvas/store.ts'
 import { db } from '../db/index.ts'
 import * as persist from '../db/persist.ts'
+import { setPublication } from '../db/publication.ts'
 import * as t from '../db/schema.ts'
 import { assetsNamed } from '../db/writes/frameRow.ts'
 import { keep } from '../db/writes/journal.ts'
@@ -47,9 +49,15 @@ import { InputError } from '../http/inputError.ts'
 import { notifyUsers } from '../http/userEvents.ts'
 import { canvasesHeld, folderAccess, mayFileIn } from '../workspaces/access.ts'
 import { billingEnabled } from '../workspaces/billing.ts'
-import { createFolder, foldersIn } from '../workspaces/folders.ts'
+import { createFolder, foldersIn, setGrant } from '../workspaces/folders.ts'
 import { workspaceActive } from '../workspaces/workspaceBilling.ts'
-import { createImportedWorkspace, getWorkspace, type WorkspaceRecord } from '../workspaces/workspaces.ts'
+import { memberRole } from '../workspaces/workspaceMembers.ts'
+import {
+  createImportedWorkspace,
+  getWorkspace,
+  mayPublishLibrary,
+  type WorkspaceRecord,
+} from '../workspaces/workspaces.ts'
 
 const MAX_IMPORT_VERSIONS_PER_FRAME = 50
 const ASSET_URL_PATH_RE = /\/a\/([A-Za-z0-9_-]+)\.([a-z0-9]+)$/i
@@ -532,10 +540,39 @@ function assetRefFromUrl(url: string): { id: string; ext: string } | undefined {
   return match ? { id: match[1]!, ext: match[2]! } : undefined
 }
 
+function archivedRootAccess(
+  folders: ArchivedWorkspace['folders'],
+  folder: ArchivedWorkspace['folders'][number],
+): FolderAccess {
+  const byId = new Map(folders.map((entry) => [entry.id, entry]))
+  const visited = new Set<string>([folder.id])
+  let cur = folder
+  while (cur.parentId) {
+    if (visited.has(cur.parentId)) break
+    const parent = byId.get(cur.parentId)
+    if (!parent) break
+    visited.add(parent.id)
+    cur = parent
+  }
+  return cur.access
+}
+
+async function grantRestrictedFolderImporter(
+  made: Exclude<Awaited<ReturnType<typeof createFolder>>, 'too_deep'>,
+  access: FolderAccess,
+  userId: string,
+  importerIsMember: boolean,
+): Promise<void> {
+  if (made.parentId === null && access !== 'edit' && importerIsMember) {
+    await setGrant(made, { principalType: 'user', principalId: userId }, 'edit', userId)
+  }
+}
+
 async function restoreFolders(
   workspaceId: string,
   folders: ArchivedWorkspace['folders'],
   userId: string,
+  importerIsMember: boolean,
   warnings: string[],
 ): Promise<{ map: Map<string, string>; created: number }> {
   const map = new Map<string, string>()
@@ -547,12 +584,16 @@ async function restoreFolders(
       const folder = remaining[i]!
       if (folder.parentId && !map.has(folder.parentId)) continue
       const parentId = folder.parentId ? map.get(folder.parentId)! : null
-      let made = await createFolder(workspaceId, folder.name.slice(0, 80), parentId, userId)
+      const rootAccess = archivedRootAccess(folders, folder)
+      let effectiveAccess: FolderAccess = parentId ? 'edit' : rootAccess
+      let made = await createFolder(workspaceId, folder.name.slice(0, 80), parentId, userId, effectiveAccess)
       if (made === 'too_deep') {
         warnings.push(`Folder "${folder.name}" exceeded max nesting depth and was placed at the workspace root.`)
-        made = await createFolder(workspaceId, folder.name.slice(0, 80), null, userId)
+        effectiveAccess = rootAccess
+        made = await createFolder(workspaceId, folder.name.slice(0, 80), null, userId, effectiveAccess)
       }
       if (made !== 'too_deep') {
+        await grantRestrictedFolderImporter(made, effectiveAccess, userId, importerIsMember)
         map.set(folder.id, made.id)
         created += 1
       }
@@ -562,8 +603,10 @@ async function restoreFolders(
     if (!progressed) break
   }
   for (const folder of remaining) {
-    const made = await createFolder(workspaceId, folder.name.slice(0, 80), null, userId)
+    const rootAccess = archivedRootAccess(folders, folder)
+    const made = await createFolder(workspaceId, folder.name.slice(0, 80), null, userId, rootAccess)
     if (made !== 'too_deep') {
+      await grantRestrictedFolderImporter(made, rootAccess, userId, importerIsMember)
       map.set(folder.id, made.id)
       created += 1
       warnings.push(`Folder "${folder.name}" had a missing parent and was placed at the workspace root.`)
@@ -618,28 +661,128 @@ export async function importDoopArchive(
     throw new InputError(err instanceof Error ? err.message : 'Invalid archive manifest')
   }
 
+  /* Phase A: check permissions/placement and read every referenced entry before mutating DB or storage. */
   const warnings: string[] = []
   let targetWorkspaceId = options.workspaceId
   let targetWorkspaceName: string | undefined
+  let shouldCreateWorkspace = false
   let workspaceCreated = false
-  let foldersCreated = 0
-  let folderIdMap = new Map<string, string>()
+  let importerIsMember = false
+  let canPublishLibraries = true
 
   if (manifest.kind === 'canvas') {
-    if (options.workspaceId) await checkTargetWorkspace(user.id, options.workspaceId, options.folderId)
+    if (options.workspaceId) {
+      await checkTargetWorkspace(user.id, options.workspaceId, options.folderId)
+    } else {
+      const home = await newCanvasHome(user.id)
+      if ('status' in home) {
+        if (home.status === 402 && home.workspaceId) {
+          const ws = await getWorkspace(home.workspaceId)
+          if (ws) throw new ArchivePaywallError(ws)
+        }
+        if (home.status === 403 || home.status === 404) throw new ArchiveAccessError(home.message ?? home.error)
+        throw new InputError(home.message ?? home.error)
+      }
+      targetWorkspaceId = home.workspaceId
+    }
   } else {
     const wsSpec = manifest.workspace!
     if (options.mergeWorkspace && options.workspaceId) {
       await checkTargetWorkspace(user.id, options.workspaceId)
-      const existing = await getWorkspace(options.workspaceId)
+      const [existing, role, mayPublish] = await Promise.all([
+        getWorkspace(options.workspaceId),
+        memberRole(options.workspaceId, user.id),
+        mayPublishLibrary(options.workspaceId, user.id),
+      ])
       targetWorkspaceId = options.workspaceId
       targetWorkspaceName = existing?.name ?? wsSpec.name
+      importerIsMember = role === 'member'
+      canPublishLibraries = mayPublish
+      if (!canPublishLibraries && wsSpec.libraryComponents?.length) {
+        warnings.push(
+          'Skipped publishing workspace library components: only workspace admins may publish libraries here.',
+        )
+      }
     } else {
       if (billingEnabled()) {
         throw new InputError(
           'Creating a new workspace from an archive is disabled when billing is active. Select an active workspace and enable merge.',
         )
       }
+      shouldCreateWorkspace = true
+    }
+  }
+
+  const stagedFonts: { font: ArchivedFontEntry; buf: Buffer }[] = []
+  for (const font of manifest.fonts) {
+    const buf = await readZipEntry(zip, font.path, MAX_FONT_BYTES, budget)
+    stagedFonts.push({ font, buf })
+  }
+
+  const seenAssetIds = new Set<string>()
+  const stagedBinaryAssets: { id: string; buf: Buffer; detected: { mime: string; ext: string } }[] = []
+  const stagedCssAssets: { id: string; buf: Buffer }[] = []
+  for (const asset of manifest.assets) {
+    if (seenAssetIds.has(asset.id)) continue
+    seenAssetIds.add(asset.id)
+    if (asset.mime === 'text/css') {
+      const buf = await readZipEntry(zip, asset.path, MAX_ASSET_BYTES, budget)
+      if (buf.includes(0)) {
+        warnings.push(`Skipped binary CSS asset ${asset.id}`)
+        continue
+      }
+      stagedCssAssets.push({ id: asset.id, buf })
+    } else {
+      const buf = await readZipEntry(zip, asset.path, PRO_UPLOAD_BYTES, budget)
+      const detected = imageType(buf) ?? sniffFont(buf)
+      if (!detected) {
+        warnings.push(`Skipped unsupported asset ${asset.id}`)
+        continue
+      }
+      stagedBinaryAssets.push({ id: asset.id, buf, detected })
+    }
+  }
+
+  const canvasIdMap = new Map(manifest.canvases.map((src) => [src.id, nanoid(10)]))
+  const stagedCanvases: {
+    src: ArchivedCanvas
+    newCanvasId: string
+    frameIdMap: Map<string, string>
+    rawFrames: { spec: ArchivedFrame; raw: string }[]
+    rawVersions: { version: ArchivedFrameVersion; mappedFrameId: string; raw: string }[]
+  }[] = []
+  for (const src of manifest.canvases) {
+    const newCanvasId = canvasIdMap.get(src.id)!
+    const frameIdMap = new Map(src.frames.map((frame) => [frame.id, nanoid(10)]))
+    const rawFrames: { spec: ArchivedFrame; raw: string }[] = []
+    for (const spec of src.frames) {
+      const raw = (await readZipEntry(zip, spec.htmlPath, MAX_MANIFEST_BYTES, budget)).toString('utf8')
+      rawFrames.push({ spec, raw })
+    }
+    const rawVersions: { version: ArchivedFrameVersion; mappedFrameId: string; raw: string }[] = []
+    if (src.frameVersions?.length) {
+      const counts = new Map<string, number>()
+      const newestFirst = [...src.frameVersions].sort((a, b) => b.savedAt - a.savedAt)
+      for (const version of newestFirst) {
+        const mappedFrameId = frameIdMap.get(version.frameId)
+        if (!mappedFrameId) continue
+        const seen = counts.get(mappedFrameId) ?? 0
+        if (seen >= MAX_IMPORT_VERSIONS_PER_FRAME) continue
+        counts.set(mappedFrameId, seen + 1)
+        const raw = (await readZipEntry(zip, version.htmlPath, MAX_MANIFEST_BYTES, budget)).toString('utf8')
+        rawVersions.push({ version, mappedFrameId, raw })
+      }
+    }
+    stagedCanvases.push({ src, newCanvasId, frameIdMap, rawFrames, rawVersions })
+  }
+
+  /* Phase B: persist workspace, folders, assets, canvases and library publications. */
+  let foldersCreated = 0
+  let folderIdMap = new Map<string, string>()
+
+  if (manifest.kind === 'workspace') {
+    const wsSpec = manifest.workspace!
+    if (shouldCreateWorkspace) {
       const created = await createImportedWorkspace(user.id, {
         name: options.name?.trim() || wsSpec.name,
         libraryPublish: wsSpec.libraryPublish,
@@ -652,7 +795,7 @@ export async function importDoopArchive(
       targetWorkspaceName = created.name
       workspaceCreated = true
     }
-    const restored = await restoreFolders(targetWorkspaceId, wsSpec.folders, user.id, warnings)
+    const restored = await restoreFolders(targetWorkspaceId!, wsSpec.folders, user.id, importerIsMember, warnings)
     folderIdMap = restored.map
     foldersCreated = restored.created
   }
@@ -662,8 +805,7 @@ export async function importDoopArchive(
   let fontsImported = 0
   let assetsImported = 0
 
-  for (const font of manifest.fonts) {
-    const buf = await readZipEntry(zip, font.path, MAX_FONT_BYTES, budget)
+  for (const { font, buf } of stagedFonts) {
     try {
       const added = await addFont(fontScope, user, buf, font.fileName)
       const mapped = assetRefFromUrl(added.url)
@@ -681,50 +823,42 @@ export async function importDoopArchive(
     }
   }
 
-  for (const asset of manifest.assets) {
-    if (asset.mime === 'text/css' || assetMap.has(asset.id)) continue
-    const buf = await readZipEntry(zip, asset.path, PRO_UPLOAD_BYTES, budget)
-    const detected = imageType(buf) ?? sniffFont(buf)
-    if (!detected) {
-      warnings.push(`Skipped unsupported asset ${asset.id}`)
-      continue
-    }
-    const stored = await storeAsset(buf, detected, { ownerId: user.id, uploadedBy: user.name })
+  for (const asset of stagedBinaryAssets) {
+    if (assetMap.has(asset.id)) continue
+    const stored = await storeAsset(asset.buf, asset.detected, { ownerId: user.id, uploadedBy: user.name })
     assetMap.set(asset.id, { id: stored.id, ext: stored.ext })
     assetsImported += 1
   }
 
-  for (const asset of manifest.assets) {
-    if (asset.mime !== 'text/css' || assetMap.has(asset.id)) continue
-    const buf = await readZipEntry(zip, asset.path, MAX_ASSET_BYTES, budget)
-    if (buf.includes(0)) {
-      warnings.push(`Skipped binary CSS asset ${asset.id}`)
-      continue
-    }
-    const rewritten = rewriteAssetUrls(buf.toString('utf8'), assetMap)
-    const stored = await storeAsset(
+  /* Pre-allocate every CSS asset id before rewriting so chained and cyclic stylesheet links resolve. */
+  const pendingCss: { newId: string; text: string }[] = []
+  for (const asset of stagedCssAssets) {
+    if (assetMap.has(asset.id)) continue
+    const newId = nanoid(10)
+    assetMap.set(asset.id, { id: newId, ext: 'css' })
+    pendingCss.push({ newId, text: asset.buf.toString('utf8') })
+  }
+  for (const css of pendingCss) {
+    const rewritten = rewriteAssetUrls(css.text, assetMap)
+    await storeAsset(
       Buffer.from(rewritten, 'utf8'),
       { mime: 'text/css', ext: 'css' },
-      { ownerId: user.id, uploadedBy: user.name },
+      { id: css.newId, ownerId: user.id, uploadedBy: user.name },
     )
-    assetMap.set(asset.id, { id: stored.id, ext: stored.ext })
     assetsImported += 1
   }
 
   const now = Date.now()
-  const canvasIdMap = new Map(manifest.canvases.map((src) => [src.id, nanoid(10)]))
   const importedCanvases: DoopArchiveImportResult['canvases'] = []
+  const createdCanvases = new Map<string, Canvas>()
   let commentsImported = 0
   let versionsImported = 0
 
-  for (const src of manifest.canvases) {
-    const newCanvasId = canvasIdMap.get(src.id)!
-    const frameIdMap = new Map(src.frames.map((frame) => [frame.id, nanoid(10)]))
+  for (const { src, newCanvasId, frameIdMap, rawFrames, rawVersions } of stagedCanvases) {
     const frameHtmls: { spec: ArchivedFrame; html: string }[] = []
     let totalChars = 0
 
-    for (const spec of src.frames) {
-      const raw = (await readZipEntry(zip, spec.htmlPath, MAX_MANIFEST_BYTES, budget)).toString('utf8')
+    for (const { spec, raw } of rawFrames) {
       const rewritten = rewriteAssetUrls(raw, assetMap)
       const html = spec.stored ? remapStoredTargets(rewritten, frameIdMap) : remapFrameTargets(rewritten, frameIdMap)
       totalChars += html.length
@@ -736,7 +870,9 @@ export async function importDoopArchive(
       const linked = componentLinksFollowing(def, frameIdMap)
       const rewritten = rewriteComponentAssets(linked, assetMap)
       const mappedSource =
-        rewritten.source && canvasIdMap.has(rewritten.source.canvasId)
+        rewritten.source &&
+        canvasIdMap.has(rewritten.source.canvasId) &&
+        (!rewritten.source.library || canPublishLibraries)
           ? { ...rewritten.source, canvasId: canvasIdMap.get(rewritten.source.canvasId)! }
           : undefined
       const { communityOrigin: _origin, source: _source, ...clean } = rewritten
@@ -840,6 +976,7 @@ export async function importDoopArchive(
     const copied = await persist.saveCanvasCopy(canvas, stored)
     backend.begin(canvas.id, copied)
     store.add(canvas)
+    createdCanvases.set(canvas.id, canvas)
 
     if (src.decisions?.length) {
       await db.insert(t.decisions).values(
@@ -895,34 +1032,25 @@ export async function importDoopArchive(
       commentsImported += rows.length
     }
 
-    if (src.frameVersions?.length) {
-      const counts = new Map<string, number>()
-      const newestFirst = [...src.frameVersions].sort((a, b) => b.savedAt - a.savedAt)
-      const keptVersions: (typeof t.frameVersions.$inferInsert)[] = []
-      for (const v of newestFirst) {
-        const mappedFrameId = frameIdMap.get(v.frameId)
-        if (!mappedFrameId) continue
-        const seen = counts.get(mappedFrameId) ?? 0
-        if (seen >= MAX_IMPORT_VERSIONS_PER_FRAME) continue
-        counts.set(mappedFrameId, seen + 1)
-        const raw = (await readZipEntry(zip, v.htmlPath, MAX_MANIFEST_BYTES, budget)).toString('utf8')
-        const html = remapStoredTargets(rewriteAssetUrls(raw, assetMap), frameIdMap)
-        keptVersions.push({
-          id: nanoid(10),
-          frameId: mappedFrameId,
-          canvasId: newCanvasId,
-          html,
-          width: v.width,
-          height: v.height,
-          savedAt: v.savedAt,
-          savedBy: v.savedBy,
-          savedByKind: v.savedByKind ?? null,
-        })
-      }
-      if (keptVersions.length) {
-        await db.insert(t.frameVersions).values(keptVersions)
-        versionsImported += keptVersions.length
-      }
+    if (rawVersions.length) {
+      const keptVersions: (typeof t.frameVersions.$inferInsert)[] = rawVersions.map(
+        ({ version, mappedFrameId, raw }) => {
+          const html = remapStoredTargets(rewriteAssetUrls(raw, assetMap), frameIdMap)
+          return {
+            id: nanoid(10),
+            frameId: mappedFrameId,
+            canvasId: newCanvasId,
+            html,
+            width: version.width,
+            height: version.height,
+            savedAt: version.savedAt,
+            savedBy: version.savedBy,
+            savedByKind: version.savedByKind ?? null,
+          }
+        },
+      )
+      await db.insert(t.frameVersions).values(keptVersions)
+      versionsImported += keptVersions.length
     }
 
     importedCanvases.push({
@@ -933,10 +1061,16 @@ export async function importDoopArchive(
     })
   }
 
-  if (manifest.kind === 'workspace' && manifest.workspace?.libraryComponents?.length) {
-    const libraryValues = manifest.workspace.libraryComponents.flatMap((lib) => {
+  if (manifest.kind === 'workspace' && canPublishLibraries && manifest.workspace?.libraryComponents?.length) {
+    const seen = new Set<string>()
+    const libraryValues: (typeof t.libraryComponents.$inferInsert)[] = []
+    const publishedByCanvas = new Map<string, LibraryComponent[]>()
+    for (const lib of manifest.workspace.libraryComponents) {
       const mappedCanvasId = canvasIdMap.get(lib.canvasId)
-      if (!mappedCanvasId) return []
+      if (!mappedCanvasId) continue
+      const key = `${mappedCanvasId}:${lib.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
       const remappedNested = lib.nested
         ? Object.fromEntries(
             Object.entries(lib.nested).flatMap(([compId, oldCanvasId]) => {
@@ -944,28 +1078,43 @@ export async function importDoopArchive(
               return target ? [[compId, target]] : []
             }),
           )
-        : null
-      return [
-        {
-          canvasId: mappedCanvasId,
-          id: lib.id,
-          name: lib.name,
-          description: lib.description,
-          template: rewriteAssetUrls(lib.template, assetMap),
-          css: rewriteAssetUrls(lib.css, assetMap),
-          rawCss: rewriteAssetUrls(lib.rawCss, assetMap),
-          head: lib.head.map((entry) => rewriteAssetUrls(entry, assetMap)),
-          props: rewritePropsAssets(lib.props, assetMap),
-          slots: lib.slots,
-          code: lib.code ?? null,
-          nested: remappedNested && Object.keys(remappedNested).length ? remappedNested : null,
-          rev: lib.rev,
-          publishedAt: lib.publishedAt,
-          publishedBy: lib.publishedBy,
-        },
-      ]
-    })
-    if (libraryValues.length) await db.insert(t.libraryComponents).values(libraryValues).onConflictDoNothing()
+        : undefined
+      const nested = remappedNested && Object.keys(remappedNested).length ? remappedNested : undefined
+      const entry: LibraryComponent = {
+        canvasId: mappedCanvasId,
+        id: lib.id,
+        name: lib.name,
+        description: lib.description,
+        template: rewriteAssetUrls(lib.template, assetMap),
+        css: rewriteAssetUrls(lib.css, assetMap),
+        rawCss: rewriteAssetUrls(lib.rawCss, assetMap),
+        head: lib.head.map((item) => rewriteAssetUrls(item, assetMap)),
+        props: rewritePropsAssets(lib.props, assetMap),
+        slots: lib.slots,
+        ...(lib.code ? { code: lib.code } : {}),
+        ...(nested ? { nested } : {}),
+        rev: lib.rev,
+        publishedAt: lib.publishedAt,
+        publishedBy: lib.publishedBy,
+      }
+      libraryValues.push({
+        ...entry,
+        code: lib.code ?? null,
+        nested: nested ?? null,
+      })
+      const list = publishedByCanvas.get(mappedCanvasId)
+      if (list) list.push(entry)
+      else publishedByCanvas.set(mappedCanvasId, [entry])
+    }
+    if (libraryValues.length) {
+      await db.insert(t.libraryComponents).values(libraryValues).onConflictDoNothing()
+      for (const [mappedCanvasId, entries] of publishedByCanvas) {
+        const canvas = createdCanvases.get(mappedCanvasId)
+        if (!canvas) continue
+        entries.sort((a, b) => a.name.localeCompare(b.name))
+        setPublication(canvas, entries)
+      }
+    }
   }
 
   notifyUsers([user.id], { type: 'canvases' })

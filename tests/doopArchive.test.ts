@@ -37,7 +37,10 @@ const { store } = await import('../server/canvas/store.ts')
 const persist = await import('../server/db/persist.ts')
 const { storeAsset } = await import('../server/assets/assets.ts')
 const { addFont, listFonts } = await import('../server/assets/fonts.ts')
-const { createFolder, foldersIn } = await import('../server/workspaces/folders.ts')
+const { createFolder, foldersIn, setFolderAccess } = await import('../server/workspaces/folders.ts')
+const { addMember } = await import('../server/workspaces/workspaceMembers.ts')
+const { canvasRole } = await import('../server/workspaces/access.ts')
+const { publishedOn } = await import('../server/canvas/components/componentLibrary.ts')
 const { createImportedWorkspace, getWorkspace } = await import('../server/workspaces/workspaces.ts')
 const { ArchiveAccessError, exportCanvasArchive, exportWorkspaceArchive, importDoopArchive } =
   await import('../server/imports/doopArchive.ts')
@@ -534,5 +537,478 @@ describe('doopArchive export and import', () => {
     badZip.file('manifest.json', '{}')
     const badBytes = await badZip.generateAsync({ type: 'nodebuffer' })
     await expect(importDoopArchive(badBytes, owner)).rejects.toThrow(/Unsafe entry path/)
+  })
+
+  it('preserves restricted folder access and grants the importing member edit rights on merge', async () => {
+    const srcOwner = { id: 'priv-src-owner', name: 'Src Owner' }
+    const destOwner = { id: 'priv-dest-owner', name: 'Dest Owner' }
+    const importer = { id: 'priv-importer', name: 'Priv Importer' }
+    const otherMember = { id: 'priv-other', name: 'Other Member' }
+
+    const srcWs = await createImportedWorkspace(srcOwner.id, {
+      name: 'Private Source',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'allowed',
+    })
+    const topSecret = await createFolder(srcWs.id, 'Secret', null, srcOwner.id)
+    if (topSecret === 'too_deep') throw new Error('unexpected depth')
+    await setFolderAccess(topSecret, 'none')
+    const nestedSecret = await createFolder(srcWs.id, 'Specs', topSecret.id, srcOwner.id)
+    if (nestedSecret === 'too_deep') throw new Error('unexpected depth')
+
+    const secretCanvas: Canvas = {
+      id: 'priv-canvas-1',
+      name: 'Confidential Flow',
+      ownerId: srcOwner.id,
+      workspaceId: srcWs.id,
+      folderId: nestedSecret.id,
+      createdAt: 10,
+      updatedAt: 20,
+      frames: [
+        {
+          id: 'priv-f1',
+          canvasId: 'priv-canvas-1',
+          name: 'Main',
+          x: 0,
+          y: 0,
+          width: 400,
+          height: 300,
+          html: '<div>Secret</div>',
+          createdAt: 10,
+          updatedAt: 20,
+          updatedBy: srcOwner.name,
+        },
+      ],
+    }
+    await persist.saveCanvasCopy(secretCanvas, new Map())
+    store.add(secretCanvas)
+
+    const exported = await exportWorkspaceArchive(srcWs.id, srcOwner.id)
+    expect(exported).toBeDefined()
+
+    const destWs = await createImportedWorkspace(destOwner.id, {
+      name: 'Dest WS',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'allowed',
+    })
+    await addMember(destWs.id, importer.id, 'member', destOwner.id)
+    await addMember(destWs.id, otherMember.id, 'member', destOwner.id)
+
+    const imported = await importDoopArchive(exported!.zip, importer, {
+      workspaceId: destWs.id,
+      mergeWorkspace: true,
+    })
+    expect(imported.foldersCreated).toBe(2)
+
+    const destFolders = await foldersIn([destWs.id])
+    const restoredTop = destFolders.find((f) => f.name === 'Secret')!
+    const restoredNested = destFolders.find((f) => f.name === 'Specs')!
+    expect(restoredTop.access).toBe('none')
+    expect(restoredNested.parentId).toBe(restoredTop.id)
+
+    const restoredCanvas = store.getCanvas(imported.canvases[0]!.id)!
+    expect(await canvasRole(importer.id, restoredCanvas)).toBe('edit')
+    expect(await canvasRole(otherMember.id, restoredCanvas)).toBeNull()
+  })
+
+  it('skips workspace library publication when a member merges into an admins-only workspace', async () => {
+    const srcOwner = { id: 'libpol-src-owner', name: 'Src Owner' }
+    const destOwner = { id: 'libpol-dest-owner', name: 'Dest Owner' }
+    const member = { id: 'libpol-member', name: 'Member' }
+
+    const srcWs = await createImportedWorkspace(srcOwner.id, {
+      name: 'Lib Policy Source',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'allowed',
+    })
+    const libCanvas: Canvas = {
+      id: 'libpol-src-lib',
+      name: 'Lib Src',
+      ownerId: srcOwner.id,
+      workspaceId: srcWs.id,
+      createdAt: 10,
+      updatedAt: 20,
+      frames: [],
+    }
+    const consumerCanvas: Canvas = {
+      id: 'libpol-src-app',
+      name: 'App Src',
+      ownerId: srcOwner.id,
+      workspaceId: srcWs.id,
+      createdAt: 11,
+      updatedAt: 21,
+      components: [
+        {
+          id: 'cmp-local',
+          name: 'Chip',
+          description: 'Library chip',
+          template: '<span>Chip</span>',
+          css: '',
+          rawCss: '',
+          head: [],
+          props: [],
+          slots: [],
+          rev: 1,
+          mainFrameId: null,
+          source: { canvasId: libCanvas.id, componentId: 'chip-pub', rev: 1, library: true },
+          history: [],
+          createdAt: 11,
+          updatedAt: 21,
+          updatedBy: srcOwner.name,
+        },
+      ],
+      frames: [],
+    }
+    await persist.saveCanvasCopy(libCanvas, new Map())
+    await persist.saveCanvasCopy(consumerCanvas, new Map())
+    store.add(libCanvas)
+    store.add(consumerCanvas)
+    await db.insert(t.libraryComponents).values({
+      canvasId: libCanvas.id,
+      id: 'chip-pub',
+      name: 'Chip',
+      description: 'Published chip',
+      template: '<span>Chip</span>',
+      css: '',
+      rawCss: '',
+      head: [],
+      props: [],
+      slots: [],
+      code: null,
+      nested: null,
+      rev: 1,
+      publishedAt: 25,
+      publishedBy: srcOwner.name,
+    })
+
+    const exported = await exportWorkspaceArchive(srcWs.id, srcOwner.id)
+    expect(exported).toBeDefined()
+
+    const destWs = await createImportedWorkspace(destOwner.id, {
+      name: 'Admins Only Libs',
+      libraryPublish: 'admins',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'allowed',
+    })
+    await addMember(destWs.id, member.id, 'member', destOwner.id)
+
+    const imported = await importDoopArchive(exported!.zip, member, {
+      workspaceId: destWs.id,
+      mergeWorkspace: true,
+    })
+    expect(imported.warnings.some((w) => /only workspace admins may publish libraries/i.test(w))).toBe(true)
+
+    const newLibId = imported.canvases.find((c) => c.name === 'Lib Src')!.id
+    const newAppId = imported.canvases.find((c) => c.name === 'App Src')!.id
+    const rows = await db.select().from(t.libraryComponents).where(eq(t.libraryComponents.canvasId, newLibId))
+    expect(rows).toHaveLength(0)
+    expect(publishedOn(newLibId)).toEqual([])
+    expect(store.getCanvas(newAppId)?.components?.[0]?.source).toBeUndefined()
+  })
+
+  it('enforces personalCanvases: off placement for single-canvas imports', async () => {
+    const srcCanvas: Canvas = {
+      id: 'home-src-canvas',
+      name: 'Home Rule Canvas',
+      ownerId: owner.id,
+      createdAt: 10,
+      updatedAt: 20,
+      frames: [
+        {
+          id: 'home-f1',
+          canvasId: 'home-src-canvas',
+          name: 'One',
+          x: 0,
+          y: 0,
+          width: 320,
+          height: 240,
+          html: '<div>One</div>',
+          createdAt: 10,
+          updatedAt: 20,
+          updatedBy: owner.name,
+        },
+      ],
+    }
+    await persist.saveCanvasCopy(srcCanvas, new Map())
+    store.add(srcCanvas)
+    const exported = await exportCanvasArchive(srcCanvas.id)
+    expect(exported).toBeDefined()
+
+    const singleUser = { id: 'home-single-user', name: 'Single Home' }
+    const requiredWs = await createImportedWorkspace(singleUser.id, {
+      name: 'Required WS',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'off',
+    })
+
+    const imported = await importDoopArchive(exported!.zip, singleUser)
+    expect(store.getCanvas(imported.canvases[0]!.id)?.workspaceId).toBe(requiredWs.id)
+
+    const ambigUser = { id: 'home-ambig-user', name: 'Ambig Home' }
+    await createImportedWorkspace(ambigUser.id, {
+      name: 'Required WS A',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'off',
+    })
+    await createImportedWorkspace(ambigUser.id, {
+      name: 'Required WS B',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'off',
+    })
+    const before = await db.select({ id: t.canvases.id }).from(t.canvases).where(eq(t.canvases.ownerId, ambigUser.id))
+    await expect(importDoopArchive(exported!.zip, ambigUser)).rejects.toThrow(InputError)
+    const after = await db.select({ id: t.canvases.id }).from(t.canvases).where(eq(t.canvases.ownerId, ambigUser.id))
+    expect(after).toEqual(before)
+  })
+
+  it('rewrites mutually referencing CSS stylesheets using pre-allocated ids', async () => {
+    const png = await storeAsset(
+      PNG_1X1,
+      { mime: 'image/png', ext: 'png' },
+      { ownerId: owner.id, uploadedBy: owner.name },
+    )
+    const cssAId = 'css-cycle-a'
+    const cssBId = 'css-cycle-b'
+    await storeAsset(
+      Buffer.from(`@import url("https://old.example.com/a/${cssBId}.css"); .a{background:url(/a/${png.id}.png)}`),
+      { mime: 'text/css', ext: 'css' },
+      { id: cssAId, ownerId: owner.id, uploadedBy: owner.name },
+    )
+    await storeAsset(
+      Buffer.from(`@import url("/a/${cssAId}.css"); .b{background:url(/a/${png.id}.png)}`),
+      { mime: 'text/css', ext: 'css' },
+      { id: cssBId, ownerId: owner.id, uploadedBy: owner.name },
+    )
+    const canvas: Canvas = {
+      id: 'css-cycle-canvas',
+      name: 'Cycle CSS',
+      ownerId: owner.id,
+      createdAt: 10,
+      updatedAt: 20,
+      frames: [
+        {
+          id: 'css-cycle-f1',
+          canvasId: 'css-cycle-canvas',
+          name: 'Styled',
+          x: 0,
+          y: 0,
+          width: 400,
+          height: 300,
+          html: `<head><link rel="stylesheet" href="/a/${cssAId}.css"></head><body><div class="a b"></div></body>`,
+          createdAt: 10,
+          updatedAt: 20,
+          updatedBy: owner.name,
+        },
+      ],
+    }
+    await persist.saveCanvasCopy(canvas, new Map())
+    store.add(canvas)
+
+    const exported = await exportCanvasArchive(canvas.id)
+    const imported = await importDoopArchive(exported!.zip, { id: 'css-importer', name: 'CSS Importer' })
+    const restored = store.getCanvas(imported.canvases[0]!.id)!
+    const newAMatch = /\/a\/([A-Za-z0-9_-]+)\.css/.exec(restored.frames[0]!.html)
+    expect(newAMatch).toBeTruthy()
+    const newAId = newAMatch![1]!
+    expect(newAId).not.toBe(cssAId)
+
+    const newABody = objects.get(`${newAId}.css`)?.buf.toString('utf8') ?? ''
+    const newBMatch = /\/a\/([A-Za-z0-9_-]+)\.css/.exec(newABody)
+    expect(newBMatch).toBeTruthy()
+    const newBId = newBMatch![1]!
+    expect(newBId).not.toBe(cssBId)
+    expect(newABody).not.toContain('old.example.com')
+    expect(newABody).not.toContain(cssBId)
+    expect(newABody).not.toContain(png.id)
+
+    const newBBody = objects.get(`${newBId}.css`)?.buf.toString('utf8') ?? ''
+    expect(newBBody).toContain(`/a/${newAId}.css`)
+    expect(newBBody).not.toContain(cssAId)
+    expect(newBBody).not.toContain(png.id)
+  })
+
+  it('hydrates in-memory library publications immediately after workspace import', async () => {
+    const srcOwner = { id: 'pubmem-owner', name: 'PubMem Owner' }
+    const srcWs = await createImportedWorkspace(srcOwner.id, {
+      name: 'PubMem WS',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'allowed',
+    })
+    const icon = await storeAsset(
+      PNG_1X1,
+      { mime: 'image/png', ext: 'png' },
+      { ownerId: srcOwner.id, uploadedBy: srcOwner.name },
+    )
+    const libCanvas: Canvas = {
+      id: 'pubmem-lib',
+      name: 'Mem Lib',
+      ownerId: srcOwner.id,
+      workspaceId: srcWs.id,
+      createdAt: 10,
+      updatedAt: 20,
+      frames: [],
+    }
+    await persist.saveCanvasCopy(libCanvas, new Map())
+    store.add(libCanvas)
+    await db.insert(t.libraryComponents).values({
+      canvasId: libCanvas.id,
+      id: 'badge-pub',
+      name: 'Badge',
+      description: 'Published badge',
+      template: `<img src="/a/${icon.id}.png">`,
+      css: '',
+      rawCss: '',
+      head: [],
+      props: [],
+      slots: [],
+      code: null,
+      nested: null,
+      rev: 2,
+      publishedAt: 30,
+      publishedBy: srcOwner.name,
+    })
+
+    const exported = await exportWorkspaceArchive(srcWs.id, srcOwner.id)
+    const imported = await importDoopArchive(exported!.zip, { id: 'pubmem-importer', name: 'PubMem Importer' })
+    const newLibId = imported.canvases[0]!.id
+    const memEntries = publishedOn(newLibId)
+    expect(memEntries).toHaveLength(1)
+    expect(memEntries[0]!.id).toBe('badge-pub')
+    expect(memEntries[0]!.canvasId).toBe(newLibId)
+    expect(memEntries[0]!.template).not.toContain(icon.id)
+    expect(memEntries[0]!.template).toMatch(/\/a\/[A-Za-z0-9_-]+\.png/)
+  })
+
+  it('rejects archives with missing frame or version entries before creating any workspace, folder, asset, or canvas', async () => {
+    const srcOwner = { id: 'atomic-src-owner', name: 'Atomic Src' }
+    const importer = { id: 'atomic-importer', name: 'Atomic Importer' }
+    const srcWs = await createImportedWorkspace(srcOwner.id, {
+      name: 'Atomic WS',
+      libraryPublish: 'everyone',
+      linkSharing: 'allowed',
+      frameStatuses: null,
+      approvals: 'editors',
+      personalCanvases: 'allowed',
+    })
+    const folder = await createFolder(srcWs.id, 'Atomic Folder', null, srcOwner.id)
+    if (folder === 'too_deep') throw new Error('unexpected depth')
+    const png = await storeAsset(
+      PNG_1X1,
+      { mime: 'image/png', ext: 'png' },
+      { ownerId: srcOwner.id, uploadedBy: srcOwner.name },
+    )
+    const c1: Canvas = {
+      id: 'atomic-c1',
+      name: 'First',
+      ownerId: srcOwner.id,
+      workspaceId: srcWs.id,
+      folderId: folder.id,
+      createdAt: 10,
+      updatedAt: 20,
+      frames: [
+        {
+          id: 'atomic-f1',
+          canvasId: 'atomic-c1',
+          name: 'F1',
+          x: 0,
+          y: 0,
+          width: 300,
+          height: 200,
+          html: `<img src="/a/${png.id}.png">`,
+          createdAt: 10,
+          updatedAt: 20,
+          updatedBy: srcOwner.name,
+        },
+      ],
+    }
+    const c2: Canvas = {
+      id: 'atomic-c2',
+      name: 'Second',
+      ownerId: srcOwner.id,
+      workspaceId: srcWs.id,
+      createdAt: 11,
+      updatedAt: 21,
+      frames: [
+        {
+          id: 'atomic-f2',
+          canvasId: 'atomic-c2',
+          name: 'F2',
+          x: 0,
+          y: 0,
+          width: 300,
+          height: 200,
+          html: '<div>Second</div>',
+          createdAt: 11,
+          updatedAt: 21,
+          updatedBy: srcOwner.name,
+        },
+      ],
+    }
+    await persist.saveCanvasCopy(c1, new Map())
+    await persist.saveCanvasCopy(c2, new Map())
+    store.add(c1)
+    store.add(c2)
+    await db.insert(t.frameVersions).values({
+      id: 'atomic-v1',
+      frameId: 'atomic-f2',
+      canvasId: 'atomic-c2',
+      html: '<div>Old Second</div>',
+      width: 300,
+      height: 200,
+      savedAt: 15,
+      savedBy: srcOwner.name,
+    })
+
+    const exported = await exportWorkspaceArchive(srcWs.id, srcOwner.id)
+    expect(exported).toBeDefined()
+
+    const beforeWs = await db.select({ id: t.workspaces.id }).from(t.workspaces)
+    const beforeFolders = await db.select({ id: t.folders.id }).from(t.folders)
+    const beforeCanvases = await db.select({ id: t.canvases.id }).from(t.canvases)
+    const beforeAssets = await db.select({ id: t.assets.id }).from(t.assets)
+    const beforeObjects = [...objects.keys()]
+
+    const missingFrameZip = await JSZip.loadAsync(exported!.zip)
+    const manifestFrame = parseArchiveManifest(JSON.parse(await missingFrameZip.file('manifest.json')!.async('string')))
+    const missingFramePath = manifestFrame.canvases.find((c) => c.id === 'atomic-c2')!.frames[0]!.htmlPath
+    missingFrameZip.remove(missingFramePath)
+    const missingFrameBytes = await missingFrameZip.generateAsync({ type: 'nodebuffer' })
+    await expect(importDoopArchive(missingFrameBytes, importer)).rejects.toThrow(InputError)
+
+    const missingVersionZip = await JSZip.loadAsync(exported!.zip)
+    const manifestVer = parseArchiveManifest(JSON.parse(await missingVersionZip.file('manifest.json')!.async('string')))
+    const missingVerPath = manifestVer.canvases.find((c) => c.id === 'atomic-c2')!.frameVersions![0]!.htmlPath
+    missingVersionZip.remove(missingVerPath)
+    const missingVerBytes = await missingVersionZip.generateAsync({ type: 'nodebuffer' })
+    await expect(importDoopArchive(missingVerBytes, importer)).rejects.toThrow(InputError)
+
+    expect(await db.select({ id: t.workspaces.id }).from(t.workspaces)).toEqual(beforeWs)
+    expect(await db.select({ id: t.folders.id }).from(t.folders)).toEqual(beforeFolders)
+    expect(await db.select({ id: t.canvases.id }).from(t.canvases)).toEqual(beforeCanvases)
+    expect(await db.select({ id: t.assets.id }).from(t.assets)).toEqual(beforeAssets)
+    expect([...objects.keys()]).toEqual(beforeObjects)
   })
 })
