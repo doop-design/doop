@@ -16,13 +16,9 @@ import type { PaintInfo } from './paint'
 import type { ColorLibrary } from '../ui/picker-tools'
 import { createFieldToken, TokenMenu } from './TokenMenu'
 
-/** The token a property is bound to inline, if any. */
-function boundToken(
-  info: Pick<ElementInfo, 'inline'>,
-  property: string,
-  tokens: readonly DesignToken[],
-): DesignToken | undefined {
-  const name = aliasOf(info.inline[property] ?? '')
+/** The token an inline value binds its property to, if any. */
+function boundToken(value: string | undefined, tokens: readonly DesignToken[]): DesignToken | undefined {
+  const name = aliasOf(value ?? '')
   return name ? tokens.find((token) => token.name === name) : undefined
 }
 
@@ -64,6 +60,16 @@ export function colorLibrary(
   }
 }
 
+/** What a field's token binding reads and writes when that is not one property by its name:
+ *  the two sides of an axis, or the gap along whichever way each picked layer runs. */
+interface TokenTarget<T> {
+  /** names the field among the panel's others */
+  key: string
+  value: (info: T) => string | undefined
+  bind: (info: T, value: string) => StylePatch
+  detach: (info: T) => StylePatch
+}
+
 /** The token a field shows in place of its value (`chip`), and the menu that picks one (`menu`). */
 export function useTokenFields<T extends PaintInfo>(
   frame: Frame,
@@ -71,56 +77,72 @@ export function useTokenFields<T extends PaintInfo>(
   apply: (patch: (info: T) => StylePatch) => void,
 ) {
   const tokens = useStore((state) => state.canvas?.tokens ?? NO_TOKENS)
-  const bound = (property: string) =>
-    commonValue(selection, (info) =>
-      boundToken(info.vector ? { inline: { ...info.inline, ...info.vector.inline } } : info, property, tokens),
-    ) ?? undefined
   const theme = frameTheme(frame.html) ?? undefined
-  /* the property whose token menu is open: its button or the bound token's name opens it */
+  /* the field whose token menu is open: its button or the bound token's name opens it */
   const [picking, setPicking] = useState<string | null>(null)
-  const detach = (property: string, literal: (info: T) => string | null) => () =>
-    apply((el) => ({ [property]: property === 'fill' && el.vector ? el.vector.fill : literal(el) }))
+  const boundTo = (target: TokenTarget<T>) =>
+    commonValue(selection, (info) => boundToken(target.value(info), tokens)) ?? undefined
+  const targetField = (target: TokenTarget<T>, types: readonly TokenType[], literal: (info: T) => string | null) => {
+    const bound = boundTo(target)
+    const onDetach = () => apply(target.detach)
+    return {
+      token: fieldToken(bound, tokens, theme, {
+        onDetach,
+        onPick: () => setPicking(target.key),
+        picking: picking === target.key,
+      }),
+      trailing: (
+        <TokenMenu
+          canvasId={frame.canvasId}
+          types={types}
+          tokens={tokens}
+          theme={theme}
+          literal={commonValue(selection, literal)}
+          bound={bound}
+          open={picking === target.key}
+          onOpenChange={(open) => setPicking(open ? target.key : null)}
+          onPick={(name) => apply((info) => target.bind(info, `var(${name})`))}
+          onDetach={onDetach}
+        />
+      ),
+    }
+  }
+  const propertyTarget = (
+    property: string,
+    literal: (info: T) => string | null,
+    /** written with the binding: the side effects the literal control has */
+    extra: StylePatch = {},
+  ): TokenTarget<T> => ({
+    key: property,
+    value: (info) => ({ ...info.inline, ...info.vector?.inline })[property],
+    bind: (_, value) => ({ [property]: value, ...extra }),
+    detach: (info) => ({ [property]: property === 'fill' && info.vector ? info.vector.fill : literal(info) }),
+  })
   const chip = (property: string, literal: (info: T) => string | null) =>
-    fieldToken(bound(property), tokens, theme, {
-      onDetach: detach(property, literal),
-      onPick: () => setPicking(property),
-      picking: picking === property,
-    })
+    targetField(propertyTarget(property, literal), [], literal).token
   const menu = (
     property: string,
     types: readonly TokenType[],
     literal: (info: T) => string | null,
-    /** written with the binding: the side effects the literal control has */
-    extra: StylePatch = {},
-  ) => (
-    <TokenMenu
-      canvasId={frame.canvasId}
-      types={types}
-      tokens={tokens}
-      theme={theme}
-      literal={commonValue(selection, literal)}
-      bound={bound(property)}
-      open={picking === property}
-      onOpenChange={(open) => setPicking(open ? property : null)}
-      onPick={(name) => apply(() => ({ [property]: `var(${name})`, ...extra }))}
-      onDetach={detach(property, literal)}
-    />
-  )
+    extra?: StylePatch,
+  ) => targetField(propertyTarget(property, literal, extra), types, literal).trailing
   const colors = (
     property: string,
     literal: (info: T) => string | null,
     extra: StylePatch = {},
     createLiteral = literal,
-  ) =>
-    colorLibrary(
+  ) => {
+    const target = propertyTarget(property, literal, extra)
+    return colorLibrary(
       frame,
       tokens,
-      bound(property)?.name,
+      boundTo(target)?.name,
       commonValue(selection, createLiteral),
-      (name) => apply(() => ({ [property]: `var(${name})`, ...extra })),
-      detach(property, literal),
+      (name) => apply((info) => target.bind(info, `var(${name})`)),
+      () => apply(target.detach),
     )
-  return { chip, menu, colors, tokens }
+  }
+  return { chip, menu, colors, targetField, tokens }
 }
 
 export type TokenFields = ReturnType<typeof useTokenFields<ElementInfo>>

@@ -1,14 +1,16 @@
 import { cn } from '@/lib/utils'
-import { aspectRatio, lengthValue, type SizeMode } from '../../lib/cssValues'
+import { aspectRatio, commonValue, lengthValue, type SizeMode } from '../../lib/cssValues'
 import type { ElementInfo } from '../../lib/frameBridge'
 import { useT, type PlainMessageKey } from '../../lib/i18n'
-import { FlexLayoutControls, PaddingControls } from '../FlexLayoutControls'
+import { spacingLiteral, spacingPatch, spacingValue } from '../../lib/spacing'
+import { FlexLayoutControls, PaddingControls, type SpacingField } from '../FlexLayoutControls'
 import { Button } from '../ui/button'
 import { ColumnGapIcon, LinkIcon, RowGapIcon, UnlinkIcon } from '../ui/icons'
 import { LengthField, NumberField, PropertyRow, PropertySection, SelectField } from '../ui/property-field'
 import { Tooltip } from '../ui/tooltip'
 import { useCommonValues, type DesignSectionProps } from './designSection'
 import { sizing } from './sizing'
+import type { TokenFields } from './useTokenFields'
 
 const DISPLAYS: { value: string; label: string }[] = [
   { value: 'block', label: 'block' },
@@ -31,9 +33,35 @@ function displayValue(info: ElementInfo): string {
 }
 
 /** How large the layers are, and how they lay out what is in them. */
-export function LayoutSection({ selection, apply }: Omit<DesignSectionProps, 'info'>) {
+export function LayoutSection({
+  selection,
+  apply,
+  fields,
+  linkedParts,
+}: Omit<DesignSectionProps, 'info'> & {
+  fields: TokenFields
+  /** the layers are parts of component instances */
+  linkedParts: boolean
+}) {
   const t = useT()
   const { common, placeholder } = useCommonValues(selection)
+  const spacingField: SpacingField = (key, properties) => {
+    const written = (el: ElementInfo) => commonValue(properties(el), (property) => spacingValue(el, property) ?? '')
+    const literal = (el: ElementInfo) => commonValue(properties(el), (property) => spacingLiteral(el, property))
+    return {
+      ...fields.targetField(
+        {
+          key,
+          value: (el) => written(el) ?? undefined,
+          bind: (el, value) => spacingPatch(el, properties(el), value, linkedParts),
+          detach: (el) => spacingPatch(el, properties(el), literal(el) ?? '0px', linkedParts),
+        },
+        ['spacing'],
+        literal,
+      ),
+      onCommit: (value) => apply((el) => spacingPatch(el, properties(el), `${Math.max(0, value)}px`, linkedParts)),
+    }
+  }
   const sizeModes = SIZE_MODES.map(({ value, label }) => ({ value, label: t(label) }))
   const linked = common((el) => aspectRatio(el.aspectRatio, el.naturalAspectRatio) !== null)
   const canLink = selection.every((el) => (el.width ?? 0) > 0 && (el.height ?? 0) > 0)
@@ -120,7 +148,7 @@ export function LayoutSection({ selection, apply }: Omit<DesignSectionProps, 'in
                   value={common((el) => el.rowGap ?? 0)}
                   placeholder={placeholder}
                   unit="px"
-                  onCommit={(v) => apply({ 'row-gap': `${Math.max(0, v)}px` })}
+                  {...spacingField('row-gap', () => ['row-gap'])}
                 />
                 <NumberField
                   label={t('inspector.columnGap')}
@@ -128,15 +156,15 @@ export function LayoutSection({ selection, apply }: Omit<DesignSectionProps, 'in
                   value={common((el) => el.columnGap ?? 0)}
                   placeholder={placeholder}
                   unit="px"
-                  onCommit={(v) => apply({ 'column-gap': `${Math.max(0, v)}px` })}
+                  {...spacingField('column-gap', () => ['column-gap'])}
                 />
               </PropertyRow>
             )}
-            <PaddingControls selection={selection} apply={apply} />
+            <PaddingControls selection={selection} spacingField={spacingField} />
           </>
         )}
       </PropertySection>
-      {isFlex && <FlexLayoutControls selection={selection} apply={apply} />}
+      {isFlex && <FlexLayoutControls selection={selection} apply={apply} spacingField={spacingField} />}
     </>
   )
 }

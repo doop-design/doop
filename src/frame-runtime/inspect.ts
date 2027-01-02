@@ -84,6 +84,10 @@ export function inspect(selector: unknown): ElementInfo | null {
     const shorthandValue = el.style.getPropertyValue(shorthand)
     if (shorthandValue) inline[shorthand] = shorthandValue
   }
+  const spacingVars: Record<string, string> = {}
+  for (const shorthand of [inline.padding, inline.gap])
+    for (const [, name = ''] of (shorthand ?? '').matchAll(/var\(\s*(--[^\s,)]+)/g))
+      spacingVars[name] = cs.getPropertyValue(name).trim()
   const classes = (el.getAttribute('class') || '').trim().split(/[ ]+/).filter(Boolean)
   let text = ''
   for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 3) text += n.nodeValue
@@ -166,6 +170,7 @@ export function inspect(selector: unknown): ElementInfo | null {
     minWidth: cs.minWidth,
     rowGap: px(cs.rowGap),
     columnGap: px(cs.columnGap),
+    spacingVars,
     padding: [px(cs.paddingTop), px(cs.paddingRight), px(cs.paddingBottom), px(cs.paddingLeft)],
     opacity: px(cs.opacity),
     visibility: cs.visibility,

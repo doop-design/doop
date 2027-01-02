@@ -2,10 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import type { Page } from 'puppeteer-core'
+import type { Frame as PuppeteerFrame, Page } from 'puppeteer-core'
 import { chooseSizing } from './imageSizing'
 import { findBrowserPath } from '../server/render/screenshot'
 import { elementRect, fixtureUrl, pagePerTest, screenshotPath } from './browser'
+import type { PropertyCommand } from '../shared/componentPropertyCommand'
 import type { DesignToken } from '../shared/designTokens'
 import type { Frame } from '../shared/types'
 import type { ElementInfo, GeometryEdit } from '../src/lib/frameBridge'
@@ -37,6 +38,8 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
   let page: Page
   let saved: Frame
   let framePatches: Partial<Frame>[] = []
+  /* what the panel sent for a component's linked parts */
+  let partCommands: PropertyCommand[] = []
   let seedId = 0
   let uploadStatus = 200
   let uploadGate: Promise<void> | null = null
@@ -53,6 +56,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
 
   beforeEach(async () => {
     framePatches = []
+    partCommands = []
     seedId = 0
     uploadStatus = 200
     uploadGate = null
@@ -86,6 +90,15 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
             results: tokens.map((t) => ({ name: t.name, result: 'created' })),
             tokens,
           }),
+        })
+        return
+      }
+      if (new URL(request.url()).pathname === '/api/frames/f/component-property') {
+        partCommands.push(JSON.parse(request.postData()!).command)
+        await request.respond({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ kind: 'committed', changed: false, version: 0 }),
         })
         return
       }
@@ -2116,6 +2129,163 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
     await frame.waitForFunction(() => (document.querySelector('#scrub') as HTMLElement).style.aspectRatio === '80 / 40')
     await expect.poll(() => saved.html).toContain('aspect-ratio: 80 / 40')
   }, 15_000)
+  describe('spacing tokens', () => {
+    const options = '[data-slot="popover-content"] button[aria-pressed]'
+    const style = (frame: PuppeteerFrame, property: string) =>
+      frame.$eval('#scrub', (el, name) => (el as HTMLElement).style.getPropertyValue(name), property)
+    const seedTokens = () =>
+      page.evaluate(() =>
+        window.elementPanelHarness.tokens([
+          { name: '--space-sm', type: 'spacing', value: '8px', order: 0, updatedAt: 0, updatedBy: 'Tester' },
+          { name: '--space-lg', type: 'spacing', value: '24px', order: 1, updatedAt: 0, updatedBy: 'Tester' },
+          { name: '--round', type: 'radius', value: '4px', order: 2, updatedAt: 0, updatedBy: 'Tester' },
+        ]),
+      )
+    async function pick(label: string, token: string) {
+      await page.click(`label:has(input[aria-label="${label}"]) button[aria-label="Use a token"]`)
+      await page.waitForSelector(options)
+      /* the two spacing tokens, not the radius */
+      expect(await page.$$(options)).toHaveLength(2)
+      await page.click(`${options} ::-p-text(${token})`)
+      await page.waitForFunction((sel) => !document.querySelector(sel), {}, options)
+    }
+
+    it('binds padding by side and by axis, and gap on the axis the layout runs', async () => {
+      const frame = await seedScrubTarget('width:120px;flex-wrap:wrap;padding:4px 6px;gap:2px 3px')
+      await seedTokens()
+      await pick('Padding top', 'space-lg')
+      await expect.poll(() => style(frame, 'padding-top')).toBe('var(--space-lg)')
+      expect(await style(frame, 'padding-bottom')).toBe('4px')
+      await page.waitForSelector('[title="Bound to space-lg (24px)"]')
+
+      await page.click('[aria-label="Individual padding"]')
+      await pick('Horizontal padding', 'space-sm')
+      await expect.poll(() => style(frame, 'padding-left')).toBe('var(--space-sm)')
+      expect(await style(frame, 'padding-right')).toBe('var(--space-sm)')
+
+      await pick('Gap', 'space-sm')
+      await expect.poll(() => style(frame, 'column-gap')).toBe('var(--space-sm)')
+      expect(await style(frame, 'row-gap')).toBe('2px')
+      await pick('Line gap', 'space-lg')
+      await expect.poll(() => style(frame, 'row-gap')).toBe('var(--space-lg)')
+      await expect.poll(() => saved.html).toContain('padding-top: var(--space-lg)')
+    }, 20_000)
+
+    it('binds the row and column gap of a grid', async () => {
+      const frame = await seedScrubTarget(undefined, {
+        target: '<div id="scrub" style="display:grid;width:120px;gap:2px 3px">Scrub me</div>',
+      })
+      await seedTokens()
+      await pick('Row gap', 'space-sm')
+      await expect.poll(() => style(frame, 'row-gap')).toBe('var(--space-sm)')
+      expect(await style(frame, 'column-gap')).toBe('3px')
+      await pick('Column gap', 'space-lg')
+      await expect.poll(() => style(frame, 'column-gap')).toBe('var(--space-lg)')
+    }, 20_000)
+
+    it('reads a token on the padding shorthand, and detaching one side keeps the others', async () => {
+      const css = ':root{--space-sm:8px}'
+      const frame = await seedScrubTarget('width:120px;padding:var(--space-sm);gap:var(--space-sm)', { css })
+      await seedTokens()
+      const bound = '[title="Bound to space-sm (8px)"]'
+      /* four sides and the gap */
+      await expect.poll(() => page.$$eval(bound, (chips) => chips.length)).toBe(5)
+      /* the gap's comes first, then the padding's top */
+      const [, top] = await page.$$('button[aria-label="Detach from space-sm"]')
+      await top!.click()
+      await expect.poll(() => page.$$eval(bound, (chips) => chips.length)).toBe(4)
+      expect(await style(frame, 'padding-top')).toBe('8px')
+      expect(await style(frame, 'padding-right')).toBe('var(--space-sm)')
+      expect(await style(frame, 'padding-bottom')).toBe('var(--space-sm)')
+      expect(await style(frame, 'padding-left')).toBe('var(--space-sm)')
+      expect(await style(frame, 'gap')).toBe('var(--space-sm)')
+      /* what was saved still says so when it is opened again */
+      await expect.poll(() => saved.html).toContain('padding-top: 8px')
+      expect(saved.html).not.toMatch(/(padding-\w+|\w+-gap): ;/)
+    }, 20_000)
+
+    it('keeps the other sides on their token when one is typed over', async () => {
+      const css = ':root{--space-sm:8px}'
+      const frame = await seedScrubTarget('width:120px;padding:var(--space-sm);gap:3px', { css })
+      /* no token list: the fields show their numbers */
+      await number('Padding top', 30)
+      await expect.poll(() => style(frame, 'padding-top')).toBe('30px')
+      expect(await style(frame, 'padding-left')).toBe('var(--space-sm)')
+      await expect.poll(() => saved.html).toContain('padding-top: 30px')
+      expect(saved.html).not.toMatch(/padding-\w+: ;/)
+    }, 20_000)
+  })
+
+  describe('spacing tokens beyond one length on one layer', () => {
+    it('keeps the other sides of a token that holds several equal lengths', async () => {
+      const css = ':root{--box:8px 8px}'
+      const frame = await seedScrubTarget('width:120px;padding:var(--box);gap:var(--box)', { css })
+      const laidOut = (property: string) =>
+        frame.$eval('#scrub', (el, name) => getComputedStyle(el).getPropertyValue(name), property)
+      await number('Padding top', 30)
+      await expect.poll(() => laidOut('padding-top')).toBe('30px')
+      expect(await laidOut('padding-right')).toBe('8px')
+      expect(await laidOut('padding-bottom')).toBe('8px')
+      expect(await laidOut('padding-left')).toBe('8px')
+      await number('Gap', 20)
+      await expect.poll(() => laidOut('column-gap')).toBe('20px')
+      expect(await laidOut('row-gap')).toBe('8px')
+    }, 20_000)
+
+    it('changes one side of many linked parts at once, sending only that side', async () => {
+      const ids = ['inst01', 'inst02', 'inst03', 'inst04', 'inst05', 'inst06']
+      const card = (attrs: string) =>
+        `<div data-doop-part="r" ${attrs} style="display:flex;width:120px;padding:var(--space)">Card</div>`
+      const html = `<!doctype html><html><head><style>:root{--space:8px}</style></head><body data-seed="linked">
+        ${ids.map((id) => card(`data-doop-instance="card" data-doop-rev="1" data-doop-id="${id}"`)).join('')}
+      </body></html>`
+      saved = { ...saved, html }
+      await page.evaluate(
+        (frame, template) => {
+          window.elementPanelHarness.seed(frame)
+          const store = window.commentPositionStore.getState()
+          const def = {
+            id: 'card',
+            name: 'Card',
+            description: '',
+            template,
+            css: '',
+            rawCss: '',
+            head: [],
+            props: [],
+            slots: [],
+            rev: 1,
+            mainFrameId: 'main',
+            createdAt: 1,
+            updatedAt: 1,
+            updatedBy: 'Tester',
+          }
+          store.setCanvas({ ...store.canvas!, propertyWriter: 'server', components: [def] })
+        },
+        saved,
+        card(''),
+      )
+      const frame = await (await page.$('iframe'))!.contentFrame()
+      await frame.waitForSelector('body[data-seed="linked"]')
+      /* the paths a click would pick them by */
+      await page.evaluate((count) => {
+        const path = (nth: number) => `body:nth-of-type(1) > div:nth-of-type(${nth})`
+        window.elementPanelHarness.select(path(1))
+        for (let nth = 2; nth <= count; nth++) window.elementPanelHarness.pickAlso(path(nth))
+      }, ids.length)
+      await expect.poll(() => page.evaluate(() => window.elementPanelHarness.picked())).toHaveLength(6)
+      await page.waitForSelector('[aria-label="Individual padding"]')
+      await page.click('[aria-label="Individual padding"]')
+      await number('Padding top', 30)
+      await expect.poll(() => partCommands).toHaveLength(1)
+      const [command] = partCommands
+      const changes = command?.type === 'edit-component-batch' ? command.changes : []
+      expect(changes.map((change) => ('field' in change ? [change.instanceId, change.field] : change.type))).toEqual(
+        ids.map((id) => [id, { style: 'padding-top' }]),
+      )
+    }, 20_000)
+  })
+
   it("creates a token from a field with that field's value, and binds the field", async () => {
     const frame = await seedScrubTarget()
     await page.click('label:has(input[aria-label="Corner radius"]) button[aria-label="Use a token"]')

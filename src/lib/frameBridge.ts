@@ -109,6 +109,8 @@ export interface ElementInfo {
   rowGap: number | null
   columnGap: number | null
   padding: [number | null, number | null, number | null, number | null]
+  /** what the custom properties named in its own `padding` and `gap` hold here */
+  spacingVars: Record<string, string>
   opacity: number | null
   visibility: string
   clipsContent: boolean

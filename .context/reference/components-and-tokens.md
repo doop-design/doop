@@ -314,11 +314,15 @@ page: [INDEX.md](INDEX.md).
   glyph in its field, an alias or expression shows as text), and an X in a theme's field puts it back to following the
   default. A save sends only the fields that changed.
 
-  **On the Design panel** there are token menus on the fields: colors, radius, font family, size and
-  weight, all one system. The menu's "+" opens a card with the field's current value and a name; Enter creates the token
+  **On the Design panel** there are token menus on the fields: colors, radius, padding, gap, font family, size
+  and weight, all one system. The menu's "+" opens a card with the field's current value and a name; Enter creates the token
   and binds the field. Values and swatches resolve under the frame's own theme. The runtime's `inline` map
   (`src/frame-runtime/inspect.ts`) also reports the shorthands the panel edits (`border-radius`, `border-color` and
   the like), since a `var()` on a shorthand is invisible through its longhands.
+
+  Padding and gap read a token through their shorthand, and an edit to one side writes the others out
+  (`src/lib/spacing.ts`), since the browser would save them empty: as the token, or in px when it holds several
+  lengths. On a component's linked part only the edited side is sent.
 
   Gradient stops bind colours individually. Editing the angle, centre or positions keeps
   inline `var()` bindings.

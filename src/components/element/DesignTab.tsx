@@ -19,12 +19,15 @@ export function DesignTab({
   apply,
   editGeometry,
   layers,
+  linkedParts = false,
   editablePaint,
 }: {
   frame: Frame
   selector: string
   info: ElementInfo
   layers?: InspectedLayer[]
+  /** the layers are parts of component instances */
+  linkedParts?: boolean
   editablePaint?: PartSelection['paint']
   apply: (styles: LayerStyles) => void
   editGeometry: (edit: GeometryEdit) => void
@@ -39,7 +42,7 @@ export function DesignTab({
   return (
     <>
       <PositionSection {...section} editGeometry={editGeometry} />
-      <LayoutSection selection={selection} apply={apply} />
+      <LayoutSection selection={selection} apply={apply} fields={fields} linkedParts={linkedParts} />
       <AppearanceSection selection={selection} apply={apply} fields={fields} />
       {editablePaint && !editablePaint.fill ? (
         <p className="p-3 text-caption text-ink-soft">{t('components.styleUnavailable')}</p>

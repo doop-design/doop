@@ -1,7 +1,8 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ComponentProps } from 'react'
 import type { ElementInfo, StylePatch } from '../lib/frameBridge'
 import { commonValue } from '../lib/cssValues'
 import { flexAlignmentAt, flexAxes } from '../lib/flexLayout'
+import type { SpacingProperty } from '../lib/spacing'
 import { cn } from '../lib/utils'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { Button } from './ui/button'
@@ -45,13 +46,14 @@ const PADDING_SIDES = [
 const VERTICAL: PlainMessageKey[] = ['inspector.vTop', 'inspector.vMiddle', 'inspector.vBottom']
 const HORIZONTAL: PlainMessageKey[] = ['inspector.hLeft', 'inspector.hCenter', 'inspector.hRight']
 
-export function PaddingControls({
-  selection,
-  apply,
-}: {
-  selection: ElementInfo[]
-  apply: (styles: StylePatch) => void
-}) {
+/** The token binding and the write of one padding or gap field: which properties it edits can
+ *  differ per layer, since a gap follows the way each one runs. `key` names the field. */
+export type SpacingField = (
+  key: string,
+  properties: (el: ElementInfo) => readonly SpacingProperty[],
+) => Pick<ComponentProps<typeof NumberField>, 'token' | 'trailing' | 'onCommit'>
+
+export function PaddingControls({ selection, spacingField }: { selection: ElementInfo[]; spacingField: SpacingField }) {
   const t = useT()
   const [expanded, setExpanded] = useState(false)
   const [top, right, bottom, left] = [0, 1, 2, 3].map((index) =>
@@ -84,7 +86,7 @@ export function PaddingControls({
               value={commonValue(selection, (el) => el.padding[index] ?? null)}
               placeholder={t('inspector.mixed')}
               unit="px"
-              onCommit={(value) => apply({ [`padding-${side}`]: `${Math.max(0, value)}px` })}
+              {...spacingField(`padding-${side}`, () => [`padding-${side}`])}
             />
           ))
         ) : (
@@ -95,9 +97,7 @@ export function PaddingControls({
               value={top === bottom ? (top ?? null) : null}
               placeholder={t('inspector.mixed')}
               unit="px"
-              onCommit={(value) =>
-                apply({ 'padding-top': `${Math.max(0, value)}px`, 'padding-bottom': `${Math.max(0, value)}px` })
-              }
+              {...spacingField('padding-vertical', () => ['padding-top', 'padding-bottom'])}
             />
             <NumberField
               label={t('inspector.horizontalPadding')}
@@ -105,9 +105,7 @@ export function PaddingControls({
               value={left === right ? (left ?? null) : null}
               placeholder={t('inspector.mixed')}
               unit="px"
-              onCommit={(value) =>
-                apply({ 'padding-left': `${Math.max(0, value)}px`, 'padding-right': `${Math.max(0, value)}px` })
-              }
+              {...spacingField('padding-horizontal', () => ['padding-left', 'padding-right'])}
             />
           </>
         )}
@@ -119,9 +117,11 @@ export function PaddingControls({
 export function FlexLayoutControls({
   selection,
   apply,
+  spacingField,
 }: {
   selection: ElementInfo[]
   apply: (styles: StylePatch | ((el: ElementInfo) => StylePatch)) => void
+  spacingField: SpacingField
 }) {
   const t = useT()
   const spacingName = useId()
@@ -285,7 +285,7 @@ export function FlexLayoutControls({
                     value={gap}
                     placeholder={t('inspector.mixed')}
                     unit="px"
-                    onCommit={(value) => apply((el) => ({ [flexAxes(el).gap]: `${Math.max(0, value)}px` }))}
+                    {...spacingField('gap', (el) => [flexAxes(el).gap])}
                   />
                 )}
               </div>
@@ -301,11 +301,11 @@ export function FlexLayoutControls({
             value={crossGap}
             placeholder={t('inspector.mixed')}
             unit="px"
-            onCommit={(value) => apply((el) => ({ [flexAxes(el).crossGap]: `${Math.max(0, value)}px` }))}
+            {...spacingField('line-gap', (el) => [flexAxes(el).crossGap])}
           />
         </PropertyRow>
       )}
-      <PaddingControls selection={selection} apply={apply} />
+      <PaddingControls selection={selection} spacingField={spacingField} />
     </PropertySection>
   )
 }

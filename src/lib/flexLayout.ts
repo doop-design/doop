@@ -14,8 +14,8 @@ export function flexAxes(info: FlexInfo) {
     mainForward: (column ? blockForward : inlineForward) !== info.flexDirection.endsWith('-reverse'),
     crossForward: (column ? inlineForward : blockForward) !== (info.flexWrap === 'wrap-reverse'),
     // CSS gap follows logical rows/columns even in vertical writing.
-    gap: column ? 'row-gap' : 'column-gap',
-    crossGap: column ? 'column-gap' : 'row-gap',
+    gap: column ? ('row-gap' as const) : ('column-gap' as const),
+    crossGap: column ? ('column-gap' as const) : ('row-gap' as const),
   }
 }
 

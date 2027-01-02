@@ -118,6 +118,7 @@ export function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; 
             selector={primary.selector}
             info={primary.info}
             layers={layers}
+            linkedParts={guarded}
             editablePaint={selected?.paint}
             apply={(styles) =>
               change(
