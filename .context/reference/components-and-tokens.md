@@ -221,6 +221,15 @@ page: [INDEX.md](INDEX.md).
   hardcoding four or more colors. Doop's own blocks (tokens, fonts, component CSS) are not counted;
   `edit_frame_html` stays quiet. `create_component` / `update_component` name rows a main repeats by
   hand (make one a component, `<doop-use>` it in the main) and what `auto_props=false` costs.
+  They and `create_components` also name the values a component's CSS and style attributes hardcode although a token
+  holds them exactly (`server/canvas/components/tokenLiterals.ts`): colors anywhere, and lengths and numbers only where the token's type
+  fits the property (radius, spacing and container, font size, line height, letter spacing; `font` is read for its size and line height). Zero, `var()` fallbacks,
+  values inside a calculation and tokens that change with the theme are left out.
+  On a canvas with a dark theme (`dark`, or a name with that word, such as `brand-dark`) a second note names the colors,
+  shadows included, that stay as they are in it (`server/canvas/components/themeLiterals.ts`), with the token that holds the color
+  when one does. A color is left out when a rule with the same selector replaces it under
+  `[data-doop-theme="dark"]` (a style attribute's: an important rule that matches its element), or a token holds it in
+  every theme.
   `get_canvas` says a canvas has no tokens yet (`NO_TOKENS_BRIEF`).
   `upload_asset` states its per-minute limit and its refusal says when to retry. Tests:
   `reuseNotes.test.ts`.

@@ -183,6 +183,313 @@ describe('reuse inside components', () => {
   })
 })
 
+describe('tokens a component hardcodes', () => {
+  function canvas() {
+    const canvasId = canvasWithTokens()
+    actions.createTokens(
+      canvasId,
+      [
+        { name: '--color-surface', type: 'color', value: 'white' },
+        { name: '--color-shade', type: 'color', value: 'rgb(0 0 0 / 0.12)' },
+        { name: '--color-glow', type: 'color', value: 'oklch(0.7 0.1 200)' },
+        { name: '--radius-full', type: 'radius', value: '9999px' },
+        { name: '--radius-md', type: 'radius', value: '8px' },
+        { name: '--space-md', type: 'spacing', value: '0.75rem' },
+        { name: '--space-none', type: 'spacing', value: '0' },
+        { name: '--control-sm', type: 'spacing', value: '1.75rem' },
+        { name: '--width-prose', type: 'container', value: '640px' },
+        { name: '--text-sm', type: 'fontSize', value: '14px' },
+        { name: '--leading-base', type: 'lineHeight', value: '1.5' },
+        { name: '--tracking-wide', type: 'letterSpacing', value: '0.02em' },
+      ],
+      human,
+    )
+    return canvasId
+  }
+  async function run(canvasId: string, name: string, input: Record<string, unknown>) {
+    const outcome = await runComponentTool(name, input, {
+      canvas: store.getCanvas(canvasId)!,
+      actor: agent,
+      canRead: () => true,
+      canEdit: () => true,
+      userId: undefined,
+      readableCanvases: async () => [],
+    })
+    if (!outcome.ok) throw new Error(outcome.error)
+    return outcome.result
+  }
+  const tokenLines = (note: string | undefined) => (note ?? '').split('\n').filter((line) => line.startsWith('TOKENS:'))
+  /** The TOKENS lines creating a button with these declarations gets. */
+  async function heard(declarations: string, html = '<button class="btn">Go</button>') {
+    const created = await run(canvas(), 'create_component', { name: 'Button', html, css: `.btn{${declarations}}` })
+    return tokenLines(created.note)
+  }
+
+  it.each([
+    ['color:#E5533C', '#e5533c → var(--color-accent)'],
+    ['color:white', '#ffffff → var(--color-surface)'],
+    ['color:#FFF', '#ffffff → var(--color-surface)'],
+    ['box-shadow:0 1px 2px rgb(0 0 0 / 0.12)', 'rgb(0 0 0 / 0.12) → var(--color-shade)'],
+    ['border:1px solid rgb(17, 17, 17)', '#111111 → var(--color-ink)'],
+    ['background:oklch(0.7  0.1 200)', 'oklch(0.7 0.1 200) → var(--color-glow)'],
+    ['border-radius:9999px', 'border-radius 9999px → var(--radius-full)'],
+    ['border-top-left-radius:8px', 'border-top-left-radius 8px → var(--radius-md)'],
+    ['padding:4px .75rem', 'padding 0.75rem → var(--space-md)'],
+    ['height:1.75rem', 'height 1.75rem → var(--control-sm)'],
+    ['max-width:640px', 'max-width 640px → var(--width-prose)'],
+    ['font-size:14px', 'font-size 14px → var(--text-sm)'],
+    ['line-height:1.5', 'line-height 1.5 → var(--leading-base)'],
+    ['letter-spacing:0.02em', 'letter-spacing 0.02em → var(--tracking-wide)'],
+    ['font:14px Inter, sans-serif', 'font-size 14px → var(--text-sm)'],
+    ['font:oblique 10deg 600 14px / 2 "Inter"', 'font-size 14px → var(--text-sm)'],
+    ['font:600 var(--text-sm)/1.5 Inter', 'line-height 1.5 → var(--leading-base)'],
+    ['font:600 calc(1rem + 14px)/1.5 Inter', 'line-height 1.5 → var(--leading-base)'],
+  ])('names the token for %s', async (declaration, pair) => {
+    expect(await heard(declaration)).toEqual([expect.stringContaining(`“Button” hardcodes 1 value`)])
+    expect((await heard(declaration))[0]).toContain(pair)
+  })
+
+  it.each([
+    ['a token already used', 'color:var(--color-ink);padding:var(--space-md)'],
+    ['the fallback of a token', 'color:var(--color-ink, #111);padding:var(--space-md, 0.75rem)'],
+    ['a value no token holds', 'color:#123456;padding:5px'],
+    ['a length whose only token is of another type', 'padding:8px;font-size:8px;border-radius:14px'],
+    ['a property no token type covers', 'top:8px;border-width:8px;z-index:1.5;flex-grow:1.5'],
+    ['zero', 'padding:0;margin:0px'],
+    [
+      'a font shorthand on tokens, or of other values',
+      'font:var(--text-sm)/var(--leading-base) Inter;font:1.5em/14px a',
+    ],
+    [
+      'a font shorthand that is one keyword or token',
+      'font:inherit;font:caption;font:var(--font-body, 14px/1.5 Inter)',
+    ],
+    ['a font, mask or animation named like a color', 'font-family:Arial Black;mask:linear-gradient(white, #111)'],
+    ['digits in a font name', 'font:16px "Face 14px/1.5"'],
+    ['a value inside a calculation', 'padding:calc(0.75rem + 1px)'],
+    ['a negative value', 'margin:-0.75rem'],
+    ['strings, urls and comments', 'content:"#111 white";background:url(#111)/* color:#111 */'],
+  ])('says nothing about %s', async (_, declarations) => {
+    expect(await heard(declarations)).toEqual([])
+  })
+
+  it('reads style attributes in the markup too', async () => {
+    expect(await heard('display:flex', '<button class="btn" style="border-radius:8px">Go</button>')).toEqual([
+      expect.stringContaining('border-radius 8px → var(--radius-md)'),
+    ])
+  })
+
+  it('reads both the size and the line height of a font shorthand', async () => {
+    const [line, ...rest] = await heard('font:italic 600 14px/1.5 Inter, sans-serif')
+    expect(rest).toEqual([])
+    expect(line).toContain('hardcodes 2 values')
+    expect(line).toContain('font-size 14px → var(--text-sm), line-height 1.5 → var(--leading-base)')
+  })
+
+  it('names each pair once, and at most four in one line', async () => {
+    const [line, ...rest] = await heard(
+      'color:#111;border-color:#111;border-radius:8px;padding:0.75rem;font-size:14px;line-height:1.5',
+    )
+    expect(rest).toEqual([])
+    expect(line).toContain('hardcodes 5 values')
+    expect(line!.match(/→/g)).toHaveLength(4)
+    expect(line!.match(/--color-ink/g)).toHaveLength(1)
+    expect(line).toContain(', …')
+  })
+
+  it('leaves out a token whose value changes under another theme', async () => {
+    const canvasId = store.createCanvas('themed', 'kevin').id
+    actions.setTokenThemes(canvasId, ['dense'], human)
+    actions.createTokens(
+      canvasId,
+      [{ name: '--space-md', type: 'spacing', value: '12px', themes: { dense: '8px' } }],
+      human,
+    )
+    const created = await run(canvasId, 'create_component', {
+      name: 'Button',
+      html: '<button class="btn">Go</button>',
+      css: '.btn{padding:12px}',
+    })
+    expect(tokenLines(created.note)).toEqual([])
+  })
+
+  it('says it on update_component and for each entry of create_components', async () => {
+    const canvasId = canvas()
+    const html = '<button class="btn">Go</button>'
+    const many = await run(canvasId, 'create_components', {
+      components: [
+        { name: 'Pill', html, css: '.btn{border-radius:9999px}' },
+        { name: 'Plain', html, css: '.btn{display:flex}' },
+      ],
+    })
+    expect(JSON.stringify(many)).toContain('“Pill” hardcodes 1 value')
+    expect(JSON.stringify(many)).not.toContain('“Plain” hardcodes')
+    const updated = await run(canvasId, 'update_component', { component: 'Plain', css: '.btn{font-size:14px}' })
+    expect(tokenLines(updated.note)).toEqual([expect.stringContaining('font-size 14px → var(--text-sm)')])
+  })
+})
+
+describe('colors a component leaves without a dark value', () => {
+  /** The notes about the dark theme a button with this CSS gets, on a canvas with these themes. */
+  async function heard(css: string, { themes = ['dark'], html = '<button class="btn">Go</button>' } = {}) {
+    const canvasId = store.createCanvas('themed', 'kevin').id
+    actions.setTokenThemes(canvasId, themes, human)
+    actions.createTokens(
+      canvasId,
+      [
+        { name: '--color-ink', type: 'color', value: '#111111', themes: themes[0] ? { [themes[0]]: '#eeeeee' } : {} },
+        { name: '--color-on-brand', type: 'color', value: '#fafafa' },
+      ],
+      human,
+    )
+    const outcome = await runComponentTool(
+      'create_component',
+      { name: 'Button', html, css },
+      {
+        canvas: store.getCanvas(canvasId)!,
+        actor: agent,
+        canRead: () => true,
+        canEdit: () => true,
+        userId: undefined,
+        readableCanvases: async () => [],
+      },
+    )
+    if (!outcome.ok) throw new Error(outcome.error)
+    return (outcome.result.note ?? '').split('\n').filter((line) => line.includes('no value for the canvas'))
+  }
+
+  it.each([
+    ['a shadow', '.btn{box-shadow:0 1px 2px rgb(0 0 0 / 0.12)}', 'box-shadow rgb(0 0 0 / 0.12)'],
+    ['a color with alpha', '.btn{border:1px solid #00000020}', 'border #00000020'],
+    ['a named color', '.btn{background:white}', 'background #ffffff'],
+    ['a gradient', '.btn{background:linear-gradient(#abc, var(--color-ink))}', 'background #aabbcc'],
+    ['a custom property', '.btn{--fill:#123456;background:var(--fill)}', '--fill #123456'],
+    ['a color a themed token holds', '.btn{color:#111}', 'color #111111 → var(--color-ink)'],
+    ['a dark value on another element', '.btn{color:#222}[data-doop-theme="dark"] .btn b{color:#ddd}', 'color #222222'],
+    ['a dark value for another property', '.btn{color:#222}[data-doop-theme="dark"] .btn{fill:#ddd}', 'color #222222'],
+    ['a dark value in another theme', '.btn{color:#222}[data-doop-theme="dense"] .btn{color:#ddd}', 'color #222222'],
+  ])('names %s', async (_, css, named) => {
+    const html = '<button class="btn">Go <b>now</b></button>'
+    const [line, ...rest] = await heard(css, { html })
+    expect(rest).toEqual([])
+    expect(line).toContain("“Button” hardcodes 1 color with no value for the canvas's dark theme")
+    expect(line).toContain(named)
+  })
+
+  it.each([
+    ['tokens', '.btn{color:var(--color-ink);background:var(--color-on-brand, #fff)}'],
+    ['a literal the canvas has as a token for every theme', '.btn{color:#fafafa}'],
+    ['its own dark rule', '.btn{color:#222}[data-doop-theme="dark"] .btn{color:#ddd}'],
+    ['its own dark rule on the root', '.btn{color:#222}.btn[data-doop-theme=dark]{color:#ddd}'],
+    ['a dark longhand', '.btn{background:#fff}[data-doop-theme="dark"] .btn{background-color:#222}'],
+    [
+      'a dark rule among several selectors',
+      '.x,.btn{color:#222}[data-doop-theme="dark"] :is(.y),[data-doop-theme="dark"] .btn{color:#ddd}',
+    ],
+    ['a dark rule nested in its own', '.btn{color:#222;[data-doop-theme="dark"] &{color:#ddd}}'],
+    [
+      'a state with its dark rule, both nested',
+      '.btn{&:hover{color:#222}}[data-doop-theme="dark"] .btn{&:hover{color:#ddd}}',
+    ],
+    ['light-dark()', '.btn{color:light-dark(#222, #ddd)}'],
+    [
+      'a color made from a token',
+      '.btn{color:rgb(from var(--color-ink) r g b / 0.5);fill:color-mix(in srgb, var(--color-ink), white)}',
+    ],
+    ['colors nobody sees', '.btn{background:transparent;border-color:rgba(0, 0, 0, 0);fill:#0000;color:currentColor}'],
+    ['what only another scheme shows', '@media (prefers-color-scheme: dark){.btn{color:#ddd}}'],
+  ])('says nothing about %s', async (_, css) => {
+    expect(await heard(css)).toEqual([])
+  })
+
+  const dark = '[data-doop-theme="dark"]'
+  const labels = '<div class="btn"><b class="label">A</b><i class="primary"><b class="label">B</b></i></div>'
+
+  it.each([
+    ['a border whose dark rule rounds it', `.btn{border:1px solid #222}${dark} .btn{border-radius:8px}`],
+    ['a border whose dark rule colors one side', `.btn{border:1px solid #222}${dark} .btn{border-top-color:#ddd}`],
+    ['a border whose dark rule colors one axis', `.btn{border:1px solid #222}${dark} .btn{border-inline-color:#ddd}`],
+    ['a background whose dark rule sizes it', `.btn{background:#222}${dark} .btn{background-size:cover}`],
+    [
+      'a gradient whose dark rule colors what is under it',
+      `.btn{background:linear-gradient(#222, #222)}${dark} .btn{background-color:#ddd}`,
+    ],
+    ['an outline whose dark rule moves it', `.btn{outline:1px solid #222}${dark} .btn{outline-offset:2px}`],
+    ['an element its dark rule reaches only in some places', `.label{color:#222}${dark} .primary .label{color:#ddd}`],
+    [
+      'an element its dark rule reaches only on wide screens',
+      `.btn{color:#222}@media (min-width:900px){${dark} .btn{color:#ddd}}`,
+    ],
+    ['an important color its dark rule does not beat', `.btn{color:#222!important}${dark} .btn{color:#ddd}`],
+    ['a mixture of fixed colors', '.btn{color:color-mix(in srgb, #222, transparent)}'],
+    ['a color made from a fixed one', '.btn{color:rgb(from #222 r g b / 0.5)}'],
+  ])('names %s', async (_, css) => {
+    expect(await heard(css, { html: labels })).toEqual([
+      expect.stringMatching(/hardcodes 1 color with .*(#222222|#222 )/),
+    ])
+  })
+
+  it.each([
+    ['a side its dark rule colors with the rest', `.btn{border-top:1px solid #222}${dark} .btn{border-color:#ddd}`],
+    [
+      'a border whose dark rules color every side',
+      `.btn{border:1px solid #222}${dark} .btn{border-block-color:#ddd;border-top-color:#ddd;border-right-color:#ddd;border-bottom-color:#ddd;border-left-color:#ddd}`,
+    ],
+    [
+      'a border whose dark rules color both axes',
+      `.btn{border:1px solid #222}${dark} .btn{border-inline-color:#ddd;border-block-color:#ddd}`,
+    ],
+    [
+      'a border whose dark rules name its sides both ways',
+      `.btn{border:1px solid #222}${dark} .btn{border-inline-color:#ddd;border-top-color:#ddd;border-bottom-color:#ddd}`,
+    ],
+    [
+      'a side its dark rule names the other way',
+      `.btn{border-left:1px solid #222}${dark} .btn{border-inline-start-color:#ddd}`,
+    ],
+    ['a dark rule written from the document root', `.btn .label{color:#222}html${dark} .btn  .label{color:#ddd}`],
+    ['a dark rule for the same screens', `@media (min-width:900px){.btn{color:#222}${dark} .btn{color:#ddd}}`],
+    [
+      'a screen its dark rule reaches on every other too',
+      `@media (min-width:900px){.btn{color:#222}}${dark} .btn{color:#ddd}`,
+    ],
+    [
+      'a mixture with a token or a color that follows the text',
+      '.btn{color:color-mix(in srgb, #222, var(--color-ink));fill:color-mix(in srgb, color-mix(in srgb, #222, currentColor), #333)}',
+    ],
+  ])('says nothing about %s', async (_, css) => {
+    expect(await heard(css, { html: labels })).toEqual([])
+  })
+
+  it('lets only an important dark rule for that element change a style attribute', async () => {
+    const html = '<div><button class="btn" style="color:#222">Go</button></div>'
+    const important = `${dark} .btn{color:#ddd!important}`
+    expect(await heard(important, { html })).toEqual([])
+    expect(await heard(`div{display:flex}${dark} div > .btn{color:#ddd!important}`, { html })).toEqual([])
+    expect(await heard(`${dark} .btn{color:#ddd}`, { html })).toHaveLength(1)
+    expect(await heard(`${dark} .btn:hover{color:#ddd!important}`, { html })).toHaveLength(1)
+    expect(await heard(`${dark} div{color:#ddd!important}`, { html })).toHaveLength(1)
+    expect(await heard(important, { html: html.replace('#222', '#222!important') })).toHaveLength(1)
+  })
+
+  it('stays quiet on a canvas without a dark theme', async () => {
+    expect(await heard('.btn{color:#222}', { themes: [] })).toEqual([])
+    expect(await heard('.btn{color:#222}', { themes: ['dense'] })).toEqual([])
+    expect(await heard('.btn{color:#222}', { themes: ['brand-dark'] })).toHaveLength(1)
+  })
+
+  it('reads style attributes, and names at most four colors', async () => {
+    const [line] = await heard('.btn{color:#222;background:#333;border-color:#444;fill:#555;stroke:#555;stroke:#555}', {
+      html: '<button class="btn" style="outline:1px solid #666">Go</button>',
+    })
+    expect(line).toContain('hardcodes 6 colors')
+    expect(line).toContain('color #222222, background #333333, border-color #444444, fill #555555, …')
+    expect(
+      await heard('.btn{display:flex}', { html: '<button class="btn" style="color:#222">Go</button>' }),
+    ).toHaveLength(1)
+  })
+})
+
 /** A product screen as an agent writes one: a nav, a form, a couple of buttons. */
 const screen = page(
   `<nav><a href="#">Home</a><a href="#">Pricing</a></nav><main><h1>Sign up</h1><form><input placeholder="Email"><button class="btn">Start</button><button class="btn ghost">Later</button></form></main>`,

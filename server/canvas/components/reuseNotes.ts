@@ -7,6 +7,8 @@ import { findComponentCandidates, type CandidateFrame } from './componentCandida
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
 import { firstBlock, withoutBlock } from '../../../shared/htmlBlocks.ts'
 import { authoredCss, declarationsOnly, hexesIn, normalHex } from '../frames/authoredCss.ts'
+import { darkThemeOf, themelessColors } from './themeLiterals.ts'
+import { tokenLiterals, tokensByValue } from './tokenLiterals.ts'
 
 /**
  * Notes an agent hears right after writing a whole frame or a component: blocks it wrote out
@@ -22,6 +24,7 @@ const MAX_REPEAT_NOTES = 2
 /** A frame with this many hardcoded colors on a canvas with no tokens is a palette in hiding. */
 const UNTOKENED_COLORS = 4
 const ROOT_PALETTE = 3
+const NAMED_LITERALS = 4
 
 /** What the notes on a frame are read from: fields alone, so that a worker can be sent them
  *  (server/canvas/frames/frameChange/reviewFrame.ts). */
@@ -176,7 +179,44 @@ export function frameReuseNotes(canvas: ReviewedCanvas, frame: ReviewedFrame): s
   return [...notes, ...repeats, ...tokenNotes(canvas, frame)]
 }
 
-/** What a component's main repeats by hand that should be a component nested in it. */
+/** The colors a component hardcodes that stay as they are in the canvas's dark theme. One a token
+ *  holds in every theme is left to componentTokenNotes. */
+function darkThemeNotes(canvas: ReviewedCanvas, def: ComponentDef): string[] {
+  const dark = darkThemeOf(canvas.tokenThemes ?? [])
+  if (!dark) return []
+  const tokens = canvas.tokens ?? []
+  const constant = tokensByValue(tokens, canvas.tokenThemes ?? [])
+  const byValue = tokensByValue(tokens, [])
+  const colors = themelessColors(def.rawCss, def.template, dark).filter(({ value }) => !constant.has(`color ${value}`))
+  if (!colors.length) return []
+  const named = colors
+    .slice(0, NAMED_LITERALS)
+    .map(({ property, value }) => {
+      const token = byValue.get(`color ${value}`)
+      return `${property} ${value}${token ? ` → var(${token})` : ''}`
+    })
+    .join(', ')
+  return [
+    `TOKENS: “${def.name}” hardcodes ${plural(colors.length, 'color', 'colors')} with no value for the canvas's ${dark} theme: ${named}${colors.length > NAMED_LITERALS ? ', …' : ''}. Use color tokens with a ${dark} value (create_tokens, then update_component). Leave a color that should look the same in both.`,
+  ]
+}
+
+/** What a component's CSS and style attributes hardcode that the canvas has as tokens. */
+function componentTokenNotes(canvas: ReviewedCanvas, def: ComponentDef): string[] {
+  const inline = authoredCss(def.template).inline.map((style) => `*{${style}}`)
+  const literals = tokenLiterals([def.rawCss, ...inline].join('\n'), canvas.tokens ?? [], canvas.tokenThemes)
+  if (!literals.length) return []
+  const pairs = literals
+    .slice(0, NAMED_LITERALS)
+    .map(({ property, value, token }) => `${property ? `${property} ` : ''}${value} → var(${token})`)
+    .join(', ')
+  return [
+    `TOKENS: “${def.name}” hardcodes ${plural(literals.length, 'value', 'values')} the canvas has as tokens: ${pairs}${literals.length > NAMED_LITERALS ? ', …' : ''}. Where a token means the same thing, use it (update_component), so a change to it reaches every instance.`,
+  ]
+}
+
+/** What a component's main repeats by hand that should be a component nested in it, and the
+ *  tokens it should have used or made. */
 export function componentReuseNotes(canvas: Canvas, def: ComponentDef, autoProps?: boolean): string[] {
   const main = canvas.frames.find((frame) => frame.id === def.mainFrameId)
   if (!main || !def.template) return []
@@ -189,5 +229,5 @@ export function componentReuseNotes(canvas: Canvas, def: ComponentDef, autoProps
     notes.push(
       `REUSE: auto_props=false, so none of the text in those repeated elements can change per instance of “${def.name}”. A list that changes belongs in nested components or a slot.`,
     )
-  return notes
+  return [...notes, ...componentTokenNotes(canvas, def), ...darkThemeNotes(canvas, def)]
 }
