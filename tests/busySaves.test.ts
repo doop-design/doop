@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { expectText } from './support/expectText.ts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
 import { api } from '../src/lib/api'
@@ -53,7 +54,7 @@ beforeEach(() => {
   resetLocalEdits()
   openEditorSession('canvas-1')
   vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
-    const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+    const body = JSON.parse(expectText(init.body ?? '{}')) as Record<string, unknown>
     return new Promise<Response>((resolve) => {
       requests.push({
         method: init.method!,
@@ -76,7 +77,7 @@ it('sends a save again until the server takes it', async () => {
   busy(await request(1))
   ;(await request(2)).take()
   expect(await saved).toMatchObject({ html: '<p>mine</p>', updatedAt: 11 })
-  expect(requests.map(fieldsOf)).toEqual(Array(3).fill({ html: '<p>mine</p>' }))
+  expect(requests.map(fieldsOf)).toEqual(Array.from({ length: 3 }, () => ({ html: '<p>mine</p>' })))
 })
 
 it('sends a new frame again until the server takes it', async () => {
@@ -193,7 +194,9 @@ it('sends an instance edit again only during the visit it was made in', async ()
   openEditorSession(frame.canvasId)
   await expect(left).rejects.toThrow()
   expect(requests).toHaveLength(3)
-  expect(requests.map(({ body }) => body.actor)).toEqual(Array(3).fill({ clientId: visit.instanceEditClientId }))
+  expect(requests.map(({ body }) => body.actor)).toEqual(
+    Array.from({ length: 3 }, () => ({ clientId: visit.instanceEditClientId })),
+  )
 })
 
 it('gives up after five tries, with what the server said', async () => {
@@ -232,6 +235,15 @@ it('waits for a later save still on its way, and sends its own again if that one
   busy(first)
   ;(await request(2)).take()
   expect(await older).toMatchObject({ html: '<p>older</p>' })
+})
+
+it('keeps a typed width after a resize queued behind a frame move', async () => {
+  const move = api.updateFrame(frame.id, { x: 20 })
+  const resize = api.updateFrame(frame.id, { x: 10, width: 110 })
+  const typed = api.updateFrame(frame.id, { width: 200 })
+  for (const n of [0, 1, 2]) (await request(n)).take()
+  await Promise.all([move, resize, typed])
+  expect(requests.map(fieldsOf)).toEqual([{ x: 20 }, { x: 10, width: 110 }, { width: 200 }])
 })
 
 it('sends again only the fields no later save took', async () => {

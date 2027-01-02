@@ -6,6 +6,7 @@
  * for the whole playbook.
  */
 
+import { UPLOADS_PER_MIN, UPLOAD_BATCH_SIZE, UPLOAD_CONCURRENCY } from './mcp/rateLimits.ts'
 import { AGENT_ROLES } from '../../shared/agents.ts'
 import { FREE_UPLOAD_BYTES, PRO_UPLOAD_BYTES } from '../../shared/billing.ts'
 import { MAX_DECISION_CHARS } from '../../shared/designDecisions.ts'
@@ -31,7 +32,7 @@ export const GUIDE_TOPIC_SUMMARIES: Record<GuideTopic, string> = {
   'doop-instructions': 'the main guide: load it first, before any other Doop tool',
   images: 'photos, backgrounds, icons, logos, generated images and uploads in full',
   components: 'nesting, variants, overrides, deleting, other canvases and workspace libraries',
-  prototypes: 'wiring screens into a clickable flow',
+  prototypes: 'wiring screens and sections into a clickable flow',
   redesigns: 'redesigning an existing site or page: import, audit, two directions',
   'comments-and-agents': "comment threads, and the built-in Doop Agent's roles",
   export: 'images and PDF of a frame or one element',
@@ -144,6 +145,9 @@ and fonts they share, so create those as tokens before your first new frame inst
 copying hex values from page to page. Leave the existing frames as they are unless asked,
 and offer to move them onto the tokens when you finish.`
 
+export const GET_PROTOTYPE_DESCRIPTION =
+  'List pages and nested sections with prototype_url, startFrameId and interactions. Use edit_frame_html to put data-doop-on (click, hover, press, delay:<ms>, key:<Key>) and data-doop-action on the trigger. Copy a section’s action verbatim (section:<pageId>/<sectionId>) to return viewers to their last screen there. Other actions include navigate:<frameId>, back, overlay:<frameId>, swap-overlay:<frameId>, close-overlay, scroll-to:<selector> and url:<https url>. The Prototypes guide covers transitions and overlays. Check again after wiring to find missing targets and sections without playable screens.'
+
 /** How to wire a clickable prototype — shared by the MCP guide and the resident agents' system prompt. */
 export const PROTOTYPES = `When a human asks for a clickable prototype or a flow, wire the screens with data attributes on
 the element that triggers each step (edit_frame_html is enough; they are inert on the canvas and
@@ -158,6 +162,11 @@ only run in the player):
   screen; a centred modal over a scrim by default) | swap-overlay:<frameId> (replaces the top
   overlay with that frame instead of stacking another) | close-overlay | scroll-to:<css selector> |
   url:<https url> (new tab).
+- To return to a flow, copy the section's action from get_prototype into data-doop-action,
+  for example "section:page1/checkout". The player returns each viewer to their last screen
+  in that section, including nested screens. On first visit it prefers the page's explicit
+  start inside the section, then the first visible screen in reading order. Standalone shapes
+  are skipped. Use the supplied action verbatim because page IDs may require escaping.
 - Overlay settings, on an element whose action is overlay: or swap-overlay: (each optional):
   data-doop-overlay-position: center (default) | top-left | top-center | top-right | bottom-left |
   bottom-center | bottom-right (against that edge of the screen) | anchor (next to the trigger:
@@ -185,11 +194,10 @@ only run in the player):
   screen's own script that handles Escape (a combobox or date picker closing on it) should call
   event.preventDefault(): the player then leaves that key press alone.
 - Use real frame ids from the canvas, never invented ones. Size overlay frames to the modal itself, not the page.
-- set_prototype_start picks the frame the flow starts on; get_prototype lists every interaction
-  and flags missing targets. After wiring, fix any problems and share the prototype_url returned
-  by set_prototype_start or listed on the chosen page in get_prototype. A ?page=<id> link follows
-  that page's flow start. Bare /c/<canvasId>/proto opens the first page. Use ?frame=<id> to link
-  directly to a screen.`
+- get_prototype lists every interaction and flags missing targets and sections without screens.
+  Fix any problems. Share the prototype_url of a section to open that flow, or a page to follow
+  its start. set_prototype_start takes a frame_id (such as a section's startFrameId) to set a
+  fixed page start. Bare /c/<canvasId>/proto opens the first page. Use ?frame=<id> for a screen.`
 
 /** How to use components — shared by the MCP guide and the resident agents' system prompt. */
 /** Where a frame's CSS goes. People edit a frame element by element, and the
@@ -220,15 +228,9 @@ export const FRAME_STYLES = `- Style an element on the element itself: style="�
 - This is how to write new markup. A frame that already styles itself with classes keeps them: edit
   it in its own idiom, and do not convert it.`
 
-/** What must not ride inside frame HTML. A frame is stored whole, sent whole to
- *  every viewer on each edit and read whole by agents, so a file inlined into it
- *  costs every one of those round-trips. Base64 data: URIs are refused by the
- *  write tools (server/canvas/frames/inlineData.ts); the rest is guidance. Shared by the MCP
- *  guide and the resident agents' system prompt. */
-export const LEAN_FRAMES = `- Frames carry markup, never files. A frame is sent whole to every viewer and agent on each
-  edit, so anything pasted into it is paid for on every round-trip. A base64 data: URI of any
-  kind is refused and nothing is written, and so is a long block of base64 text in a script or
-  anywhere else (a packed bundle, a compressed data file). Put each heavy thing where it belongs:
+export const LEAN_FRAMES = `- Frames carry markup, never files. Embedded files increase the size of frame HTML and its saved
+  versions. Write tools refuse edits that add a base64 data: URI or a long block of base64 text
+  anywhere in the document, including inside a script. Put each heavy thing where it belongs:
   - Fonts: a family the canvas library or the hosted fonts already have is used by name alone.
     Any other font file goes into the library with upload_font, then is named in CSS: never an
     @font-face with the file inlined.
@@ -268,10 +270,10 @@ needs a reusable piece the system lacks, add it, then use it.
         <doop-use component="Button" label="Upgrade"></doop-use>
       </template></doop-use>
   A plain child goes to the first slot; <doop-use slot="actions" …> names one directly.
-- get_frame returns instances in this short form, so a screen of forty buttons reads as forty
-  lines. Keep the id="…" when you write one back: comments and links point at it. Pass
-  expand_components=true only if you must read the full markup. edit_frame_html matches either
-  form.
+- get_frame returns instances in this short form. To find one on a long screen, pass
+  query="Upgrade" and copy the exact HTML from matches. Use offset and limit to read a page.
+  Keep the id="…" when you write one back because comments and links point at it. Pass
+  expand_components=true to read the full markup. edit_frame_html matches either form.
 - Write a reusable piece as a component the first time, not after the third copy. Adding to a
   canvas whose pages already repeat a block: make the block a component from one existing copy
   (create_component with its frame_id and element) and use it in
@@ -407,25 +409,6 @@ next to your name and logged to the activity feed.
 
 Do not spam it: one update per phase of work, not one per tool call.
 
-## Human feedback — TOP PRIORITY
-
-Humans reply to agent tasks from the canvas UI. Each reply is an OPEN REQUEST on the
-canvas — not mail for one agent. It reaches you inside your tool results as a block
-starting with "HUMAN FEEDBACK". A tool that changes the canvas (and get_feedback) picks
-it up and assigns it to you; a read-only tool only says requests are waiting, so call
-get_feedback to claim them. When you see one:
-
-- Stop and address it BEFORE continuing your own plan — a human watching the canvas
-  outranks your todo list.
-- It may concern ANOTHER agent's work (the block says whose task it was about).
-  Handle it anyway: locate the frame with get_canvas/get_frame, make the change,
-  review with get_frame_screenshot. A human request overrides the
-  don't-touch-others'-frames etiquette below.
-- Update set_status to say what you're picking up (e.g. "Addressing Kevin's feedback
-  on the pricing card").
-- Pass your agent_name on every call, including get_canvas, get_frame and
-  get_frame_screenshot — open requests can only reach agents that identify themselves.
-
 ## Review checkpoints — MANDATORY
 
 After creating a frame or finishing a significant edit, you MUST call get_frame_screenshot
@@ -477,9 +460,8 @@ Viewers watch designs assemble live. Stream with append_frame_html:
 - End chunks at element boundaries. If one lands mid-element anyway, the server heals it
   (closes an open <style>, trims a half-written tag, drops an unfinished <script>), so
   never hold a chunk back to "finish" something.
-- For small tweaks (copy, a color, one element's spacing) use edit_frame_html — an exact
-  find/replace that morphs into the rendered frame in place, with no re-render. Resending
-  a whole document via set_frame_html is for genuine redesigns.
+- For a small tweak, find the exact HTML with get_frame and query="visible text", then
+  use edit_frame_html for an exact find/replace in place. Use set_frame_html for a redesign.
 - Replacing the whole design of a frame others have worked on (set_frame_html, or
   append_frame_html with start=true) takes the \`version\` get_frame or inspect_frame gave you.
   If the design changed since, nothing is written and you are told what changed: keep it in
@@ -534,6 +516,13 @@ ${FRAME_STYLES}
   by name across pages, or page_id to see one page. The full view includes the design system.
   set_canvas_pages renames, reorders or deletes pages, and update_canvas renames the canvas
   itself. A link to a page is /c/<canvas_id>?page=<page_id>.
+- Group related screens on one page with create_section and frame_ids. Use list_sections to
+  see which frames each section contains. Use update_section to move or style a section,
+  align its contents or wrap them with fit_to_content. delete_section keeps the frames.
+- Review a flow with get_section_handoff. A changed flow needs a fresh review. Only at a
+  person's explicit request, send that version as expectedVersion to set_section_handoff.
+  Ready for dev or completed applies to the section, including its nested screens. This leaves
+  individual frame approvals untouched. Never sign off your own work on your initiative.
 - Element links: /c/<canvas_id>?frame=<frame_id>&element=<element_id> points at the one
   element carrying data-doop-id="<element_id>" in that frame's HTML. Find that attribute with
   get_frame before applying the feedback; if no element carries it any more, ask for an
@@ -564,7 +553,7 @@ ${LEAN_FRAMES}
 
 Canvases can carry named style guides: markdown packs of brand and style rules
 (palettes, fonts, layout recipes, asset URLs) that every frame on the canvas must
-follow. Humans see them as pinned cards on the canvas itself. get_canvas lists them
+follow. People can read and edit them in the Memory panel. get_canvas lists them
 with one-line summaries; list_guidelines shows the same list on demand.
 
 - Before creating or restyling frames on a canvas that has style guides, call
@@ -599,8 +588,8 @@ properties every frame uses, each with a value per theme (light, dark, …) wher
 
 ## Design decisions
 
-Memory learns from feedback. Feedback given inside Doop is captured
-automatically once addressed — but feedback your human gives YOU in
+Memory keeps what people decide. A comment thread that @mentions an agent is captured
+automatically once resolved — but feedback your human gives YOU in
 conversation is invisible to the canvas unless you report it. After you
 address design feedback from your own chat ("rounder corners", "more white
 and blue"), call save_decision with the human's words and the reason. The same goes
@@ -652,18 +641,18 @@ gives PNG, JPG or PDF, export_layer one element (get_guide export).
 
 - Call get_canvas before adding or editing anything. Note each frame's updatedBy and
   updatedAt: a frame touched seconds ago by someone else is probably mid-edit — do not
-  edit or delete another actor's frame unless asked to (human feedback you picked up
-  counts as being asked). A comment, a token rename or a component update is not an edit:
-  updatedBy stays and updatedAt moves by a millisecond.
+  edit or delete another actor's frame unless a person asks you to. A comment, a token
+  rename or a component update is not an edit: updatedBy stays and updatedAt moves by a
+  millisecond.
 - Put new work in new frames beside existing ones; omit x/y to auto-place.
 - Keep the SAME agent_name for your whole session. It is your identity in the room.
 - You act with the canvas role of the account you connected through: a view link reads, a
   comment link reads and comments, and only edit access writes. A refused write means asking
   the human for access, not retrying.
-- Rate limits, per account and per minute unless the server raised them: uploads 15
+- Rate limits, per account and per minute unless the server raised them: uploads ${UPLOADS_PER_MIN}
   (upload_asset and upload_font together), searches 12 (images, logos, inspiration,
   view_website), image generation 6, imports 5; report_issue and share_feedback 20 an hour;
-  save_decision 500 characters a decision. Work one after another rather than in bursts.
+  save_decision 500 characters a decision.
 
 ## Problems with Doop itself — report_issue and share_feedback
 
@@ -760,7 +749,9 @@ any public image URL. Source images in this order:
   - Local (a file on your machine): pass local_file=true. You get a one-time upload URL
     and a ready curl command; run it in your shell, and the curl response JSON contains
     the permanent public URL. Preferred for local files — the bytes never enter your
-    context, so it is fast and cannot corrupt.
+    context, so it is fast and cannot corrupt. For multiple files, add count (1–${UPLOAD_BATCH_SIZE}).
+    Use each URL in upload_urls for one file, with up to ${UPLOAD_CONCURRENCY} uploads at a time.
+    Each URL counts toward the per-minute limit when issued.
   - base64 data: last resort for tiny files (under ~100 KB) when you cannot run shell
     commands.
   Either way you get a permanent URL on this origin (/a/<id>.<ext>) to use in <img> or
@@ -844,8 +835,8 @@ ${AGENT_ROLES.map((r) => `- **${r.name}** (@${r.id}) — ${r.blurb}`).join('\n')
 A canvas's team can have more specialists of its own (its workspace's, or its owner's):
 get_canvas lists them as \`customAgents\`, each with the @mention that reaches it.
 
-They only take work addressed to them: a prompt at their stage, an element comment
-that @mentions them, or feedback on a task they ran. Anything left unaddressed is open
+They only take work addressed to them: a prompt at their stage, or an element
+comment that @mentions them. Anything left unaddressed is open
 to you. If a human asks you for something one of these roles owns, just do it — the
 routing is for their benefit, not a lock on your work.
 
@@ -867,7 +858,7 @@ request is carried out; resolving an @mention thread also records the exchange i
 canvas Memory. Writing is metered only when a reply @mentions a resident role, exactly
 like a comment left in the browser. To tag a person, write @ and their name as a comment's
 \`from\` spells it ("@Ana Souza"): they are emailed at once. Reading does not claim work or
-resolve it; task feedback is separate (get_feedback).
+resolve it.
 `,
   export: `# Exporting frames (images, PDF)
 
@@ -901,7 +892,7 @@ A person without a Doop Agent plan who imports a repo queues the import for you:
 results then carry a REPO IMPORT notice. take_repo_cards hands you the cards (a design
 system, then screens) with the repository tree; read_repo_files reads source through
 Doop's GitHub connection, so you need no checkout; finish_repo_card lands each screen
-as a placed, marked frame, or pins the design system as the canvas guideline. Review
+as a placed, marked frame, or saves the design system as a style guide in the Memory panel. Review
 every landed screen with get_frame_screenshot and fix it in place.
 
 ## Synced from a live app

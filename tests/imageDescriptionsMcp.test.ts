@@ -1,3 +1,4 @@
+import { expectText } from './support/expectText.ts'
 import { beforeAll, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -80,7 +81,10 @@ async function connect() {
 }
 
 const parse = (result: Awaited<ReturnType<Client['callTool']>>) =>
-  JSON.parse((result.content as { type: string; text: string }[]).find((c) => c.type === 'text')!.text)
+  JSON.parse((result.content as { type: string; text: string }[]).find((c) => c.type === 'text')!.text) as Record<
+    string,
+    unknown
+  >
 
 it('get_canvas lists a frame’s images, pending ones included, and says how to treat them', async () => {
   const client = await connect()
@@ -112,7 +116,7 @@ it("reads one frame's images on demand in the resident", async () => {
     resolveActor({ name: 'Doop', kind: 'agent' }),
     newRunState(),
   )
-  expect(JSON.parse(String(result.content))).toEqual({
+  expect(JSON.parse(expectText(result.content))).toEqual({
     pasted: true,
     images: [
       { src: '/a/pic1.png', description: 'A checkout page with a blue Pay button.' },

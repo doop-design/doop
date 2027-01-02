@@ -66,7 +66,7 @@ describe('the action list', () => {
 
   it.each([true, false])('binds no chord twice, nor a tool’s key (Mac: %s)', (mac) => {
     const seen = new Map<string, string>()
-    for (const tool of TOOLS) seen.set(tool.key.toLowerCase(), `tool ${tool.id}`)
+    for (const tool of TOOLS) seen.set(chordId(tool, mac), `tool ${tool.id}`)
     for (const action of ACTIONS) {
       for (const chord of (action.keys ?? []).filter((c) => boundOn(c, mac))) {
         const id = chordId(chord, mac)
@@ -125,6 +125,16 @@ describe('dispatchActionKey', () => {
     expect(useStore.getState().viewOptions.comments).toBe(!before)
     dispatchActionKey(keyEvent('y', { metaKey: true }), false, true)
     expect(useStore.getState().outlines).toBe(true)
+  })
+
+  it('says what ⇧C did, and puts the Comment tool away with the pins it hides', () => {
+    useStore.getState().setTool('comment')
+    dispatchActionKey(keyEvent('C', { shiftKey: true }), false, true)
+    expect(useStore.getState()).toMatchObject({ tool: 'select', viewOptions: { comments: false } })
+    expect(useStore.getState().notice?.text).toBe('Comments hidden')
+    dispatchActionKey(keyEvent('C', { shiftKey: true }), false, true)
+    expect(useStore.getState().viewOptions.comments).toBe(true)
+    expect(useStore.getState().notice?.text).toBe('Comments visible')
   })
 
   it('swallows a held key for a command that must not repeat', () => {

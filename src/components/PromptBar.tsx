@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
-import { pickedSelectors, useStore, type ComposerSend } from '../lib/store'
+import { pickedSelectors, useStore, type ComposerSend, type State } from '../lib/store'
+import { useShallow } from 'zustand/react/shallow'
+import { selectedSection } from '../lib/sectionEdits'
+import { selectedBranch } from '../lib/sections'
 import type { Allowance } from '../../shared/api/agentSettings'
 import { api } from '../lib/api'
 import { posthog } from '../lib/posthog'
@@ -14,7 +17,7 @@ import { Textarea } from './ui/textarea'
 import { Note } from './ui/note'
 import { Tooltip } from './ui/tooltip'
 import { DoopMark } from './Logo'
-import { ArrowUpIcon, AttachmentIcon, BookOpenIcon, FrameIcon, XIcon } from './ui/icons'
+import { ArrowUpIcon, AttachmentIcon, BookOpenIcon, FrameIcon, SectionIcon, XIcon } from './ui/icons'
 import { ModelPicker } from './ModelPicker'
 import { navigate } from '../lib/navigate'
 import { useSkillMenu } from './SkillMenu'
@@ -30,22 +33,9 @@ import type { LayerKind } from '../lib/layers'
 import { t as translate, useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
-/**
- * The canvas's front door to the resident team: the prompt composer
- * docked to the bottom of the Agents tab. It queues cards, and the tasks
- * they start show up in the list above it.
- *
- * Screenshots and images attach via the paperclip (or a paste into the
- * field); on send they land on the canvas as reference frames and the card
- * carries their ids so the agent looks at them before designing.
- */
-
 const MAX_ATTACHMENTS = 4
 /** the scope chip's label is cut here so a long text node never eats the row */
 const MAX_SCOPE_LABEL = 24
-/** Bottom padding for the scrolling list right above the composer: the scope
- *  chip's row (34px: its 10px top padding and the 24px chip) floats over the
- *  end of that list, and 12px more keeps the last line off the chip's edge. */
 export const SCOPE_ROW_CLEARANCE = 'pb-[46px]'
 /** the field grows with the draft up to this many lines, then scrolls */
 const MAX_COMPOSER_LINES = 6
@@ -53,10 +43,10 @@ const MAX_COMPOSER_LINES = 6
 const FOCUS_REQUEST_TTL_MS = 2000
 
 interface ScopeChip {
-  scope: CardScope
+  scope: CardScope | undefined
   /** what the chip reads: an element's "aside.rail", a frame's name */
   label: string
-  kind: LayerKind | 'frame'
+  kind: LayerKind | 'frame' | 'section'
 }
 
 function clip(text: string): string {
@@ -69,16 +59,8 @@ const FLY_WINDOW_MS = 3 * 60_000
 let cancelPendingFlight: (() => void) | null = null
 
 /**
- * After a submit, the first frame that wasn't on the canvas before gets a
- * camera flight — the deliverable must stream in on-screen, never somewhere
- * off-canvas the user has to go find. A store subscription rather than an
- * effect: the composer lives in a panel tab, and switching tabs (or closing
- * the panel) while the agent works must not cancel the flight. Leaving the
- * canvas does: another canvas's frames are all "new" to this watch, and a
- * flight there would land on something unrelated. A newer submit replaces
- * an older watch. A component's main is not the deliverable: the watch
- * keeps waiting past it rather than pulling the person onto the Components
- * page.
+ * Watch the store across tab changes, but stop on canvas changes. A component main is not the requested
+ * deliverable.
  */
 function flyToNextFrame(canvasId: string, extraKnown: string[]) {
   cancelPendingFlight?.()
@@ -109,11 +91,8 @@ function setSend(send: ComposerSend | null) {
 }
 
 /**
- * The send itself, detached from the component: the composer unmounts with
- * its tab, and a send that fails after the user switched away must still
- * report back when the tab returns. Progress and outcome go to the store;
- * the draft is cleared only once the card is queued, so a failure leaves
- * the text in place for a retry.
+ * Sending must survive the tab unmounting. Keep the draft until the card is queued so a failed send can be
+ * retried.
  */
 async function sendPrompt(args: {
   canvasId: string
@@ -139,16 +118,8 @@ async function sendPrompt(args: {
   }
   setSend({ canvasId, status: 'busy' })
   try {
-    /* attachments first: each becomes a reference frame on the canvas, and
-       the card carries the frame ids so the agent views them before
-       designing. Known-ids include them so the camera saves its flight for
-       the agent's deliverable, not the user's own screenshots. */
     const refFrames = await uploadImageFrames(canvasId, files, { fallbackName: 'Attached image' })
-    /* the composer's pick rides on the card, so the task runs on what the
-       picker beside the send button shows */
     const runner = currentRunnerPick()
-    /* "@copy tighten the hero" goes to the Copywriter, "@copy @a11y …" to
-       both in that order; no mention is Doop's */
     const mentioned = mentionedRoles(text, store.canvas?.team ?? AGENT_ROLES).map((role) => role.id)
     const card = await api.addCard(
       canvasId,
@@ -164,12 +135,13 @@ async function sendPrompt(args: {
       store.pushNotice(translate(card.endedAt ? 'panels.chatDone' : 'panels.promptAlreadyQueued'))
       return
     }
+    const isSection = scope && 'sectionId' in scope
     posthog.capture('prompt_bar_submitted', {
       retried: card.submission === 'retry',
       attachments: refFrames.length,
       agents: mentioned.length,
-      scope: scope ? (scope.selector ? 'element' : 'frame') : 'none',
-      targets: scope ? 1 + (scope.additionalTargets?.length ?? 0) : 0,
+      scope: !scope ? 'none' : isSection ? 'section' : scope.selector ? 'element' : 'frame',
+      targets: !scope ? 0 : isSection ? 1 : 1 + (scope.additionalTargets?.length ?? 0),
       runner: runner?.provider ?? 'default',
     })
     flyToNextFrame(
@@ -215,14 +187,39 @@ interface Attachment {
   preview: string
 }
 
+function branchFrameSelector() {
+  let previous: State | undefined
+  let ids: string[] = []
+  return (state: State) => {
+    if (state.selectedSectionIds.length < 2) {
+      previous = undefined
+      return null
+    }
+    if (
+      previous?.canvas !== state.canvas ||
+      previous.activePageId !== state.activePageId ||
+      previous.stalePages !== state.stalePages ||
+      previous.selectedSectionIds !== state.selectedSectionIds
+    ) {
+      ids = selectedBranch(state).frames.map((frame) => frame.id)
+      previous = state
+    }
+    return ids
+  }
+}
+
 export function PromptBar({ canvasId }: { canvasId: string }) {
   const t = useT()
+  const sectionId = useStore((s) => s.selectedSectionId)
+  const sectionIds = useStore((s) => s.selectedSectionIds)
+  const branchIds = useStore(useShallow(useMemo(() => branchFrameSelector(), [])))
+  const pageId = useStore((s) => s.activePageId)
+  const sectionName = useStore((s) => selectedSection(s)?.name)
   const selectedIds = useStore((s) => s.selectedIds)
   const selectedElements = useStore((s) => s.selectedElements)
   const selectedId = useStore((s) => s.selectedId)
   const selectedElement = useStore((s) => s.selectedElement)
-  /* the scoped frame's name and HTML, never the frames list: a peer's drag step or an agent's chunk into
-     another frame makes a new list many times a second, and the layer name below costs a parse of the HTML */
+  /* Subscribe only to the scoped frame's content to avoid rerendering on unrelated drag updates. */
   const frameId = selectedElement?.frameId ?? selectedId
   const frameName = useStore((s) => s.canvas?.frames.find((f) => f.id === frameId)?.name)
   const frameHtml = useStore((s) =>
@@ -241,11 +238,19 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
   const runnerStore = useRunnerPick()
   const picked = resolveRunnerPick(runnerStore.runners, runnerStore.stored)
   const pickedProvider = picked?.pick.provider
-  /* the selection is the prompt's scope until the chip is dismissed — × or
-     Esc drops it entirely, no stepping up to the frame. Keyed on the scope
-     so a new selection brings the chip back. */
+  /* Dismissing scope leaves the canvas selection intact. */
   const [dismissed, setDismissed] = useState<string | null>(null)
+  const branchKey = branchIds && JSON.stringify([pageId, sectionIds])
   const chip = useMemo<ScopeChip | null>(() => {
+    if (branchIds) {
+      const scope = scopeFromTargets(branchIds.map((frameId) => ({ frameId })))
+      if (dismissed === branchKey) return null
+      return { scope, label: t('rail.frameCount', { count: branchIds.length }), kind: scope ? 'frame' : 'section' }
+    }
+    if (sectionId && pageId && sectionName) {
+      const scope = { pageId, sectionId }
+      return dismissed === JSON.stringify(scope) ? null : { scope, label: sectionName, kind: 'section' }
+    }
     if (!frameId || frameName === undefined) return null
     const targets: CardTarget[] = selectedIds.filter((id) => id !== frameId).map((id) => ({ frameId: id }))
     if (selectedElement) {
@@ -268,10 +273,24 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
       label: node ? layerName(node) : lastStep(selectedElement.selector),
       kind: node?.kind ?? 'box',
     }
-  }, [frameId, frameName, frameHtml, selectedIds, selectedElement, selectedElements, dismissed, t])
+  }, [
+    sectionId,
+    branchIds,
+    branchKey,
+    pageId,
+    sectionName,
+    frameId,
+    frameName,
+    frameHtml,
+    selectedIds,
+    selectedElement,
+    selectedElements,
+    dismissed,
+    t,
+  ])
+  const many = branchIds || (chip?.scope && 'additionalTargets' in chip.scope && chip.scope.additionalTargets)
+  const target = chip?.kind === 'section' ? 'Section' : chip?.kind === 'frame' ? 'Frame' : 'Element'
   const [attachments, setAttachments] = useState<Attachment[]>([])
-  /* attachment slips (too big, too many) — local and brief, unlike a failed
-     send, which the store keeps until the draft changes */
   const [attachError, setAttachError] = useState<string | null>(null)
   /* an image file is being dragged over the composer */
   const [dropping, setDropping] = useState(false)
@@ -292,15 +311,11 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
     if (inputRef.current) autosize(inputRef.current)
   }, [text])
 
-  /* ⌘/: the page has opened the panel on this tab — take the keyboard. The
-     request is a timestamp so a composer mounted later (a tab switch some
-     minutes on) does not re-run an old one. */
   useEffect(() => {
     if (focusAt && Date.now() - focusAt < FOCUS_REQUEST_TTL_MS) inputRef.current?.focus()
   }, [focusAt])
 
-  /* previews are object URLs — release whatever is still held on unmount
-     (via a ref: an empty-deps cleanup would close over the first render) */
+  /* Read the latest URLs from a ref so cleanup never revokes a preview still in use. */
   const attachmentsRef = useRef(attachments)
   useEffect(() => {
     attachmentsRef.current = attachments
@@ -315,8 +330,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
   function addFiles(list: Iterable<File>) {
     const images = [...list].filter((f) => f.type.startsWith('image/'))
     if (!images.length) return
-    /* Joining a paid workspace also lifts the limit on personal canvases. Only
-       the server knows the current membership, so reject just the absolute cap here. */
+    /* Only the server knows whether a paid workspace also covers this personal canvas. */
     const limit = PRO_UPLOAD_BYTES
     const oversize = images.find((f) => f.size > limit)
     const fitting = images.filter((f) => f.size <= limit)
@@ -336,14 +350,16 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
   async function submit(prompt: string) {
     const clean = prompt.trim()
     if (!clean || busy) return
+    if (chip && !chip.scope) {
+      showError(t('panels.promptEmptySections'))
+      return
+    }
     if (exceedsCardTargetLimit(chip?.scope)) {
       showError(t('panels.promptTooManyTargets', { count: MAX_CARD_TARGETS }))
       return
     }
     const files = attachments.map((a) => a.file)
     await sendPrompt({ canvasId, text: clean, files, scope: chip?.scope, allowance })
-    /* the thumbnails go once the card is queued: the files were handed to
-       the upload, and a failure keeps the text and the previews for a retry */
     if (useStore.getState().composerDrafts[canvasId] === '') {
       attachments.forEach((a) => URL.revokeObjectURL(a.preview))
       setAttachments([])
@@ -354,19 +370,16 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
     if (skillMenu.onKeyDown(e)) return
     if (e.key === 'Escape' && chip) {
       e.preventDefault()
-      setDismissed(JSON.stringify(chip.scope))
+      setDismissed(branchKey ?? JSON.stringify(chip.scope))
       return
     }
-    /* Enter sends, ⇧Enter breaks the line; an Enter that commits an IME
-       composition is neither */
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void submit(text)
     }
   }
 
-  /* dropped images attach like pasted ones; claiming the drag keeps the
-     canvas, which listens on the window, from turning it into frames */
+  /* Claim image drops before the canvas can insert them. */
   function onDragOver(e: DragEvent<HTMLDivElement>) {
     if (!e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
@@ -411,29 +424,25 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
           <span
             className="flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-row pr-1 pl-2 text-label text-ink-soft shadow-ring"
             title={
-              chip.scope.additionalTargets
-                ? chip.label
-                : chip.kind === 'frame'
-                  ? t('panels.promptScopedFrame', { name: chip.label })
-                  : t('panels.promptScopedElement', { name: chip.label || t('panels.promptElement') })
+              many ? chip.label : t(`panels.promptScoped${target}`, { name: chip.label || t('panels.promptElement') })
             }
           >
             <span className="flex-none text-ink-faint">
-              {chip.kind === 'frame' ? <FrameIcon className="size-3.5" /> : <LayerKindIcon kind={chip.kind} />}
+              {chip.kind === 'section' ? (
+                <SectionIcon className="size-3.5" />
+              ) : chip.kind === 'frame' ? (
+                <FrameIcon className="size-3.5" />
+              ) : (
+                <LayerKindIcon kind={chip.kind} />
+              )}
             </span>
             <span className="min-w-0 truncate">{clip(chip.label || t('panels.promptElement'))}</span>
             <Button
               variant="bare"
               className="size-4 flex-none justify-center rounded-full p-0 text-ink-faint hover:bg-paper-deep hover:text-ink"
-              aria-label={
-                chip.scope.additionalTargets
-                  ? t('panels.promptRemoveSelectionScope')
-                  : chip.kind === 'frame'
-                    ? t('panels.promptRemoveFrameScope')
-                    : t('panels.promptRemoveElementScope')
-              }
+              aria-label={many ? t('panels.promptRemoveSelectionScope') : t(`panels.promptRemove${target}Scope`)}
               disabled={busy}
-              onClick={() => setDismissed(JSON.stringify(chip.scope))}
+              onClick={() => setDismissed(branchKey ?? JSON.stringify(chip.scope))}
             >
               <XIcon className="size-3" aria-hidden />
             </Button>
@@ -487,13 +496,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
           className="block overflow-y-auto px-0.5 text-body placeholder:text-ink-ghost desktop:text-body"
           value={text}
           disabled={busy}
-          placeholder={
-            chip
-              ? chip.kind === 'frame'
-                ? t('panels.promptPlaceholderFrame')
-                : t('panels.promptPlaceholderElement')
-              : t('panels.promptPlaceholder')
-          }
+          placeholder={chip ? t(`panels.promptPlaceholder${target}`) : t('panels.promptPlaceholder')}
           {...skillMenu.inputProps}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
@@ -536,8 +539,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
           <Tooltip label={meter ?? t('panels.promptSendTooltip')} side="top" align="end">
             <span
               className="inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-faint"
-              /* while the button is disabled the wrapper takes its tab stop,
-                 so the meter can be reached and read without a pointer */
+              /* Keep the meter keyboard-accessible while the button is disabled. */
               tabIndex={busy || !text.trim() ? 0 : -1}
               aria-label={meter ?? undefined}
             >

@@ -14,6 +14,13 @@ page: [INDEX.md](INDEX.md).
   drag zooms onto the box it draws, filling the stage's open area. Z is the tool only while held:
   letting go returns to the previous tool, and the tool rail has no button for it.
   Tests: `zoomTool.fast.test.ts`, the Zoom cases in `tools.fast.test.ts`.
+- A finished drawing never leaves the screen: from the release (or the end of a text or path) until its frame shows it,
+  `landDrawing` (`src/lib/landings.ts`) keeps it in sight, drawn from the markup the frame gets
+  (`LandingDrawings.tsx`). Drawn on the canvas, it is shown there, in the ring its selection will wear. Drawn into a
+  frame, it is shown by that frame's view, over the document, so the frame cuts it off, stacks, moves, turns and hides
+  it. `saveDrawing` names the frame through `onPlaced` and `drawingShown` waits for its document, however slowly it
+  loads (30 seconds at most); an undo or a failed save ends it sooner. A frame drawn around shapes stays see-through
+  meanwhile, so they stay in sight. Tests: `drawingLanding.browser.test.ts`.
 - `src/lib/drawing.ts` creates rectangles, circles, straight and cubic Bézier SVG paths, text and empty
   frames through the existing frame API. Drawing inside a frame appends a positioned HTML/SVG
   layer. Standalone elements use frame persistence with a `data-doop-canvas-element` body marker
@@ -128,8 +135,9 @@ page: [INDEX.md](INDEX.md).
   Completed saves survive navigation; unfinished drafts are cancelled. Drawing shortcuts leave
   native fields and rich-text editors alone, except for the drawing textarea's keys: ⌘/Ctrl+Enter,
   Esc and a blur all commit the typed text (an empty draft is dropped).
-- `ElementMove.tsx` moves a drawing over its own frame in place, as a layer, so it keeps its
-  place in the stacking (`leaving` in the gesture); only once the pointer
+- `useElementMove` (`src/components/frame/elementMove/`) takes a press as a layer (`layerHold`) or a floating
+  drawing (`drawingHold`). It moves a drawing over its own frame in place, as a layer, so it keeps its
+  place in the stacking (`leaving` in `layerHold`); only once the pointer
   leaves the frame does it travel as an unclipped copy under the pointer, highlighting the
   destination frame, and a release there lands it through `moveDrawing`. The original is hidden
   in its frame (`doop:drawing-moving`) once the copy paints, and the copy stays until the frames
@@ -216,13 +224,13 @@ page: [INDEX.md](INDEX.md).
   `elementPanel.browser.test.ts`, `components.browser.test.ts`.
 - Frame fill (`FrameFillSection` in `Inspector.tsx`, `rootFill` in `src/frame-runtime/inspect.ts`): the frame
   Inspector has a Fill section, as a Figma frame does, and it is the element panel's own
-  (`FillSection` in `ElementPanel.tsx`: color, opacity, token binding, image fill). It edits the
+  (`src/components/element/FillSection.tsx`: color, opacity, token binding, image fill). It edits the
   background of the root element that paints the frame, read live through `doop:root-fill`:
   `<body>`, whose paint covers the whole frame while `<html>` has none, unless `<html>` is painted
   and the body is not, or covers under half the frame (a centred column). It is read again after every
   change of the document, as the element panel is (`src/hooks/use-frame-reads.ts`). Until the frame
   answers the section says so. Writes are ordinary runtime
-  style edits (`styleElement` / `styleGesture`),
+  style edits (`readFrameFill` with a patch returns the updated fill in the same reply),
   saved and undone like any other. While changes are saving, the Status menu explains why approval
   is disabled so the inspector fields stay in place. Not shown for a locked frame or a standalone shape. Tests:
   `frameFill.browser.test.ts`.
@@ -230,7 +238,9 @@ page: [INDEX.md](INDEX.md).
   Plus adds white to an empty stack or a translucent black overlay to a painted one and opens the new fill's
   picker to choose its type. Minus removes one row.
   Solid fills and gradient stops use the same `ColorPicker` as the other inspector swatches and token editor.
-  Switching between Hex, RGB and HSL changes the readout only. A color edit keeps the fill or stop opacity.
+  The picker remembers the last format (Hex, RGB, HSL, HSB or CSS). Switching formats leaves the paint intact.
+  Pick a page swatch, sample the screen where supported, or search, create and bind color tokens from Libraries.
+  Editing RGB keeps the original opacity. A CSS value with an alpha channel sets both.
   Drag a grip to the nearest gap (the line switches at row centres) or focus it and use the up and down arrows.
   Solid colours and each fill's opacity edit inline. Image and gradient opacity below 100% uses
   `-webkit-cross-fade` against a transparent gradient where supported, keeping source sizing and stop alphas.
@@ -238,7 +248,9 @@ page: [INDEX.md](INDEX.md).
   a checked HTTP(S) link. Use image link opens a blank field, keeping stored URLs out of the panel.
   Crop is available for a single CSS image and for native images. An `<img>` keeps its own source above
   its CSS backgrounds. SVG paint and multi-selection retain their own controls.
-  The gradient preview sets a linear angle or a radial or angular (CSS conic) centre. Edit stops on the ramp
+  The gradient preview sets a linear angle or a radial or angular (CSS conic) centre. You can rotate the gradient,
+  choose a radial shape, edit its CSS and set the layer blend mode. During a drag the editor sends the latest
+  sample once per animation frame and flushes any pending change on release. Edit stops on the ramp
   or in their rows. Arrow keys move the focused stop, with a burst counting as one undo. One stop remains a
   gradient. Inline colour tokens and wide-gamut values survive geometry edits. The hex field approximates them
   in sRGB. Unsupported CSS has its own row and stays intact until that row is removed or replaced.

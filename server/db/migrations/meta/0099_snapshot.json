@@ -1,5 +1,5 @@
 {
-  "id": "f89f7afe-e1d5-4e42-a379-c383a4a903f2",
+  "id": "de5fd5ce-78ff-432f-9a8a-71b5c69707b7",
   "prevId": "18c06979-66b3-4089-943b-d8a11c7064d5",
   "version": "7",
   "dialect": "postgresql",
@@ -1179,23 +1179,7 @@
           "notNull": true
         }
       },
-      "indexes": {
-        "canvas_members_user_idx": {
-          "name": "canvas_members_user_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "canvas_members_canvas_id_user_id_pk": {
@@ -3117,7 +3101,17 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "github_connections_canvas_id_canvases_id_fk": {
+          "name": "github_connections_canvas_id_canvases_id_fk",
+          "tableFrom": "github_connections",
+          "tableTo": "canvases",
+          "columnsFrom": ["canvas_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -5446,7 +5440,17 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "sync_edges_key_id_sync_keys_id_fk": {
+          "name": "sync_edges_key_id_sync_keys_id_fk",
+          "tableFrom": "sync_edges",
+          "tableTo": "sync_keys",
+          "columnsFrom": ["key_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {
         "sync_edges_key_id_from_page_to_page_pk": {
           "name": "sync_edges_key_id_from_page_to_page_pk",
@@ -5537,7 +5541,17 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "sync_keys_canvas_id_canvases_id_fk": {
+          "name": "sync_keys_canvas_id_canvases_id_fk",
+          "tableFrom": "sync_keys",
+          "tableTo": "canvases",
+          "columnsFrom": ["canvas_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -5620,7 +5634,17 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "sync_links_key_id_sync_keys_id_fk": {
+          "name": "sync_links_key_id_sync_keys_id_fk",
+          "tableFrom": "sync_links",
+          "tableTo": "sync_keys",
+          "columnsFrom": ["key_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

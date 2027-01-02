@@ -82,12 +82,12 @@ page: [INDEX.md](INDEX.md).
   (`remaining`); a frame it could not
   render whole (`failed`, `lost`) keeps what memory held. Definitions a commit saved come into memory and the loaded
   frames using them are rendered again, memory only (`rerenderFromActor`).
-  The feeder prepares batches of at least 32,768 UTF-16 code units across the affected frames, or with a
-  changed template that large, before entering its transaction. One reusable worker for actor canvases
-  (`server/canvas/actor/actorRenderWorker.ts`) renders one frame at a time against the definitions the commit will install.
-  The feeder checks the live definitions and each frame's identity, HTML and stream state before publishing
-  the revision together. It renders newly loaded or changed frames from live state. Large actor propagation
-  turns use this same worker. Reads on open and page load share two page workers with local canvases,
+  The feeder checks the instance counts of large frames and the definitions of compact ones before reading
+  HTML. A reusable worker (`server/canvas/actor/actorRenderWorker.ts`) expands a compact snapshot from its
+  original definitions and renders with the new definitions. The feeder validates frame and HTML identity,
+  definitions and stream state before publishing. It retries edits and loads that overtook preparation, queuing
+  any remaining races for a fresh propagation turn on the same worker.
+  Reads on open and page load share two page workers with local canvases,
   with a 30 s deadline per frame including queue time. Both paths discard stale results. Local propagation
   has a separate worker. Workers exit after a minute idle.
 
@@ -133,12 +133,19 @@ page: [INDEX.md](INDEX.md).
   page copy's, below; the page list is the server's row, and a canvas at its most pages takes it as the local host
   would).
 
+  **Section moves.** A `move-frames` commit carries the page's section snapshot and the new
+  positions together. When opening or reconnecting, the server requests snapshots newer than
+  each page's saved revision. The actor's commit stands if Postgres refuses the write. The server
+  keeps the moved frames and sections together in memory and retries persistence. Rolling back a
+  later page edit preserves that revision. See [canvas actors](canvas-actors.md).
+
   **Page copies.** A page copy (`copy-page`, from `actions.duplicatePage`, which runs a canvas's copies one after
   another on
-  either host and loads the source page first) has two owners: the server plans it (`store.planPageCopy`: the page and its name, an id per copied
+  either host and loads the source page first) has two owners: the server plans it (`planPageCopy`, `server/canvas/canvasCopies.ts`: the page and its name, an id per copied
   frame, the guides, the page and guide limits) and sends the actor `copy-frames`, which copies every frame as it is
   stored under its new id in the one commit (`copyFrames` in `shared/frameMetaCommands.ts`: links between the copies
-  remapped, no sign-off, the source's place in the stack; a source that is gone or an id that is taken refuses the
+  remapped, section links on the source page retargeted to the new page, no sign-off, the source's place in
+  the stack; a source that is gone or an id that is taken refuses the
   whole copy, answered as `PageCopyRefusedError`). Most frames are remapped as text and never parsed. A frame that
   holds a `<doop-use>` reference is rendered, remapped and put at rest again (`copiedHtml`) when a link it shows may
   be written nowhere in its stored text: it uses a component whose template links to a copied frame, or it still
@@ -228,13 +235,13 @@ page: [INDEX.md](INDEX.md).
   `actorCanvasReady`, which runs `onActorOpened`'s hooks; `store.loadPages` → `openActor` before
   the frames are read), and a room join reads frames' HTML from the room. A seed that fails is not tried again: the
   canvas is written all the same, and an actor never seeded runs commands on an empty canvas.
-- A copied canvas (`store.duplicateCanvas` → `persist.saveCanvasCopy` → `saveCopy` in `server/canvas/actor/actorBackend.ts` →
+- A copied canvas (`duplicateCanvas` → `persist.saveCanvasCopy` → `saveCopy` in `server/canvas/actor/actorBackend.ts` →
   `seedActorCanvas`) has its fresh actor filled with the copy's frames, components with their revisions, tokens and themes
   (`CanvasActor.seed`) before the copy is answered, in parts of at most 4M characters under one seed id, each part
   one transaction, a large copy's from the text it is stored as ([frame-storage.md](frame-storage.md), Copied frames);
   the last part commits revision 1. A seed is refused, writing nothing, unless the actor holds
   nothing and has committed nothing, or only this seed's earlier parts. The copy's rows are written after the seed:
-  frame rows without HTML, no component or token rows. The server notes the seed's revision
+  frame rows without HTML, component rows without content, no token rows. The server notes the seed's revision
   (`noteAppliedBaseline`), follows the actor and sends its browser-edit settings. A copy whose seed or row fails has
   its actor destroyed.
 - Once an actor canvas is open, the revision memory holds is noted (`noteAppliedBaseline`). An actor canvas's
@@ -255,7 +262,8 @@ page: [INDEX.md](INDEX.md).
   read a frame again. One the actor holds at a later version than the room has told of waits for the room.
 - The actor sends a frame as stored, with the digest of what it renders to (`actors/actorViews.ts`). The digest is
   kept in `frame_digests` with a hash of the source and the version of each component it was rendered from, and worked
-  out again when one of those changes. A browser that renders something else (an engine changed by a deploy) asks for
+  out again when one of those changes or the saved versions are malformed.
+  A browser that renders something else (an engine changed by a deploy) asks for
   the frame `whole`, which answers its HTML and replaces the digest.
 - The server also answers a frame being written or revealed, one with a component that is gone, and every read of the
   visit once the actor has failed twice in a row. A guest reads through the room.

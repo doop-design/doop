@@ -42,6 +42,7 @@ vi.mock('../server/workspaces/workspaces.ts', async (original) => ({
 
 const actions = await import('../server/canvas/actions.ts')
 const { store } = await import('../server/canvas/store.ts')
+const { setWorkspace } = await import('../server/canvas/canvasSharing.ts')
 const { createComponentFromHtml, updateComponent } = await import('../server/canvas/frames/frameComponents.ts')
 const propagation = await import('../server/canvas/frames/propagation.ts')
 const { runCanvasWrite, wireCanvasWrites } = await import('../server/canvas/canvasWrites.ts')
@@ -61,17 +62,6 @@ const { checkDryRun } = await import('../actors/actorCommandStore.ts')
 const { withIdStream } = await import('../shared/elementId.ts')
 const { communityPicker } = await import('../server/canvas/components/communityComponents.ts')
 const { MAX_COMPONENTS } = await import('../shared/components.ts')
-
-/* What a canvas takes from its workspace library, run twice from the same state: by the
-   server's local host (its own writes, which resolve the library themselves) and by a canvas
-   actor's dry run (shared/libraryCommands.ts over actors/actorCommandStore.ts and
-   actors/actorComponentStore.ts, on a SQLite with the actor's schema holding what the server would
-   have saved there), rolled back as `CanvasActor.dryRun` rolls it back. The actor cannot read
-   the libraries: it answers the names it lacks (`needs`), the server attaches what they resolve
-   to (server/canvas/components/libraryAttachment.ts) and the actor applies it. Both must save the same
-   definitions, linked the same way, create the same tokens, write the same frames and say the
-   same about them; and the dry run must leave the actor's rows and the definitions it holds as
-   they were. tests/actorPreparedWrite.test.ts runs the round trip inside a real actor. */
 
 if (sqliteUnavailable) console.warn(`[skipped] ${sqliteUnavailable}`)
 
@@ -93,7 +83,7 @@ let consumerId: string
 
 async function workspaceCanvas(name: string) {
   const canvas = store.createCanvas(name, OWNER)
-  await store.setWorkspace(canvas.id, workspaceId)
+  await setWorkspace(canvas.id, workspaceId)
   return canvas.id
 }
 
@@ -260,7 +250,7 @@ function componentInActor(canvasId: string, command: (ComponentCommand & Library
       if ('library' in command && isLibrary(command)) {
         outcome = withIdStream(store.ids.seed, () => runLibraryCommand(store, command, store.library!))
         if (outcome.type === 'carry-library-tokens') store.carryLibraryTokens(outcome.adopted)
-      } else outcome = runComponentCommand(store, command as ComponentCommand)
+      } else outcome = runComponentCommand(store, command)
       store.carryPending()
     } catch (error) {
       if (!(error instanceof ComponentError)) throw error
@@ -619,7 +609,7 @@ async function libraryBothHosts(
   clock += 1000
   const seed = `seed-${clock}`
   vi.spyOn(Date, 'now').mockReturnValue(clock)
-  const command = libraryDryRunCommand(canvasId, forServer as never, { ...ids, seed })
+  const command = libraryDryRunCommand(canvasId, forServer, { ...ids, seed })
   /* a command as the actor checks it where it arrives */
   checkLibraryCommand(command)
   checkDryRun(command, dryRunSettingsFor(storeCanvas(canvasId)))
@@ -1074,7 +1064,7 @@ describe.skipIf(!!sqliteUnavailable)('library names resolved in rounds, restyles
     for (const entry of restyled) {
       const frame = frameOf(entry.frame.id)
       expect(entry.html).toBe(frame.html)
-      expect(fieldsOf({ ...entry.frame, html: '' } as Frame)).toEqual(fieldsOf(frame))
+      expect(fieldsOf({ ...entry.frame, html: '' })).toEqual(fieldsOf(frame))
     }
     expect(frameOf(screen).html).toContain('--brand')
     expectSameState(consumerId, actor, [screen, other])

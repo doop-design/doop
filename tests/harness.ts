@@ -1,11 +1,13 @@
+import { socketText } from '../server/lib/socketText.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, inject } from 'vitest'
 import WebSocket from 'ws'
+import { isRecord } from '../shared/isRecord.ts'
 import { withDefaultHeaders } from '../server/lib/defaultHeaders.ts'
 import { optionalEnv } from '../server/optionalEnv.ts'
 
@@ -91,19 +93,8 @@ export function startServer(env: Record<string, string> = {}, reuseDir?: string)
 /** Where a server lent to a test file lives: what a lend answers, and enough to reach it. */
 export type ServerAddress = Pick<Server, 'base' | 'port' | 'startupUrl' | 'dataDir'>
 
-/**
- * A default-env server lent to this file alone while it runs, instead of one booted for it: the
- * run keeps a pool of them in its main process (servePool in tests/globalSetup.server.ts), and a
- * file that finishes hands its server to the next. So the files of a run share a few servers,
- * one per file running at a time, rather than booting one each. Call it in beforeAll, and
- * `stop()` in afterAll gives the server back.
- *
- * The server is not reset between files: it holds the earlier files' accounts, canvases and
- * rate-limit budgets. A file that uses one makes its own accounts under addresses no other file
- * uses, asserts nothing about the server as a whole, and never reboots it. A file that fails here
- * and passes with `DOOP_TEST_OWN_SERVER=1` (a server of its own, booted as startServer() does) was
- * broken by what ran before it; the run's end names those files (reportSharedFailures).
- */
+// Files borrow the server exclusively but inherit its state. Use unique accounts and return it in teardown.
+// Set DOOP_TEST_OWN_SERVER=1 to diagnose interference from an earlier file.
 export async function sharedServer(): Promise<Server> {
   if (process.env.DOOP_TEST_OWN_SERVER === '1') return startServer()
   const pool = inject('serverPool')
@@ -171,7 +162,7 @@ export async function boot(
   /* a reboot keeps its port: clients created against the first server (and
      the BETTER_AUTH_URL baked into its sessions) stay valid across it */
   const portFile = path.join(dataDir, 'port')
-  const fixed = env.PORT ?? (reuseDir ? readFileSync(portFile, 'utf8') : undefined)
+  const fixed = env.PORT ?? (reuseDir && existsSync(portFile) ? readFileSync(portFile, 'utf8') : undefined)
   /* The server must know its origin before it binds (BETTER_AUTH_URL is baked
      into responses), so the port is picked up front. Between that pick and
      the bind a parallel worker can be handed the same number; the child's own
@@ -197,10 +188,6 @@ export async function boot(
              and the lifecycle-email workflows act on those */
         POSTHOG_KEY: '',
         VITE_POSTHOG_KEY: '',
-        /* and never the live Glassray: a key in a developer's shell or .env
-             would file every test run's tool calls and reactions as real ones */
-        GLASSRAY_API_KEY: '',
-        GLASSRAY_ENDPOINT: '',
         /* a store write outside any write boundary is an error here (server/db/writes/journal.ts),
              so a path that escapes the all-or-nothing guarantee fails the test that takes it */
         DOOP_WRITE_BOUNDARY: 'throw',
@@ -454,7 +441,8 @@ export class Client {
         ws.send(JSON.stringify({ type: 'join', canvasId, clientId: `t-${Math.random()}`, name: 't', kind: 'user' })),
       )
       ws.on('message', (d) => {
-        if (JSON.parse(String(d)).type === 'init') {
+        const message: unknown = JSON.parse(socketText(d))
+        if (isRecord(message) && message.type === 'init') {
           clearTimeout(timer)
           ws.close()
           resolve({ kind: 'init' })

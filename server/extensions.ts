@@ -13,17 +13,6 @@ import { posthogExtension } from './integrations/posthog/extension.ts'
 import { slackExtension } from './integrations/slack/extension.ts'
 import { storybookExtension } from './integrations/storybook/extension.ts'
 
-/**
- * Server extensions: integrations that are removable as a unit. The core
- * never names an integration — it iterates `extensions` and offers each
- * one the hooks below. The dependency rule is one-way: an extension may
- * import anything from the core, the core imports extensions only here.
- *
- * Removing an integration from a build (a fork that must not ship it) is:
- * delete its folder, delete its line in `extensions`, and let the compiler
- * point at anything left — there should be nothing.
- */
-
 /** What a pull step lands besides its summary line: a `brief` every later
  *  agent step reads whole, and a `url` listed among the run's results. */
 export interface AutomationPullResult {
@@ -52,7 +41,7 @@ export interface McpToolResult {
 export interface ConnectRouteHelpers {
   /** the whole Integrations status object, as the page shows it: what connecting and
    *  disconnecting answer */
-  statusFor(userId: string): Promise<IntegrationsStatus>
+  statusFor: (userId: string) => Promise<IntegrationsStatus>
   /** answer with it, from a route written by hand */
   respondWithStatus(req: express.Request, res: express.Response): Promise<void>
 }
@@ -80,7 +69,7 @@ export interface CanvasRouteHelpers {
    *  read or export, 'edit' to change or import into it). It answers the response itself when it refuses */
   requireCanvas(req: express.Request, res: express.Response, canvasId: string, need: CanvasRole): Promise<Canvas | null>
   /** the shared import rate slot (websites, repos, design files alike) */
-  takeImportSlot(userId: string): boolean
+  takeImportSlot: (userId: string) => boolean
   /** undo what the request has written so far, before answering a failure itself */
   undoRequest(res: express.Response): void
 }
@@ -93,17 +82,16 @@ export interface McpToolHelpers {
   agentName: z.ZodType<string>
   previewMeta: ToolContext['previewMeta']
   withPreview: ToolContext['withPreview']
-  actorFrom(agentName?: string): Actor
+  actorFrom: (agentName?: string) => Actor
   /** the canvas when the connected user's role covers `need` */
-  canvasFor(canvasId: string, need: CanvasRole): Promise<Canvas | undefined>
-  noCanvas(id: string): McpToolResult
-  err(message: string): McpToolResult
-  text(data: unknown): McpToolResult
-  textWithNudge(data: unknown, nudge: string): McpToolResult
-  withFeedback<T extends McpToolResult>(result: T, canvasId: string, actor?: Actor): Promise<T>
+  canvasFor: (canvasId: string, need: CanvasRole) => Promise<Canvas | undefined>
+  noCanvas: (id: string) => McpToolResult
+  err: (message: string) => McpToolResult
+  text: (data: unknown) => McpToolResult
+  textWithNudge: (data: unknown, nudge: string) => McpToolResult
   withStatusNudge<T extends McpToolResult>(result: T, canvasId: string, actor?: Actor): Promise<T>
   frameSummary(frame: Frame): Record<string, unknown>
-  takeImportSlot(key: string): boolean
+  takeImportSlot: (key: string) => boolean
 }
 
 export function agentConnectionEvent(): string | undefined {

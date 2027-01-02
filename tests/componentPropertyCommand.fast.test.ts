@@ -881,7 +881,7 @@ it('rejects stale or ambiguous intermediate owners and excessive paths', () => {
     expect(
       preparePropertyEdit(page, { ...deep, parent: { ...container, through: [{ ...item, ...change }] } }).kind,
     ).toBe('conflict')
-  for (const through of [[], Array(7).fill(item), [{ ...item, slotName: 'body' }]])
+  for (const through of [[], Array.from({ length: 7 }, () => ({ ...item })), [{ ...item, slotName: 'body' }]])
     expect(preparePropertyEdit(page, { ...deep, parent: { ...container, through } }).kind).toBe('invalid')
   expect(preparePropertyEdit(page, { ...deep, parent: { ...deep.parent, slotName: 'body' } }).kind).toBe('conflict')
   const duplicate = restingHtml(page.source.replace('ghi789', item.instanceId), page.components)
@@ -1769,7 +1769,7 @@ it('refuses duplicate targets, overlapping structural changes, nested envelopes 
   for (const changes of [
     [],
     [cardEdit],
-    Array(21).fill(cardEdit),
+    Array.from({ length: 21 }, () => ({ ...cardEdit })),
     [buttonEdit, buttonEdit],
     [cardEdit, { ...buttonEdit, requestId: 'second' }],
     [cardEdit, batchOf([cardEdit, buttonEdit])],
@@ -1848,6 +1848,96 @@ it('detaches just one outer link, freezes its stylesheet, and keeps keyed childr
   const latest = { ...detached, source: restingHtml(patch.source.replace('Buy &amp; sell', 'Unrelated'), defs) }
   const restored = undo.prepare(latest, prior)
   expect(restored).toMatchObject({ kind: 'ready', source: page.source.replace('Buy &amp; sell', 'Unrelated') })
+})
+
+const marked = { attrs: { 'data-doop-text': '' } }
+
+/** A button whose text was edited on the canvas, which leaves a mark on the edited part. */
+function editedText(parts: object, mainMark = '') {
+  const def = {
+    ...button,
+    template:
+      '<button data-doop-part="root" style="color: red"><span data-doop-part="title" data-doop-prop="label"' +
+      `${mainMark}><i data-doop-part="words">Buy</i></span></button>`,
+  }
+  const ref = use.replace('></doop-use>', ` overrides="${escapeAttr(JSON.stringify(parts))}"></doop-use>`)
+  return { ...snapshot, source: restingHtml(prefix, [def]).concat(ref) as typeof snapshot.source, components: [def] }
+}
+const undoOf = (requestId: string) =>
+  detachRequest({
+    type: 'reverse-component-property',
+    requestId: requestId + 'undo',
+    targetRequestId: requestId,
+    canvasId: snapshot.canvasId,
+    frameId: snapshot.frameId,
+  })
+
+it('detaches an instance whose overrides only repeat its main, and undo gives back the exact reference', () => {
+  const detach = detachRequest({
+    ...detachCommand,
+    componentId: button.id,
+    revision: button.rev,
+    instanceId: command.instanceId,
+  })
+  for (const page of [
+    editedText({ title: marked }, ' data-doop-text=""'),
+    editedText({ root: { style: { color: 'red' } } }),
+    editedText({ root: { style: { color: 'red', opacity: '0.5' } }, title: marked }, ' data-doop-text=""'),
+  ]) {
+    const patch = detach.prepare(page)
+    if (patch.kind !== 'ready') throw new Error(JSON.stringify(patch))
+    expect(patch.source).toContain('data-doop-detached-from="cbutton001.4"')
+    expect(patch.source).not.toContain('<doop-use')
+    expect(patch.source.includes('opacity')).toBe(page.source.includes('opacity'))
+    const restored = undoOf(detachCommand.requestId).prepare(
+      { ...page, source: patch.source, version: page.version + 1 },
+      detach.receipt(patch, page.version + 1),
+    )
+    expect(restored).toMatchObject({ kind: 'ready', source: page.source })
+  }
+})
+
+it('styles and resets an instance whose text was edited, whether or not its main has the text mark too', () => {
+  const { property: _property, ...base } = command
+  for (const mainMark of ['', ' data-doop-text=""']) {
+    const page = editedText({ title: marked }, mainMark)
+    for (const part of ['root', 'title']) {
+      const opacity = {
+        ...base,
+        type: 'set-component-part-field',
+        part,
+        field: { style: 'opacity' },
+        expectedValue: null,
+        next: { kind: 'literal', value: '0.5' },
+      }
+      const styled = preparePropertyEdit(page, opacity)
+      if (styled.kind !== 'ready') throw new Error(JSON.stringify(styled))
+      expect(styled.source).toContain(escapeAttr('"style":{"opacity":"0.5"}'))
+      expect(styled.source).toContain('data-doop-text')
+      expect(preparePropertyEdit({ ...page, source: styled.source }, { ...opacity, ...styled.inverse })).toMatchObject({
+        kind: 'ready',
+        source: page.source,
+      })
+    }
+    const reset = detachRequest({
+      type: 'reset-component-instance',
+      requestId: detachCommand.requestId + 'reset',
+      canvasId: page.canvasId,
+      frameId: page.frameId,
+      componentId: button.id,
+      revision: button.rev,
+      instanceId: command.instanceId,
+      baseVersion: page.version,
+      expectedInstance: JSON.stringify({ parts: { title: marked } }),
+    })
+    const cleared = reset.prepare(page)
+    if (cleared.kind !== 'ready') throw new Error(JSON.stringify(cleared))
+    expect(cleared.source).toBe(prefix + use)
+    const after = { ...page, source: cleared.source, version: page.version + 1 }
+    expect(
+      undoOf(detachCommand.requestId + 'reset').prepare(after, reset.receipt(cleared, after.version)),
+    ).toMatchObject({ kind: 'ready', source: page.source })
+  }
 })
 
 it('detaches a slot owner without stripping the IDs or assignments of placed components', () => {

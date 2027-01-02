@@ -1,3 +1,4 @@
+import { socketText } from '../../lib/socketText.ts'
 import { randomUUID } from 'node:crypto'
 import WebSocket from 'ws'
 import { actors, type SocketGrant } from './actorClient.ts'
@@ -13,6 +14,7 @@ import type {
   FrameEntry,
   FramesEvent,
   FramesIndex,
+  SectionCursor,
   SeedResult,
   SocketMetadata,
 } from '../../../actors/actor.ts'
@@ -23,19 +25,6 @@ import { confirmActorRevocation } from '../../db/writes/canvasRow.ts'
 import { seedContent } from './actorContent.ts'
 import { actorCanvasIds, isActorCanvas, setActorCanvas } from './actorCanvasRegistry.ts'
 import { appliedRevision, noteAppliedBaseline } from './actorWriters.ts'
-
-/**
- * Canvases on canvas actors: the ones made by an owner with the canvas-actors feature
- * flag. Everything here runs for those canvases only; every other canvas never reaches this file.
- *
- * Such a canvas is written by its actor alone, a new one once its actor is seeded
- * (server/canvas/actor/actorCanvases.ts). The server keeps a copy of its loaded pages in
- * memory like any other canvas, read from the actor (`openActorCanvas`, `readActorFrames`) and
- * kept current by what the actor committed, which this file's socket hands to the feeder
- * (server/canvas/actor/actorHost.ts). Pages, history, activity and the room stay in Postgres and the server.
- * This file also hands out the sockets browsers write to the actor with, revokes them when
- * access changes, seeds a copy's actor and destroys a deleted canvas's actor.
- */
 
 export { isActorCanvas, setActorCanvas }
 
@@ -86,7 +75,7 @@ export function noteActorCanvases(canvases: readonly Canvas[]) {
 
 /** What opening an actor canvas read: the frames read (unloaded for a metadata join), and the ids of
  *  every frame the actor holds (read or not). */
-export type ActorOpen = { frames: Frame[]; held: string[] }
+export type ActorOpen = { frames: Frame[]; held: string[]; moves?: FramesIndex['moves'] }
 
 /** The first page load of a canvas on an actor (store.loadPages): which
  *  frames the actor holds, the ones `wants` asks for whole (HTML included), and the actor
@@ -98,12 +87,13 @@ export async function openActorCanvas(
   canvasId: string,
   wants: (entry: FrameEntry) => boolean,
   metadataOnly = false,
+  pages?: SectionCursor[],
 ): Promise<ActorOpen> {
   const opened = !followed.has(canvasId)
   const state = followed.get(canvasId) ?? track(canvasId)
   let read: CanvasRead
   try {
-    read = await readCanvas(canvasId, state, wants, metadataOnly)
+    read = await readCanvas(canvasId, state, wants, metadataOnly, pages)
   } catch (error) {
     if (opened) stop(state)
     throw error
@@ -115,7 +105,7 @@ export async function openActorCanvas(
   if (opened) noteAppliedBaseline(canvasId, read.revision)
   for (const id of read.held) frameCanvas.set(id, canvasId)
   if (!state.socket && !state.retry) void connect(state)
-  return { frames: read.frames.map(toFrame), held: read.held }
+  return { frames: read.frames.map(toFrame), held: read.held, moves: read.moves }
 }
 
 /** A later page load of a canvas whose actor is open: these frames whole, in bounded batches.
@@ -240,7 +230,7 @@ function destroy(canvasId: string, confirmed: () => void, attempts: number) {
 /** A ticket for this canvas's actor went to this person, at this role (GET /api/canvases/:id/actor). */
 export function noteActorTicket(userId: string, canvasId: string, role: CanvasRole) {
   let canvases = ticketsBy.get(userId)
-  if (!canvases) ticketsBy.set(userId, (canvases = new Map()))
+  if (!canvases) ticketsBy.set(userId, (canvases = new Map<string, Set<CanvasRole>>()))
   /* every role a ticket was given since the canvas's sockets last closed: an older socket may
      still hold one a newer ticket no longer gives */
   let roles = canvases.get(canvasId)
@@ -481,7 +471,7 @@ async function connect(state: Followed) {
     state.socket = socket
     socket.on('open', () => (state.attempts = 0))
     socket.on('message', (data) => {
-      if (state.socket === socket) receive(state, JSON.parse(String(data)) as Received)
+      if (state.socket === socket) receive(state, JSON.parse(socketText(data)) as Received)
     })
     socket.on('error', () => socket.close())
     // An access change closes actor sockets; reconnecting takes a fresh grant.
@@ -542,7 +532,7 @@ function toActorFrame(frame: Frame): ActorFrame {
   return frame
 }
 
-type CanvasRead = { revision: number; frames: ActorFrame[]; held: string[] }
+type CanvasRead = { revision: number; frames: ActorFrame[]; held: string[]; moves?: FramesIndex['moves'] }
 
 /** The frames `wants` asks for whole, every id the actor holds, and the
  *  revision they are at: the index, then those frames in bounded batches.
@@ -552,8 +542,9 @@ async function readCanvas(
   state: Followed,
   wants: (entry: FrameEntry) => boolean,
   metadataOnly: boolean,
+  pages?: SectionCursor[],
 ): Promise<CanvasRead> {
-  const index = await withTimeout(stub(canvasId).index(), LOAD_TIMEOUT_MS)
+  const index = await withTimeout(stub(canvasId).index(pages), LOAD_TIMEOUT_MS)
   for (const entry of index.frames) htmlLengths.set(entry.id, entry.htmlLength)
   const changed = index.frames.filter(wants)
   // Frame fields travel in bounded groups regardless of the stored HTML size.
@@ -577,11 +568,16 @@ async function readCanvas(
         () => state.stopped,
       )
   if (read.failed.length) throw read.error ?? new Error(`canvas ${canvasId} was closed while it loaded`)
-  return { revision: index.revision, frames: read.frames, held: index.frames.map((entry) => entry.id) }
+  return {
+    revision: index.revision,
+    frames: read.frames,
+    held: index.frames.map((entry) => entry.id),
+    moves: index.moves,
+  }
 }
 
 /** What `readInBatches` read, and the ids it did not (a batch failed, or it was stopped first). */
-export type BatchRead = { frames: ActorFrame[]; failed: string[]; error?: unknown }
+export type BatchRead = { frames: ActorFrame[]; failed: string[]; error?: Error }
 
 /** Read these frames through `read` in batches (`readBatches`), READ_CONCURRENCY
  *  at a time. The first failure, or `stop()`, ends the handing out of batches,
@@ -603,7 +599,8 @@ export async function readInBatches(
       try {
         result.frames.push(...(await read(ids)))
       } catch (error) {
-        if (!broken) result.error = error
+        if (!broken)
+          result.error = error instanceof Error ? error : new Error('Could not read actor frames', { cause: error })
         broken = true
         result.failed.push(...ids)
       }

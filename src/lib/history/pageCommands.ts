@@ -1,3 +1,4 @@
+import { installSavedPages } from '../sectionEdits'
 import { applyPageChanges, canvasPages, samePages } from '../../../shared/pages'
 import { pageBackground } from '../../../shared/pageBackground'
 import type { ClientCanvas, CanvasGuide, CanvasPageInfo } from '../../../shared/types'
@@ -21,14 +22,16 @@ function rememberGuides(kept: CanvasGuide[] = [], departing: string[], now: Canv
 }
 
 /* Update the entry's copies of the pages a list change removes with the
-   color each wears now (a teammate may have repainted a page since the
+   color and sections it has now (a teammate may have edited it since the
    step was recorded), so the opposite direction restores that one. */
-function rememberBackgrounds(e: Command<'pages'>, current: CanvasPageInfo[], next: CanvasPageInfo[]) {
+function rememberPageDetails(e: Command<'pages'>, current: CanvasPageInfo[], next: CanvasPageInfo[]) {
   for (const page of current) {
     if (next.some((p) => p.id === page.id)) continue
     for (const list of [e.before, e.after]) {
       const copy = list.find((p) => p.id === page.id)
       if (!copy) continue
+      delete copy.sections
+      if (page.sections) copy.sections = page.sections
       delete copy.background
       if (page.background) copy.background = page.background
     }
@@ -64,7 +67,7 @@ async function restoreBackgrounds(canvasId: string, remembered: CanvasPageInfo[]
     const page = canvas && canvasPages(canvas).find((p) => p.id === id)
     if (page && pageBackground(page) === background) current.setPageBackgroundLocal(id, null)
   }
-  const reason = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason
+  const reason: unknown = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason
   const what = `${failed.length === 1 ? 'A page’s background' : `${failed.length} pages’ backgrounds`} could not be put back`
   tellEditFailed(what, {
     error: reason,
@@ -89,7 +92,7 @@ async function restoreGuides(canvasId: string, guides: CanvasGuide[], restored: 
   )
   const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
   if (!failed.length) return
-  const reason = failed[0]!.reason
+  const reason: unknown = failed[0]!.reason
   const what = `${failed.length === 1 ? 'A guide' : `${failed.length} guides`} could not be put back`
   tellEditFailed(what, {
     error: reason,
@@ -108,9 +111,7 @@ export async function applyPages(e: Command<'pages'>, direction: Direction) {
   const expected = canvasPages(canvas)
   const next = applyPageChanges(expected, forward ? e.before : e.after, forward ? e.after : e.before)
   const leaving = guidesLeaving(canvas, next)
-  /* the colors the departing pages wear now, so the way back brings
-       those, not the ones remembered when the step was recorded */
-  rememberBackgrounds(e, expected, next)
+  rememberPageDetails(e, expected, next)
   const saved = await api.setPages(canvas.id, next, expected)
   if (session.disposed) return null
   const departing = expected.filter((page) => !next.some((p) => p.id === page.id)).map((page) => page.id)
@@ -118,7 +119,7 @@ export async function applyPages(e: Command<'pages'>, direction: Direction) {
   const current = useStore.getState()
   if (current.canvas?.id !== e.canvasId) throw new Error('ClientCanvas changed')
   if (samePages(canvasPages(current.canvas), expected) || samePages(canvasPages(current.canvas), saved)) {
-    current.setPages(saved, canvas.id)
+    installSavedPages(canvas.id, saved)
     const active = forward ? e.activeAfter : e.activeBefore
     if (active) current.setActivePage(active)
   }

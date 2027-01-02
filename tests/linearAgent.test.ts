@@ -1,3 +1,4 @@
+import { expectText } from './support/expectText.ts'
 import { randomUUID, createHmac } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
@@ -135,7 +136,9 @@ beforeEach(async () => {
           refresh_token: 'new-refresh-secret',
           expires_in: 86_400,
         })
-      const { query, variables } = JSON.parse(String(options?.body))
+      const { query, variables }: { query: string; variables: Record<string, unknown> } = JSON.parse(
+        expectText(options?.body),
+      )
       sent.push({
         query,
         variables,

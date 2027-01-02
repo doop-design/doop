@@ -1,16 +1,4 @@
-/* Session replay + exception capture + web vitals are compiled into our
-   bundle (instead of posthog-js lazy-loading them from PostHog's CDN at
-   runtime), and the no-external build guarantees nothing else is remotely
-   loaded. Combined with the same-origin /relay proxy this makes analytics
-   first-party end to end: there is no PostHog-owned URL for blockers to
-   match, so replay works for effectively every user.
-
-   posthog-recorder (not the legacy dist/recorder) is required: the SDK only
-   starts replay when the entrypoint registers BOTH __PosthogExtensions__
-   .rrweb and .initSessionRecording, and the legacy recorder lacks the
-   latter — replay then waits on a lazy load that the no-external build can
-   never perform and every session sticks at $recording_status
-   "lazy_loading". */
+/* The no-external build cannot lazy-load a missing recorder. Bundle the entry that registers initSessionRecording. */
 import 'posthog-js/dist/posthog-recorder'
 import 'posthog-js/dist/exception-autocapture'
 import 'posthog-js/dist/web-vitals'
@@ -21,6 +9,7 @@ import posthog from 'posthog-js/dist/module.no-external'
 import { installFrameReplay } from './frameReplay'
 import { desktopPlatform, isDesktopShell, shellVersion } from './shell'
 import { API_FAILURE_EVENT, onApiFailure } from './apiFailures'
+import { onConnectionReport } from './connectionWait'
 import { EDIT_FAILURE_EVENT, onEditFailure } from './editFailures'
 
 const key = import.meta.env.VITE_POSTHOG_KEY
@@ -40,7 +29,7 @@ const host = import.meta.env.VITE_POSTHOG_HOST || `${location.origin}/relay`
    starting on that browser's next load. */
 const INTERNAL_DOMAINS: string[] = (import.meta.env.VITE_POSTHOG_INTERNAL_DOMAINS || '')
   .split(',')
-  .map((d: string) => d.trim().toLowerCase())
+  .map((d) => d.trim().toLowerCase())
   .filter(Boolean)
 const isInternalEmail = (email: string) => INTERNAL_DOMAINS.some((d) => email.toLowerCase().endsWith(`@${d}`))
 const NO_REPLAY_KEY = 'doop:internal-no-replay'
@@ -79,6 +68,8 @@ if (!key) {
   onApiFailure((failure) => posthog.capture(API_FAILURE_EVENT, { ...failure }))
   /* An edit on a canvas that did not go through, whatever stopped it (src/lib/editFailures.ts) */
   onEditFailure((failure) => posthog.capture(EDIT_FAILURE_EVENT, { ...failure }))
+  /* A canvas that waits long for its live connection (src/lib/connectionWait.ts) */
+  onConnectionReport((event, report) => posthog.capture(event, { ...report }))
 
   /* The desktop shell marks every page it loads (src/lib/shell.ts). Register
      the shell version and platform as super properties so every event and

@@ -7,13 +7,14 @@ import { storedCopy, type StoredCopies } from '../../canvas/frames/frameCopies.t
 import { readBatchChars } from '../../canvas/frames/frameSnapshot.ts'
 import { frameRow } from '../contentRows.ts'
 import { db, type Db } from '../index.ts'
+import { storedPage } from '../pageRevisions.ts'
 import * as t from '../schema.ts'
 
 /** every mutable canvas column but the access and listing ones, so insert and upsert can't drift apart */
 export function canvasColumns(c: Canvas) {
   return {
     name: c.name,
-    pages: c.pages ?? null,
+    pages: c.pages?.map(storedPage) ?? null,
     guides: c.guides?.length ? c.guides : null,
     printColors: c.printColors?.length ? c.printColors : null,
     tokenThemes: c.tokenThemes?.length ? c.tokenThemes : null,
@@ -119,8 +120,8 @@ export function leaveWorkspaceIn(tx: Pick<Db, 'update'>, workspaceId: string) {
 }
 
 /** A copied canvas's rows, all of them or none: what every canvas keeps in Postgres, wherever its
- *  design is kept. `rows` says whether that includes its frames' HTML, and `design` writes the
- *  rows of a design that is kept here too. */
+ *  design is kept. `rows` says whether that includes its frames' HTML, and `design` writes what
+ *  else of its design has rows here. */
 export async function insertCopyRows(
   c: Canvas,
   stored: StoredCopies,

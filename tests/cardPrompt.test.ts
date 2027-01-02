@@ -43,9 +43,11 @@ beforeEach(() => {
 
 /* Exercise the mounted handler directly so the test can control when the allowance resolves. */
 function sendThroughRoute() {
-  const post = vi.fn()
+  type Submit = (req: object, res: object) => Promise<{ id: string }>
+  const post = vi.fn<(path: string, ...handlers: Submit[]) => void>()
   mountCardRoutes({ post } as unknown as express.Express)
-  const submit = post.mock.calls.find(([path]) => path === '/api/canvases/:id/cards')!.at(-1)
+  const [, ...handlers] = post.mock.calls.find(([path]) => path === '/api/canvases/:id/cards')!
+  const submit = handlers.at(-1)!
   return () =>
     submit(
       {
@@ -163,6 +165,17 @@ describe('addQueuedCard', () => {
     expect(await persist.readTasks(canvasId)).toHaveLength(2)
   })
 
+  it('keeps a section scoped to its page and refuses to queue an unscoped edit if it disappeared', async () => {
+    const page = store.getCanvas(canvasId)!.pages![0]!
+    const scope = { pageId: page.id, sectionId: 'flow' }
+    const queue = () => addQueuedCard(canvasId, 'Wrap this', 'kevin', undefined, undefined, undefined, scope)
+    page.sections = [{ id: 'flow', name: 'Checkout', x: 0, y: 0, width: 600, height: 900 }]
+    expect((await queue())?.scope).toEqual(scope)
+    page.sections = []
+    expect(await queue()).toBeUndefined()
+    expect(await persist.readTasks(canvasId)).toHaveLength(1)
+  })
+
   it('carries the selected frame and element as the card scope', async () => {
     const frame = store.createFrame(canvasId, { name: 'Home' }, 'kevin')!
     const card = await addQueuedCard(canvasId, 'make it bolder', 'kevin', undefined, undefined, undefined, {
@@ -187,7 +200,7 @@ describe('addQueuedCard', () => {
         selector: '#last',
         additionalTargets,
       })
-    expect((await queue(others))?.scope?.additionalTargets).toEqual(others)
+    expect((await queue(others))?.scope).toMatchObject({ additionalTargets: others })
     expect(await queue([...others, { frameId, selector: '#extra' }])).toBeUndefined()
     expect(await persist.readTasks(canvasId)).toHaveLength(1)
   })

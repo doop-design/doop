@@ -10,7 +10,7 @@ Everything else is read on demand: open every page your change could affect.
 - [DESIGN.md](DESIGN.md) - Design tokens, type scale, shapes, theme and the UI component list. Read it before changing
   anything people see: a screen, a component, a style.
 - [COMPONENTS.md](COMPONENTS.md) - What each UI primitive is for, its variants and sizes. Read it with DESIGN.md.
-- [LINT.md](LINT.md) - How lint is put together and tested. Read it before changing `.oxlintrc.json` or a lint plugin.
+- [LINT.md](LINT.md) - How lint is put together and tested. Read it before changing `oxlint.config.ts` or a lint plugin.
 - [TESTING.md](TESTING.md) - Test projects, browser fixtures, the CI browser and the Linux container. Read it before
   writing or debugging a server or browser test.
 - [RELEASE.md](RELEASE.md) - Versioning, self-hosting and release instructions.
@@ -43,7 +43,7 @@ Run `bun run doc-lint` to check the indexes.
   gets a new page, listed in `reference/INDEX.md`, which names pages, not entries.
 - A UI primitive or variant: `COMPONENTS.md` (its name in `DESIGN.md`'s list). Lint internals: `LINT.md`. How tests
   run: `TESTING.md`.
-- Behaviour that only one module needs to explain: that module's header comment.
+- If a constraint is easy to miss and local to one module, explain it briefly beside the relevant code.
 - A design or a plan for work under way: `plans/`, with its line in that folder's index. When the work ships, its
   behaviour moves to `reference/` and the file is deleted.
 - `docs/architecture/` is the hand-checked overview: update it when a change alters what it describes.

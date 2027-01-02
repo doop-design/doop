@@ -36,6 +36,8 @@ export const canvas = {
   export: 'Export',
   share: 'Share',
   presentFromFrame: 'Present from this frame',
+  presentFromSections: 'Present selected sections',
+  presentFromSection: 'Present from this section',
   presentPrototype: 'Present the prototype',
   addFrameToPresent: 'Add a frame to present',
   presentPrototypeLabel: 'Present prototype',
@@ -47,8 +49,6 @@ export const canvas = {
   pasteImageFailed: 'Couldn’t paste image — {error}',
   dropImageFailed: 'Couldn’t add the dropped image — {error}',
   uiHidden: 'UI hidden · {key}. to show',
-  memorySuggestionReview: 'Memory suggestion — review',
-  hideForNow: 'Hide for now',
   openMemory: 'Open Memory',
   savedToMemory: 'Saved to Memory',
   linkCopied: 'Canvas link copied',
@@ -102,7 +102,6 @@ export const canvas = {
   commentsOpen: 'Comments · {open} open',
   activity: 'Activity',
   memory: 'Memory',
-  memorySuggestion: 'Memory · suggestion to review',
 
   /* desktop tab strip */
   openCanvases: 'Open canvases',
@@ -120,6 +119,9 @@ export const canvas = {
   zoomToFit: 'Zoom to fit',
   zoomToSelection: 'Zoom to selection',
   zoomTo: 'Zoom to {percent}%',
+  enableSnapping: 'Enable snapping',
+  disableSnapping: 'Disable snapping',
+  snappingScope: 'Frames, sections and guides',
   showRulers: 'Show rulers',
   hideRulers: 'Hide rulers',
   showPixelGrid: 'Show pixel grid',
@@ -128,6 +130,8 @@ export const canvas = {
   hideCursors: 'Hide multiplayer cursors',
   showComments: 'Show comments',
   hideComments: 'Hide comments',
+  commentsVisible: 'Comments visible',
+  commentsHidden: 'Comments hidden',
 
   /* onboarding */
   gettingStarted: 'Getting started',
@@ -138,8 +142,7 @@ export const canvas = {
   copiedLower: 'copied',
   copyStarterPrompt: 'copy a starter prompt',
   stepTaskHint: "Paste it into your agent's chat and watch the frame stream in.",
-  loopDone:
-    "That's the loop. One more trick: hover a task in the panel and reply to it — your note becomes an open request any agent picks up mid-flight.",
+  loopDone: "That's the loop. One more trick: comment on any element and @mention Doop to ask for a change.",
   gotIt: 'Got it',
   dismiss: 'Dismiss',
   dismissChecklist: 'Dismiss checklist',
