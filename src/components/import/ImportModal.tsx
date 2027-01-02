@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useStore } from '../../lib/store'
 import type { GithubConnectionInfo, RepoManifest, RepoScreen } from '../../../shared/api/github'
 import type { DiscoveredSite } from '../../../shared/api/imports'
-import { api, ApiError } from '../../lib/api'
+import { api, ApiError, errorMessage as apiErrorMessage } from '../../lib/api'
 import { isResidentLimit } from '../TeamAllowance'
 import { AppIcon } from '../ui/brand-mark'
 import { RepoAgentGuide, type RepoGuideState } from '../RepoAgentGuide'
@@ -45,7 +45,7 @@ export function ImportModal({
   onDone: (frameIds: string[], failedCount: number) => void
   /** an integration's import runs on as a task: frames land while the canvas is open */
   onImporting: (frameCount: number) => void
-  /** a repo import queues cards on the board instead of landing frames */
+  /** a repo import queues cards instead of landing frames */
   onQueued: (cardCount: number, runner: GithubImportRunner) => void
   /** open Connect AI over the import, for a repo import's own agent */
   onConnectAgent: () => void
@@ -77,7 +77,7 @@ export function ImportModal({
   const [repoGuide, setRepoGuide] = useState<RepoGuideState | null>(null)
 
   function errorMessage(caught: unknown, fallback: string) {
-    if (caught instanceof ApiError) return String(caught.body.error ?? fallback)
+    if (caught instanceof ApiError) return apiErrorMessage(caught, fallback)
     return caught instanceof Error ? caught.message.replace(/^\d+\s*/, '') : fallback
   }
 
@@ -209,7 +209,7 @@ export function ImportModal({
         return
       }
       if (!result.cards.length) {
-        setError(result.rejected.length ? t('canvas.errScreensGone') : t('canvas.errAlreadyOnBoard'))
+        setError(result.rejected.length ? t('canvas.errScreensGone') : t('canvas.errAlreadyQueued'))
         setBusy(null)
         return
       }

@@ -1,5 +1,7 @@
 import { contentReachOf, openWorkspaceLibraries } from './canvas/components/componentLibrary.ts'
+import { fontsInUse } from './canvas/heldFonts.ts'
 import { workspacesInUse } from './canvas/heldWorkspaces.ts'
+import { renderableFrame } from './canvas/frames/unloadedFrames.ts'
 import { store } from './canvas/store.ts'
 import * as actions from './canvas/actions.ts'
 import { onCanvasEvent } from './canvas/events.ts'
@@ -13,12 +15,12 @@ import { composedHtml } from './canvas/frames/frameCompose.ts'
 import { findTypistsThrough } from './canvas/frames/frameInUse.ts'
 import { purgeThumbsThrough } from './canvas/actions/effects.ts'
 import { purge } from './render/thumbs.ts'
-import { openRooms, typistIn } from './realtime/rooms.ts'
-import { broadcast } from './realtime/broadcast.ts'
+import { typistIn } from './realtime/rooms.ts'
+import { broadcast, listeningCanvases } from './realtime/broadcast.ts'
 import { agentTouch } from './realtime/presence.ts'
 
 export function wireServices(): void {
-  actions.wire(broadcast, agentTouch, openRooms)
+  actions.wire(broadcast, agentTouch, listeningCanvases)
   /* an agent's design does not replace a frame that somebody is typing in */
   findTypistsThrough(typistIn)
   /* the thumbnail of a frame goes with the frame, and with the look it shows */
@@ -35,11 +37,13 @@ export function wireServices(): void {
   /* asset_refs follow each frame as it renders, its components' stylesheets included */
   persist.viewAssetsThrough(composedHtml)
   /* an actor canvas's frame filed out of memory has its refs worked out from its HTML read back */
-  readHtmlForRefsThrough(async (frame) => (await store.renderableFrame(frame.id))?.html)
+  readHtmlForRefsThrough(async (frame) => (await renderableFrame(frame.id))?.html)
   /* reading a canvas's components reaches into its libraries: their content is loaded with it */
-  store.setContentReach(contentReachOf, openWorkspaceLibraries)
+  store.content.setReach(contentReachOf, openWorkspaceLibraries)
   /* and which of them serve it goes by its workspace's folders and plan, held with its frame statuses */
-  store.keepPerCanvas(workspacesInUse)
+  store.content.keepPerCanvas(workspacesInUse)
+  /* and the fonts its frames name */
+  store.content.keepPerCanvas(fontsInUse)
   /* frames rest as references into their canvas's components (server/canvas/frames/frameRest.ts); a canvas
      on an actor keeps its frames' HTML there, rendered, and is stored as given */
   persist.restFramesThrough((canvasId) => {

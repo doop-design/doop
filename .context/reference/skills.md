@@ -28,10 +28,8 @@ can be asked for any of its skills.
 ## Storage and API
 
 - Table `skills` (`server/workspaces/skills.ts`), `scope` keyed `ws:<id>` or `user:<id>` as in `custom_agents`, with a
-  unique index on scope and handle. Every resident run reads them, so they are mirrored in memory at boot. A write goes
-  to the database before the mirror, and one scope's writes run one at a time and check again there that the person may
-  still make them. It copies the shape of `customAgents.ts` on purpose: two small modules read more plainly than one
-  generic one.
+  unique index on scope and handle. They are read from Postgres where they are asked for: by a run only when its
+  requests name a `/handle`. A write Postgres refuses changes nothing and answers 503 `not_saved`.
 - `skillsForCanvas(canvas)` gives the workspace's skills, or the owner's on a personal canvas. Deleting a workspace or
   an account deletes its skills.
 - `/api/skills` (`server/workspaces/routes/skills.ts`): `GET`, `POST`, and `PATCH` and `DELETE` on `/:handle`, with
@@ -45,9 +43,8 @@ can be asked for any of its skills.
 
 ## The run
 
-- `requestedSkillsPrompt` (`server/agents/resident/prompts.ts`) scans the run's cards, its feedback and the task each
-  follows up, and its comments with what came before them in their threads, so "make it bigger" after a `/brand-check`
-  task keeps the skill. It also scans instructions a team wrote for the running agent (a custom agent's, or an edited
+- `requestedSkillsPrompt` (`server/agents/resident/prompts.ts`) scans the run's cards, and its comments with
+  what came before them in their threads, so "make it bigger" after a `/brand-check` comment keeps the skill. It also scans instructions a team wrote for the running agent (a custom agent's, or an edited
   built-in's), so a reviewer told to apply `/brand-check` does so on every run; the shipped briefs are never scanned.
 - `skillsBlock` adds the first five the scope has (`MAX_SKILLS_PER_RUN`) as one more cached system block after the
   role's system prompt, on the API path and the harness path alike. The request keeps its `/handle`s, so the agent sees

@@ -14,6 +14,7 @@ export const home: Catalog['home'] = {
   startCanvasFailed: '无法打开画布',
   startImportFailed: '无法启动导入',
   briefNotQueued: '需求未能加入队列——请重试发送',
+  loadFailed: '无法加载你的画布和工作区。',
   duplicateFailed: '无法复制画布',
   shareFailed: '无法打开分享窗口',
   linkCopied: '画布链接已复制',
@@ -27,9 +28,6 @@ export const home: Catalog['home'] = {
   reasonWorkspaceReady: '“{name}”已就绪——请选择套餐以开始使用。',
 
   /* scopes */
-  ownedByMe: '我拥有的',
-  sharedWithMe: '与我共享',
-  allCanvases: '全部画布',
 
   /* a workspace without a plan */
   noPlanTitle: '{name} 尚未选择套餐。',
@@ -68,6 +66,7 @@ export const home: Catalog['home'] = {
   /* tile meta */
   claimTitle: '此画布创建于账号系统之前，所有人可见。认领后即可归属于你。',
   claimBadge: '未认领——归入我的名下',
+  claimFailed: '无法认领画布',
   sharedByTitle: '你受邀协作编辑此画布',
   sharedBy: '由 {name} 共享',
   edited: '编辑于 {time}',
@@ -113,7 +112,6 @@ export const home: Catalog['home'] = {
   connectDesigns: '连接你现有的设计以获得更佳效果',
 
   /* agent allowance */
-  meterGeminiCloud: 'Doop Agent 正在使用你的 Gemini 云端连接',
   meterClaudeLocal: 'Doop Agent 正在使用本机 Claude CLI',
   meterCliAgent: 'Doop Agent 正在使用本机 {agent}',
   meterChatgpt: 'Doop Agent 正在使用你的 ChatGPT',
@@ -145,6 +143,7 @@ export const home: Catalog['home'] = {
   createWorkspaceLede: '工作区是团队的共享空间：所有成员都能打开其中的每个画布。创建后也可以将现有画布移入。',
   workspaceNameAria: '工作区名称',
   creating: '创建中…',
+  workspacesLoadFailed: '无法加载你的工作区。',
   createWorkspace: '创建工作区',
   createWorkspaceFailed: '无法创建工作区',
 

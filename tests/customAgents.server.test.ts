@@ -1,3 +1,5 @@
+import { socketText } from '../server/lib/socketText.ts'
+import type { ElementComment, ClientCanvas } from '../shared/types'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { Client, startServer, type Server } from './harness.ts'
@@ -53,7 +55,7 @@ const teamIds = (team: AgentRole[]) => team.map((a) => a.id)
 async function mention(client: Client, canvas: { id: string; pageId: string }, text: string) {
   const res = await client.post(`/api/canvases/${canvas.id}/comments`, { pageId: canvas.pageId, x: 0, y: 0, text })
   expect(res.status).toBe(200)
-  return res.json()
+  return res.json() as Promise<ElementComment>
 }
 
 describe('personal custom agents', () => {
@@ -62,7 +64,7 @@ describe('personal custom agents', () => {
     expect(res.status).toBe(200)
     const agent: CustomAgent = await res.json()
     expect(agent).toMatchObject({ id: 'seo', name: 'SEO Reviewer', color: '#DB2777', reviewer: true, custom: true })
-    expect((await (await owner.get('/api/agents')).json()).map((a: CustomAgent) => a.id)).toEqual(['seo'])
+    expect(((await (await owner.get('/api/agents')).json()) as CustomAgent[]).map((a) => a.id)).toEqual(['seo'])
     expect(await (await stranger.get('/api/agents')).json()).toEqual([])
   })
 
@@ -85,10 +87,10 @@ describe('personal custom agents', () => {
 
   it('is on the team of the owner’s personal canvases, not on other canvases', async () => {
     const mine = await canvasIn(owner)
-    const canvas = await (await owner.get(`/api/canvases/${mine.id}`)).json()
-    expect(customIds(canvas.team)).toEqual(['seo'])
+    const canvas: ClientCanvas = await (await owner.get(`/api/canvases/${mine.id}`)).json()
+    expect(customIds(canvas.team!)).toEqual(['seo'])
     /* a canvas's viewers get the team, not its instructions */
-    expect(canvas.team.every((a: AgentRole) => a.brief === '')).toBe(true)
+    expect(canvas.team!.every((a) => a.brief === '')).toBe(true)
     expect(teamIds(await (await owner.get(`/api/canvases/${mine.id}/agents`)).json())).toEqual([
       'doop',
       'ux',
@@ -127,7 +129,7 @@ describe('workspace custom agents', () => {
     })
     expect(res.status).toBe(200)
     expect(
-      (await (await owner.get(`/api/agents?workspace=${workspaceId}`)).json()).map((a: CustomAgent) => a.id),
+      ((await (await owner.get(`/api/agents?workspace=${workspaceId}`)).json()) as CustomAgent[]).map((a) => a.id),
     ).toEqual(['voice'])
     expect((await stranger.get(`/api/agents?workspace=${workspaceId}`)).status).toBe(403)
     expect((await stranger.post(`/api/agents?workspace=${workspaceId}`, SEO)).status).toBe(403)
@@ -150,7 +152,7 @@ describe('workspace custom agents', () => {
         ws.send(JSON.stringify({ type: 'join', canvasId: shared.id, clientId: 'agents', name: 'Owner', kind: 'user' })),
       )
       ws.on('message', (d) => {
-        const msg = JSON.parse(String(d))
+        const msg = JSON.parse(socketText(d))
         if (msg.type === 'init')
           void mate.post(`/api/agents?workspace=${workspaceId}`, { ...SEO, handle: 'legal', name: 'Legal' })
         if (msg.type === 'team') {
@@ -172,7 +174,7 @@ describe('workspace custom agents', () => {
         ws.send(JSON.stringify({ type: 'join', canvasId: shared.id, clientId: 'move', name: 'Owner', kind: 'user' })),
       )
       ws.on('message', (d) => {
-        const msg = JSON.parse(String(d))
+        const msg = JSON.parse(socketText(d))
         if (msg.type === 'init') void owner.put(`/api/canvases/${shared.id}/workspace`, { workspaceId: null })
         if (msg.type === 'team') {
           clearTimeout(timer)
@@ -233,7 +235,8 @@ describe('built-in agents', () => {
     expect(await res.json()).toMatchObject({ id: 'ux', name: 'UX Lead', brief, edited: true, enabled: true })
 
     const shared = await canvasIn(owner, workspaceId)
-    const ux = (await (await owner.get(`/api/canvases/${shared.id}`)).json()).team.find((a: AgentRole) => a.id === 'ux')
+    const canvas: ClientCanvas = await (await owner.get(`/api/canvases/${shared.id}`)).json()
+    const ux = canvas.team!.find((a) => a.id === 'ux')!
     expect(ux).toMatchObject({ blurb: 'Flows, fees and confirmations', color: '#475569', brief: '' })
     expect(ux.briefByTeam).toBeUndefined()
   })
@@ -259,5 +262,45 @@ describe('built-in agents', () => {
     expect((await stranger.patch(`/api/agents/builtin/ux?workspace=${workspaceId}`, { disabled: true })).status).toBe(
       403,
     )
+  })
+})
+
+describe('the rows in Postgres', () => {
+  it('are what the next request sees', async () => {
+    const canvas = await canvasIn(owner, workspaceId)
+    const team = async () => (await (await owner.get(`/api/canvases/${canvas.id}`)).json()).team as AgentRole[]
+    const scope = `ws:${workspaceId}`
+    await server.sql(`insert into custom_agents (id, scope, handle, name, color, blurb, brief, created_by, created_at, updated_at)
+      values ('by-hand', '${scope}', 'byhand', 'By Hand', '#112233', 'Added by hand', 'x', 'x', 1, 1)`)
+    await server.sql(`insert into agent_overrides (scope, role_id, disabled, updated_by, updated_at)
+      values ('${scope}', 'brand', true, 'x', 1)`)
+    expect(customIds(await team())).toContain('byhand')
+    expect(teamIds(await team())).not.toContain('brand')
+    expect((await mention(owner, canvas, '@byhand look')).targetAgent).toBe('By Hand')
+    await server.sql(`delete from custom_agents where id = 'by-hand'`)
+    await server.sql(`delete from agent_overrides where scope = '${scope}' and role_id = 'brand'`)
+    expect(customIds(await team())).not.toContain('byhand')
+    expect(teamIds(await team())).toContain('brand')
+  })
+
+  it('stay as they are when a change is refused, and the person hears so', async () => {
+    const q = `?workspace=${workspaceId}`
+    const tables = ['custom_agents', 'agent_overrides']
+    const rows = () => Promise.all(tables.map((table) => server.sql(`select * from ${table} order by updated_at`)))
+    const before = await rows()
+    for (const table of tables) await server.sql(`alter table ${table} add constraint refused check (false) not valid`)
+    try {
+      for (const answer of [
+        await owner.post(`/api/agents${q}`, { ...SEO, handle: 'never', name: 'Never stored' }),
+        await owner.patch(`/api/agents/voice${q}`, { blurb: 'Never stored' }),
+        await owner.patch(`/api/agents/builtin/ux${q}`, { blurb: 'Never stored' }),
+      ]) {
+        expect(answer.status).toBe(503)
+        expect(await answer.json()).toMatchObject({ code: 'not_saved' })
+      }
+    } finally {
+      for (const table of tables) await server.sql(`alter table ${table} drop constraint refused`)
+    }
+    expect(await rows()).toEqual(before)
   })
 })

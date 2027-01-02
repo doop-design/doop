@@ -1,4 +1,3 @@
-import { geminiCloudWorkerFor } from '../../models/geminiCloudRuns.ts'
 import type express from 'express'
 import * as actions from '../../canvas/actions.ts'
 import * as github from '../github.ts'
@@ -11,6 +10,7 @@ import { redirect, refuse, routesOn, signedIn } from '../../http/apiRoute.ts'
 import { messageOf } from '../../http/http.ts'
 import { localAgentRuns } from '../../models/localAgentRuns.ts'
 import { durableCanvas } from '../../http/middleware/gates.ts'
+import { loadImportedFrom } from '../../canvas/frames/frameOutlines.ts'
 import { takeImportSlot, TOO_MANY_IMPORTS } from '../../imports/routes/imports.ts'
 
 const NOT_CONFIGURED = refuse(400, 'the GitHub App is not configured')
@@ -25,11 +25,14 @@ const infoOf = (canvas: Canvas, connection: github.GithubConnection) => ({
 export function mountGithubRoutes(app: express.Express): void {
   const on = routesOn(app)
 
-  on('GET /api/canvases/:id/github', durableCanvas, async ({ canvas }) =>
-    (await github.listConnections(canvas.id)).map((connection) => infoOf(canvas, connection)),
-  )
+  on('GET /api/canvases/:id/github', durableCanvas, async ({ canvas }) => {
+    const connections = await github.listConnections(canvas.id)
+    if (connections.length) await loadImportedFrom(canvas.id)
+    return connections.map((connection) => infoOf(canvas, connection))
+  })
 
   on('POST /api/canvases/:id/github', durableCanvas, async ({ canvas, user, body: { pass, ...input } }) => {
+    await loadImportedFrom(canvas.id)
     try {
       /* app mode: a signed pass from the install round-trip stands in for the
          token, binding the GitHub App installation to this canvas */
@@ -177,13 +180,6 @@ export function mountGithubRoutes(app: express.Express): void {
   }
 
   on('POST /api/canvases/:id/github/:connId/import', durableCanvas, async ({ canvas, user, params, body }) => {
-    // The pilot owns this user's routing. Reject before analysis, metering or
-    // queueing instead of accepting cards that its canvas-only harness cannot run.
-    if (geminiCloudWorkerFor(user.id))
-      return refuse(
-        409,
-        'Repository imports are unavailable while the Gemini cloud pilot is selected. Ask your operator to disable the pilot, then select a provider that supports repository imports.',
-      )
     const conn = await github.getConnection(canvas.id, params.connId)
     if (!conn) return NO_CONNECTION
     if (!takeImportSlot(user.id)) return TOO_MANY_IMPORTS
@@ -212,13 +208,13 @@ export function mountGithubRoutes(app: express.Express): void {
         const waiting = (await actions.waitingOutsideCards(canvas.id, user.id)).some(
           (card) => card.payload?.connectionId === conn.id,
         )
-        /* nothing new to queue (all rejected, or already on the board) and none
+        /* nothing new to queue (all rejected, or already queued) and none
            waiting to hand over costs nothing */
         if (!planned && !waiting) return queued([], false)
         const queue = async (outside?: true) =>
           planned ? actions.addRepoCards(canvas.id, { ...input, outside }, user.name, user.id) : []
-        /* the import is the Doop Agent's work, card by card — same gate as a card
-           typed on the board: a free task, or the requester's own model account */
+        /* the import is the Doop Agent's work, card by card — same gate as a
+           prompt: a free task, or the requester's own model account */
         const gate = await allowance.consumeResidentTask(user.id)
         if (gate.ok) {
           /* a plan connected since an import queued for their own agent: the

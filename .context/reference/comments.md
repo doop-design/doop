@@ -22,7 +22,7 @@ page: [INDEX.md](INDEX.md).
   blocked its author is refused (403, over REST and MCP `reply_to_comment`), and the author's comments are left out
   of that person's email. How a block is made: Community safety in [accounts-and-billing.md](accounts-and-billing.md).
 - Comments are kept only in Postgres: every read asks for them (`readComments`, the newest 100 of a canvas, `readComment`,
-  `readThread` and `readWaitingComments` in `server/db/persist.ts`), and every change
+  `readThread` and `readWaitingComments` in `server/db/persist/comments.ts`), and every change
   (`server/canvas/actions/comments.ts`) is one guarded statement or transaction that answers the comments it changed,
   stored before the room hears of them. So a request is claimed by one run only, an edit needs the `editedAt` its author
   saw, a reply goes where its thread is when it is stored, and nothing is posted to a thread that was resolved or a canvas
@@ -34,8 +34,10 @@ page: [INDEX.md](INDEX.md).
 - Comment anchors (`shared/comments.ts`): an element comment is `frameId` + `elementId` (the
   element's `data-doop-id`) + `snippet`; a frame comment is `frameId` + design-px `x`/`y` and no
   `elementId` (the Comment tool makes one on the frame's background, or from its name, which
-  outlines the whole frame on hover and pins the comment just inside its top-left corner); a canvas comment is `pageId` + world `x`/`y`. One whose element is gone keeps the
-  frame and snippet only and is listed without a pin. The browser still sends the runtime's
+  outlines the whole frame on hover and pins the comment just inside its top-left corner); a canvas comment is `pageId` + world `x`/`y`. An element comment also keeps the
+  point clicked: its pin sits there while the element has not moved, and when the live document has no such element
+  (it was deleted, or an agent or the design's own script wrote it again without its id). Only one stored without a
+  point is listed without a pin then (`elementCommentPosition`). The browser still sends the runtime's
   positional selector (plus `elementId` when the element already wears one, and always the
   point); the server stamps and stores the id. `frame/FrameComments.tsx` places pins by
   `doop:locate` on `[data-doop-id="…"]`. Comments stored before element ids carry their old
@@ -91,7 +93,8 @@ page: [INDEX.md](INDEX.md).
   re-anchors the root and its replies together and broadcasts each; a drop on the same anchor
   sends nothing, Esc mid-drag puts the pin back. A move the server was too busy for is sent again only
   while the thread is still where it was moved from. Tests: `commentMove.fast.test.ts`,
-  `canvasCommentsRoute.server.test.ts`, `elementIds.fast.test.ts`, the drag case in `drawingGeometry.browser.test.ts`.
+  `canvasCommentsRoute.server.test.ts`, `elementIds.fast.test.ts`, the drag case in `drawingGeometry.browser.test.ts`,
+  and for where a pin sits `elementCommentPosition.browser.test.ts`.
 
 ## Comment email
 

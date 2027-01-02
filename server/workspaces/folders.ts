@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid'
 import { db, type Db } from '../db/index.ts'
 import * as t from '../db/schema.ts'
 import { accessWrite } from './accessReads.ts'
+import { holdWorkspaceRow } from '../db/writes/canvasRow.ts'
 import { mustSave } from '../db/writes/notSaved.ts'
 import {
   MAX_FOLDER_DEPTH,
@@ -15,20 +16,8 @@ import {
 } from '../../shared/folders.ts'
 
 /**
- * Folders and user groups of a workspace (shared/folders.ts), read from and written to Postgres:
- * nothing of them is kept in memory. Who they let open which canvas is read by
- * server/workspaces/accessReads.ts and decided by server/workspaces/access.ts; this module knows nothing of workspace
- * roles.
- *
- * Access is set on top-level folders only: `access` for the workspace's other members, and grants
- * to people and groups. A subfolder is for sorting and follows its top-level folder.
- *
- * Every change is stored before it answers and before anyone hears of it (`accessChanged`), and
- * one Postgres refuses changes nothing: a change of who sees what (a folder made or deleted, its
- * access, a grant, a group made or gone, a member in or out of one) fails with AccessNotSaved
- * (`accessWrite`), a rename with NotSaved (`mustSave`). What two changes at once could break (a
- * group's name taken twice, a folder filled as it is deleted) is decided inside the write's
- * transaction, and the function says so.
+ * Subfolders inherit grants from their top-level folder. Persist changes before invalidating cached access or
+ * notifying listeners.
  */
 
 export interface FolderRecord {
@@ -73,8 +62,6 @@ export function onAccessChanged(listener: (workspaceId: string) => void) {
 export function accessChanged(workspaceId: string) {
   accessListener(workspaceId)
 }
-
-/* ---- reads ---- */
 
 type FolderRow = typeof t.folders.$inferSelect
 
@@ -165,8 +152,6 @@ export async function groupsIn(workspaceId: string): Promise<GroupRecord[]> {
   return (await readGroups(eq(t.userGroups.workspaceId, workspaceId))).sort(byName)
 }
 
-/* ---- folder writes ---- */
-
 /** 'too_deep', and nothing made, in a folder as deep as folders go. */
 export async function createFolder(
   workspaceId: string,
@@ -187,6 +172,7 @@ export async function createFolder(
   }
   const made = await accessWrite(
     db.transaction(async (tx) => {
+      await holdWorkspaceRow(tx, workspaceId)
       /* its parent is held while it is made: one deleted meanwhile takes no subfolder (`deleteFolder`) */
       if (parentId) {
         const [parent] = await tx
@@ -251,10 +237,7 @@ export async function setFolderAccess(
   return folderOf(row)
 }
 
-/** Remove an empty folder with its grants. False, and nothing removed, when it holds a canvas or
- *  a subfolder: the folder's row is taken first, which a move into it and a subfolder made in it
- *  hold (`persist.writeCanvasAccess`, `createFolder`), so one that lands while this runs is either
- *  seen here or refused there. */
+/** A nonempty folder must keep its grants if deletion fails. */
 export async function deleteFolder(folder: FolderRecord): Promise<boolean> {
   const deleted = await accessWrite(
     db.transaction(async (tx) => {
@@ -270,7 +253,6 @@ export async function deleteFolder(folder: FolderRecord): Promise<boolean> {
         .where(eq(t.folders.parentId, folder.id))
         .limit(1)
       if (canvas || child) return false
-      await tx.delete(t.folderGrants).where(eq(t.folderGrants.folderId, folder.id))
       await tx.delete(t.folders).where(eq(t.folders.id, folder.id))
       return true
     }),
@@ -307,8 +289,6 @@ export async function setGrant(
   )
   accessChanged(folder.workspaceId)
 }
-
-/* ---- group writes ---- */
 
 /** Has the workspace another group of this name, in whatever case? Its row is held until the
  *  transaction ends, so of two groups given one name at the same moment the second is told. */
@@ -352,10 +332,10 @@ export async function renameGroup(group: GroupRecord, name: string): Promise<Gro
 export async function deleteGroup(group: GroupRecord): Promise<void> {
   await accessWrite(
     db.transaction(async (tx) => {
+      await holdWorkspaceRow(tx, group.workspaceId)
       await tx
         .delete(t.folderGrants)
         .where(and(eq(t.folderGrants.principalType, 'group'), eq(t.folderGrants.principalId, group.id)))
-      await tx.delete(t.userGroupMembers).where(eq(t.userGroupMembers.groupId, group.id))
       await tx.delete(t.userGroups).where(eq(t.userGroups.id, group.id))
     }),
   )
@@ -395,53 +375,29 @@ export async function removeGroupMember(group: GroupRecord, userId: string): Pro
   return now
 }
 
-/* ---- a member leaves, a workspace goes ---- */
-
 const foldersOfWorkspace = (tx: Pick<Db, 'select'>, workspaceId: string) =>
   tx.select({ id: t.folders.id }).from(t.folders).where(eq(t.folders.workspaceId, workspaceId))
 
 const groupsOfWorkspace = (tx: Pick<Db, 'select'>, workspaceId: string) =>
   tx.select({ id: t.userGroups.id }).from(t.userGroups).where(eq(t.userGroups.workspaceId, workspaceId))
 
-/** Remove grants and membership together. A failed cleanup leaves the
- *  membership in place so removal can be retried without reviving old grants. */
-export async function dropMember(workspaceId: string, userId: string): Promise<void> {
-  await accessWrite(
-    db.transaction(async (tx) => {
-      await tx
-        .delete(t.userGroupMembers)
-        .where(
-          and(
-            inArray(t.userGroupMembers.groupId, groupsOfWorkspace(tx, workspaceId)),
-            eq(t.userGroupMembers.userId, userId),
-          ),
-        )
-      await tx
-        .delete(t.folderGrants)
-        .where(
-          and(
-            inArray(t.folderGrants.folderId, foldersOfWorkspace(tx, workspaceId)),
-            eq(t.folderGrants.principalType, 'user'),
-            eq(t.folderGrants.principalId, userId),
-          ),
-        )
-      await tx
-        .update(t.canvases)
-        .set({ pendingActorRevoke: nanoid() })
-        .where(and(eq(t.canvases.workspaceId, workspaceId), eq(t.canvases.frameStore, 'actor')))
-      await tx
-        .delete(t.workspaceMembers)
-        .where(and(eq(t.workspaceMembers.workspaceId, workspaceId), eq(t.workspaceMembers.userId, userId)))
-    }),
-  )
-}
-
-/** A workspace was deleted: its folders, grants and groups go with it. */
-export async function dropWorkspace(workspaceId: string): Promise<void> {
-  await db.transaction(async (tx) => {
-    await tx.delete(t.folderGrants).where(inArray(t.folderGrants.folderId, foldersOfWorkspace(tx, workspaceId)))
-    await tx.delete(t.folders).where(eq(t.folders.workspaceId, workspaceId))
-    await tx.delete(t.userGroupMembers).where(inArray(t.userGroupMembers.groupId, groupsOfWorkspace(tx, workspaceId)))
-    await tx.delete(t.userGroups).where(eq(t.userGroups.workspaceId, workspaceId))
-  })
+/** Take a person who leaves the workspace out of its groups and folder grants. */
+export async function dropPersonIn(tx: Pick<Db, 'select' | 'delete'>, workspaceId: string, userId: string) {
+  await tx
+    .delete(t.userGroupMembers)
+    .where(
+      and(
+        inArray(t.userGroupMembers.groupId, groupsOfWorkspace(tx, workspaceId)),
+        eq(t.userGroupMembers.userId, userId),
+      ),
+    )
+  await tx
+    .delete(t.folderGrants)
+    .where(
+      and(
+        inArray(t.folderGrants.folderId, foldersOfWorkspace(tx, workspaceId)),
+        eq(t.folderGrants.principalType, 'user'),
+        eq(t.folderGrants.principalId, userId),
+      ),
+    )
 }

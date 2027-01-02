@@ -5,8 +5,9 @@ import {
   parseInteractions,
   readInteractionAttrs,
   type Interaction,
+  type SectionDestination,
 } from '../../shared/prototype'
-import { api, errorMessage } from './api'
+import { api } from './api'
 import { saveFrameHtml, isLayerLocked } from './layerEdits'
 import { useStore } from './store'
 import { posthog } from './posthog'
@@ -90,11 +91,18 @@ export function setFlowStart(canvasId: string, pageId: string, frameId: string |
       if (saved) reconcile(saved.startFrameId)
     },
     rollback: () => reconcile(previous.startFrameId),
-    failure: (err) => errorMessage(err, 'Couldn’t set the flow start'),
+    failure: { what: 'Couldn’t set the flow start', ...(frameId ? { frameId } : {}) },
   })
 }
 
-/** The full-page player for a canvas, optionally opening on one frame. */
-export function prototypePath(canvasId: string, frameId?: string): string {
-  return `/c/${canvasId}/proto${frameId ? `?frame=${encodeURIComponent(frameId)}` : ''}`
+export function prototypePath(canvasId: string, target?: string | SectionDestination): string {
+  const base = '/c/' + encodeURIComponent(canvasId) + '/proto'
+  if (!target) return base
+  return (
+    base +
+    '?' +
+    (typeof target === 'string'
+      ? 'frame=' + encodeURIComponent(target)
+      : new URLSearchParams({ page: target.pageId, section: target.sectionId }).toString())
+  )
 }

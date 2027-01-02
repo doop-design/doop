@@ -1,7 +1,8 @@
+import { expectText } from './support/expectText.ts'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Actor, Frame } from '../shared/types.ts'
 import { activityOf, filedVersions } from './support/persistStandIn.ts'
-import type { PageCopy } from '../server/canvas/store.ts'
+import type { PageCopy } from '../server/canvas/canvasCopies.ts'
 
 /* the component and token rows the server stores, kept to compare */
 const rows = vi.hoisted(() => [] as { canvasId: string; row: string }[])
@@ -37,12 +38,13 @@ vi.mock('../server/workspaces/workspaces.ts', async (original) => ({
 const { actors } = await import('../server/canvas/actor/actorClient.ts')
 const actions = await import('../server/canvas/actions.ts')
 const { store } = await import('../server/canvas/store.ts')
+const { setWorkspace } = await import('../server/canvas/canvasSharing.ts')
+const { createComponentFromHtml, updateComponent } = await import('../server/canvas/frames/frameComponents.ts')
 const { FrameVersionConflict, runCanvasWrite, settleIdleStreams, wireCanvasWrites, WRITE_COMMANDS } =
   await import('../server/canvas/canvasWrites.ts')
 const { authorOf, hasSeen } = await import('../server/canvas/frames/contentVersion.ts')
 const propagation = await import('../server/canvas/frames/propagation.ts')
-const { createComponentFromHtml, publishToLibrary, updateComponent } =
-  await import('../server/canvas/components/componentActions.ts')
+const { publishToLibrary } = await import('../server/canvas/components/componentActions.ts')
 const { seedFromMemory } = await import('./support/actorSeed.ts')
 const { ActorCacheWriteError, noteAppliedBaseline } = await import('../server/canvas/actor/actorWriters.ts')
 const { memoryStreams } = await import('../server/canvas/actions/playback.ts')
@@ -240,7 +242,7 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
       expect(run.actor).toEqual({ result: { ok: false, element }, versions: [], activity: [], sent: [] })
       expect(run.local).toEqual(run.actor)
     }
-    const [held] = await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Typed!])
+    const [held] = await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Typed])
     expect(held!.html).toContain(title('Title'))
   })
 
@@ -340,7 +342,7 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
     expect(before.seen()).toEqual({ local: { typist: true, agent: false }, actor: { typist: true, agent: false } })
   })
 
-  it('creates, restacks and deletes frames as the local host does', async () => {
+  it('creates, restacks, moves and deletes frames as the local host does', async () => {
     const made = await both<Frame>(() => ({
       type: 'create-frame',
       input: { name: 'Made', html: '<main><p>made</p></main>', x: 2000, y: 0 },
@@ -361,11 +363,43 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
     }))
     expect(restacked.actor.result?.map(shape)).toEqual(restacked.local.result?.map(shape))
 
+    const sections = [{ id: 'pay', name: 'Pay', x: 1500, y: -80, width: 1200, height: 1200 }]
+    const moved = await both<Frame[]>((side, ids) => ({
+      type: 'move-frames',
+      sections,
+      pageId: page(side),
+      frames: [{ id: ids.Made!, before: { x: 2000, y: 0 }, after: { x: 1600, y: -30 } }],
+      actor: ada,
+    }))
+    expect(moved.actor.result).toMatchObject([{ x: 1600, y: -30 }])
+    expect(moved.actor.result?.map(shape)).toEqual(moved.local.result?.map(shape))
+    expect(moved.actor.sent).toEqual(moved.local.sent)
+    const stale = await both<Frame[]>((side, ids) => ({
+      type: 'move-frames',
+      sections: [],
+      pageId: page(side),
+      frames: [{ id: ids.Made!, before: { x: 2000, y: 0 }, after: { x: 1700, y: 0 } }],
+      actor: ada,
+    }))
+    expect(stale.local.result).toBeUndefined()
+    expect(stale.actor.result).toBeUndefined()
+    expect(stale.actor.error).toBeUndefined()
+    expect(stale.actor.sent).toEqual([])
+    expect(canvasPages(store.getCanvas(pair.actor.canvasId)!)[0]!.sections).toEqual(sections)
+    const actor = actors.CanvasActor.get(pair.actor.canvasId)
+    const pageId = page('actor')
+    const recovery = await actor.index([{ pageId, revision: 0 }])
+    expect(recovery.moves).toEqual([
+      { pageId, revision: recovery.revision, requestId: expect.any(String), sections: JSON.stringify(sections) },
+    ])
+    expect((await actor.index([{ pageId, revision: recovery.revision }])).moves).toBeUndefined()
+    expect((await actor.index()).moves).toBeUndefined()
+
     const deleted = await both<Frame>((_side, ids) => ({ type: 'delete-frame', frameId: ids.Made!, actor: ada }))
     expect(shape(deleted.actor.result)).toEqual(shape(deleted.local.result))
     expect(deleted.actor.activity).toEqual(deleted.local.activity)
-    expect(store.getFrame(pair.actor.frames.Made!)).toBeUndefined()
-    expect(await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Made!])).toEqual([])
+    expect(store.getFrame(pair.actor.frames.Made)).toBeUndefined()
+    expect(await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Made])).toEqual([])
   })
 
   it('takes the Doop Agent back to an earlier version as the local host does', async () => {
@@ -393,7 +427,8 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
       )
       expect(redesign.is_error).toBeUndefined()
       const listed = await execTool(call('list_frame_versions', { frame_id: frameId }), canvasId, doop, newRunState())
-      const [before] = (JSON.parse(String(listed.content)) as { versions: { id: string; savedBy: string }[] }).versions
+      const [before] = (JSON.parse(expectText(listed.content)) as { versions: { id: string; savedBy: string }[] })
+        .versions
       expect(before!.savedBy).toBe('Ada')
       const restored = await execTool(
         call('restore_frame_version', { frame_id: frameId, version_id: before!.id }),
@@ -402,13 +437,13 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
         newRunState(),
       )
       expect(restored.is_error).toBeUndefined()
-      answers[side] = String(restored.content).replaceAll(frameId, 'F').replaceAll(before!.id, 'V')
+      answers[side] = expectText(restored.content).replaceAll(frameId, 'F').replaceAll(before!.id, 'V')
     }
     expect(answers.actor).toBe(answers.local)
     expect(frameOf('actor', 'Versioned')!.html).toContain('<h1>Before</h1>')
     expect(shape(frameOf('actor', 'Versioned'))).toEqual(shape(frameOf('local', 'Versioned')))
     /* the actor holds what it wrote: the restore went through it, not around it */
-    const [held] = await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Versioned!])
+    const [held] = await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Versioned])
     expect(held!.html).toContain('<h1>Before</h1>')
     /* and the redesign the restore replaced is on file on both, so it can be undone */
     for (const side of ['local', 'actor'] as const)
@@ -457,15 +492,19 @@ describe.skipIf(!ACTORS)('every command family on the actor host', { timeout: 24
       () => {},
     )
     wireCanvasWrites()
-    for (const id of [local.id, claimed.id, library.id]) await store.setWorkspace(id, WORKSPACE)
+    for (const id of [local.id, claimed.id, library.id]) await setWorkspace(id, WORKSPACE)
     /* what the library publishes: a button naming one of its tokens */
     actions.createTokens(library.id, [{ name: 'space', type: 'spacing', value: '12px' }], ada)
-    createComponentFromHtml(
+    await createComponentFromHtml(
       library.id,
       { name: 'LibButton', html: '<button class="lib-btn">Go</button>', css: '.lib-btn { padding: var(--space) }' },
       ada,
     )
-    createComponentFromHtml(library.id, { name: 'LibCard', html: '<article class="lib-card">Card</article>' }, ada)
+    await createComponentFromHtml(
+      library.id,
+      { name: 'LibCard', html: '<article class="lib-card">Card</article>' },
+      ada,
+    )
     await publishToLibrary(library.id, undefined, ada, OWNER)
     for (const side of sides) {
       const { canvasId } = pair[side]
@@ -625,7 +664,7 @@ describe.skipIf(!ACTORS)('every command family on the actor host', { timeout: 24
     }
     const content = await actor.content()
     expect(content.tokens.map((row) => row.token)).toEqual(
-      store.getTokens(claimed.id).map((token) => JSON.parse(JSON.stringify(token))),
+      store.getTokens(claimed.id).map((token) => JSON.parse(JSON.stringify(token)) as unknown),
     )
     expect(content.components.map((entry) => `${entry.id}@${entry.rev}`).sort()).toEqual(
       store
@@ -873,7 +912,7 @@ describe.skipIf(!ACTORS)('every command family on the actor host', { timeout: 24
       })),
     )
     /* the library moves on */
-    updateComponent(library.id, 'LibCard', { find: 'Card', replace: 'Card two' }, ada)
+    await updateComponent(library.id, 'LibCard', { find: 'Card', replace: 'Card two' }, ada)
     await publishToLibrary(library.id, undefined, ada, OWNER)
     alike(
       await both(() => ({
@@ -884,10 +923,10 @@ describe.skipIf(!ACTORS)('every command family on the actor host', { timeout: 24
         view: true,
       })),
     )
-    updateComponent(library.id, 'LibCard', { find: 'Card two', replace: 'Card three' }, ada)
+    await updateComponent(library.id, 'LibCard', { find: 'Card two', replace: 'Card three' }, ada)
     await publishToLibrary(library.id, undefined, ada, OWNER)
     alike(await both(() => ({ type: 'pull-library', library: library.id, actor: ada })))
-    updateComponent(library.id, 'LibButton', { find: 'Go', replace: 'Go on' }, ada)
+    await updateComponent(library.id, 'LibButton', { find: 'Go', replace: 'Go on' }, ada)
     await publishToLibrary(library.id, undefined, ada, OWNER)
     alike(await both(() => ({ type: 'sync-library-updates', readable: [], actor: ada, view: true })))
     alike(

@@ -46,7 +46,7 @@ export function SideRail({
   /** the properties slot has something to show: a frame, or the page itself */
   inspectorAvailable: boolean
   /** what the slot would open: the picked element, the selected frame, or the page's settings */
-  inspectTarget?: 'element' | 'frame' | 'page'
+  inspectTarget?: 'element' | 'frame' | 'section' | 'page'
   onToggleInspector: () => void
 }) {
   const t = useT()
@@ -81,7 +81,9 @@ export function SideRail({
                 ? t('canvas.inspectElement')
                 : inspectTarget === 'frame'
                   ? t('canvas.inspectFrame')
-                  : t('canvas.pageSettings')
+                  : inspectTarget === 'section'
+                    ? t('stage.sectionProperties')
+                    : t('canvas.pageSettings')
             }
             onClick={onToggleInspector}
           >
@@ -150,7 +152,6 @@ function PanelTabButtons({
 }) {
   const t = useT()
   const working = useStore((s) => s.tasks.filter((t) => t.agentName && !t.endedAt && !t.failedAt).length)
-  const proposalPending = useStore((s) => s.proposals.some((p) => p.status === 'pending'))
   const openThreads = useOpenThreadCount()
   const canEdit = useStore(canEditOpenCanvas)
   const comments = (
@@ -178,13 +179,8 @@ function PanelTabButtons({
       <ToolbarControl side={tooltipSide} label={t('canvas.activity')} onClick={() => onOpen('activity')}>
         <PulseIcon />
       </ToolbarControl>
-      <ToolbarControl
-        side={tooltipSide}
-        label={proposalPending ? t('canvas.memorySuggestion') : t('canvas.memory')}
-        onClick={() => onOpen('memory')}
-      >
+      <ToolbarControl side={tooltipSide} label={t('canvas.memory')} onClick={() => onOpen('memory')}>
         <BookOpenIcon />
-        {proposalPending && <ToolbarDot className="bg-brand" />}
       </ToolbarControl>
     </>
   )

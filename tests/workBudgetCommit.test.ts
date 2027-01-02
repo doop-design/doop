@@ -17,7 +17,6 @@ const db = vi.hoisted(() => ({
   activity: new Map<string, string[]>(),
   versions: new Map<string, FrameVersion>(),
   library: new Map<string, { canvasId: string; id: string; rev: number }>(),
-  tasks: new Map<string, { canvasId: string; row: string }>(),
   tokens: new Map<string, { canvasId: string; row: string }>(),
 }))
 
@@ -33,7 +32,6 @@ vi.mock('../server/db/persist.ts', async () =>
       void db.activity.set(canvasId, [item.id, ...(db.activity.get(canvasId) ?? [])]),
     saveFrameVersion: (version) => void db.versions.set(version.id, version),
     getFrameVersion: async (_frameId, versionId) => db.versions.get(versionId),
-    saveTask: (_rows, canvasId, task) => void db.tasks.set(task.id, { canvasId, row: JSON.stringify(task) }),
     saveComponent: (canvasId, def) =>
       void db.components.set(`${canvasId}:${def.id}`, { canvasId, id: def.id, row: JSON.stringify(def) }),
     deleteComponent: (canvasId, id) => void db.components.delete(`${canvasId}:${id}`),
@@ -57,6 +55,11 @@ vi.mock('../server/workspaces/workspaces.ts', async (original) => ({
   mayPublishLibrary: async () => true,
 }))
 
+/* the clock and the parser below are the test's: they reach no worker */
+vi.mock('../server/canvas/frames/frameThread.ts', async (original) =>
+  (await import('./support/frameJobsHere.ts')).frameJobsHere(await original()),
+)
+
 /* A clock the test owns, and a parser that can be made slow on its Nth call: the Nth parse of
    an operation then costs more than the whole time budget, wherever in the operation it falls. */
 const slow = vi.hoisted(() => ({ parses: 0, at: 0, offset: 0 }))
@@ -77,32 +80,32 @@ vi.mock('parse5', async (original) => {
   }
 })
 
+import { setWorkspace } from '../server/canvas/canvasSharing.ts'
 import { store } from '../server/canvas/store.ts'
 import * as actions from '../server/canvas/actions.ts'
-import { tasksNow } from '../server/canvas/actions/taskLog.ts'
 import { settleIdleStreams } from '../server/canvas/canvasWrites.ts'
 import * as propagation from '../server/canvas/frames/propagation.ts'
 import { blankComponent } from '../server/canvas/components/components.ts'
 import { publishedOn, publishLibrary } from '../server/canvas/components/componentLibrary.ts'
-import {
-  changeInstances,
-  createComponentFromElement,
-  createComponentFromHtml,
-  deleteComponent,
-  detachAllInstances,
-  importComponent,
-  insertInstance,
-  restoreComponent,
-  updateComponent,
-} from '../server/canvas/components/componentActions.ts'
+import { deleteComponent, detachAllInstances, importComponent } from '../server/canvas/components/componentActions.ts'
 import { runComponentTool, type ToolContext } from '../server/agents/componentTools.ts'
 import { reviewWrittenFrame } from '../server/agents/frameReview.ts'
 import { execTool, newRunState } from '../server/agents/resident.ts'
 import { parse, runOperation, WorkBudgetError } from '../server/canvas/workBudget.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
+import { tasksOf } from './support/persistStandIn.ts'
 import { restingHtml, wakingHtml } from '../server/canvas/frames/frameRest.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { streamChunk } from './support/streamChunk.ts'
+import { changeInstances, insertInstance } from '../server/canvas/frames/frameInstances.ts'
+import { restoreVersion } from '../server/canvas/frames/frameRestore.ts'
+import {
+  createComponentFromElement,
+  createComponentFromHtml,
+  restoreComponent,
+  updateComponent,
+} from '../server/canvas/frames/frameComponents.ts'
 
 /** The modelled database's own parsing (a row made compact, a row read back) is not part of
  *  the operation under test: it is not counted, and never the parse that is made slow. */
@@ -153,9 +156,9 @@ async function setup() {
   const canvas = store.createCanvas('commit order test')
   /* in a workspace whose library publishes a Badge this canvas has not used yet */
   const workspaceId = `ws-commit-${++workspaces}`
-  await store.setWorkspace(canvas.id, workspaceId)
+  await setWorkspace(canvas.id, workspaceId)
   const library = store.createCanvas('commit order library')
-  await store.setWorkspace(library.id, workspaceId)
+  await setWorkspace(library.id, workspaceId)
   const badge = blankComponent({ name: 'Badge', by: 'Tester' })
   store.saveComponent(library.id, badge)
   const badgeMain = actions.createFrame(library.id, { name: 'Badge', html: '' }, actor)!
@@ -229,7 +232,7 @@ function memory(canvas: Canvas) {
     pages: canvasPages(canvas),
     tokens: canvas.tokens ?? [],
     activity: [...(db.activity.get(canvas.id) ?? [])],
-    tasks: tasksNow(canvas.id).map((task) => JSON.stringify(task)),
+    tasks: tasksOf(canvas.id),
     streaming: canvas.frames.filter((frame) => actions.isFrameStreaming(frame.id)).map((frame) => frame.id),
     published: publishedOn(canvas.id).map((entry) => `${entry.id}:${entry.rev}`),
     queued: propagation.pendingFrames(canvas.id),
@@ -254,7 +257,6 @@ function stored(canvas: Canvas) {
     pages: db.pages.get(canvas.id),
     activity: [...(db.activity.get(canvas.id) ?? [])],
     published: sorted(mine(db.library).map(([, row]) => `${row.id}:${row.rev}`)),
-    tasks: sorted(mine(db.tasks).map(([, row]) => row.row)),
     tokens: sorted(mine(db.tokens).map(([, row]) => row.row)),
   }
 }
@@ -277,7 +279,6 @@ function storedFrom(canvas: Canvas): ReturnType<typeof stored> {
     pages: JSON.stringify(canvas.pages ?? null),
     activity: [...(db.activity.get(canvas.id) ?? [])],
     published: sorted(publishedOn(canvas.id).map((entry) => `${entry.id}:${entry.rev}`)),
-    tasks: sorted(tasksNow(canvas.id).map((task) => JSON.stringify(task))),
     tokens: sorted((canvas.tokens ?? []).map((token) => JSON.stringify(token))),
   }
 }
@@ -410,25 +411,31 @@ const OPERATIONS: Record<string, Case> = {
   },
   'restoring a frame version': {
     prepare: replaced,
-    run: ({ page }, version) => actions.restoreFrameVersion(page.id, version as FrameVersion, actor),
+    run: ({ page }, version) =>
+      restoreVersion({
+        type: 'restore-version',
+        frameId: page.id,
+        versionId: (version as FrameVersion).id,
+        actor,
+      }),
   },
   /* ---- streams ---- */
   'a stream chunk that uses a canvas component': {
     run: ({ page }) =>
-      actions.appendFrameHtml(page.id, `${STREAM_HEAD}<doop-use component="Button"></doop-use>`, actor, {
+      streamChunk(page.id, `${STREAM_HEAD}<doop-use component="Button"></doop-use>`, actor, {
         start: true,
       }),
   },
   'a stream chunk that takes up a library component': {
     run: ({ page }) =>
-      actions.appendFrameHtml(page.id, `${STREAM_HEAD}<doop-use component="Badge"></doop-use>`, actor, {
+      streamChunk(page.id, `${STREAM_HEAD}<doop-use component="Badge"></doop-use>`, actor, {
         start: true,
       }),
   },
   'the last chunk of a stream, taking up a library component': {
-    prepare: ({ page }) => actions.appendFrameHtml(page.id, STREAM_HEAD, actor, { start: true }),
+    prepare: ({ page }) => streamChunk(page.id, STREAM_HEAD, actor, { start: true }),
     run: ({ page }) =>
-      actions.appendFrameHtml(
+      streamChunk(
         page.id,
         '<doop-use component="Badge"></doop-use><doop-use component="Button"></doop-use></body></html>',
         actor,
@@ -437,15 +444,14 @@ const OPERATIONS: Record<string, Case> = {
   },
   'the last chunk of a stream that wrote a main': {
     prepare: ({ mainFrame }) =>
-      actions.appendFrameHtml(mainFrame.id, framed(mainFrame.id).replace('</body></html>', ''), actor, {
+      streamChunk(mainFrame.id, framed(mainFrame.id).replace('</body></html>', ''), actor, {
         start: true,
       }),
-    run: ({ mainFrame }) =>
-      actions.appendFrameHtml(mainFrame.id, '<p>and more</p></body></html>', actor, { done: true }),
+    run: ({ mainFrame }) => streamChunk(mainFrame.id, '<p>and more</p></body></html>', actor, { done: true }),
   },
   'a stream nobody closed, settled when it goes idle': {
     prepare: ({ page }) =>
-      actions.appendFrameHtml(
+      streamChunk(
         page.id,
         `${STREAM_HEAD}<doop-use component="Badge"></doop-use><doop-use component="Button"></doop-use>`,
         actor,
@@ -606,7 +612,11 @@ const OPERATIONS: Record<string, Case> = {
   },
   'update_instances (the function)': {
     run: ({ canvas, page }) =>
-      changeInstances(canvas.id, page.id, [{ instanceId: 'inst01', props: { label: 'Stop' } }], actor),
+      changeInstances(canvas.id, {
+        frameId: page.id,
+        changes: [{ instanceId: 'inst01', props: { label: 'Stop' } }],
+        actor,
+      }),
   },
   restore_component: {
     prepare: ({ canvas }) => deleteComponent(canvas.id, 'Button', actor),
@@ -836,8 +846,8 @@ describe('a refusal while a main is being updated', () => {
     const before = memory(canvas)
     /* all but a few bytes of the budget are gone before the update begins */
     const filler = `<p>${'x'.repeat(1024 * 1024 - 20)}</p>`.slice(0, 1024 * 1024 - 4)
-    expect(() =>
-      runOperation('mcp update_component', canvas.id, () => {
+    await expect(
+      runOperation('mcp update_component', canvas.id, async () => {
         parse(filler)
         return updateComponent(
           canvas.id,
@@ -846,15 +856,15 @@ describe('a refusal while a main is being updated', () => {
           actor,
         )
       }),
-    ).toThrow(WorkBudgetError)
+    ).rejects.toThrow(WorkBudgetError)
     expect(memory(canvas)).toEqual(before)
   })
 })
 
-describe('work that is optional once a change has landed', () => {
-  it('applies an instance change even when reading the instances back does not fit', async () => {
+describe('a refusal once part of the work is done', () => {
+  it('changes no instance when reading the instances back does not fit, and says so', async () => {
     ownClock()
-    let applied = 0
+    let refused = 0
     for (let at = 1; at <= 30; at++) {
       const { canvas, page } = await setup()
       await propagation.whenIdle()
@@ -870,14 +880,11 @@ describe('work that is optional once a change has landed', () => {
       )
       slow.at = 0
       await propagation.whenIdle()
-      const changed = framed(page.id).includes('Stop')
-      expect(outcome.ok, `parse ${at}`).toBe(changed)
-      if (outcome.ok && !(outcome.result.data as { instances?: unknown }).instances) {
-        applied += 1
-        expect(outcome.result.note).toContain('get_frame')
-      }
+      expect(outcome.ok, `parse ${at}`).toBe(framed(page.id).includes('Stop'))
+      if (outcome.ok) expect((outcome.result.data as { instances?: unknown }).instances).toHaveLength(1)
+      else refused += 1
     }
-    expect(applied).toBeGreaterThan(0)
+    expect(refused).toBeGreaterThan(0)
   })
 
   it('keeps what an import had brought up to date when a later component is refused, and says so', async () => {

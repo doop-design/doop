@@ -14,6 +14,7 @@ export const home = {
   startCanvasFailed: 'Couldn’t start the canvas',
   startImportFailed: 'Couldn’t start the import',
   briefNotQueued: 'The brief didn’t queue — try sending it again',
+  loadFailed: 'Could not load your canvases and workspaces.',
   duplicateFailed: 'Couldn’t duplicate canvas',
   shareFailed: 'Couldn’t open sharing',
   linkCopied: 'Canvas link copied',
@@ -27,9 +28,6 @@ export const home = {
   reasonWorkspaceReady: '"{name}" is ready — pick a plan to start using it.',
 
   /* scopes */
-  ownedByMe: 'Owned by me',
-  sharedWithMe: 'Shared with me',
-  allCanvases: 'All canvases',
 
   /* a workspace without a plan */
   noPlanTitle: '{name} has no plan yet.',
@@ -68,6 +66,7 @@ export const home = {
   /* tile meta */
   claimTitle: 'This canvas predates accounts and is visible to everyone. Claim it to make it yours.',
   claimBadge: 'unclaimed — make mine',
+  claimFailed: 'Couldn’t claim the canvas',
   sharedByTitle: 'You were invited to collaborate on this canvas',
   sharedBy: 'Shared by {name}',
   edited: 'Edited {time}',
@@ -113,7 +112,6 @@ export const home = {
   connectDesigns: 'Connect your existing designs for better results',
 
   /* agent allowance */
-  meterGeminiCloud: 'Doop Agent on your Gemini cloud connection',
   meterClaudeLocal: 'Doop Agent on your local Claude CLI',
   meterCliAgent: 'Doop Agent on your local {agent}',
   meterChatgpt: 'Doop Agent on your ChatGPT',
@@ -147,6 +145,7 @@ export const home = {
     'A workspace is your team’s shared home: everyone in it can open every canvas inside. You can move existing canvases in afterwards.',
   workspaceNameAria: 'Workspace name',
   creating: 'Creating…',
+  workspacesLoadFailed: 'Could not load your workspaces.',
   createWorkspace: 'Create workspace',
   createWorkspaceFailed: 'Couldn’t create the workspace',
 

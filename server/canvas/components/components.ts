@@ -1,5 +1,5 @@
 import { customAlphabet } from 'nanoid'
-import { type ComponentDef, type ComponentIssue, type LibraryComponent } from '../../../shared/components.ts'
+import type { ComponentDef, ComponentIssue, LibraryComponent } from '../../../shared/components.ts'
 import * as pipeline from '../../../shared/framePipeline.ts'
 import type { FrameWriteStore, LibraryAdoption, PreparedHtml } from '../../../shared/framePipeline.ts'
 import type { Canvas } from '../../../shared/types.ts'
@@ -119,16 +119,6 @@ export function prepareFrameDocument(
   options: pipeline.PrepareOptions = {},
 ): PreparedHtml {
   return pipeline.prepareFrameDocument(writeStoreFor(canvas.id), frameId, incoming, by, priorHtml, finish, options)
-}
-
-/** One chunk of a live stream: components render as they arrive (shared/framePipeline.ts). */
-export function prepareChunk(
-  canvas: Canvas,
-  chunk: string,
-  soFar: string,
-  by: string,
-): { html: string; issues: ComponentIssue[]; adopted: ComponentDef[] } {
-  return pipeline.prepareChunk(writeStoreFor(canvas.id), chunk, soFar, by)
 }
 
 /** A blank component, before its main has been written: the first prepare fills it in. */

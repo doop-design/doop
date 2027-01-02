@@ -1,3 +1,5 @@
+import { socketText } from '../server/lib/socketText.ts'
+import type { ClientCanvas } from '../shared/types'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { Client, sharedServer, type Server } from './harness.ts'
@@ -28,7 +30,7 @@ class Room {
   private constructor(ws: WebSocket) {
     this.ws = ws
 
-    ws.on('message', (raw) => this.messages.push(JSON.parse(String(raw)) as RoomMessage))
+    ws.on('message', (raw) => this.messages.push(JSON.parse(socketText(raw)) as RoomMessage))
     ws.on('close', (code) => (this.closedWith = code))
     ws.on('error', () => {}) // the close code carries the verdict
   }
@@ -229,8 +231,8 @@ describe('share link roles', () => {
         expect(result.isError, tool).toBe(true)
         expect(result.text, tool).toContain('can only view')
       }
-      const frame = await (await owner.get(`/api/canvases/${canvasId}`)).json()
-      expect(frame.frames.find((f: { id: string }) => f.id === frameId)?.name).toBe('Hero')
+      const frame: ClientCanvas = await (await owner.get(`/api/canvases/${canvasId}`)).json()
+      expect(frame.frames.find((f) => f.id === frameId)?.name).toBe('Hero')
     })
   })
 

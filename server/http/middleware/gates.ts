@@ -1,6 +1,6 @@
+import { recordOf } from '../../../shared/isRecord.ts'
 import type express from 'express'
 import { requireCanvas, requireFrame, userActor } from './canvasAccess.ts'
-import { loadCanvas } from './canvasLoading.ts'
 import { hasDurableCanvasAccess } from '../../workspaces/access.ts'
 import { provided, refuse } from '../apiRoute.ts'
 import { canUseScope } from '../../assets/fonts.ts'
@@ -20,7 +20,8 @@ export async function admitTo(req: express.Request, res: express.Response, canva
 type CanvasParams = { id: string; canvasId?: string }
 
 /** The canvas in the path, `:canvasId` where the route also names something else by `:id`.
- *  `load` says what the route reads of it (canvasLoading.ts). */
+ *  Opened with its components and tokens and no frame's HTML: a route that reads some says which
+ *  by `load` (canvasLoading.ts). */
 export const canvas = <Load extends express.RequestHandler<CanvasParams>>(need: CanvasRole, load?: Load) => ({
   load,
   admit: (req: express.Request<CanvasParams>, res: express.Response) =>
@@ -31,7 +32,7 @@ export const canvas = <Load extends express.RequestHandler<CanvasParams>>(need: 
  *  share link is off (a design sync key, a connected repository) is not for a visitor who came by
  *  that link, whatever it lets them do. */
 export const durableCanvas = provided(
-  canvas('view', loadCanvas),
+  canvas('view'),
   async ({ canvas, user }) =>
     !(await hasDurableCanvasAccess(user.id, canvas)) &&
     refuse(403, 'sync keys are managed by the owner and invited members'),
@@ -42,19 +43,20 @@ export const durableCanvas = provided(
  *  as it stands. */
 export const frame = (need: CanvasRole, { atVersion = false } = {}) => ({
   admit: async (req: express.Request<{ id: string }>, res: express.Response) => {
-    const version: unknown = atVersion ? req.body?.expectedUpdatedAt : undefined
+    const version: unknown = atVersion ? recordOf(req.body).expectedUpdatedAt : undefined
     const found = await requireFrame(req, res, req.params.id, need, version)
     return found && { frame: found, canvas: store.getCanvas(found.canvasId)!, user: req.user!, actor: userActor(req) }
   },
 })
 
 /** A library of fonts, agents or skills: the one of the workspace `?workspace=` names, for its
- *  members, or the caller's own without it. `allowed` says whether it still is theirs to change. */
+ *  members, or the caller's own without it. */
 export const library = {
   admit: async ({ query, user }: express.Request) => {
     const { workspace } = query
     const scope = typeof workspace === 'string' && workspace ? { workspaceId: workspace } : { personal: true as const }
-    const allowed = () => canUseScope(scope, user!.id)
-    return (await allowed()) ? { scope, allowed, user: user! } : refuse(403, 'you are not a member of this workspace')
+    return (await canUseScope(scope, user!.id))
+      ? { scope, user: user! }
+      : refuse(403, 'you are not a member of this workspace')
   },
 }

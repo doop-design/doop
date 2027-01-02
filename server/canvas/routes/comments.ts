@@ -14,7 +14,6 @@ import { runCanvasWrite } from '../canvasWrites.ts'
 import { charged } from '../../workspaces/chargedWork.ts'
 import * as persist from '../../db/persist.ts'
 import { keep } from '../../db/writes/journal.ts'
-import { loadCanvasContent } from '../../http/middleware/canvasLoading.ts'
 import { admitTo, canvas, frame } from '../../http/middleware/gates.ts'
 
 /** The comment in the path, for a caller whose role on its canvas allows `need`. */
@@ -44,7 +43,7 @@ async function post(
   const mentions = await checkCommentRecipients(canvas, text, user.id, { thread, picked })
   if (mentions === 'blocked') return refuse(403, 'This interaction is unavailable.')
   if (mentions === 'unavailable') return refuse(503, 'Could not check who this comment reaches. Try again.')
-  if (!mentionedRole(mentions.roleText, actions.canvasRoster(canvas.id))) return write(mentions)
+  if (!mentionedRole(mentions.roleText, await actions.canvasRoster(canvas.id))) return write(mentions)
   if (!(await canEditCanvas(user.id, canvas)))
     return refuse(403, 'asking an agent to change the canvas needs edit access')
   return charged(user.id, () => write(mentions))
@@ -79,7 +78,7 @@ export function mountCommentRoutes(app: express.Express): void {
     return { elementId: stamped.id, frameUpdatedAt: stamped.frame.updatedAt }
   })
 
-  on('POST /api/canvases/:id/comments', canvas('comment', loadCanvasContent), async ({ canvas, body, user }) => {
+  on('POST /api/canvases/:id/comments', canvas('comment'), async ({ canvas, body, user }) => {
     if (!hasPage(canvas, body.pageId)) return refuse(400, 'page not found')
     if (!body.text) return refuse(400, 'empty text')
     const posted = await post({ canvas, user }, body, (mentions) =>
