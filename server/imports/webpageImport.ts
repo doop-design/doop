@@ -12,7 +12,7 @@ interface WebpageImportDependencies {
 const dependencies: WebpageImportDependencies = {
   importPage,
   createFrame: (canvasId, input, actor) =>
-    runImportWrite('webpage import', canvasId, { type: 'create-frame', input, actor }),
+    runImportWrite('webpage import', canvasId, { type: 'create-frame', input, actor, stripUnextractableInline: true }),
 }
 
 export interface ImportedWebpageFrame {

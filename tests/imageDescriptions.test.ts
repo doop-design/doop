@@ -120,6 +120,20 @@ describe('storing an image', () => {
     expect(sniffMime(header)).toBe('image/avif')
   })
 
+  it('recognizes SVG with UTF-8 BOM, XML comments, declarations, and doctype', () => {
+    expect(sniffMime(Buffer.from('\uFEFF<!-- lead --><svg xmlns="http://www.w3.org/2000/svg"></svg>'))).toBe(
+      'image/svg+xml',
+    )
+    expect(
+      sniffMime(
+        Buffer.from(
+          '<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg></svg>',
+        ),
+      ),
+    ).toBe('image/svg+xml')
+    expect(sniffMime(Buffer.from('<!-- unclosed'))).toBeUndefined()
+  })
+
   it('is no event for a font, an svg, or an asset without a canvas', async () => {
     const seen: CanvasEvent[] = []
     const off = onCanvasEvent((_canvasId, event) => void seen.push(event))

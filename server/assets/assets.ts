@@ -43,6 +43,27 @@ export function isDescribableImage(mime: string): boolean {
   return DESCRIBABLE_MIMES.has(mime)
 }
 
+function stripSvgPreamble(text: string): string {
+  let at = text.startsWith('\uFEFF') ? 1 : 0
+  while (at < text.length) {
+    while (at < text.length && /\s/.test(text[at]!)) at++
+    if (text.startsWith('<!--', at)) {
+      const end = text.indexOf('-->', at + 4)
+      if (end === -1) return ''
+      at = end + 3
+    } else if (text.startsWith('<?', at)) {
+      const end = text.indexOf('?>', at + 2)
+      if (end === -1) return ''
+      at = end + 2
+    } else if (/^<!doctype\b/i.test(text.slice(at, at + 10))) {
+      const end = text.indexOf('>', at + 9)
+      if (end === -1) return ''
+      at = end + 1
+    } else break
+  }
+  return text.slice(at)
+}
+
 /* trust the bytes, not the sender: content sniffing decides the type */
 export function sniffMime(buf: Buffer): AssetMime | undefined {
   if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
@@ -60,8 +81,8 @@ export function sniffMime(buf: Buffer): AssetMime | undefined {
       if (buf.readUInt32BE(i) === avif) return 'image/avif'
     }
   }
-  const head = buf.toString('utf8', 0, Math.min(buf.length, 1500)).trimStart()
-  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'image/svg+xml'
+  const head = stripSvgPreamble(buf.toString('utf8', 0, Math.min(buf.length, 1500)))
+  if (/^<svg(?:\s|>|\/|$)/i.test(head)) return 'image/svg+xml'
   return undefined
 }
 

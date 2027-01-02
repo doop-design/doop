@@ -86,6 +86,7 @@ export function mountImportRoutes(app: express.Express): void {
            the pages already landed stay */
         const landed = await landImportFrame('website import', canvas.id, {
           type: 'create-frame',
+          stripUnextractableInline: true,
           input: {
             name: imported.title.slice(0, 80),
             x: startX + column * (imported.width + 80),
