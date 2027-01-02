@@ -10,17 +10,19 @@ import {
 } from './localAgent.ts'
 
 /** A connection by name, or a custom provider (`custom:<id>`) a person added. */
-export type RunnerProvider = LocalProvider | AccountKindName | CustomProviderKind
+export type RunnerProvider = LocalProvider | AccountKindName | CustomProviderKind | 'antigravity-cloud'
 
 /** The connections Doop knows by name; custom providers are named by their person. */
-const RUNNER_PROVIDERS: readonly (LocalProvider | AccountKindName)[] = [
+const RUNNER_PROVIDERS: readonly (LocalProvider | AccountKindName | 'antigravity-cloud')[] = [
   'claude-local',
+  'antigravity-cloud',
   ...CLI_AGENT_PROVIDERS,
   ...(Object.keys(ACCOUNT_KIND_LABELS) as AccountKindName[]),
 ]
 
-export const RUNNER_NAMES: Record<LocalProvider | AccountKindName, string> = {
+export const RUNNER_NAMES: Record<LocalProvider | AccountKindName | 'antigravity-cloud', string> = {
   'claude-local': 'Claude Plan',
+  'antigravity-cloud': 'Antigravity',
   ...(Object.fromEntries(CLI_AGENTS.map((agent) => [cliAgentProvider(agent), CLI_AGENT_NAMES[agent]])) as Record<
     CliAgentProvider,
     string

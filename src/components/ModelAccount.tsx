@@ -9,6 +9,7 @@ import { CliAgentRow, useCliAgentConnected } from './CliAgentRow'
 import { AvailableRow, ConnectionSection } from './ConnectionTable'
 import { CustomProviderForm } from './CustomProviderForm'
 import { LocalClaudeRow } from './LocalClaude'
+import { AntigravityRow } from './models/AntigravityRow'
 import { ChatgptRow } from './models/ChatgptRow'
 import { CustomProviderRow } from './models/CustomProviderRow'
 import { KeyRow } from './models/KeyRow'
@@ -68,6 +69,9 @@ export function ModelAccountPanel({ onChange }: { onChange?: () => void }) {
       : []),
     ...(view.mistralSubEnabled !== false
       ? [{ connected: !!accountOf('mistral-sub'), node: <MistralSubRow key="mistral-sub" page={page} /> }]
+      : []),
+    ...(view.antigravityCloud || view.antigravityEnabled
+      ? [{ connected: Boolean(view.antigravityCloud), node: <AntigravityRow key="antigravity-cloud" page={page} /> }]
       : []),
     keyRow('openai-key', 'openai', t('models.openaiKeyTitle'), t('models.openaiKeyShort'), 'sk-…'),
     keyRow('openrouter-key', 'openrouter', t('models.openrouterKeyTitle'), t('models.openrouterKeyShort'), 'sk-or-…'),

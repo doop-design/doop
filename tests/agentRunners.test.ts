@@ -1,4 +1,9 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stubEnv, unstubAllEnvs } from './envStub.ts'
 const mocks = vi.hoisted(() => ({
   preference: vi.fn(),
   accounts: vi.fn(),
@@ -21,6 +26,7 @@ vi.mock('../server/models/modelAccounts.ts', async (importOriginal) => ({
 }))
 vi.mock('../server/models/localAgentRuns.ts', () => ({ localAgentRuns: { online: mocks.online, start: vi.fn() } }))
 import { accountsView, cliAgentModels, listRunners } from '../server/models/agentRunners.ts'
+import { antigravityCloudRuns } from '../server/models/antigravityCloudRuns.ts'
 import { accountWithPick, type ModelAccount } from '../server/models/modelAccounts.ts'
 import { resolveDefault } from '../server/models/agentDefaults.ts'
 
@@ -28,6 +34,7 @@ const cliOff = { opencode: { enabled: false, model: 'default', models: [] } }
 mocks.cli.mockResolvedValue(cliOff)
 
 afterEach(() => {
+  unstubAllEnvs()
   vi.clearAllMocks()
   mocks.online.mockReset()
   mocks.cli.mockResolvedValue(cliOff)
@@ -145,6 +152,88 @@ describe('accountsView', () => {
       ['gemini-key', false],
     ])
     expect(JSON.stringify(view)).not.toContain('AIza')
+    expect(view.antigravityCloud).toBeUndefined()
+  })
+
+  it('includes antigravityCloud metadata when an Antigravity worker is configured', async () => {
+    mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
+    mocks.accounts.mockResolvedValue([chatgpt])
+    stubEnv(
+      'DOOP_ANTIGRAVITY_WORKERS',
+      JSON.stringify({ alice: { url: 'http://agy-worker:4402', token: 'a'.repeat(32) } }),
+    )
+    const spy = vi.spyOn(antigravityCloudRuns, 'fetchModels').mockResolvedValue({
+      models: [{ id: 'gemini-4-neon', name: 'Gemini Neon', blurb: '', efforts: ['low', 'high'] }],
+      defaultModel: 'gemini-4-neon',
+      tier: 'Google AI Ultra',
+    })
+    try {
+      const view = await accountsView('alice')
+      expect(view.antigravityCloud).toMatchObject({
+        enabled: true,
+        managed: true,
+        tier: 'Google AI Ultra',
+        defaultModel: 'Gemini Neon',
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('tracks embedded per-user Antigravity enablement and model picks in accountsView and listRunners', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'doop-agy-runners-'))
+    try {
+      const userId = 'embedded-alice'
+      const userHash = createHash('sha256').update(userId).digest('hex').slice(0, 32)
+      const userDir = join(dataDir, userHash)
+      mkdirSync(join(userDir, 'home', '.gemini'), { recursive: true })
+      writeFileSync(
+        join(userDir, 'state.json'),
+        JSON.stringify({
+          enabled: true,
+          model: 'gemini-4-neon',
+          effort: 'medium',
+          tier: 'Google AI Pro',
+          connectedAt: 100,
+        }),
+      )
+      stubEnv('DOOP_ANTIGRAVITY_DATA_DIR', dataDir)
+      stubEnv('AGY_BIN', join(dataDir, 'missing-agy'))
+      mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
+      mocks.accounts.mockResolvedValue([])
+
+      const onRunners = await listRunners(userId)
+      expect(onRunners.runners).toEqual([
+        expect.objectContaining({
+          provider: 'antigravity-cloud',
+          model: 'gemini-4-neon',
+          effort: 'medium',
+          online: true,
+        }),
+      ])
+
+      writeFileSync(
+        join(userDir, 'state.json'),
+        JSON.stringify({
+          enabled: false,
+          model: 'gemini-4-neon',
+          effort: 'medium',
+          tier: 'Google AI Pro',
+          connectedAt: 100,
+        }),
+      )
+      const offView = await accountsView(userId)
+      expect(offView.antigravityCloud).toMatchObject({
+        enabled: false,
+        tier: 'Google AI Pro',
+        model: 'gemini-4-neon',
+        effort: 'medium',
+      })
+      const offRunners = await listRunners(userId)
+      expect(offRunners.runners).toEqual([])
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
   })
 })
 

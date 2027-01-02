@@ -92,12 +92,12 @@ export function ConnectionRow({
   model: ReactNode
   /** a badge beside the name saying what the connection is for */
   tag?: ReactNode
-  onToggle: (on: boolean) => void
+  onToggle?: (on: boolean) => void
   onMakeDefault?: () => void
   /** false for a connection that never runs the agent (an image provider):
    *  its menu has no Make default at all */
   canBeDefault?: boolean
-  onDisconnect: () => void
+  onDisconnect?: () => void
   /** the provider's own actions, between Make default and Disconnect */
   menuItems?: { label: string; onSelect: () => void }[]
   /** what opens under the row: a key to replace, a task under way */
@@ -107,6 +107,7 @@ export function ConnectionRow({
 }) {
   const t = useT()
   const off = state === 'off'
+  const hasMenu = canBeDefault || menuItems.length > 0 || !!onDisconnect
   return (
     <div role="listitem" className={rowClass}>
       <div className={rowLine}>
@@ -125,40 +126,49 @@ export function ConnectionRow({
           }
         />
         <div className="w-[220px] flex-none max-md:order-last max-md:w-full">{model}</div>
-        <Switch
-          size="sm"
-          aria-label={t('models.useConnection', { name })}
-          checked={!off}
-          disabled={busy}
-          onCheckedChange={onToggle}
-        />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <IconButton aria-label={t('models.moreActions', { name })} disabled={busy}>
-              <MoreHorizontalIcon size="rail" aria-hidden />
-            </IconButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" width="lg">
-            {/* on the default it is done: greyed, with a check where a choice shows its pick */}
-            {canBeDefault && (
-              <DropdownMenuItem disabled={isDefault || off || !onMakeDefault} onSelect={() => onMakeDefault?.()}>
-                <span className="flex w-full items-center justify-between gap-3">
-                  {t('models.makeDefault')}
-                  {isDefault && <CheckIcon size={14} className="text-ink" aria-label={t('models.isDefault')} />}
-                </span>
-              </DropdownMenuItem>
-            )}
-            {menuItems.map((item) => (
-              <DropdownMenuItem key={item.label} onSelect={item.onSelect}>
-                {item.label}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-accent-ink data-[highlighted]:text-accent-ink" onSelect={onDisconnect}>
-              {t('models.disconnect')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {onToggle && (
+          <Switch
+            size="sm"
+            aria-label={t('models.useConnection', { name })}
+            checked={!off}
+            disabled={busy}
+            onCheckedChange={onToggle}
+          />
+        )}
+        {hasMenu && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton aria-label={t('models.moreActions', { name })} disabled={busy}>
+                <MoreHorizontalIcon size="rail" aria-hidden />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" width="lg">
+              {/* on the default it is done: greyed, with a check where a choice shows its pick */}
+              {canBeDefault && (
+                <DropdownMenuItem disabled={isDefault || off || !onMakeDefault} onSelect={() => onMakeDefault?.()}>
+                  <span className="flex w-full items-center justify-between gap-3">
+                    {t('models.makeDefault')}
+                    {isDefault && <CheckIcon size={14} className="text-ink" aria-label={t('models.isDefault')} />}
+                  </span>
+                </DropdownMenuItem>
+              )}
+              {menuItems.map((item) => (
+                <DropdownMenuItem key={item.label} onSelect={item.onSelect}>
+                  {item.label}
+                </DropdownMenuItem>
+              ))}
+              {onDisconnect && (canBeDefault || menuItems.length > 0) && <DropdownMenuSeparator />}
+              {onDisconnect && (
+                <DropdownMenuItem
+                  className="text-accent-ink data-[highlighted]:text-accent-ink"
+                  onSelect={onDisconnect}
+                >
+                  {t('models.disconnect')}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
       {(panel || error) && (
         <RowPanel>

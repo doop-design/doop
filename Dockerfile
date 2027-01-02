@@ -44,7 +44,10 @@ WORKDIR /app
 RUN apt-get update \
   && apt-get install -y --no-install-recommends chromium \
     fonts-liberation fonts-dejavu-core fonts-noto-color-emoji ghostscript \
-  && rm -rf /var/lib/apt/lists/*
+    ca-certificates curl \
+  && rm -rf /var/lib/apt/lists/* \
+  && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /usr/local/bin \
+  && chmod 755 /usr/local/bin/agy
 
 ENV NODE_ENV=production \
     CHROME_PATH=/usr/bin/chromium \

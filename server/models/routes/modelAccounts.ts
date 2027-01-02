@@ -3,6 +3,14 @@ import { provided, refuse, routesOn, signedIn } from '../../http/apiRoute.ts'
 import * as modelAccounts from '../modelAccounts.ts'
 import { wake as wakeUserWork } from './localAgent.ts'
 import { accountsView, menuFor } from '../agentRunners.ts'
+import {
+  antigravityConnectEnabled,
+  beginAntigravityAuth,
+  cancelAntigravityAuth,
+  completeAntigravityAuth,
+  disconnectAntigravity,
+  updateAntigravitySettings,
+} from '../antigravityAccounts.ts'
 import { modelCatalogFor } from '../modelCatalog.ts'
 import { CustomProviderError, discoverCustomModels, takeProbeSlot, testCustomProvider } from '../customProviders.ts'
 import { customProvidersEnabled, reachableUrl } from '../customProviderFetch.ts'
@@ -63,6 +71,39 @@ on('GET /api/model-account/models', signedIn, async ({ user, query: { kind } }) 
   if (account.kind === 'mistral-sub') return { models: await modelAccounts.lechatMenu(live), live: true }
   return modelCatalogFor(live, menuFor(account))
 })
+
+/* Mounted before `:kind` so Express never swallows `antigravity` as a built-in account kind. */
+const antigravity = provided(
+  signedIn,
+  () => !antigravityConnectEnabled() && refuse(404, 'Antigravity sign-in is not available on this server'),
+)
+
+on('POST /api/model-account/antigravity/authorize', antigravity, ({ user }) =>
+  beginAntigravityAuth(user.id).catch(said('could not start Google sign-in')),
+)
+
+on('DELETE /api/model-account/antigravity/authorize', signedIn, ({ user }) => {
+  cancelAntigravityAuth(user.id)
+  return { ok: true }
+})
+
+on('POST /api/model-account/antigravity', antigravity, ({ user, body }) =>
+  completeAntigravityAuth(user.id, body.code)
+    .then(() => connected(user.id))
+    .catch(said('could not connect that Antigravity account')),
+)
+
+on('PATCH /api/model-account/antigravity', signedIn, ({ user, body }) =>
+  updateAntigravitySettings(user.id, body)
+    .then(() => (body.enabled ? connected(user.id) : accountsView(user.id)))
+    .catch(said('could not change that Antigravity account')),
+)
+
+on('DELETE /api/model-account/antigravity', signedIn, ({ user }) =>
+  disconnectAntigravity(user.id)
+    .then(() => accountsView(user.id))
+    .catch(said('could not disconnect Antigravity')),
+)
 
 /* one account's model tier, (OpenAI kinds) how hard it thinks, or whether
    it is switched on — one field per request, the view comes back either way */

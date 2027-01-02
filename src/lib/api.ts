@@ -663,6 +663,12 @@ export const api = {
   connectChatgpt: (redirect: string) => call('POST /api/model-account/chatgpt', { body: { redirect } }),
   mistralSubAuthorize: () => call('POST /api/model-account/mistral-sub/authorize'),
   connectMistralSub: (redirect: string) => call('POST /api/model-account/mistral-sub', { body: { redirect } }),
+  antigravityAuthorize: () => call('POST /api/model-account/antigravity/authorize'),
+  cancelAntigravityAuthorize: () => call('DELETE /api/model-account/antigravity/authorize'),
+  connectAntigravity: (code: string) => call('POST /api/model-account/antigravity', { body: { code } }),
+  setAntigravity: (change: RouteBody<'PATCH /api/model-account/antigravity'>) =>
+    call('PATCH /api/model-account/antigravity', { body: change }),
+  disconnectAntigravity: () => call('DELETE /api/model-account/antigravity'),
   /** connect a provider with its API key, or replace the key it has */
   connectModelKey: (kind: ModelKeyKind, apiKey: string) =>
     call(`POST /api/model-account/${kind}`, { body: { apiKey } }),

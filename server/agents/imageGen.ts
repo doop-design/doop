@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { getAccounts, withFreshToken } from '../models/modelAccounts.ts'
 import type { ModelAccount } from '../models/modelAccounts.ts'
+import { antigravityEnabledFor, generateAntigravityImage } from '../models/antigravityAccounts.ts'
 import { getImagePref } from './imagePrefs.ts'
 import { customProviderFetch, reachableUrl } from '../models/customProviderFetch.ts'
 import { ACCOUNT_KIND_LABELS, IMAGE_MODELS } from '../../shared/modelMenu.ts'
@@ -399,6 +400,8 @@ interface PayerAccounts {
   on: readonly ModelAccount[]
   /** Disabled chat accounts still count. Switching them off must not shift charges to the server. */
   own: boolean
+  /** per-user Antigravity account (embedded browser sign-in or legacy sidecar), if active */
+  antigravityUserId?: string
 }
 const NO_ACCOUNTS: PayerAccounts = { all: [], on: [], own: false }
 
@@ -511,9 +514,22 @@ function unavailableReason(option: ImageModelOption): string {
   }
 }
 
+function antigravityImageGenerator(userId: string): Generator {
+  return {
+    ok: true,
+    label: 'Antigravity',
+    via: 'Antigravity',
+    run: (req) => generateAntigravityImage(userId, req),
+  }
+}
+
+/** Prefer the payer's account, then their Antigravity connection, custom provider, or server key. */
 function imageGenerator(option: ImageModelOption, accounts: PayerAccounts): Generator | undefined {
   const native = nativeGenerator(option, accounts.on)
   if (native) return native
+  if (option.provider === 'gemini' && accounts.antigravityUserId) {
+    return antigravityImageGenerator(accounts.antigravityUserId)
+  }
   const route = customImageRoute(option, accounts.on)
   if (route) return customImageGenerator(route, option)
   return serverGenerator(option, accounts.own)
@@ -544,9 +560,14 @@ export async function imageModelAvailability(
 let warnedDefault = false
 
 async function payerAccounts(payerId: string): Promise<PayerAccounts> {
-  const all = await getAccounts(payerId)
-  const own = all.some((account) => !account.custom || !drawsOnly(account.custom))
-  return { all, on: all.filter((account) => account.enabled), own }
+  const [all, antigravityOn] = await Promise.all([getAccounts(payerId), antigravityEnabledFor(payerId)])
+  const own = antigravityOn || all.some((account) => !account.custom || !drawsOnly(account.custom))
+  return {
+    all,
+    on: all.filter((account) => account.enabled),
+    own,
+    ...(antigravityOn ? { antigravityUserId: payerId } : {}),
+  }
 }
 
 async function chosenImageModel(

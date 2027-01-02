@@ -6,6 +6,12 @@
  * off, through `accountsView`.
  */
 import { AGENT_MODELS, effortFor } from './openaiAgent.ts'
+import {
+  antigravityConnectEnabled,
+  antigravityEnabledFor,
+  antigravityStatusFor,
+  fetchAntigravityModelsFor,
+} from './antigravityAccounts.ts'
 import { localAgentRuns } from './localAgentRuns.ts'
 import { readConnections } from './agentDefaults.ts'
 import {
@@ -158,17 +164,49 @@ export async function listRunners(userId: string): Promise<AgentRunners> {
       ...(efforts ? { efforts } : {}),
     })
   }
+  if (await antigravityEnabledFor(userId)) {
+    const [status, catalog] = await Promise.all([antigravityStatusFor(userId), fetchAntigravityModelsFor(userId)])
+    if (catalog) {
+      const model = status?.model ?? catalog.defaultModel ?? catalog.models[0]?.id ?? 'gemini-4-neon'
+      const efforts = catalog.models.find((m) => m.id === model)?.efforts
+      const effort =
+        status?.effort && (!efforts?.length || efforts.includes(status.effort))
+          ? status.effort
+          : efforts?.includes('high')
+            ? 'high'
+            : efforts?.[0]
+      runners.push({
+        provider: 'antigravity-cloud',
+        name: RUNNER_NAMES['antigravity-cloud'],
+        online: true,
+        model,
+        ...(effort ? { effort } : {}),
+        models: catalog.models.map(({ id, name, blurb, efforts }) => ({
+          id,
+          name,
+          blurb,
+          ...(efforts ? { efforts } : {}),
+        })),
+        ...(effort && efforts?.length ? { efforts: reasoningEffortOptions(effort, efforts) } : {}),
+      })
+    }
+  }
   return { runners, ...(connections.default ? { default: connections.default } : {}) }
 }
 
 /** The view every account route answers with. */
 export async function accountsView(userId: string): Promise<ModelAccounts> {
-  const { connections, subMenu } = await connectionsWithMenu(userId)
+  const [{ connections, subMenu }, antigravityCloud] = await Promise.all([
+    connectionsWithMenu(userId),
+    antigravityStatusFor(userId),
+  ])
   return {
     accounts: connections.accounts.map(statusOf),
     ...(connections.default ? { default: connections.default } : {}),
+    ...(antigravityCloud ? { antigravityCloud } : {}),
     chatgptEnabled: chatgptConnectEnabled(),
     mistralSubEnabled: mistralSubConnectEnabled(),
+    antigravityEnabled: antigravityConnectEnabled(),
     menus: {
       ...MODEL_MENUS,
       /* a connected Le Chat subscription's menu is its live catalog (hosted

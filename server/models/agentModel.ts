@@ -7,6 +7,7 @@ import {
 } from '../../shared/modelMenu.ts'
 import { localProviderOn, readConnections, usableAccount, type Connections } from './agentDefaults.ts'
 import { NO_CLI_AGENTS } from './cliAgentPreferences.ts'
+import { antigravityEnabledFor, startAntigravityRun } from './antigravityAccounts.ts'
 import { localAgentRuns, type LocalHarnessRequest } from './localAgentRuns.ts'
 import {
   CLI_AGENT_NAMES,
@@ -57,7 +58,7 @@ import {
 } from './chatCompletionsAgent.ts'
 
 export type ServerProvider = 'anthropic' | 'azure' | 'mistral'
-type Provider = ServerProvider | ModelAccountKind | 'claude-local' | CliAgentProvider
+type Provider = ServerProvider | ModelAccountKind | 'claude-local' | CliAgentProvider | 'antigravity-cloud'
 
 export interface AgentTurnRequest {
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
@@ -479,14 +480,36 @@ export async function pickModel(payerId?: string, pick?: RunnerPick): Promise<Ag
     console.error('[doop-agent] could not read the connected model accounts', err)
     return { plan: { enabled: false, model: 'default' }, accounts: [], default: undefined }
   })
+  const agyEnabled = await antigravityEnabledFor(payerId)
   const picked =
     pick &&
-    (localAgentKindOf(pick.provider)
-      ? localProviderOn(connections, pick.provider)
-      : usableAccount(connections, pick.provider))
+    (pick.provider === 'antigravity-cloud'
+      ? agyEnabled
+      : localAgentKindOf(pick.provider)
+        ? localProviderOn(connections, pick.provider)
+        : usableAccount(connections, pick.provider))
   const provider = picked ? pick.provider : connections.default
   /* the pick's model and effort apply only to the connection it named */
   const own = picked ? pick : undefined
+  if (provider === 'antigravity-cloud') {
+    if (!agyEnabled) return null
+    const run = { model: own?.model, effort: own?.effort }
+    const label = run.model
+      ? `Antigravity (${run.model}${run.effort ? `, ${run.effort}` : ''})`
+      : 'Antigravity (ACP cloud)'
+    return {
+      provider: 'antigravity-cloud',
+      label,
+      userId: payerId,
+      runHarness: (req) => startAntigravityRun(payerId, req, run),
+      run: () =>
+        Promise.reject(
+          new Error(
+            'Antigravity cloud worker supports canvas tasks only. Repository imports require a server provider.',
+          ),
+        ),
+    }
+  }
   if (provider === 'claude-local') {
     /* the Plan never hands its work to another connection while the desktop is away */
     if (!localAgentRuns.online(payerId)) return null
