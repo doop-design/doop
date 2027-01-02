@@ -25,6 +25,7 @@ vi.mock('../server/lib/publicUrl.ts', async (importOriginal) => {
 })
 
 import {
+  absolutizeSnapshotUrls,
   comparePageUrlsByDepth,
   discoverSitePages,
   importPage,
@@ -69,6 +70,7 @@ function stubPage(options: PageStubOptions = {}) {
   }
   if (options.preview) evaluate.mockResolvedValueOnce(options.preview)
   const page = {
+    emulateMediaFeatures: vi.fn().mockResolvedValue(undefined),
     setViewport: vi.fn().mockResolvedValue(undefined),
     setUserAgent: vi.fn().mockResolvedValue(undefined),
     setJavaScriptEnabled: vi.fn().mockResolvedValue(undefined),
@@ -182,11 +184,68 @@ describe('website page discovery helpers', () => {
 })
 
 describe('webpage capture', () => {
+  it('absolutizes external relative URLs and removes <base> while keeping /a/ assets root-relative', () => {
+    const input = [
+      '<html><head>',
+      '<base href="https://old.example/sub/">',
+      '<style>',
+      '@font-face { src: url("/a/font123.woff2"), url("../fonts/road.woff2"), url(data:font/woff2;base64,AA); }',
+      '.hero { background: url(images/bg.webp) no-repeat, url("https://cdn.example/keep.png"); }',
+      '</style>',
+      '</head><body>',
+      '<img src="img/logo.png" data-src="/assets/lazy.webp" srcset="https://res.cloudinary.com/demo/image/upload/w_800,q_auto/sample.jpg 800w, img/small.jpg 400w, /a/retina.png 2x, data:image/png;base64,AAA 3x">',
+      '<video poster="posters/intro.jpg"></video>',
+      '<img src="/a/yjeTchHZti.png" alt="Hosted">',
+      '<div style="background-image:url(\'../bg/tile.png\');mask-image:url(/a/mask.svg)"></div>',
+      '<a href="pricing?a=1&amp;b=2">Pricing</a>',
+      '<a href="#section">Jump</a>',
+      '<a href="mailto:test@example.com">Mail</a>',
+      '<a href="tel:+79990000000">Call</a>',
+      '<img src="//cdn.example/proto.png" alt="Proto">',
+      '<img src="https://other.example/abs.png" alt="Abs">',
+      '<!-- <img src="ignored.png"> -->',
+      '</body></html>',
+    ].join('')
+
+    const out = absolutizeSnapshotUrls(input, 'https://rosstrah.ru/pages/home')
+
+    expect(out).not.toMatch(/<base\b/i)
+    expect(out).toContain('url("/a/font123.woff2")')
+    expect(out).toContain('url("https://rosstrah.ru/fonts/road.woff2")')
+    expect(out).toContain('url(data:font/woff2;base64,AA)')
+    expect(out).toContain('url(https://rosstrah.ru/pages/images/bg.webp)')
+    expect(out).toContain('url("https://cdn.example/keep.png")')
+    expect(out).toContain('src="https://rosstrah.ru/pages/img/logo.png"')
+    expect(out).toContain('data-src="https://rosstrah.ru/assets/lazy.webp"')
+    expect(out).toContain(
+      'srcset="https://res.cloudinary.com/demo/image/upload/w_800,q_auto/sample.jpg 800w, https://rosstrah.ru/pages/img/small.jpg 400w, /a/retina.png 2x, data:image/png;base64,AAA 3x"',
+    )
+    expect(out).toContain('poster="https://rosstrah.ru/pages/posters/intro.jpg"')
+    expect(out).toContain('src="/a/yjeTchHZti.png"')
+    expect(out).toContain("background-image:url('https://rosstrah.ru/bg/tile.png')")
+    expect(out).toContain('mask-image:url(/a/mask.svg)')
+    expect(out).toContain('href="https://rosstrah.ru/pages/pricing?a=1&amp;b=2"')
+    expect(out).toContain('href="#section"')
+    expect(out).toContain('href="mailto:test@example.com"')
+    expect(out).toContain('href="tel:+79990000000"')
+    expect(out).toContain('src="//cdn.example/proto.png"')
+    expect(out).toContain('src="https://other.example/abs.png"')
+    expect(out).toContain('<!-- <img src="ignored.png"> -->')
+  })
+
   it('uses direct Chromium for bare domains when Context.dev is not configured', async () => {
-    const page = stubPage()
+    const page = stubPage({
+      snapshot: {
+        sheets: [],
+        title: 'Captured page',
+        height: 777,
+        html: '<html><head></head><body><img src="hero.png"><img src="/a/local.png"></body></html>',
+      },
+    })
 
     const imported = await importPage('example.com/pricing')
 
+    expect(page.emulateMediaFeatures).toHaveBeenCalledWith([{ name: 'prefers-reduced-motion', value: 'reduce' }])
     expect(page.goto).toHaveBeenCalledWith('https://example.com/pricing', {
       waitUntil: 'networkidle2',
       timeout: 30_000,
@@ -194,11 +253,49 @@ describe('webpage capture', () => {
     expect(page.screenshot).not.toHaveBeenCalled()
     expect(imported).not.toHaveProperty('preview')
     expect(imported).toMatchObject({ title: 'Captured page', width: 1280, height: 777 })
-    expect(imported.html).toContain('<base href="https://example.com/final">')
+    expect(imported.html).not.toMatch(/<base\b/i)
+    expect(imported.html).toContain('src="https://example.com/hero.png"')
+    expect(imported.html).toContain('src="/a/local.png"')
     expect(imported.html).toContain('Content-Security-Policy')
     expect(importedPageSource(imported.html)).toBe('https://example.com/pricing')
     expect(browserMocks.openIsolatedPage).toHaveBeenCalledOnce()
     expect(page.close).toHaveBeenCalledOnce()
+  })
+
+  it('preserves tall pages up to 16384px in snapshot and preview heights', async () => {
+    stubPage({
+      preview: {
+        description: 'Long page',
+        text: 'Tall content',
+        pageHeight: 13_510,
+      },
+      snapshot: {
+        sheets: [],
+        title: 'Tall page',
+        height: 13_510,
+        html: '<html><head></head><body>Tall content</body></html>',
+      },
+    })
+    const tall = await importPage('https://example.com/tall', { includePreview: true })
+    expect(tall.height).toBe(13_510)
+    expect(tall.preview?.pageHeight).toBe(13_510)
+
+    stubPage({
+      preview: {
+        description: 'Huge page',
+        text: 'Huge content',
+        pageHeight: 20_000,
+      },
+      snapshot: {
+        sheets: [],
+        title: 'Huge page',
+        height: 20_000,
+        html: '<html><head></head><body>Huge content</body></html>',
+      },
+    })
+    const huge = await importPage('https://example.com/huge', { includePreview: true })
+    expect(huge.height).toBe(16_384)
+    expect(huge.preview?.pageHeight).toBe(20_000)
   })
 
   it('uses Context.dev HTML without navigating Chromium when configured', async () => {
@@ -217,7 +314,7 @@ describe('webpage capture', () => {
         sheets: [],
         title: 'Captured page',
         height: 777,
-        html: '<html><head></head><body>Captured</body></html>',
+        html: '<html><head></head><body><img src="banner.png"><img src="/a/hosted.png"></body></html>',
       },
     })
 
@@ -230,7 +327,9 @@ describe('webpage capture', () => {
       expect.stringContaining('<base href="https://www.example.com/assets/">'),
       { waitUntil: 'domcontentloaded', timeout: 20_000 },
     )
-    expect(imported.html).toContain('<base href="https://www.example.com/assets/">')
+    expect(imported.html).not.toMatch(/<base\b/i)
+    expect(imported.html).toContain('src="https://www.example.com/assets/banner.png"')
+    expect(imported.html).toContain('src="/a/hosted.png"')
     expect(importedPageSource(imported.html)).toBe('https://example.com/pricing')
     expect(page.close).toHaveBeenCalledOnce()
   })
