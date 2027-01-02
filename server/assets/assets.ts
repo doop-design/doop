@@ -43,6 +43,38 @@ export function isDescribableImage(mime: string): boolean {
   return DESCRIBABLE_MIMES.has(mime)
 }
 
+function doctypeEnd(text: string, start: number): number {
+  let inSubset = false
+  let quote = ''
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!
+    if (quote) {
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (inSubset) {
+      if (text.startsWith('<!--', i)) {
+        const end = text.indexOf('-->', i + 4)
+        if (end === -1) return -1
+        i = end + 2
+      } else if (text.startsWith('<?', i)) {
+        const end = text.indexOf('?>', i + 2)
+        if (end === -1) return -1
+        i = end + 1
+      } else if (ch === '"' || ch === "'") {
+        quote = ch
+      } else if (ch === ']') {
+        inSubset = false
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === '[') inSubset = true
+    else if (ch === '>') return i
+  }
+  return -1
+}
+
 function stripSvgPreamble(text: string): string {
   let at = text.startsWith('\uFEFF') ? 1 : 0
   while (at < text.length) {
@@ -56,7 +88,7 @@ function stripSvgPreamble(text: string): string {
       if (end === -1) return ''
       at = end + 2
     } else if (/^<!doctype\b/i.test(text.slice(at, at + 10))) {
-      const end = text.indexOf('>', at + 9)
+      const end = doctypeEnd(text, at + 9)
       if (end === -1) return ''
       at = end + 1
     } else break

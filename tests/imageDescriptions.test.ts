@@ -131,6 +131,17 @@ describe('storing an image', () => {
         ),
       ),
     ).toBe('image/svg+xml')
+    expect(
+      sniffMime(
+        Buffer.from(
+          '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY label "icon">]><svg xmlns="http://www.w3.org/2000/svg"/>',
+        ),
+      ),
+    ).toBe('image/svg+xml')
+    expect(sniffMime(Buffer.from('<!DOCTYPE svg [<!ENTITY x "]>"> <!-- ] -->]><svg/>'))).toBe('image/svg+xml')
+    expect(sniffMime(Buffer.from('<!DOCTYPE svg SYSTEM "a>b"><svg/>'))).toBe('image/svg+xml')
+    expect(sniffMime(Buffer.from('<!DOCTYPE svg [<!ENTITY x "icon"><svg/>'))).toBeUndefined()
+    expect(sniffMime(Buffer.from('<!DOCTYPE html><html><svg/></html>'))).toBeUndefined()
     expect(sniffMime(Buffer.from('<!-- unclosed'))).toBeUndefined()
   })
 
