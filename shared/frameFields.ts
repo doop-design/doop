@@ -1,7 +1,18 @@
 import { normalizeRotation } from './frameRotation.ts'
 import { frontOf } from './frameStack.ts'
 import { isApproved, reopenedRecord } from './frameStatuses.ts'
-import type { Frame, FrameApproval } from './types.ts'
+import type { Frame, FrameApproval, FrameSizeMode } from './types.ts'
+
+export const FRAME_SIZE_MODES = ['fixed', 'hug'] as const
+
+export function isFrameSizeMode(value: unknown): value is FrameSizeMode {
+  return value === 'fixed' || value === 'hug'
+}
+
+/** Omitted represents default 'fixed'; only 'hug' is persisted. */
+export function normalizeSizeMode(value: unknown): FrameSizeMode | undefined {
+  return value === 'hug' ? 'hug' : undefined
+}
 
 /**
  * The rules for a frame's fields that every host keeping frames applies the same way: the
@@ -98,7 +109,12 @@ export function fieldsAfter(
  *  is given a size. */
 export function newFrameFields(
   input: Pick<Frame, 'name'> &
-    Partial<Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'demo' | 'hidden' | 'locked' | 'z' | 'rotation'>>,
+    Partial<
+      Pick<
+        Frame,
+        'x' | 'y' | 'width' | 'height' | 'widthMode' | 'heightMode' | 'demo' | 'hidden' | 'locked' | 'z' | 'rotation'
+      >
+    >,
   made: Pick<Frame, 'id' | 'canvasId' | 'pageId'>,
   onPage: readonly PlacedFrame[],
   by: string,
@@ -110,6 +126,8 @@ export function newFrameFields(
     ...placeNewFrame(input, onPage, now),
     width: input.width ?? 640,
     height: input.height ?? 480,
+    widthMode: input.widthMode,
+    heightMode: input.heightMode,
     createdAt: now,
     updatedAt: now,
     updatedBy: by,
@@ -120,11 +138,13 @@ export function newFrameFields(
   })
 }
 
-type Flagged = 'pageId' | 'demo' | 'hidden' | 'locked' | 'z' | 'rotation' | 'approval'
+type Flagged = 'pageId' | 'widthMode' | 'heightMode' | 'demo' | 'hidden' | 'locked' | 'z' | 'rotation' | 'approval'
 
 /** A frame's fields as a store may hand them back: unset ones as null, flags as numbers. */
 export type LooseFrameFields = {
   pageId?: string | null
+  widthMode?: string | null
+  heightMode?: string | null
   demo?: boolean | number | null
   hidden?: boolean | number | null
   locked?: boolean | number | null
@@ -138,10 +158,14 @@ export type LooseFrameFields = {
 export function normalizeFrameFields<T extends LooseFrameFields>(
   frame: T,
 ): Omit<T, Flagged> & Pick<FrameFields, Flagged> {
-  const { pageId, demo, hidden, locked, z, rotation, approval, ...rest } = frame
+  const { pageId, widthMode, heightMode, demo, hidden, locked, z, rotation, approval, ...rest } = frame
+  const nextWidthMode = normalizeSizeMode(widthMode)
+  const nextHeightMode = normalizeSizeMode(heightMode)
   return {
     ...rest,
     ...(pageId == null ? {} : { pageId }),
+    ...(nextWidthMode ? { widthMode: nextWidthMode } : {}),
+    ...(nextHeightMode ? { heightMode: nextHeightMode } : {}),
     ...(demo ? { demo: true } : {}),
     ...(hidden ? { hidden: true } : {}),
     ...(locked ? { locked: true } : {}),
@@ -176,6 +200,8 @@ export function frameRowFields(frame: FrameRowSource) {
     y: frame.y,
     width: frame.width,
     height: frame.height,
+    widthMode: normalizeSizeMode(frame.widthMode) ?? null,
+    heightMode: normalizeSizeMode(frame.heightMode) ?? null,
     createdAt: frame.createdAt,
     updatedAt: frame.updatedAt,
     updatedBy: frame.updatedBy,
@@ -192,19 +218,30 @@ export function frameRowFields(frame: FrameRowSource) {
  *  REST route's metadata, a page move). */
 export type FrameMetaPatch = Partial<
   Pick<Frame, 'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'locked' | 'rotation'>
+> & {
+  widthMode?: FrameSizeMode | null
+  heightMode?: FrameSizeMode | null
+}
+
+type CheckedFrameMetaPatch = Partial<
+  Pick<Frame, 'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'locked' | 'rotation' | 'widthMode' | 'heightMode'>
 >
 
 /** Why a frame's metadata patch is refused before any frame is read: it changes nothing, it
- *  names a page the canvas does not have, or its turn is not a finite number of degrees. */
-export type FrameMetaRefusal = { kind: 'nothing' } | { kind: 'unknown_page'; pageId: string } | { kind: 'bad_rotation' }
+ *  names a page the canvas does not have, or its turn or size mode is invalid. */
+export type FrameMetaRefusal =
+  | { kind: 'nothing' }
+  | { kind: 'unknown_page'; pageId: string }
+  | { kind: 'bad_rotation' }
+  | { kind: 'bad_size_mode'; axis: 'width' | 'height'; value: unknown }
 
 /** A metadata patch as a host writes it, or why it is refused, checked in this order: the
  *  fields left undefined dropped, the page among `pageIds` (the canvas's), the turn finite
- *  and normalised (shared/frameRotation.ts; a turn of 0 is unset). */
+ *  and normalised (shared/frameRotation.ts; a turn of 0 is unset), and size modes valid. */
 export function checkFrameMetaPatch(
   patch: FrameMetaPatch,
   pageIds: readonly string[],
-): { patch: FrameMetaPatch } | { refusal: FrameMetaRefusal } {
+): { patch: CheckedFrameMetaPatch } | { refusal: FrameMetaRefusal } {
   const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as FrameMetaPatch
   if (!Object.keys(clean).length) return { refusal: { kind: 'nothing' } }
   if (clean.pageId !== undefined && !pageIds.includes(clean.pageId))
@@ -213,5 +250,14 @@ export function checkFrameMetaPatch(
     if (!Number.isFinite(clean.rotation)) return { refusal: { kind: 'bad_rotation' } }
     clean.rotation = normalizeRotation(clean.rotation)
   }
-  return { patch: clean }
+  for (const axis of ['width', 'height'] as const) {
+    const key = axis === 'width' ? 'widthMode' : 'heightMode'
+    if (clean[key] === undefined) continue
+    if (clean[key] === null) {
+      clean[key] = 'fixed'
+      continue
+    }
+    if (!isFrameSizeMode(clean[key])) return { refusal: { kind: 'bad_size_mode', axis, value: clean[key] } }
+  }
+  return { patch: clean as CheckedFrameMetaPatch }
 }

@@ -51,6 +51,7 @@ import {
   PropertyReadContext,
   PropertyScrubContext,
   PropertySection,
+  SelectField,
   StaticField,
 } from './ui/property-field'
 import { DEFAULT_BLEED_MM, PAPER_SIZES, trimSizeMm } from '../../shared/printSizes'
@@ -58,6 +59,8 @@ import { screenSizeFor } from '../../shared/frameSizes'
 import { frameTemplateGroups } from '../lib/frameTemplates'
 import { normalizeRotation } from '../../shared/frameRotation'
 import { MIN_FRAME_SIZE } from '../lib/frameResize'
+import { useFrameContentSize } from '../lib/frameContentSize'
+import { fitFrameTracked, useFrameFitting } from '../lib/frameFit'
 import { useT } from '../lib/i18n'
 import { trackExport, trackPngCopy } from '../lib/exportEvents'
 import { readFrameFill, styleGesture, type FrameFill, type StylePatch } from '../lib/frameBridge'
@@ -94,6 +97,16 @@ export function Inspector({
 }) {
   const t = useT()
   const { draft, saveState, htmlReady, onHtmlChange, setEditing } = useFrameHtmlEditor(frame)
+  const contentSize = useFrameContentSize(frame.id)
+  const fitting = useFrameFitting(frame.id)
+  const standalone = isCanvasElement(frame.html)
+  const sizeModes = [
+    { value: 'fixed', label: t('inspector.sizeFixed') },
+    { value: 'hug', label: t('inspector.sizeHug') },
+  ]
+  const clipX = !standalone && !frame.locked && !!contentSize?.overflowsX && frame.widthMode !== 'hug'
+  const clipY = !standalone && !frame.locked && !!contentSize?.overflowsY && frame.heightMode !== 'hug'
+  const clipAxes = clipX && clipY ? 'both' : clipX ? 'width' : 'height'
   const [copiedUrl, setCopiedUrl] = useState(false)
   /* a PDF can take a while, and the button is where the person is looking,
      so it says so until the export lands */
@@ -113,7 +126,14 @@ export function Inspector({
   }
   /* the frame as it was when a scrub began: the drag previews in the store
      and this is what one undo step and one save are measured against */
-  const scrubStart = useRef<{ id: string; box: FrameBox; key: BoxKey | null; value: number | undefined } | null>(null)
+  const scrubStart = useRef<{
+    id: string
+    box: FrameBox
+    widthMode: Frame['widthMode']
+    heightMode: Frame['heightMode']
+    key: BoxKey | null
+    value: number | undefined
+  } | null>(null)
 
   /* the confirmation timer must not fire after the panel is gone */
   useEffect(
@@ -153,11 +173,23 @@ export function Inspector({
     if (scrub?.key === key) {
       scrub.value = patch[key]
       useStore.getState().patchFrameLocal(scrub.id, { [key]: patch[key] })
-    } else commitMeta(patch)
+    } else {
+      const next: Partial<Frame> = { ...patch }
+      if (key === 'width' && frame.widthMode === 'hug') next.widthMode = 'fixed'
+      if (key === 'height' && frame.heightMode === 'hug') next.heightMode = 'fixed'
+      commitMeta(next)
+    }
   }
   const boxScrub = {
     onStart: () => {
-      scrubStart.current = { id: frame.id, box: boxOf(frame), key: null, value: undefined }
+      scrubStart.current = {
+        id: frame.id,
+        box: boxOf(frame),
+        widthMode: frame.widthMode,
+        heightMode: frame.heightMode,
+        key: null,
+        value: undefined,
+      }
     },
     onEnd: (cancel: boolean) => {
       const scrub = scrubStart.current
@@ -177,7 +209,18 @@ export function Inspector({
       if (to === undefined || to === from) return
       /* a frame a teammate deleted mid-drag has nothing to commit to */
       if (!store.canvas?.frames.some((f) => f.id === id)) return
-      commitFrameEdit(id, { [key]: from }, { [key]: to }, true)
+      const before: Partial<Frame> = { [key]: from }
+      const after: Partial<Frame> = { [key]: to }
+      if (key === 'width' && scrub.widthMode === 'hug') {
+        before.widthMode = 'hug'
+        after.widthMode = 'fixed'
+        store.patchFrameLocal(id, { widthMode: 'fixed' })
+      } else if (key === 'height' && scrub.heightMode === 'hug') {
+        before.heightMode = 'hug'
+        after.heightMode = 'fixed'
+        store.patchFrameLocal(id, { heightMode: 'fixed' })
+      }
+      commitFrameEdit(id, before, after, true)
     },
   }
 
@@ -250,27 +293,66 @@ export function Inspector({
           </InspectorGroup>
           <InspectorGroup
             title={t('inspector.sectionLayout')}
-            action={<FrameSizeMenu frame={frame} onPick={(size) => commitMeta(size)} />}
+            action={
+              <FrameSizeMenu
+                frame={frame}
+                onPick={(size) =>
+                  commitMeta({
+                    ...size,
+                    ...(frame.widthMode === 'hug' ? { widthMode: 'fixed' as const } : {}),
+                    ...(frame.heightMode === 'hug' ? { heightMode: 'fixed' as const } : {}),
+                  })
+                }
+              />
+            }
           >
             <div className="grid grid-cols-2 gap-1.5">
-              <NumberField
-                label={t('inspector.width')}
-                prefix="W"
-                unit="px"
-                min={MIN_FRAME_SIZE}
-                value={frame.width}
-                className={boxField}
-                onCommit={(width) => editBox({ width })}
-              />
-              <NumberField
-                label={t('inspector.height')}
-                prefix="H"
-                unit="px"
-                min={MIN_FRAME_SIZE}
-                value={frame.height}
-                className={boxField}
-                onCommit={(height) => editBox({ height })}
-              />
+              <div className="flex min-w-0 flex-col gap-1">
+                <NumberField
+                  label={t('inspector.width')}
+                  prefix="W"
+                  unit="px"
+                  min={MIN_FRAME_SIZE}
+                  value={frame.width}
+                  className={boxField}
+                  onCommit={(width) => editBox({ width })}
+                />
+                {!standalone && (
+                  <SelectField
+                    label={t('inspector.widthSizing')}
+                    value={frame.widthMode ?? 'fixed'}
+                    options={sizeModes}
+                    disabled={!!frame.locked || fitting}
+                    onChange={(next) => {
+                      if (next === 'fixed') commitMeta({ widthMode: 'fixed' })
+                      else void fitFrameTracked(frame, 'width', { setMode: true })
+                    }}
+                  />
+                )}
+              </div>
+              <div className="flex min-w-0 flex-col gap-1">
+                <NumberField
+                  label={t('inspector.height')}
+                  prefix="H"
+                  unit="px"
+                  min={MIN_FRAME_SIZE}
+                  value={frame.height}
+                  className={boxField}
+                  onCommit={(height) => editBox({ height })}
+                />
+                {!standalone && (
+                  <SelectField
+                    label={t('inspector.heightSizing')}
+                    value={frame.heightMode ?? 'fixed'}
+                    options={sizeModes}
+                    disabled={!!frame.locked || fitting}
+                    onChange={(next) => {
+                      if (next === 'fixed') commitMeta({ heightMode: 'fixed' })
+                      else void fitFrameTracked(frame, 'height', { setMode: true })
+                    }}
+                  />
+                )}
+              </div>
               <NumberField
                 label={t('inspector.rotation')}
                 prefix={<RotationIcon size="rail" />}
@@ -281,6 +363,33 @@ export function Inspector({
                 onCommit={(rotation) => editBox({ rotation: normalizeRotation(rotation) ?? 0 })}
               />
             </div>
+            {(clipX || clipY) && (
+              <div
+                data-testid="frame-overflow-callout"
+                className="mt-1.5 flex flex-col gap-1.5 rounded-row bg-sub p-2 text-caption text-ink-soft"
+              >
+                <span>{t('inspector.contentClipped')}</span>
+                <div className="flex gap-1.5">
+                  <Button
+                    variant="bare"
+                    className="h-6 flex-1 gap-1 rounded-row bg-surface px-2 text-caption font-normal text-ink shadow-ring hover:bg-paper-deep"
+                    disabled={fitting}
+                    onClick={() => void fitFrameTracked(frame, clipAxes, { setMode: false })}
+                  >
+                    {fitting && <Spinner className="size-3" />}
+                    {t('inspector.fitOnce')}
+                  </Button>
+                  <Button
+                    variant="bare"
+                    className="h-6 flex-1 gap-1 rounded-row bg-surface px-2 text-caption font-normal text-ink shadow-ring hover:bg-paper-deep"
+                    disabled={fitting}
+                    onClick={() => void fitFrameTracked(frame, clipAxes, { setMode: true })}
+                  >
+                    {t('inspector.hugOverflow')}
+                  </Button>
+                </div>
+              </div>
+            )}
             <PrintDimensions frame={frame} />
           </InspectorGroup>
           {!frame.locked && !isCanvasElement(frame.html) && <FrameFillSection frame={frame} />}

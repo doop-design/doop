@@ -9,6 +9,8 @@ import { renderedHeight } from '../../../lib/renderLimits.ts'
 import { stampRender } from '../../../canvas/frames/frameCompose.ts'
 import { renderStamp } from '../../../canvas/frames/styleVersion.ts'
 import { cacheCapture, frameScreenshot } from '../../../render/previews.ts'
+import { settleFrameAutoFit } from '../../frameAutoFit.ts'
+import { store } from '../../../canvas/store.ts'
 import type { Frame } from '../../../../shared/types.ts'
 import { text, err, attachPreview } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
@@ -35,8 +37,10 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       },
     },
     async ({ frame_id, selectors, agent_name }) => {
-      const f = await frameFor(frame_id, 'view')
-      if (!f) return noFrame(frame_id)
+      const found = await frameFor(frame_id, 'view')
+      if (!found) return noFrame(frame_id)
+      await settleFrameAutoFit(frame_id)
+      const f = store.getFrame(frame_id) ?? found
       arrive(f.canvasId, agent_name)
       try {
         const version = versionRead(f)
@@ -67,8 +71,10 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       },
     },
     async ({ frame_id, scale, delay_ms: delayMs, finish_animations: finishAnimations, agent_name }) => {
-      const live = await frameFor(frame_id, 'view')
-      if (!live) return noFrame(frame_id)
+      const found = await frameFor(frame_id, 'view')
+      if (!found) return noFrame(frame_id)
+      await settleFrameAutoFit(frame_id)
+      const live = store.getFrame(frame_id) ?? found
       arrive(live.canvasId, agent_name)
       /* a snapshot, so the picture and the text beside it are of one version: an edit landing
          while Chromium renders is not in either */

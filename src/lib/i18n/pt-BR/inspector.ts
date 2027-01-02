@@ -35,6 +35,10 @@ export const inspector: Catalog['inspector'] = {
   yPosition: 'Posição Y',
   width: 'Largura',
   height: 'Altura',
+  contentClipped: 'O conteúdo ultrapassa o frame',
+  fitOnce: 'Ajustar',
+  hugOverflow: 'Abraçar',
+  fitFailed: 'Não foi possível ajustar o frame ao conteúdo.',
 
   // element panel
   tabDesign: 'Design',

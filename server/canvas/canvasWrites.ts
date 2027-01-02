@@ -211,6 +211,8 @@ export type AppendFrameHtmlCommand = {
   actor: Actor
   start?: boolean
   done?: boolean
+  /** Caller fits synchronously (e.g. MCP append_frame_html) so skip background auto-fit. */
+  skipAutoFit?: true
   ifUpdatedAt?: number
   inline?: Surface
 }
@@ -598,17 +600,92 @@ export async function runPropertyWrite(frame: Frame, input: unknown, actor: Acto
  * Send the intended edit to the canvas's writer. Computing a replacement from the server's copy can overwrite
  * a newer actor revision. Await inside the caller's operation so a rejection can roll back local changes.
  */
+type AutoFitHook = (canvasId: string, frameIds: readonly string[], actor: Actor) => void
+let onAutoFitFrames: AutoFitHook | undefined
+
+/** Wire background Hug auto-fit for committed component mains and settled streams. */
+export function autoFitFramesThrough(hook: AutoFitHook | undefined): void {
+  onAutoFitFrames = hook
+}
+
+function maybeQueueAutoFit(canvasId: string, command: CanvasWrite, result: unknown): void {
+  if (!onAutoFitFrames || !canvasId || !result) return
+  if (typeof result !== 'object' && result !== true) return
+  switch (command.type) {
+    case 'create-component': {
+      if (command.from.kind !== 'html') return
+      const mainId = (result as { component?: { mainFrameId?: string } }).component?.mainFrameId
+      if (mainId) onAutoFitFrames(canvasId, [mainId], command.actor)
+      return
+    }
+    case 'create-components': {
+      if (!Array.isArray(result)) return
+      const mainIds = result.flatMap((entry: { ok?: boolean; component?: { mainFrameId?: string } }) =>
+        entry?.ok && entry.component?.mainFrameId ? [entry.component.mainFrameId] : [],
+      )
+      if (mainIds.length) onAutoFitFrames(canvasId, mainIds, command.actor)
+      return
+    }
+    case 'update-component': {
+      const contentChanged =
+        command.input.html !== undefined || command.input.find !== undefined || command.input.css !== undefined
+      if (!contentChanged) return
+      const mainId = (result as { component?: { mainFrameId?: string } }).component?.mainFrameId
+      if (mainId) onAutoFitFrames(canvasId, [mainId], command.actor)
+      return
+    }
+    case 'restore-component': {
+      const restored = result as { main?: string; component?: { mainFrameId?: string } }
+      if (restored.main === 'written' && restored.component?.mainFrameId)
+        onAutoFitFrames(canvasId, [restored.component.mainFrameId], command.actor)
+      return
+    }
+    case 'restore-component-version':
+    case 'import-component': {
+      const mainId = (result as { component?: { mainFrameId?: string } }).component?.mainFrameId
+      if (mainId) onAutoFitFrames(canvasId, [mainId], command.actor)
+      return
+    }
+    case 'sync-component': {
+      const synced = result as { updated?: boolean; component?: { mainFrameId?: string } }
+      if (synced.updated && synced.component?.mainFrameId)
+        onAutoFitFrames(canvasId, [synced.component.mainFrameId], command.actor)
+      return
+    }
+    case 'append-frame-html': {
+      if (command.done === true && !command.skipAutoFit && (result as { ok?: boolean }).ok)
+        onAutoFitFrames(canvasId, [command.frameId], command.actor)
+      return
+    }
+    case 'settle-stream':
+    case 'close-stream': {
+      if (result !== true) return
+      const frame = store.getFrame(command.frameId)
+      const actor = actions.resolveActor({ name: frame?.updatedBy || 'Doop', kind: 'agent' })
+      onAutoFitFrames(canvasId, [command.frameId], actor)
+      return
+    }
+    default:
+      return
+  }
+}
+
 export function runCanvasWrite<const C extends CanvasWrite>(
   canvasId: string,
   submitted: C,
 ): Promise<CanvasWriteResult<C>> {
   /* Enforce Postgres storage constraints on both hosts. */
   const command = storable(submitted)
-  return dispatch(canvasId, command).catch(async (error: unknown) => {
-    if (!(error instanceof WriteRefusedError) || !error.abandoned) throw error
-    await settleAbandoned({ ...error.abandoned, canvasId })
-    return dispatch(canvasId, command)
-  })
+  return dispatch(canvasId, command)
+    .catch(async (error: unknown) => {
+      if (!(error instanceof WriteRefusedError) || !error.abandoned) throw error
+      await settleAbandoned({ ...error.abandoned, canvasId })
+      return dispatch(canvasId, command)
+    })
+    .then((result) => {
+      maybeQueueAutoFit(canvasId, command, result)
+      return result
+    })
 }
 
 function dispatch<const C extends CanvasWrite>(canvasId: string, command: C): Promise<CanvasWriteResult<C>> {

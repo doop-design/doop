@@ -182,6 +182,14 @@ interface FrameCommands {
   'doop:replay': { generation: number; options: Record<string, unknown> | null; url: string; snapshot: boolean }
 }
 
+/** Content bounds and viewport overflow reported live by the frame runtime. */
+export interface FrameContentSize {
+  width: number
+  height: number
+  overflowsX: boolean
+  overflowsY: boolean
+}
+
 interface FrameEvents {
   /** the runtime runs; the editor answers with the private port */
   'doop:frame-ready': NoFields
@@ -204,6 +212,8 @@ interface FrameEvents {
   'doop:context-menu': { x: number; y: number }
   /** the margin the document wants drawn outside its box */
   'doop:bleed-want': { px: number }
+  /** measured content bounds and whether content overflows the frame */
+  'doop:content-size': FrameContentSize
   /** a prototype trigger fired; `press` reverts on release */
   'doop:proto-action': { interaction: Interaction; press: boolean; rect: Rect; anchorId?: number }
   'doop:proto-anchor': { overlayKey: number; rect: Rect }

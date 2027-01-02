@@ -262,7 +262,16 @@ page: [INDEX.md](INDEX.md).
   `update_canvas` cases in `mcpTools.test.ts`, `residentPageTools.chrome.test.ts`.
 - Fitting a frame to its content (`server/agents/frameFit.ts`, `measureContent` in
   `server/render/screenshot.ts`): `fit_to_content` (`FIT_AXES`: `"height"`, `"width"`, `"both"`) on
-  `update_frame`, `create_frame` and `set_frame_html`, for MCP agents and the resident alike
+  `update_frame`, `create_frame`, `set_frame_html`, and `append_frame_html` (with `done: true`), plus
+  persistent per-axis sizing modes `widthMode`/`heightMode` (`"fixed"` omitted at rest, or `"hug"`,
+  exposed to agents as `width_mode`/`height_mode`; `frames.width_mode`/`height_mode` in Postgres
+  migration `0104_frame_size_modes` and actor SQLite migration `0011_easy_kang`). When a frame is in
+  `"hug"` mode, completed writes/edits/streams auto-refit it (with `FIT_HUG_WIDTH_MAX = 1440` allowing
+  width hugs to expand), explicit `width`/`height` edits return that axis to `"fixed"`, and component
+  mains created without explicit dimensions default to `"hug"` and auto-fit via
+  `server/agents/frameAutoFit.ts` (wired in `server/wiring.ts`, settled before screenshots/inspections).
+  The editor exposes Fixed/Hug controls, an overflow callout, double-click resize edge fitting, and
+  `POST /api/frames/:id/fit`. For MCP agents and the resident alike
   (`updateFrameMetaWithFit`, `fitWrittenFrame`, `readFitAxes`, the shared wording in `FIT_ON`),
   sizes the frame to its content as the server's Chromium lays it out, so agents stop guessing
   sizes between screenshots `"width"` hugs, as a Figma frame does: the root at

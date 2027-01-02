@@ -3,12 +3,14 @@ import type { HitInfo } from '../frame-runtime/hit'
 import type {
   DocumentStamp,
   EditorMessage,
+  FrameContentSize,
   FrameMessage,
   FrameRequestType,
   NamedText,
   RuntimePortMessage,
   TextMarkup,
 } from '../frame-runtime/protocol'
+import { clearFrameContentSize, setFrameContentSize } from './frameContentSize'
 import {
   askFrameWindow,
   finishFrameSettle,
@@ -57,6 +59,8 @@ export interface FrameHost {
   saveText: (text: TextMarkup, discrete: boolean) => TextChange | 'whole' | undefined
   /** the iframe shows this source of the canvas's */
   shows: (source: string) => void
+  /** measured content bounds and overflow from the runtime */
+  contentSize?: (size: FrameContentSize) => void
   /** the caret is in the element at `selector`; `was` when that is only another address of the one it was in */
   activated: (selector: string, was: string | null) => void
   /** drop the pick of the element at `selector` */
@@ -558,6 +562,16 @@ export function createFrameSession(frameId: string, host: FrameHost) {
         const px = Number(message.px)
         return state.setState({ bleed: Number.isFinite(px) ? Math.min(MAX_BLEED, Math.max(0, px)) : 0 })
       }
+      case 'doop:content-size': {
+        const size: FrameContentSize = {
+          width: message.width,
+          height: message.height,
+          overflowsX: message.overflowsX,
+          overflowsY: message.overflowsY,
+        }
+        setFrameContentSize(frameId, size)
+        return host.contentSize?.(size)
+      }
       case 'doop:edit-esc':
         return editEnded()
       case 'doop:context-menu':
@@ -601,6 +615,7 @@ export function createFrameSession(frameId: string, host: FrameHost) {
       window.clearTimeout(timer)
       for (const lane of turns.keys()) cancel(lane)
       for (const wake of [...waiting]) wake()
+      clearFrameContentSize(frameId)
       state.setState(INITIAL)
       /* the runtime sends what it has not saved yet as its document goes, which arrives after this */
       leaving = window.setTimeout(hangUp, LAST_WORDS_MS)

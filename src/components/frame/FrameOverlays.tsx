@@ -10,6 +10,8 @@ import type { HoverHit } from '../../frame-runtime/hit'
 import { ElementResizeHandles } from '../ElementResizeHandles'
 import { selectionBox } from '../../lib/elementRotate'
 import type { FrameSession } from '../../lib/frameSession'
+import { isCanvasElement } from '../../lib/drawing'
+import { fitFrameTracked } from '../../lib/frameFit'
 import { FrameResizeHandles } from '../FrameResizeHandles'
 import { FrameLandingOutlines } from '../LandingDrawings'
 import { PrintGuides } from './PrintGuides'
@@ -218,6 +220,13 @@ export function FrameOverlays({
             rotation={frame.rotation ?? 0}
             onStart={(e, handle) => startDrag(e, handle)}
             onRotateStart={startRotate}
+            onFit={
+              !isCanvasElement(frame.html)
+                ? (axes) => {
+                    void fitFrameTracked(frame, axes, { setMode: false })
+                  }
+                : undefined
+            }
           />
         )}
       {elementMove.preview}

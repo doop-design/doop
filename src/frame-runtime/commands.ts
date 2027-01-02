@@ -63,6 +63,7 @@ import {
   styleSavePending,
 } from './styles'
 import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
+import { scheduleContentSize } from './contentSize'
 import { clearTimeout, setTimeout } from './timers'
 import type { Rect } from './types'
 import type { InspectedLayer } from '../lib/frameBridge'
@@ -80,6 +81,7 @@ function notifyFrameUpdated(): void {
   clearTimeout(overdueTimer)
   overdueTimer = 0
   postToEditor({ type: 'doop:frame-updated' })
+  scheduleContentSize()
 }
 
 /* Coalesce load events because each notification triggers new measurements for the whole selection. */

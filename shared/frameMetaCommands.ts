@@ -496,6 +496,8 @@ const META_FIELDS = {
   y: 'number',
   width: 'number',
   height: 'number',
+  widthMode: 'string',
+  heightMode: 'string',
   locked: 'boolean',
   rotation: 'number',
 } as const
@@ -543,7 +545,12 @@ export function checkFrameMetaCommand(command: unknown): asserts command is Fram
       for (const [key, value] of Object.entries(command.patch)) {
         const kind = META_FIELDS[key as keyof typeof META_FIELDS] as string | undefined
         if (!kind) throw new InvalidCommandError(`patch has no field ${key}`)
-        if (value !== undefined && typeof value !== kind) throw new InvalidCommandError(`patch.${key} is not a ${kind}`)
+        if (
+          value !== undefined &&
+          !(value === null && (key === 'widthMode' || key === 'heightMode')) &&
+          typeof value !== kind
+        )
+          throw new InvalidCommandError(`patch.${key} is not a ${kind}`)
         if (kind === 'number' && key !== 'rotation' && value !== undefined) finite(value, `patch.${key}`)
       }
       return

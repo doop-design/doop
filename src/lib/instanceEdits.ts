@@ -1,6 +1,7 @@
 import type { Frame } from '../../shared/types'
 import { beginMutation } from './editorMutation'
 import { editorSession } from './editorSession'
+import { scheduleFrameAutoFit } from './frameAutoFit'
 import { beginFrameSave } from './frameSaves'
 import { useStore } from './store'
 
@@ -27,6 +28,9 @@ export function queueInstanceEdit(
   async function save() {
     // A failed undo reports to its own caller. Later commands recheck the current frame.
     if (previous) await previous.catch(() => {})
-    if (mutation.current()) await run(current)
+    if (mutation.current()) {
+      await run(current)
+      if (mutation.current()) scheduleFrameAutoFit(frame.id)
+    }
   }
 }

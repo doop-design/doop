@@ -2,6 +2,7 @@ import { beginMutation } from './editorMutation'
 import { editorSession } from './editorSession'
 import type { Frame } from '../../shared/types'
 import { api, ApiError } from './api'
+import { needsAutoFit, scheduleFrameAutoFit } from './frameAutoFit'
 import { dropFrameUpdate, recordUpdate, recordUpdates, trackSave, type FrameUpdate } from './history'
 import { t } from './i18n'
 import { useStore } from './store'
@@ -11,14 +12,31 @@ import { watchFrameFlags } from './theirSaves'
 /** Ordinary edits keep their optimistic value on failure. A late rollback of
  *  HTML or geometry could overwrite another edit. Report the first failure
  *  per command, and keep every request visible to undo until it settles. */
+function serializeFramePatch(after: FrameUpdate['after']): FrameUpdate['after'] {
+  let patch = after
+  /* A straight frame stores no rotation. JSON would drop an undefined field. */
+  if ('rotation' in patch && patch.rotation === undefined) patch = { ...patch, rotation: 0 }
+  /* Fixed mode is omitted at rest. Serialize clears explicitly so JSON keeps them. */
+  if ('widthMode' in patch && patch.widthMode === undefined) patch = { ...patch, widthMode: 'fixed' }
+  if ('heightMode' in patch && patch.heightMode === undefined) patch = { ...patch, heightMode: 'fixed' }
+  return patch
+}
+
 function persist(changes: FrameUpdate[]) {
   const mutation = beginMutation()
   for (const { frameId, after } of changes) {
-    /* A straight frame stores no rotation. JSON would drop an undefined field. */
-    const patch = 'rotation' in after && after.rotation === undefined ? { ...after, rotation: 0 } : after
-    mutation.submit(api.updateFrame(frameId, patch), {
+    mutation.submit(api.updateFrame(frameId, serializeFramePatch(after)), {
       failure: { what: t('inspector.saveFailed'), frameId },
     })
+  }
+}
+
+function scheduleIfNeeded(changes: FrameUpdate[]) {
+  const frames = useStore.getState().canvas?.frames
+  if (!frames) return
+  for (const { frameId, before, after } of changes) {
+    const live = frames.find((f) => f.id === frameId)
+    if (needsAutoFit(live, before, after)) scheduleFrameAutoFit(frameId)
   }
 }
 
@@ -32,6 +50,7 @@ export function commitFrameEdit(
   recordUpdate(frameId, before, after, discrete)
   useStore.getState().patchFrameLocal(frameId, after)
   persist([{ frameId, before, after }])
+  scheduleIfNeeded([{ frameId, before, after }])
 }
 
 function applyBatch(changes: FrameUpdate[]) {
@@ -46,6 +65,7 @@ export function commitFrameBatch(changes: FrameUpdate[]) {
   if (!changes.length) return
   applyBatch(changes)
   persist(changes)
+  scheduleIfNeeded(changes)
 }
 
 /** A pointer gesture has already applied its final preview to the store. */
@@ -55,6 +75,7 @@ export function commitFrameGesture(changes: FrameUpdate[], discrete = false) {
   if (changes.length === 1) recordUpdate(first.frameId, first.before, first.after, discrete)
   else recordUpdates(changes)
   persist(changes)
+  scheduleIfNeeded(changes)
 }
 
 type FlagWrite = {
@@ -178,6 +199,7 @@ export async function commitVersionedFrame(
   if (local) {
     if (local.updatedAt <= saved.updatedAt) useStore.getState().upsertFrame(saved)
     recordUpdates([{ frameId: frame.id, before: frame, after: patch }])
+    if (needsAutoFit(saved, frame, patch)) scheduleFrameAutoFit(frame.id)
   }
   return saved
 }

@@ -11,6 +11,7 @@ import { MAX_CANVAS_NAME, MAX_PAGE_NAME } from '../../shared/pages.ts'
 import { MAX_GUIDELINE_CHARS, MAX_GUIDELINE_TITLE_CHARS } from '../canvas/actions.ts'
 import { BACKGROUND_SLOTS, BACKGROUND_STYLES, BACKGROUND_TONES } from '../assets/backgrounds.ts'
 import { FIT_AXES, FIT_ON } from './frameFit.ts'
+import { FRAME_SIZE_MODES } from '../../shared/frameFields.ts'
 import { IMAGE_ASPECTS, IMAGE_QUALITIES } from './imageGen.ts'
 import { insightsInput, pagesInput } from '../integrations/posthog/insights.ts'
 
@@ -253,6 +254,14 @@ export const TOOL_SHAPES = {
     y: z.number().optional(),
     width: z.number().optional().describe('Default 640'),
     height: z.number().optional().describe('Default 480'),
+    width_mode: z
+      .enum(FRAME_SIZE_MODES)
+      .optional()
+      .describe('"fixed" (default) or "hug" (auto-fits width to content on writes/stream completion)'),
+    height_mode: z
+      .enum(FRAME_SIZE_MODES)
+      .optional()
+      .describe('"fixed" (default) or "hug" (auto-fits height to content on writes/stream completion)'),
     fit_to_content: z
       .enum(FIT_AXES)
       .optional()
@@ -357,6 +366,14 @@ export const TOOL_SHAPES = {
     y: z.number().optional().describe('Canvas position in px'),
     width: z.number().optional().describe('px; the design is not rescaled'),
     height: z.number().optional().describe('px; the design is not rescaled'),
+    width_mode: z
+      .enum(FRAME_SIZE_MODES)
+      .optional()
+      .describe('"fixed" or "hug" (measures and follows content width automatically)'),
+    height_mode: z
+      .enum(FRAME_SIZE_MODES)
+      .optional()
+      .describe('"fixed" or "hug" (measures and follows content height automatically)'),
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.update),
     locked: z.boolean().optional().describe('true keeps humans from selecting, moving or deleting it'),
     rotation: z.number().optional().describe('Degrees clockwise about its centre; 0 straightens it'),

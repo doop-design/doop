@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useStore as useVanillaStore } from 'zustand'
+import { MAX_EXPORT_SIDE } from '../../../shared/exportScale'
 import { rotateVector } from '../../../shared/frameRotation'
 import type { Frame } from '../../../shared/types'
 import { unpark } from '../../hooks/use-parked-frames'
@@ -47,6 +48,22 @@ function frameHost(frameId: string): FrameHost {
     nameText: (text, shown) => (isTemporaryFrame(frameId) ? shown : nameText(frameId, text, shown)),
     saveText: (text, discrete) => (isTemporaryFrame(frameId) ? undefined : saveText(frameId, text, discrete)),
     shows: (source) => noteShown(frameId, source),
+    /* While streaming into a Hug frame, grow local dimensions smoothly without shrinking. */
+    contentSize(size) {
+      if (!streaming()) return
+      const frame = stored()
+      if (!frame) return
+      const patch: Partial<Frame> = {}
+      if (frame.widthMode === 'hug') {
+        const nextWidth = Math.min(MAX_EXPORT_SIDE, Math.ceil(size.width))
+        if (nextWidth > frame.width) patch.width = nextWidth
+      }
+      if (frame.heightMode === 'hug') {
+        const nextHeight = Math.min(MAX_EXPORT_SIDE, Math.ceil(size.height))
+        if (nextHeight > frame.height) patch.height = nextHeight
+      }
+      if (patch.width !== undefined || patch.height !== undefined) useStore.getState().patchFrameLocal(frameId, patch)
+    },
     activated(selector, was) {
       if (was === null || isPicked(was)) useStore.getState().pickElement({ frameId, selector })
     },

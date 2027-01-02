@@ -2,7 +2,14 @@ import type { Surface } from '../../shared/inlineData.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
 import { runCanvasWrite, type CreateFrameCommand } from '../canvas/canvasWrites.ts'
 import { componentWriteNotes } from './componentTools.ts'
-import { fitWrittenFrame, type FitAxes, type FittedFrame } from './frameFit.ts'
+import {
+  FIT_HUG_WIDTH_MAX,
+  fitAxesForModes,
+  fitWrittenFrame,
+  mergeFitAxes,
+  type FitAxes,
+  type FittedFrame,
+} from './frameFit.ts'
 import { loadedHtmlLength } from '../canvas/frames/frameHtml.ts'
 import { reviewWrittenFrame, type FrameReview } from './frameReview.ts'
 import { versionRead } from '../canvas/frames/frameRewrite.ts'
@@ -76,7 +83,10 @@ async function answer(saved: SavedFrame, { html, actor, fit }: Written): Promise
   if (!saved) return { ok: false, missing: true }
   if ('inline' in saved) return saved
   const version = versionRead(saved)
-  const fitted = fit ? await fitWrittenFrame(saved, fit, actor) : undefined
+  const hugged = saved.html.trim() ? fitAxesForModes(saved.widthMode, saved.heightMode) : undefined
+  const axes = mergeFitAxes(fit, hugged)
+  const growWidthTo = hugged && saved.widthMode === 'hug' ? FIT_HUG_WIDTH_MAX : undefined
+  const fitted = axes ? await fitWrittenFrame(saved, axes, actor, growWidthTo ? { growWidthTo } : undefined) : undefined
   const frame = fitted?.frame ?? saved
   /* an empty frame is there to be streamed into: there is nothing to review yet */
   const review = loadedHtmlLength(frame)

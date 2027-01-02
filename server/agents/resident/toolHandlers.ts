@@ -14,7 +14,17 @@ import * as actions from '../../canvas/actions.ts'
 import { readComment } from '../../db/persist.ts'
 import { captureFeature } from '../../ops/featureEvents.ts'
 import { inspectFrame } from '../../render/screenshot.ts'
-import { fitNotes, readFitAxes, updateFrameMetaWithFit } from '../frameFit.ts'
+import {
+  FIT_HUG_WIDTH_MAX,
+  fitAxesForModes,
+  fitHuggedFrame,
+  fitNotes,
+  mergeFitAxes,
+  readFitAxes,
+  readSizeMode,
+  updateFrameMetaWithFit,
+} from '../frameFit.ts'
+import { settleFrameAutoFit } from '../frameAutoFit.ts'
 import { commentPeople, threadAuthorIds } from '../../canvas/canvasPeople.ts'
 import * as imageSearch from '../imageSearch.ts'
 import * as imageGen from '../imageGen.ts'
@@ -147,6 +157,8 @@ export async function runResidentTool(
           name?: string
           width?: number
           height?: number
+          width_mode?: unknown
+          height_mode?: unknown
           html?: string
           x?: number
           y?: number
@@ -155,6 +167,14 @@ export async function runResidentTool(
         }
         const fitAxes = readFitAxes(raw.fit_to_content)
         if (!fitAxes.ok) return fail(fitAxes.error)
+        const widthMode = readSizeMode(raw.width_mode, 'width_mode')
+        if (!widthMode.ok) return fail(widthMode.error)
+        const heightMode = readSizeMode(raw.height_mode, 'height_mode')
+        if (!heightMode.ok) return fail(heightMode.error)
+        if (raw.width !== undefined && widthMode.value === 'hug')
+          return fail('pass either width or width_mode "hug", not both')
+        if (raw.height !== undefined && heightMode.value === 'hug')
+          return fail('pass either height or height_mode "hug", not both')
         const canvas = store.getCanvas(canvasId)
         if (!canvas) return fail('canvas not found')
         const pageId = typeof raw.pageId === 'string' && raw.pageId.trim() ? raw.pageId.trim() : undefined
@@ -172,7 +192,11 @@ export async function runResidentTool(
           )
         }
         const created = await createDocument(canvasId, {
-          input: createFrameInput({ ...raw, html, pageId }, runState.placement, canvas),
+          input: createFrameInput(
+            { ...raw, html, pageId, widthMode: widthMode.value, heightMode: heightMode.value },
+            runState.placement,
+            canvas,
+          ),
           html,
           actor,
           surface: 'resident',
@@ -190,8 +214,10 @@ export async function runResidentTool(
         )
       }
       case 'inspect_frame': {
-        const f = readableFrame(input.frame_id)
-        if (!f) return fail(FRAME_NOT_READABLE)
+        const found = readableFrame(input.frame_id)
+        if (!found) return fail(FRAME_NOT_READABLE)
+        await settleFrameAutoFit(found.id)
+        const f = store.getFrame(found.id) ?? found
         const asked = (input as Record<string, unknown>).selectors
         const selectors = Array.isArray(asked) ? asked.filter((x): x is string => typeof x === 'string') : undefined
         const version = versionRead(f)
@@ -264,7 +290,8 @@ export async function runResidentTool(
           return fail('inline' in edited ? edited.inline : frameEditProblem(edited.problem, find, 'get_frame_html'))
         }
         noteFrameChange(runState, input.frame_id)
-        const notes = componentWriteNotes(store.getFrame(input.frame_id)!)
+        const fitted = await fitHuggedFrame(edited.frame, actor)
+        const notes = [...fitNotes(fitted), ...componentWriteNotes(store.getFrame(input.frame_id)!)]
         return ok(notes.length ? `applied\n${notes.join('\n')}` : 'applied')
       }
       case 'set_frame_html': {
@@ -704,6 +731,10 @@ export async function runResidentTool(
         if (!canvas || !f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
         const fitAxes = readFitAxes(raw.fit_to_content)
         if (!fitAxes.ok) return fail(fitAxes.error)
+        const widthMode = readSizeMode(raw.width_mode, 'width_mode')
+        if (!widthMode.ok) return fail(widthMode.error)
+        const heightMode = readSizeMode(raw.height_mode, 'height_mode')
+        if (!heightMode.ok) return fail(heightMode.error)
         /* the store updates the frame object in place, so what it was is read first */
         const arrangement = (frame: typeof f) =>
           [
@@ -713,12 +744,21 @@ export async function runResidentTool(
             frame.y,
             frame.width,
             frame.height,
+            frame.widthMode ?? 'fixed',
+            frame.heightMode ?? 'fixed',
             !!frame.locked,
             frame.rotation ?? 0,
           ].join('\u0000')
         const before = { width: f.width, height: f.height, arrangement: arrangement(f) }
         const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
         const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+        const width = num(raw.width)
+        const height = num(raw.height)
+        const enablingHug = fitAxesForModes(
+          widthMode.value === 'hug' ? 'hug' : undefined,
+          heightMode.value === 'hug' ? 'hug' : undefined,
+        )
+        const fit = mergeFitAxes(fitAxes.value, f.html.trim() ? enablingHug : undefined)
         const updated = await updateFrameMetaWithFit(
           canvas,
           f.id,
@@ -727,13 +767,26 @@ export async function runResidentTool(
             pageId: text(raw.pageId),
             x: num(raw.x),
             y: num(raw.y),
-            width: num(raw.width),
-            height: num(raw.height),
+            width,
+            height,
+            widthMode:
+              widthMode.value !== undefined
+                ? widthMode.value
+                : width !== undefined && f.widthMode === 'hug'
+                  ? 'fixed'
+                  : undefined,
+            heightMode:
+              heightMode.value !== undefined
+                ? heightMode.value
+                : height !== undefined && f.heightMode === 'hug'
+                  ? 'fixed'
+                  : undefined,
             locked: typeof raw.locked === 'boolean' ? raw.locked : undefined,
             rotation: num(raw.rotation),
           },
-          fitAxes.value,
+          fit,
           actor,
+          enablingHug ? { growWidthTo: FIT_HUG_WIDTH_MAX } : undefined,
         )
         if (!updated.ok) return fail(updated.error)
         const { frame, note } = updated.value
@@ -797,8 +850,10 @@ export async function runResidentTool(
         return ok(JSON.stringify(urls))
       }
       case 'screenshot_frame': {
-        const f = readableFrame(input.frame_id)
-        if (!f) return fail(FRAME_NOT_READABLE)
+        const found = readableFrame(input.frame_id)
+        if (!found) return fail(FRAME_NOT_READABLE)
+        await settleFrameAutoFit(found.id)
+        const f = store.getFrame(found.id) ?? found
         const { finish_animations: finishAnimations, delay_ms: delayMs } = block.input as z.infer<
           typeof frameScreenshotParameters
         >

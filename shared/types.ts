@@ -11,6 +11,8 @@ import type { DesignToken } from './designTokens.ts'
 import type { RunnerPick } from './agentRunner.ts'
 import type { FrameStatus, FrameStatusCategory } from './frameStatuses.ts'
 
+export type FrameSizeMode = 'fixed' | 'hug'
+
 export interface Frame {
   id: string
   canvasId: string
@@ -21,6 +23,10 @@ export interface Frame {
   y: number
   width: number
   height: number
+  /** How width tracks content; omitted means 'fixed'. */
+  widthMode?: FrameSizeMode
+  /** How height tracks content; omitted means 'fixed'. */
+  heightMode?: FrameSizeMode
   html: string
   createdAt: number
   updatedAt: number

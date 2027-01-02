@@ -9,6 +9,7 @@ import { db } from '../../db/index.ts'
 import * as persist from '../../db/persist.ts'
 import { recheckOpenAccess } from '../../realtime/access.ts'
 import { expireAgentPresence } from '../../realtime/presence.ts'
+import { settleAllFrameAutoFits } from '../../agents/frameAutoFit.ts'
 
 export function mountHealthRoutes(app: express.Express): void {
   /* The headless renderer's counters, for an uptime check that alerts when
@@ -33,6 +34,7 @@ export function mountHealthRoutes(app: express.Express): void {
      the frame debounce and the writes behind it take (persist.settleWrites) */
   if (env.DOOP_TEST_HOOKS) {
     app.post('/test/settle-writes', async (_req, res) => {
+      await settleAllFrameAutoFits()
       await persist.settleWrites((id) => store.getFrame(id))
       res.json({ ok: true })
     })
@@ -41,11 +43,12 @@ export function mountHealthRoutes(app: express.Express): void {
        drops what nobody is using from memory, its writes stored first. Answers whether the canvas
        named (every canvas, when none is) has left memory. */
     app.post('/test/drop-idle', async (req, res) => {
+      const { canvasId } = req.query
+      await settleAllFrameAutoFits(typeof canvasId === 'string' ? canvasId : undefined)
       expireAgentPresence(Date.now() + env.CANVAS_IDLE_MS)
       await persist.settleWrites((id) => store.getFrame(id))
       store.evictIdle(0)
       actions.endBursts()
-      const { canvasId } = req.query
       res.json({
         dropped: typeof canvasId === 'string' ? !store.canvasIfLoaded(canvasId) : store.stats().canvases === 0,
       })

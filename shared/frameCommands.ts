@@ -102,7 +102,22 @@ function editInForms(forms: FrameForms, find: string, replace: string, component
 export type { FrameFields } from './frameFields.ts'
 
 export type FramePatchFields = Partial<
-  Pick<Frame, 'name' | 'pageId' | 'x' | 'y' | 'width' | 'height' | 'html' | 'hidden' | 'locked' | 'z' | 'rotation'>
+  Pick<
+    Frame,
+    | 'name'
+    | 'pageId'
+    | 'x'
+    | 'y'
+    | 'width'
+    | 'height'
+    | 'widthMode'
+    | 'heightMode'
+    | 'html'
+    | 'hidden'
+    | 'locked'
+    | 'z'
+    | 'rotation'
+  >
 >
 
 /** Frames without a page ID belong to the first page. */
@@ -113,6 +128,8 @@ export interface NewFrameFields {
   y?: number
   width?: number
   height?: number
+  widthMode?: Frame['widthMode']
+  heightMode?: Frame['heightMode']
   html?: string
   demo?: boolean
   hidden?: boolean
@@ -439,6 +456,8 @@ const FIELD_KINDS = {
   y: 'number',
   width: 'number',
   height: 'number',
+  widthMode: 'string',
+  heightMode: 'string',
   html: 'string',
   demo: 'boolean',
   hidden: 'boolean',
@@ -446,7 +465,21 @@ const FIELD_KINDS = {
   z: 'number',
   rotation: 'number',
 } as const
-const PATCH_FIELDS = ['name', 'pageId', 'x', 'y', 'width', 'height', 'html', 'hidden', 'locked', 'z', 'rotation']
+const PATCH_FIELDS = [
+  'name',
+  'pageId',
+  'x',
+  'y',
+  'width',
+  'height',
+  'widthMode',
+  'heightMode',
+  'html',
+  'hidden',
+  'locked',
+  'z',
+  'rotation',
+]
 
 function checkFields(fields: Record<string, unknown>, allowed: readonly string[], what: string) {
   for (const [key, value] of Object.entries(fields)) {

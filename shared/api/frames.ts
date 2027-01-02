@@ -6,6 +6,8 @@ import type { Frame, FrameVersion, FrameVersionInfo } from '../types.ts'
 import { actor, anyText, finiteNumber, flag, frameVersion, orDefault, orIgnored, worded } from './fields.ts'
 import { json, type RouteTable } from './route.ts'
 
+const sizeMode = z.enum(['fixed', 'hug'])
+
 /** What a frame is made or edited with. */
 const fields = {
   name: z.string(),
@@ -30,6 +32,8 @@ const newFrame = z.object({
   y: orDefault(fields.y),
   width: orDefault(fields.width),
   height: orDefault(fields.height),
+  widthMode: orDefault(sizeMode),
+  heightMode: orDefault(sizeMode),
   html: orDefault(fields.html),
   z: orDefault(fields.z),
   rotation: orDefault(finiteNumber),
@@ -43,9 +47,11 @@ const switched = (read: (sent: unknown) => boolean) =>
   z.preprocess((sent: boolean | undefined) => (sent === undefined ? sent : read(sent)), z.boolean().optional())
 
 /** An edit of a frame: only the fields it sends change, and null is no value for any of them
- *  but `rotation`, where it straightens. */
+ *  but `rotation` (straightens) and `widthMode`/`heightMode` (resets to fixed). */
 const framePatch = z.object({
   ...z.object(fields).partial().shape,
+  widthMode: sizeMode.nullable().optional(),
+  heightMode: sizeMode.nullable().optional(),
   rotation: finiteNumber.nullable().optional(),
   hidden: switched((sent) => sent === true),
   locked: switched(Boolean),
@@ -103,6 +109,15 @@ export const frameRoutes = {
       expectedUpdatedAt: z.number('expectedUpdatedAt is required to set the reviewed version’s status'),
     }),
     answer: json<Frame>(),
+  },
+  /** Resize a frame to its content, optionally switching the fitted axis(es) to hug mode. */
+  'POST /api/frames/:id/fit': {
+    body: z.object({
+      axes: z.enum(['width', 'height', 'both']),
+      setMode: z.boolean().optional(),
+      actor,
+    }),
+    answer: json<{ frame: Frame; note?: string }>(),
   },
   'POST /api/frames/:id/append': {
     body: z.object({ html_chunk: anyText, start: flag, done: flag }),

@@ -414,9 +414,10 @@ export function useFrameDrag({
       }
       const updates: {
         frameId: string
-        before: typeof orig & { html?: string }
-        after: typeof orig & { html?: string }
+        before: typeof orig & { html?: string; widthMode?: Frame['widthMode']; heightMode?: Frame['heightMode'] }
+        after: typeof orig & { html?: string; widthMode?: Frame['widthMode']; heightMode?: Frame['heightMode'] }
       }[] = []
+      const modeFixes: Record<string, Partial<Frame>> = {}
       for (const g of group) {
         const f = live.find((x) => x.id === g.id)
         if (!f) continue
@@ -432,10 +433,23 @@ export function useFrameDrag({
           rect.height === g.orig.height
         )
           continue
-        const after = reshaped ? { ...rect, html } : rect
-        const before = reshaped ? { ...g.orig, html: origHtml } : g.orig
+        const after: (typeof updates)[number]['after'] = reshaped ? { ...rect, html } : { ...rect }
+        const before: (typeof updates)[number]['before'] = reshaped ? { ...g.orig, html: origHtml } : { ...g.orig }
+        if (mode === 'resize') {
+          if (rect.width !== g.orig.width && f.widthMode === 'hug') {
+            before.widthMode = 'hug'
+            after.widthMode = 'fixed'
+            modeFixes[f.id] = { ...modeFixes[f.id], widthMode: 'fixed' }
+          }
+          if (rect.height !== g.orig.height && f.heightMode === 'hug') {
+            before.heightMode = 'hug'
+            after.heightMode = 'fixed'
+            modeFixes[f.id] = { ...modeFixes[f.id], heightMode: 'fixed' }
+          }
+        }
         updates.push({ frameId: f.id, before, after })
       }
+      if (Object.keys(modeFixes).length) useStore.getState().patchFramesLocal(modeFixes)
       commitFrameGesture(updates)
       /* Keep the group through a drag. Only a plain click narrows it to
          the pressed frame, and only if the selection hasn't moved on. */

@@ -5,6 +5,8 @@ import { copyFrames, duplicateFrames, hasFrameClip } from '../lib/frameClipboard
 import { pasteFrameClip } from '../lib/elementClipboard'
 import { writeCanvasClipboard } from '../lib/canvasClipboard'
 import { copyFramePng } from '../lib/frameExport'
+import { isCanvasElement } from '../lib/drawing'
+import { fitFrameTracked } from '../lib/frameFit'
 import { wrapInSection } from '../lib/sections'
 import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
@@ -193,6 +195,22 @@ function FrameMenuItems({
               : t(allHidden ? 'stage.show' : 'stage.hide')}
             <MenuHint>{MOD_KEY}⇧H</MenuHint>
           </ContextMenuItem>
+          {groupSize === 1 && !frame.locked && !streaming && !isCanvasElement(frame.html) && (
+            <ContextMenuSub>
+              <ContextMenuSubTrigger>{t('stage.fitToContent')}</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuItem onSelect={() => void fitFrameTracked(frame, 'height', { setMode: false })}>
+                  {t('stage.fitHeight')}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => void fitFrameTracked(frame, 'width', { setMode: false })}>
+                  {t('stage.fitWidth')}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => void fitFrameTracked(frame, 'both', { setMode: false })}>
+                  {t('stage.fitBoth')}
+                </ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          )}
         </>
       )}
       <ContextMenuSeparator />

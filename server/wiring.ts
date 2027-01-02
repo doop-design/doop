@@ -18,6 +18,7 @@ import { purge } from './render/thumbs.ts'
 import { typistIn } from './realtime/rooms.ts'
 import { broadcast, listeningCanvases } from './realtime/broadcast.ts'
 import { agentTouch } from './realtime/presence.ts'
+import { wireFrameAutoFit } from './agents/frameAutoFit.ts'
 
 export function wireServices(): void {
   actions.wire(broadcast, agentTouch, listeningCanvases)
@@ -28,6 +29,7 @@ export function wireServices(): void {
   /* idle streams settle, and canvases kept in actors are seeded and fed, through the canvas
      write entry: wired here, once, rather than by importing it */
   wireCanvasWrites()
+  wireFrameAutoFit()
   /* asset bookkeeping (no deletion): every upload records its canvas, and
      asset_refs tracks which frames reference which assets, kept in sync on
      every durable frame write (db/persist.ts). Nothing is ever deleted;

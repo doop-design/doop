@@ -1,6 +1,7 @@
 import { installBleed } from './bleed'
 import { postToEditor } from './channel'
 import { installCommands, installFrameUpdates } from './commands'
+import { installContentSize } from './contentSize'
 import { installEdit } from './edit'
 import { installHold } from './hold'
 import { installKeyRelay } from './keyRelay'
@@ -24,5 +25,6 @@ installEdit()
 installKeyRelay()
 installWheelRelay()
 installFrameUpdates()
+installContentSize()
 installCommands()
 postToEditor({ type: 'doop:frame-ready' })

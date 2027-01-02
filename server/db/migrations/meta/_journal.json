@@ -729,6 +729,13 @@
       "when": 1798675976877,
       "tag": "0103_drop_task_feedback_and_memory_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1798825313632,
+      "tag": "0104_frame_size_modes",
+      "breakpoints": true
     }
   ]
 }

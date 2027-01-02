@@ -120,6 +120,7 @@ const answers = {
       case 'nothing':
       case 'unknown_page':
       case 'bad_rotation':
+      case 'bad_size_mode':
         return { ok: false as const, error: frameMetaError(refusal, canvas) }
       default:
         return { ok: false as const, error: `frame ${frameId} not found` }
