@@ -22,7 +22,9 @@ import {
   stopActorReads,
 } from './actorReads'
 import { hasLocalEdit, isSavedHere, lastSavedHere, onLocalEditSettled } from './localEdits'
-import { useStore } from './store'
+import { evictCachedCanvas } from './canvasCache'
+import { evictCanvasFonts } from './customFonts'
+import { useStore, type State } from './store'
 import { noteTheirSave } from './theirSaves'
 
 let views: ReturnType<typeof startViewportReads> | undefined
@@ -160,14 +162,20 @@ function open() {
     useStore.getState().setConnected(false)
     /* a refusal (4401, 4403, 4404) is an answer too */
     if (ev.code >= 4400) endWait()
+    if (ev.code === 4401 || ev.code === 4403 || ev.code === 4404) {
+      evictCachedCanvas(canvasId)
+      evictCanvasFonts(canvasId)
+    }
     if (joinedAsGuest && (ev.code === 4401 || ev.code === 4403)) {
       currentCanvasId = null
+      useStore.getState().setCanvas(null)
       useStore.getState().setSignInRequired(true)
       return
     }
     if (ev.code === 4401) {
       /* a reload would open a link-shared canvas again, as a guest's */
       currentCanvasId = null
+      useStore.getState().setCanvas(null)
       const back = location.pathname + location.search + location.hash
       location.replace(`${SIGN_IN_PATH}?redirect_to=${encodeURIComponent(back)}`)
       return
@@ -175,12 +183,14 @@ function open() {
     if (ev.code === 4403) {
       /* the owner locked this canvas — retrying would loop forever */
       currentCanvasId = null
+      useStore.getState().setCanvas(null)
       location.href = '/'
       return
     }
     if (ev.code === 4404) {
       /* A missing canvas is terminal. Retrying would leave the editor stuck. */
       currentCanvasId = null
+      useStore.getState().setCanvas(null)
       useStore.getState().setCanvasNotFound(true)
       return
     }
@@ -358,6 +368,32 @@ function renderRevOf(def: { rev: number; renderRev?: number }): number {
   return def.renderRev ?? def.rev
 }
 
+/** Frames whose cached HTML may be stale or missing on a frame-views rejoin. */
+function pendingFramesForRejoin(state: State, incoming: Extract<ServerMessage, { type: 'init' }>['canvas']): string[] {
+  const prev = state.canvas
+  if (!prev || prev.id !== incoming.id) return incoming.frames.map((f) => f.id)
+  const prevFrames = new Map(prev.frames.map((f) => [f.id, f]))
+  const prevComps = new Map((prev.components ?? []).map((def) => [def.id, renderRevOf(def)]))
+  const nextComps = new Map((incoming.components ?? []).map((def) => [def.id, renderRevOf(def)]))
+  const changedComps: string[] = []
+  for (const [id, rev] of prevComps) if (nextComps.get(id) !== rev) changedComps.push(id)
+  for (const id of nextComps.keys()) if (!prevComps.has(id)) changedComps.push(id)
+  const pending: string[] = []
+  for (const frame of incoming.frames) {
+    const prior = prevFrames.get(frame.id)
+    if (!prior || state.pendingFrames[frame.id] || state.stalePages[framePageId(prev, prior)]) {
+      pending.push(frame.id)
+      continue
+    }
+    if (prior.updatedAt !== frame.updatedAt || (prior.rendered ?? 0) !== (frame.rendered ?? 0)) {
+      pending.push(frame.id)
+      continue
+    }
+    if (changedComps.some((compId) => prior.html.includes(compId))) pending.push(frame.id)
+  }
+  return pending
+}
+
 /* The other tabs of a browser share its client id, so only the answers say which versions this one has made. Until they
    are in, what the room tells of them waits: laid over the frame, it would take a newer edit made here back. */
 const echoes = new Map<string, WireFrame[]>()
@@ -426,17 +462,25 @@ function handle(msg: ServerMessage) {
           s.setCanvas(
             msg.canvas,
             canvasPages(msg.canvas).map((p) => p.id),
-            true,
+            firstJoin ? true : pendingFramesForRejoin(s, msg.canvas),
           )
         } else if (msg.actorReads) {
           /* frames' HTML comes from the canvas's actor. A rejoin keeps the pages it read: the
              actor kept them current while its socket was up, and its index catches up on the rest */
-          const kept =
-            firstJoin || !actorReadsActive(msg.canvas.id)
-              ? []
-              : canvasPages(msg.canvas)
-                  .map((page) => page.id)
-                  .filter((pageId) => !s.stalePages[pageId])
+          const kept = firstJoin
+            ? []
+            : canvasPages(msg.canvas)
+                .map((page) => page.id)
+                .filter((pageId) => !s.stalePages[pageId])
+          const keptSet = new Set(kept)
+          const seededHtmlAt =
+            !firstJoin && !actorReadsActive(msg.canvas.id) && s.canvas?.id === msg.canvas.id
+              ? new Map(
+                  s.canvas.frames
+                    .filter((frame) => !s.pendingFrames[frame.id] && keptSet.has(framePageId(s.canvas!, frame)))
+                    .map((frame) => [frame.id, frame.updatedAt]),
+                )
+              : undefined
           const known = new Set(s.canvas?.id === msg.canvas.id ? s.canvas.frames.map((frame) => frame.id) : [])
           /* what each component rendered instances from when this browser last heard */
           const renderedFrom = new Map(
@@ -446,7 +490,7 @@ function handle(msg: ServerMessage) {
             ]),
           )
           s.setCanvas(msg.canvas, kept)
-          startActorReads(msg.canvas.id)
+          startActorReads(msg.canvas.id, seededHtmlAt)
           /* a component whose markup changed while this browser was away: its frames here are
              rendered differently now, with no frame written */
           if (kept.length)

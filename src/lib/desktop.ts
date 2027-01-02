@@ -24,6 +24,8 @@ import { pressedKey } from './keys'
 import { type Chord, matchesChord } from './actions/chords'
 import { NEW_CANVAS_SHORTCUT } from './actions/registry'
 import { api, ApiError, call } from './api'
+import { evictCachedCanvas, setCanvasCacheScope } from './canvasCache'
+import { clearCanvasFonts, evictCanvasFonts } from './customFonts'
 import { posthog } from './posthog'
 
 export type CanvasTab = { id: string; name: string }
@@ -80,6 +82,7 @@ function setTabs(tabs: CanvasTab[]) {
 export function setTabsUser(id: string | null) {
   if (!isDesktopShell() || id === userId) return
   userId = id
+  if (setCanvasCacheScope(id)) clearCanvasFonts()
   if (!id) {
     useTabs.setState({ tabs: [] })
     return
@@ -110,7 +113,15 @@ export function openCanvasTab(id: string, name?: string): boolean {
 export function pruneTabs(liveIds: ReadonlySet<string>) {
   const { tabs } = useTabs.getState()
   const next = tabs.filter((t) => liveIds.has(t.id))
-  if (next.length !== tabs.length) setTabs(next)
+  if (next.length !== tabs.length) {
+    for (const tab of tabs) {
+      if (!liveIds.has(tab.id)) {
+        evictCachedCanvas(tab.id)
+        evictCanvasFonts(tab.id)
+      }
+    }
+    setTabs(next)
+  }
 }
 
 /** a canvas renamed elsewhere (Home): its open tab, if any, follows; opens none */
@@ -122,6 +133,8 @@ export function closeTab(id: string, currentPath: string) {
   const { tabs } = useTabs.getState()
   const at = tabs.findIndex((t) => t.id === id)
   if (at < 0) return
+  evictCachedCanvas(id)
+  evictCanvasFonts(id)
   const next = tabs.filter((t) => t.id !== id)
   setTabs(next)
   /* closing the tab you're on lands you on its right neighbour, like Chrome */
@@ -132,8 +145,15 @@ export function closeTab(id: string, currentPath: string) {
 }
 
 export function closeOtherTabs(id: string, currentPath: string) {
-  const keep = useTabs.getState().tabs.find((t) => t.id === id)
+  const { tabs } = useTabs.getState()
+  const keep = tabs.find((t) => t.id === id)
   if (!keep) return
+  for (const tab of tabs) {
+    if (tab.id !== id) {
+      evictCachedCanvas(tab.id)
+      evictCanvasFonts(tab.id)
+    }
+  }
   setTabs([keep])
   if (currentPath !== `/c/${id}`) navigate(`/c/${id}`)
 }
@@ -221,6 +241,10 @@ export function newCanvasFromShortcut() {
 }
 
 export function closeAllTabs() {
+  for (const tab of useTabs.getState().tabs) {
+    evictCachedCanvas(tab.id)
+    evictCanvasFonts(tab.id)
+  }
   setTabs([])
   navigate('/')
 }

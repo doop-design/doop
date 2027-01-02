@@ -41,6 +41,8 @@ import { DesktopTabs, ShellDragBar } from './components/DesktopTabs'
 import { WindowControls } from './components/WindowControls'
 import { useWindowFrame } from './lib/windowFrame'
 import { cn } from './lib/utils'
+import { setCanvasCacheScope } from './lib/canvasCache'
+import { clearCanvasFonts } from './lib/customFonts'
 import { setTabsUser } from './lib/desktop'
 import { isDesktopShell } from './lib/shell'
 import { SIGNUP_PARAM, parseSignupMethod } from '../shared/firstCanvas'
@@ -125,7 +127,11 @@ export function App() {
 
   /* Restore desktop tabs per account so switching users cannot expose the previous user's canvases. */
   useEffect(() => {
-    if (!isPending) setTabsUser(session?.user?.id ?? null)
+    if (!isPending) {
+      const nextUserId = session?.user?.id ?? null
+      if (setCanvasCacheScope(nextUserId)) clearCanvasFonts()
+      setTabsUser(nextUserId)
+    }
   }, [isPending, session?.user?.id])
 
   const localAgentUser = !isPending && me && !me.impersonating ? session?.user.id : undefined

@@ -96,7 +96,7 @@ export function actorHtmlCurrent(frame: Pick<Frame, 'canvasId' | 'id' | 'updated
 }
 
 /** Rejoining an existing canvas must catch up on writes missed while disconnected. */
-export function startActorReads(canvasId: string) {
+export function startActorReads(canvasId: string, seededHtmlAt?: ReadonlyMap<string, number>) {
   if (reader && !reader.stopped && reader.canvasId === canvasId) {
     catchUp()
     return
@@ -107,7 +107,7 @@ export function startActorReads(canvasId: string) {
     open: false,
     queued: new Set(),
     pages: new Map(),
-    htmlAt: new Map(),
+    htmlAt: new Map(seededHtmlAt),
     unchangedThrough: new Map(),
     missing: new Set(),
     failedOpens: 0,

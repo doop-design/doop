@@ -21,18 +21,27 @@ type SectionPreview = { pageId: string; frames: SectionFrameMove[]; cancel(): vo
 
 type HtmlDraft = { html: string; state: 'dirty' } | { state: 'saved' }
 
+export interface RestoredEditorSession {
+  references?: ReadonlyMap<string, MappedText>
+  history?: { undo: readonly HistoryEntry[]; redo: readonly HistoryEntry[] }
+}
+
 /** One visit to a canvas. Already submitted writes may finish after navigation,
  *  but they cannot publish into a later visit, even to the same canvas. */
-function createSession(canvasId?: string, userId?: string) {
+function createSession(canvasId?: string, userId?: string, restored?: RestoredEditorSession) {
   return {
     canvasId,
     views: new CanvasViews(canvasId, userId),
     /** Mounted frames still waiting for their first document, by mount time. */
     startingFrames: new Map<string, number>(),
     /** Frames as the server sent them, to save them without the instances an edit left alone. */
-    references: new Map<string, MappedText>(),
+    references: new Map<string, MappedText>(restored?.references),
     disposed: false,
-    history: { undo: [] as HistoryEntry[], redo: [] as HistoryEntry[], busy: false },
+    history: {
+      undo: [...(restored?.history?.undo ?? [])] as HistoryEntry[],
+      redo: [...(restored?.history?.redo ?? [])] as HistoryEntry[],
+      busy: false,
+    },
     saves: new Set<Promise<unknown>>(),
     htmlDrafts: createStore<Record<string, HtmlDraft>>(() => ({})),
     flags: new Map<string, FlagQueue>(),
@@ -97,9 +106,9 @@ export function editorSession(): EditorSession {
   return (current ??= createSession())
 }
 
-export function openEditorSession(canvasId: string, userId?: string): EditorSession {
+export function openEditorSession(canvasId: string, userId?: string, restored?: RestoredEditorSession): EditorSession {
   current?.dispose()
-  current = createSession(canvasId, userId)
+  current = createSession(canvasId, userId, restored)
   return current
 }
 

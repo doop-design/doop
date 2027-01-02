@@ -187,7 +187,11 @@ export interface State {
   pageBackgroundPreview: { canvasId: string; pageId: string; color: string } | null
   setPageBackgroundPreview: (preview: State['pageBackgroundPreview']) => void
   /** An omitted loadedPageIds preserves stale pages on rejoin. Deferred frames can still lack HTML. */
-  setCanvas(c: ClientCanvas | WireCanvas | null, loadedPageIds?: readonly string[], deferred?: boolean): void
+  setCanvas(
+    c: ClientCanvas | WireCanvas | null,
+    loadedPageIds?: readonly string[],
+    deferred?: boolean | readonly string[],
+  ): void
   setPageFrames(pageId: string, frames: Frame[]): void
   /** the room stopped keeping this page current here (`page:dropped`): read it again before it shows */
   setPageStale: (pageId: string) => void
@@ -484,17 +488,19 @@ export const useStore = create<State>((set, get) => ({
         /* the stage paints frames in array order: back to front */
         canvas: canvas && { ...canvas, frames: sortByStack(canvas.frames) },
         pendingFrames:
-          canvas && deferred
+          canvas && deferred === true
             ? Object.fromEntries(canvas.frames.map((f) => [f.id, true as const]))
-            : canvas && canvas.id === s.canvas?.id
-              ? Object.fromEntries(
-                  // A reconnect can switch from paged views to inline HTML.
-                  // Only metadata still waits for a document after that join.
-                  wire!.frames
-                    .filter((f) => s.pendingFrames[f.id] && (!loadedPageIds || f.html === undefined))
-                    .map((f) => [f.id, true as const]),
-                )
-              : {},
+            : canvas && typeof deferred !== 'boolean' && deferred !== undefined
+              ? Object.fromEntries(deferred.map((id) => [id, true as const]))
+              : canvas && canvas.id === s.canvas?.id
+                ? Object.fromEntries(
+                    // A reconnect can switch from paged views to inline HTML.
+                    // Only metadata still waits for a document after that join.
+                    wire!.frames
+                      .filter((f) => s.pendingFrames[f.id] && (!loadedPageIds || f.html === undefined))
+                      .map((f) => [f.id, true as const]),
+                  )
+                : {},
         ...(canvas?.id !== s.canvas?.id && {
           commentReplyDrafts: {},
           openCommentThreadId: null,
