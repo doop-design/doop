@@ -402,23 +402,22 @@ const CSS_OVERSIZED_MESSAGE = `This page's stylesheets are larger than Doop's ${
 const CSS_PRUNED_OVERSIZED_MESSAGE = `This page needs more than Doop's ${MAX_IMPORT_CSS_BYTES / 1_000_000} MB CSS import limit even after unused styles are removed`
 const CSS_UNREACHABLE_MESSAGE = 'The webpage HTML was captured, but one or more stylesheets could not be fully loaded'
 
-const URL_ATTRS = new Set(['src', 'href', 'poster', 'data-src', 'xlink:href'])
+const URL_ATTRS = new Set(['src', 'href', 'poster', 'data-src', 'xlink:href', 'background'])
 const SRCSET_ATTRS = new Set(['srcset', 'imagesrcset', 'data-srcset'])
 
-function shouldKeepUrl(raw: string): boolean {
+function shouldKeepUrl(raw: string, preserveDoopAssets = false): boolean {
   const value = raw.trim()
   return (
     !value ||
     value.startsWith('#') ||
-    value.startsWith('//') ||
-    value.startsWith('/a/') ||
+    (preserveDoopAssets && value.startsWith('/a/')) ||
     /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value)
   )
 }
 
-function resolveExternalUrl(raw: string, base: URL): string {
+function resolveExternalUrl(raw: string, base: URL, preserveDoopAssets = false): string {
   const trimmed = raw.trim()
-  if (shouldKeepUrl(trimmed)) return raw
+  if (shouldKeepUrl(trimmed, preserveDoopAssets)) return raw
   try {
     const resolved = new URL(trimmed, base)
     return resolved.protocol === 'http:' || resolved.protocol === 'https:' ? resolved.href : raw
@@ -427,19 +426,77 @@ function resolveExternalUrl(raw: string, base: URL): string {
   }
 }
 
-function absolutizeCssUrls(css: string, base: URL): string {
-  return css.replace(
+function absolutizeImageSets(css: string, base: URL, preserveDoopAssets: boolean): string {
+  const imageSetRe = /(?<![a-zA-Z0-9_-])(?:-webkit-)?image-set\s*\(/gi
+  let out = ''
+  let cursor = 0
+  for (let match = imageSetRe.exec(css); match; match = imageSetRe.exec(css)) {
+    const openEnd = match.index + match[0].length
+    out += css.slice(cursor, openEnd)
+    let i = openEnd
+    let depth = 0
+    let closed = false
+    while (i < css.length) {
+      const ch = css[i]!
+      if (ch === '"' || ch === "'") {
+        const start = i
+        i++
+        while (i < css.length) {
+          if (css[i] === '\\') {
+            i += 2
+            continue
+          }
+          if (css[i] === ch) break
+          i++
+        }
+        if (i >= css.length) {
+          out += css.slice(start)
+          return out
+        }
+        const inner = css.slice(start + 1, i)
+        if (depth === 0) {
+          const resolved = resolveExternalUrl(inner, base, preserveDoopAssets)
+          out += resolved === inner ? css.slice(start, i + 1) : `${ch}${resolved}${ch}`
+        } else {
+          out += css.slice(start, i + 1)
+        }
+        i++
+        continue
+      }
+      if (ch === '(') depth++
+      else if (ch === ')') {
+        if (depth === 0) {
+          out += ')'
+          i++
+          closed = true
+          break
+        }
+        depth--
+      }
+      out += ch
+      i++
+    }
+    if (!closed) return out
+    cursor = i
+    imageSetRe.lastIndex = cursor
+  }
+  return out + css.slice(cursor)
+}
+
+function absolutizeCssUrls(css: string, base: URL, preserveDoopAssets = false): string {
+  const withUrls = css.replace(
     /url\(\s*(?:'([^']*)'|"([^"]*)"|([^\s'")]+))\s*\)/gi,
     (all: string, sq: string | undefined, dq: string | undefined, uq: string | undefined) => {
       const quote = sq !== undefined ? "'" : dq !== undefined ? '"' : ''
       const value = sq ?? dq ?? uq ?? ''
-      const resolved = resolveExternalUrl(value, base)
+      const resolved = resolveExternalUrl(value, base, preserveDoopAssets)
       return resolved === value ? all : `url(${quote}${resolved}${quote})`
     },
   )
+  return absolutizeImageSets(withUrls, base, preserveDoopAssets)
 }
 
-function absolutizeSrcset(raw: string, base: URL): string {
+function absolutizeSrcset(raw: string, base: URL, preserveDoopAssets = false): string {
   const candidates: string[] = []
   let i = 0
   while (i < raw.length) {
@@ -450,7 +507,7 @@ function absolutizeSrcset(raw: string, base: URL): string {
     let url = raw.slice(urlStart, i)
     if (url.endsWith(',')) {
       url = url.replace(/,+$/, '')
-      if (url) candidates.push(resolveExternalUrl(url, base))
+      if (url) candidates.push(resolveExternalUrl(url, base, preserveDoopAssets))
       continue
     }
     while (i < raw.length && /\s/.test(raw[i]!)) i++
@@ -465,7 +522,7 @@ function absolutizeSrcset(raw: string, base: URL): string {
     }
     const descriptor = raw.slice(descStart, i).trim()
     if (i < raw.length && raw[i] === ',') i++
-    const resolved = resolveExternalUrl(url, base)
+    const resolved = resolveExternalUrl(url, base, preserveDoopAssets)
     candidates.push(descriptor ? `${resolved} ${descriptor}` : resolved)
   }
   return candidates.join(', ')
@@ -479,9 +536,11 @@ function escapeAttrQuote(value: string, quote: string): string {
 }
 
 /** Strip `<base>` tags and absolutize external relative URLs in HTML attributes,
- *  srcsets, `<style>` blocks, and inline styles while keeping Doop `/a/...`
- *  asset URLs root-relative for archive portability. */
-export function absolutizeSnapshotUrls(html: string, baseUrl: string): string {
+ *  srcsets, `<style>` blocks, and inline styles. Keeps `/a/...` root-relative
+ *  only when `preserveDoopAssets` is true; fresh web captures default to false
+ *  so foreign `/a/...` paths resolve to the source origin. */
+export function absolutizeSnapshotUrls(html: string, baseUrl: string, opts?: { preserveDoopAssets?: boolean }): string {
+  const preserveDoopAssets = opts?.preserveDoopAssets ?? false
   const base = new URL(baseUrl)
   const withoutBase = html.replace(/<base\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, '')
   return withoutBase.replace(
@@ -495,7 +554,8 @@ export function absolutizeSnapshotUrls(html: string, baseUrl: string): string {
       openTag: string | undefined,
     ) => {
       if (comment) return match
-      if (styleOpen !== undefined) return `${styleOpen}${absolutizeCssUrls(styleBody ?? '', base)}${styleClose ?? ''}`
+      if (styleOpen !== undefined)
+        return `${styleOpen}${absolutizeCssUrls(styleBody ?? '', base, preserveDoopAssets)}${styleClose ?? ''}`
       if (!openTag) return match
       return openTag.replace(
         /(\s)([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g,
@@ -512,17 +572,17 @@ export function absolutizeSnapshotUrls(html: string, baseUrl: string): string {
           const raw = dq ?? sq ?? uq ?? ''
           if (URL_ATTRS.has(lower)) {
             const decoded = decodeEntities(raw)
-            const resolved = resolveExternalUrl(decoded, base)
+            const resolved = resolveExternalUrl(decoded, base, preserveDoopAssets)
             return resolved === decoded ? attrMatch : `${ws}${name}=${quote}${escapeAttrQuote(resolved, quote)}${quote}`
           }
           if (SRCSET_ATTRS.has(lower)) {
             const decoded = decodeEntities(raw)
-            const resolved = absolutizeSrcset(decoded, base)
+            const resolved = absolutizeSrcset(decoded, base, preserveDoopAssets)
             return resolved === decoded ? attrMatch : `${ws}${name}=${quote}${escapeAttrQuote(resolved, quote)}${quote}`
           }
           if (lower === 'style' && quote) {
             const decoded = decodeEntities(raw)
-            const resolved = absolutizeCssUrls(decoded, base)
+            const resolved = absolutizeCssUrls(decoded, base, preserveDoopAssets)
             return resolved === decoded ? attrMatch : `${ws}${name}=${quote}${escapeAttrQuote(resolved, quote)}${quote}`
           }
           return attrMatch
