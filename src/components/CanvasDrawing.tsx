@@ -20,7 +20,9 @@ import { printSnapGuides } from '../lib/printGuides'
 import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
+import { landDrawing } from '../lib/landings'
 import { usePaper } from '../lib/paper'
+import { CanvasLandings } from './LandingDrawings'
 import { Textarea } from './ui/textarea'
 import {
   defaultDrawing,
@@ -29,13 +31,14 @@ import {
   nearestPathAnchor,
   pathData,
   pathDrawing,
-  saveDrawing,
   DRAWING_FILL,
   drawingInk,
   type Drawing,
   type DrawingTarget,
   type Point,
 } from '../lib/drawing'
+
+type Verdict = { html: string; verdict: ReturnType<typeof htmlVerdict> }
 
 interface Draft {
   drawing: Drawing
@@ -45,7 +48,7 @@ interface Draft {
   wrap?: boolean
   /* the shape checks a frame drag asks on every move, cached by frame html
      for the gesture so a move only redoes the cheap geometry */
-  verdicts?: Map<string, { html: string; verdict: ReturnType<typeof htmlVerdict> }>
+  verdicts?: Map<string, Verdict>
 }
 
 /** Stage owns the pointer capture, including presses over a frame's shield.
@@ -82,7 +85,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       cancel()
       useStore.getState().setTool('select')
       if (drawing.tool === 'text' && !drawing.text?.trim()) return
-      void saveDrawing(drawing, current.target, { wrap: current.wrap })
+      landDrawing(drawing, current.target, current.wrap)
     },
     [cancel],
   )
@@ -322,7 +325,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const cues = useMemo(() => {
     const d = draft?.drawing
     if (!draft || !d || d.tool !== 'frame' || draft.wrap !== undefined) return null
-    const verdicts = draft.verdicts ?? new Map()
+    const verdicts = draft.verdicts ?? new Map<string, Verdict>()
     const probe = (frame: Frame) => {
       /* the html reads are cached for the gesture; the comment check runs
          fresh over them — a comment left mid-drag still keeps the shape out */
@@ -333,14 +336,17 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     }
     return shapesInside(currentPageCanvas()?.frames ?? [], d, draft.target.pageId, probe).shapes
   }, [draft])
-  const preview = draft && (
+  const preview = (
     <>
-      <DrawingPreview
-        draft={draft}
-        hover={hover}
-        onText={(text, height) => setDraft({ ...draft, drawing: { ...draft.drawing, text, height } })}
-        onFinish={() => finish()}
-      />
+      <CanvasLandings />
+      {draft && (
+        <DrawingPreview
+          draft={draft}
+          hover={hover}
+          onText={(text, height) => setDraft({ ...draft, drawing: { ...draft.drawing, text, height } })}
+          onFinish={() => finish()}
+        />
+      )}
       {cues?.map((f) => (
         <div
           key={f.id}

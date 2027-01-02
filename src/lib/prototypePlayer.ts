@@ -59,13 +59,21 @@ export function transitionFrames(kind: ProtoTransition, back: boolean): Transiti
 export function sanitizeInteraction(raw: unknown): Interaction | null {
   if (!raw || typeof raw !== 'object') return null
   const i = raw as Partial<Interaction>
-  const o: Partial<Record<keyof OverlaySettings, unknown>> =
-    i.overlay && typeof i.overlay === 'object' ? (i.overlay as Partial<Record<keyof OverlaySettings, unknown>>) : {}
+  if (
+    i.section !== undefined &&
+    (i.action !== 'navigate' ||
+      i.target !== undefined ||
+      !i.section ||
+      typeof i.section.pageId !== 'string' ||
+      typeof i.section.sectionId !== 'string')
+  )
+    return null
+  const o: Partial<Record<keyof OverlaySettings, unknown>> = i.overlay && typeof i.overlay === 'object' ? i.overlay : {}
   const flag = (v: unknown) => (typeof v === 'boolean' ? String(v) : null)
   try {
     const [parsed] = parseInteractions({
       on: triggerString({ trigger: i.trigger ?? 'click', delay: i.delay, key: i.key }),
-      action: actionString({ action: i.action ?? 'back', target: i.target }),
+      action: actionString({ action: i.action ?? 'back', target: i.target, section: i.section }),
       transition: typeof i.transition === 'string' ? i.transition : null,
       duration: typeof i.duration === 'number' ? String(i.duration) : null,
       position: typeof o.position === 'string' ? o.position : null,
@@ -181,9 +189,8 @@ export interface StageLayout extends ScreenLayout {
   scrolls: boolean
 }
 
-/* Use the design's proportions so a window resize cannot switch modes.
-   A 20:9 phone still fits whole. Taller pages scroll if they need to. */
-const LONG_PAGE_ASPECT = 20 / 9
+const DESKTOP_FRAME_WIDTH = 1024
+const TALL_PHONE_ASPECT = 20 / 9
 
 /** `scrollbar`: the width a vertical scrollbar takes from a scrolling
  *  stage, so a long page fitted to the width leaves it room. */
@@ -205,7 +212,8 @@ export function screenLayout(
     case 'fill':
       return { ...size, scale: Math.max(viewport.w / frame.width, viewport.h / frame.height), scrolls: false }
     case 'auto': {
-      if (frame.height / frame.width > LONG_PAGE_ASPECT) {
+      const maxScreenAspect = frame.width >= DESKTOP_FRAME_WIDTH ? 1 : TALL_PHONE_ASPECT
+      if (frame.height / frame.width > maxScreenAspect) {
         const widthScale = Math.min(1, viewport.w / frame.width)
         if (frame.height * widthScale > viewport.h) {
           const available = Math.max(1, viewport.w - scrollbar)

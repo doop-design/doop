@@ -1,12 +1,12 @@
-import { signalsEnabled } from '../glassray.ts'
-import { inspectInstances } from '../../canvas/components/instanceInspection.ts'
+import { frameHtmlParameters } from '../frameHtmlRead.ts'
 import { MAX_DECISION_CHARS } from '../../../shared/designDecisions.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { FIT_ON } from '../frameFit.ts'
 import { CHUNK_HINT, DOCUMENT_HINT, LARGE_FRAME_HINT } from './frameHtml.ts'
 import * as imageGen from '../imageGen.ts'
 import { frameListParameters } from '../residentFrames.ts'
-import { COMPOSE_CHECK } from '../guide.ts'
+import { COMPOSE_CHECK, GET_PROTOTYPE_DESCRIPTION } from '../guide.ts'
+import { sectionToolDescriptions } from '../sectionToolShapes.ts'
 import {
   frameScreenshotParameters,
   replacedVersion,
@@ -150,6 +150,12 @@ const SHARED_PARAMETERS = {
   set_canvas_pages: residentParameters(TOOL_SHAPES.set_canvas_pages, {
     describe: { expectedPages: 'The ordered pages as you last saw them' },
   }),
+  list_sections: residentParameters(TOOL_SHAPES.list_sections, { extend: { canvas_id: OTHER_CANVAS } }),
+  get_section_handoff: residentParameters(TOOL_SHAPES.get_section_handoff, { extend: { canvas_id: OTHER_CANVAS } }),
+  set_section_handoff: residentParameters(TOOL_SHAPES.set_section_handoff),
+  create_section: residentParameters(TOOL_SHAPES.create_section),
+  update_section: residentParameters(TOOL_SHAPES.update_section),
+  delete_section: residentParameters(TOOL_SHAPES.delete_section),
   get_prototype: residentParameters(TOOL_SHAPES.get_prototype),
   set_prototype_start: residentParameters(TOOL_SHAPES.set_prototype_start, {
     describe: { pageId: "The page; defaults to the start frame's page (the first page when clearing)" },
@@ -216,20 +222,7 @@ const TOOLS: Anthropic.Tool[] = [
     name: 'get_frame_html',
     description:
       "Read a bounded portion of a frame's source HTML before a targeted edit. Use query to retrieve small snippets around matching text, or offset/limit to page through source. For full visual redesigns, prefer inspect_frame plus screenshots and replace the target with compact standalone HTML. It also reads a frame on another canvas the person you work for can view.",
-    input_schema: {
-      type: 'object',
-      properties: {
-        frame_id: { type: 'string' },
-        inspect_instances: z.toJSONSchema(inspectInstances, { target: 'draft-7', io: 'input' }),
-        query: {
-          type: 'string',
-          description: 'Optional literal text to find in the HTML; returns bounded context around up to five matches',
-        },
-        offset: { type: 'number', description: 'Character offset for a bounded source read; defaults to 0' },
-        limit: { type: 'number', description: 'Characters to return; defaults to 20000 and is capped at 30000' },
-      },
-      required: ['frame_id'],
-    },
+    input_schema: jsonSchemaOf(frameHtmlParameters),
   },
   {
     name: 'edit_frame_html',
@@ -328,7 +321,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'save_decision',
-    description: `Record a design decision and why it was made, in the canvas Memory, so humans and later agents know what was committed to and the reason: a direction you chose (the exemplar you followed, the mood, the accent) or a change you made at someone's request (colors changed, corners rounded). A decision is the why, not a store for values: the palette, fonts and scale live in tokens (create_tokens, set_tokens). Save one decision and its rationale per call, at most ${MAX_DECISION_CHARS} characters, split by topic. Design taste only, never one-off content edits.`,
+    description: `Record a design decision and why it was made, in the canvas Memory, so people can look up what was committed to and the reason: a direction you chose (the exemplar you followed, the mood, the accent) or a change you made at someone's request (colors changed, corners rounded). A decision is the why, not a store for values: the palette, fonts and scale live in tokens (create_tokens, set_tokens). Save one decision and its rationale per call, at most ${MAX_DECISION_CHARS} characters, split by topic. Design taste only, never one-off content edits.`,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.save_decision),
   },
   {
@@ -435,13 +428,26 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'set_canvas_pages',
     description:
-      'Rename, reorder or delete pages by sending the complete ordered page list. expectedPages is the list as you last saw it (get_canvas or the last page tool result); if a collaborator changed it since, the call is refused with the current list. A page that still holds frames cannot be deleted: move its frames with update_frame first. To add a page, use create_canvas_page.',
+      'Rename, reorder or delete pages by sending the complete ordered page list. expectedPages is the list as you last saw it (get_canvas or the last page tool result); if a collaborator changed it since, the call is refused with the current list. Before deleting a page, move its frames with update_frame and remove its sections with delete_section. To add a page, use create_canvas_page.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_canvas_pages),
   },
+  ...(
+    [
+      'list_sections',
+      'get_section_handoff',
+      'set_section_handoff',
+      'create_section',
+      'update_section',
+      'delete_section',
+    ] as const
+  ).map((name) => ({
+    name,
+    description: sectionToolDescriptions[name],
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS[name]),
+  })),
   {
     name: 'get_prototype',
-    description:
-      'List the clickable-prototype wiring of this canvas: each page with its prototype_url and flow start frame, and every interaction (data-doop-on / data-doop-action attributes in frame HTML) with its trigger, action and target. Interactions whose target frame does not exist carry a problem; fix them with edit_frame_html. Call it after wiring a flow.',
+    description: GET_PROTOTYPE_DESCRIPTION,
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_prototype),
   },
   {
@@ -459,7 +465,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'screenshot_frame',
     description:
-      'Render a frame and SEE it as an image. Call this after every visual change to verify the feedback is actually addressed. It also shows a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).',
+      'Render a frame and SEE it as an image. Call this after every visual change to a frame to verify the feedback is actually addressed. It also shows a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).',
     input_schema: jsonSchemaOf(frameScreenshotParameters),
   },
   {
@@ -506,20 +512,6 @@ TOOLS.push({
   input_schema: jsonSchemaOf(SCREENSHOT_COMPONENT_PARAMETERS),
 })
 
-if (signalsEnabled())
-  TOOLS.push({
-    name: 'mark_correction',
-    description:
-      'Say that a piece of the human feedback in your kickoff is a correction: the person says the earlier work is wrong, misses something they had asked for, or is not what they wanted. Pass its number from the list. Do not call it for a request for something new or more ("now add a footer"), and call it before you start on the feedback.',
-    input_schema: {
-      type: 'object',
-      properties: {
-        feedback: { type: 'number', description: 'The number of the feedback in the kickoff list, starting at 1' },
-      },
-      required: ['feedback'],
-    },
-  })
-
 const POSTHOG_TOOLS = new Set(['list_posthog_pages', 'get_page_insights'])
 
 export function toolsForRun(postHogConnected: boolean, allowNoChange: boolean) {
@@ -536,6 +528,7 @@ const TOOL_PARAMETERS = new Map<string, z.ZodObject>(
     ...Object.entries(SHARED_PARAMETERS),
     ['list_frames', frameListParameters] as const,
     ['get_frame_images', frameImageParameters] as const,
+    ['get_frame_html', frameHtmlParameters] as const,
     ['screenshot_frame', frameScreenshotParameters] as const,
     ...COMPONENT_TOOLS.map((tool) => [tool.name, residentParameters(tool.shape)] as const),
     ['screenshot_component', SCREENSHOT_COMPONENT_PARAMETERS] as const,
@@ -557,11 +550,6 @@ const OLD_SPELLINGS: Partial<Record<string, Record<string, string>>> = {
   set_prototype_start: { page_id: 'pageId' },
 }
 
-/**
- * A call's input checked against the parameters its model was shown, as an MCP call is before its handler runs:
- * refused with what is wrong, or handed on as the check made it (text trimmed, defaults filled in). An optional
- * parameter given as null counts as not given, as the handlers read it before they were checked.
- */
 export function checkedInput(
   name: string,
   input: unknown,

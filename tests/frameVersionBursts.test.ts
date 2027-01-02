@@ -4,12 +4,12 @@ import { AGENT_VERSION_MS } from '../server/canvas/actions.ts'
 import { store } from '../server/canvas/store.ts'
 import type { Canvas } from '../shared/types.ts'
 import { filedVersions } from './support/persistStandIn.ts'
+import { streamChunk } from './support/streamChunk.ts'
 
 /* The burst rules live in the action layer; persistence is mocked so the
  * test can read which states were filed, in order. */
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 vi.mock('../server/agents/resident.ts', () => ({ onFeedback: () => {} }))
-vi.mock('../server/canvas/distill.ts', () => ({ onDecision: () => {} }))
 
 const CANVAS: Canvas = { id: 'c1', name: 'Bursts', ownerId: 'owner-1', createdAt: 0, updatedAt: 0, frames: [] }
 
@@ -71,13 +71,13 @@ describe('frame history bursts', () => {
       expect(filed()).toEqual([doc('<h1>One</h1>'), doc('<h1>One!!</h1>')])
     })
 
-    it('makes an edit after a stream undoable, and files no chunk of the stream itself', () => {
+    it('makes an edit after a stream undoable, and files no chunk of the stream itself', async () => {
       const frame = actions.createFrame(CANVAS.id, { name: 'hero' }, agent)!
-      actions.appendFrameHtml(frame.id, `<!doctype html><html><head>${STYLE}</head><body>`, agent, { start: true })
+      await streamChunk(frame.id, `<!doctype html><html><head>${STYLE}</head><body>`, agent, { start: true })
       now += 40_000
-      actions.appendFrameHtml(frame.id, '<h1>Streamed</h1>', agent)
+      await streamChunk(frame.id, '<h1>Streamed</h1>', agent)
       now += 40_000
-      actions.appendFrameHtml(frame.id, '</body></html>', agent, { done: true })
+      await streamChunk(frame.id, '</body></html>', agent, { done: true })
       expect(filed()).toEqual([])
       const streamed = store.getFrame(frame.id)!.html
       now += 60_000

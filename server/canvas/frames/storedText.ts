@@ -1,4 +1,4 @@
-import { placedCounts } from '../../../shared/componentCommands.ts'
+import { placedCounts, referenceNames } from '../../../shared/componentCommands.ts'
 import { USE_TAG, type ComponentDef } from '../../../shared/components.ts'
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
 import type { Frame } from '../../../shared/types.ts'
@@ -6,6 +6,7 @@ import { styleIn } from './authoredCss.ts'
 import { htmlKey, htmlLoaded, residentSource } from './frameHtml.ts'
 import { standingMap } from './frameMaps.ts'
 import { recordUndo } from '../../db/writes/journal.ts'
+import { importedFromIn } from './importMarker.ts'
 import { syncMarkerIn } from './syncMarker.ts'
 import { runOperation } from '../workBudget.ts'
 
@@ -20,17 +21,40 @@ export interface FrameOutline {
   length: number
   /** instances placed, by component id (`placedCounts`) */
   placed: ReadonlyMap<string, number>
+  /** Every reference names an ID already recorded among the placements. */
+  verified?: boolean
   colors: readonly string[]
   fonts: readonly string[]
   /** `<sync key id>/<page>` (server/canvas/frames/syncMarker.ts) */
   syncMarker?: string
+  /** where it was imported from (server/canvas/frames/importMarker.ts), '' if it was not; missing where its row was
+   *  last written by a release that did not say */
+  importedFrom?: string
 }
 
 /** More values than this describe no style, and a row is no place for them. */
 const MAX_VALUES = 256
 
+// Names, lost uses and previously expanded markup can resolve differently when
+// another component appears. Their saved counts alone cannot exclude a frame.
+function verifiedPlacements(text: string, placed: ReadonlyMap<string, number>, refs = referenceNames(text)) {
+  if (text.includes(DOOP_ATTR.lostUse) || text.includes(DOOP_ATTR.instance)) return false
+  if (/<doop-use\b(?![^>]*\scomponent="[^"]+")/i.test(text)) return false
+  for (const ref of refs.keys()) if (!placed.has(ref)) return false
+  return true
+}
+
 export function outlineIn(text: string, defs: readonly ComponentDef[]): FrameOutline {
-  return { length: lengthOf(text), placed: placedCounts(text, defs), ...ownStyle(text), syncMarker: syncMarkerIn(text) }
+  const refs = referenceNames(text)
+  const placed = placedCounts(text, defs, refs)
+  return {
+    length: lengthOf(text),
+    placed,
+    verified: verifiedPlacements(text, placed, refs),
+    ...ownStyle(text),
+    syncMarker: syncMarkerIn(text),
+    importedFrom: importedFromIn(text),
+  }
 }
 
 const lengthOf = (text: string) => (text.trim() ? text.length : 0)
@@ -93,7 +117,8 @@ export function outlineToFile(
 ): FrameOutline | undefined {
   const filed = filedOutline(frame)
   /* the same HTML is stored as other text once one of its components is deleted */
-  if (filed?.length === lengthOf(text)) return filed
+  if (filed?.verified && filed.length === lengthOf(text))
+    return { ...filed, importedFrom: filed.importedFrom ?? importedFromIn(text) }
   if (!defs && NAMES_COMPONENT.test(text)) return undefined
   try {
     /* its own work: the edit that caused the save has been answered (db/writes/restingHtml.ts `atRest`) */
@@ -120,8 +145,11 @@ export function keepOutline(frame: Frame, outline: FrameOutline) {
 /** A frame was read from storage: how long its text is there, which memory may not hold. */
 export function noteStoredLength(frame: Frame, stored: string) {
   const entry = knownOf(frame)
-  if (entry) entry.length ??= lengthOf(stored)
-  else known.set(frame, { ...stampOf(frame), length: lengthOf(stored) })
+  if (entry) {
+    entry.length ??= lengthOf(stored)
+    if (entry.filed && !entry.filed.verified && entry.filed.length === lengthOf(stored) && describedStill(frame))
+      entry.filed.verified = verifiedPlacements(stored, entry.filed.placed)
+  } else known.set(frame, { ...stampOf(frame), length: lengthOf(stored) })
 }
 
 /** Can a list ask anything of the frame: is it as its row says, or its text here to read? */
@@ -138,7 +166,7 @@ const textOf = (frame: Frame): string => standingMap(frame)?.source ?? residentS
 export const holdsMain = (frame: Frame, componentId: string): boolean =>
   textOf(frame).includes(`${DOOP_ATTR.component}="${componentId}"`)
 
-function part<K extends 'length' | 'placed' | 'colors' | 'fonts'>(
+function part<K extends 'length' | 'placed' | 'colors' | 'fonts' | 'importedFrom'>(
   frame: Frame,
   name: K,
   read: (text: string) => NonNullable<Known[K]>,
@@ -174,3 +202,11 @@ export function frameSyncMarker(frame: Frame): string | undefined {
   if (entry?.syncMarker !== undefined) return entry.syncMarker ?? undefined
   return syncMarkerIn(textOf(frame))
 }
+
+/** Where the frame was imported from, '' if it was not. Asked of every frame of a canvas, so it never reads `html`,
+ *  which would write out each large frame of components on the way. */
+export const frameImportedFrom = (frame: Frame): string => part(frame, 'importedFrom', importedFromIn)
+
+/** Can `frameImportedFrom` answer: does the frame's row say, or is its text here to read? */
+export const importedFromKnown = (frame: Frame): boolean =>
+  htmlLoaded(frame) || knownOf(frame)?.importedFrom !== undefined

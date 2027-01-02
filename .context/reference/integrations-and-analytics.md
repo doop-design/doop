@@ -162,21 +162,23 @@ Events, payloads, signature check and private addresses are in [docs/webhooks.md
 - Where events come from: `server/canvas/events.ts` is an in-process bus for what happens after a change is stored. The
   canvas actions emit once per change when their operation commits, so REST and MCP both fire it, and the listeners
   (webhooks, [comment email](comments.md#comment-email), [image descriptions](fonts-and-assets.md#image-descriptions))
-  are connected in `server/wiring.ts`; one that throws is logged and skipped. Only board cards count as agent tasks here
-  (`completeCard`, `failCard`): status tasks opening and closing are narration, not outcomes.
-- Registry (table `webhooks`): read into memory at boot, and every settings change writes the row before memory changes.
-  Creates for one account run one at a time, so the cap holds under concurrent requests. The signing secret is sealed at
-  rest (`sealedText`) and leaves the server only on create and rotate.
+  are connected in `server/wiring.ts`; one that throws is logged and skipped. Only cards count as agent tasks here
+  (`advanceCard`, `failCard`): status tasks opening and closing are narration, not outcomes.
+- Hooks are rows of the table `webhooks`, read when a list, an event or a retry asks for them. A change Postgres refuses
+  answers 503 `not_saved`. Creates for one account wait for each other (an advisory lock), so the cap holds under
+  concurrent requests. The signing secret is sealed at rest (`sealedText`) and leaves the server only on create and
+  rotate.
 - Delivery: each enabled hook subscribed to the event, on its canvas or account-wide, whose owner has durable access
   gets one POST with a 10 s timeout; the answer's body is never read. Access and the hook's state are read again right
   before every attempt, so a revoked member's endpoint never gets a payload queued before the revoke. Retries
   (`RETRY_DELAYS_MS`: 10 s, 1 min, 5 min) live in memory and are then dropped. There is no durable queue by design:
   hooks are for real time, and a receiver that is down for hours is the receiver's to fix.
-- Health (`last_status`, `last_at`, `last_error`, `failures`) is kept on the row. Overlapping attempts count in the
-  order they started, so a late failure cannot overwrite a newer success. `DISABLE_AFTER_FAILURES` (100) failures in a
-  row pause the hook with the reason in `last_error`, and switching it back on resets the count.
-- Addresses are screened by syntax and by DNS lookup, when saved and before every attempt, and redirects are not
-  followed, so a public URL cannot bounce the request inward.
+- Health (`last_status`, `last_at`, `last_error`, `failures`) is kept on the row. `last_at` is when the attempt started,
+  and an older attempt changes nothing, so a late failure cannot overwrite a newer success. `DISABLE_AFTER_FAILURES`
+  (100) failures in a row pause the hook with the reason in `last_error`, and switching it back on resets the count.
+- Addresses are screened by syntax and by DNS lookup, when saved and before every attempt (`server/lib/publicUrl.ts`).
+  An attempt looks the name up once, connects to the addresses it checked and follows no redirect, so a public URL
+  cannot bounce the request inward. `WEBHOOK_ALLOW_PRIVATE_URLS` lifts the check.
 - Routes: `/api/webhooks` (list, create), `/api/webhooks/:id` (`PATCH` with `url`, `events` or `enabled`, `DELETE`),
   `/api/webhooks/:id/rotate` and `/api/webhooks/:id/test`, which sends a `ping` and answers with its result. Bad input
   is an `InputError`, answered as a 400 with its message.
@@ -208,7 +210,7 @@ Events, payloads, signature check and private addresses are in [docs/webhooks.md
   control (aria-label, else text, else icon).
 - Error reports (`server/ops/errorReports.ts`, `src/lib/apiFailures.ts`, `shared/routePattern.ts`): unexpected
   failures go to PostHog as well as to stdout. With no PostHog key both sides only log.
-  - Server: `reportError(error, { where, req?, userId?, canvasId?, status?, handled? })` writes one log line
+  - Server: `reportError(error, { where, req?, userId?, canvasId?, status?, handled?, mcp? })` writes one log line
     (`[error] <where> <METHOD> <route> user=<id> canvas=<id>` and the error) and sends PostHog error tracking an
     `$exception` event. `distinct_id` is the signed-in person's id, else `doop-server` (with
     `$process_person_profile: false`). Properties: `source` (`server`), `where` (a stable tag such as
@@ -216,7 +218,7 @@ Events, payloads, signature check and private addresses are in [docs/webhooks.md
     `/api/canvases/:id/pages/:pageId/duplicate`, never the query: the route laid over the end of the path
     asked for, since Express takes a mounted router's prefix and parameters back before the last error handler
     runs, with the mounts in front read by `routePattern`, as is a path no route matched), `canvas_id` when the path or the caller names
-    one, `status` (500 unless given), `handled` (false for `process.unhandled_rejection`),
+    one, `status` (defaults to 500 outside MCP), `handled` (false for `process.unhandled_rejection`),
     `occurrences_suppressed` (how many of the same error were held back since the last one sent), `$lib`
     (`doop-server`), `$exception_level` (`error`) and `$exception_list` (the error and up to three causes: `type`,
     `value` cut at 500 characters with a failed query's `params:` dropped, `mechanism`, and a `raw` stack of
@@ -231,12 +233,21 @@ Events, payloads, signature check and private addresses are in [docs/webhooks.md
   - `where` values: `route.unhandled` (the last error handler, `routeErrorAnswer` in `server/http/http.ts`: every
     `/api` route defined in `shared/api`, told apart by `route`), `process.unhandled_rejection`, `render` (frame
     images, screenshots, PDF export), `assets.read`, `backgrounds.read`, `billing.webhook`,
-    `billing.webhook_crashed`, `ingest`, `mcp.request`, `db.pool`, and for rows that were not stored
+    `billing.webhook_crashed`, `ingest`, `db.pool`, and for rows that were not stored
     `db.commit` (an operation's), `db.write`, `db.components.write_lost`, `access.write`, `billing.write` and, for a
     folder's or group's name, `folders.write` (`mustSave`), and `billing.seats_put_back`. An `/api` route with words
     of its own for people when it fails has them in its definition (`failure`) and no catch; other `console.error`
-    lines (a retry that will run again, a read that falls back, an agent run's failure, which the card and Glassray
-    carry) stay logs.
+    lines (a retry that will run again, a read that falls back, an agent run's failure shown on its card)
+    stay logs.
+  - MCP (`server/agents/mcp/diagnostics.ts`, `tests/mcpDiagnostics.test.ts`) adds `request_id`, `duration_ms`
+    and the tool name when known. The response's `X-Request-Id` comes from `X-Railway-Request-Id` or a UUID.
+    `mcp.request` covers an exception during setup or transport and `mcp.http` catches an otherwise unreported
+    5xx at response finish. `mcp.auth` covers a failed grant lookup. `mcp.load` and `mcp.tool` cover exceptions
+    loading the tool's targets and running its handler, even when the SDK answers HTTP 200. A handler that
+    catches a provider exception calls `reportCaughtToolError` before returning the agent's reply. Per-call
+    async context keeps concurrent failures separate and the reply carries no diagnostic data. Only HTTP failures
+    carry `status`. Error messages and causes can contain the edit, so the reports keep a fixed description
+    and source locations. Refusals, validation errors and premature disconnects stay in server logs.
   - Browser: the request helper (`reportedFetch` behind `req` in `src/lib/api.ts`) sends `api_request_failed`
     with `method`, `route` (the route's path in its definition, every value as `:id`:
     `/api/canvases/:id/pages/:id/duplicate`, `/api/agents/:id`; no query),
@@ -245,14 +256,33 @@ Events, payloads, signature check and private addresses are in [docs/webhooks.md
     the helper sends again itself), an aborted request or one made offline; the same method, route and status
     once a minute. The caller still gets the same `ApiError`. Render errors and uncaught errors are posthog-js's
     own `$exception` events (`captureCaughtError`, the exception autocapture).
+  - Edits that did not go through: `edit_failed`, every one, however often (`src/lib/editFailures.ts`; `posthog.ts` is
+    its sink). It covers what `api_request_failed` leaves out: a 4xx (`frame not found`, a conflict, a locked frame), an
+    edit the app refused before any request, and one nobody was told about. `what` could not be done, `reason` (the
+    server's words or the error's), `status` and `request` (`PATCH /api/frames/:id`) when the server refused it,
+    `canvas_id`, `frame_id`, `frame_here` (false for a save to a frame already deleted here) and `shown` (whether the
+    person was told). Names are quoted in `what` and `reason`, and everything from the first quote to the last is sent
+    as `“…”`; no frame HTML is sent. `what` is in the person's language, so group by `status`, `request` or `reason`.
+    An edit's failure is told with `tellEditFailed` (`src/lib/tellEditFailed.ts`: the notice and the report), never
+    `pushNotice`. An `error` comes with the `canvasId` the edit was made on, since another canvas can be open by then,
+    and for a person who has left pass `shown: false` rather than return before the report. `noteEditFailed` reports
+    what has no notice (a double-click on text in a frame with a script, a dropped undo step). `editFailures.test.ts`
+    fails for a `pushNotice` that shows a failed edit.
+  - Canvases that wait long for their live connection (`src/lib/connectionWait.ts`, followed by `src/lib/ws.ts`;
+    `posthog.ts` is its sink): `canvas_connection_stuck` once when the room has not answered 10 s after the canvas was
+    opened or its room was lost, and `canvas_connection_recovered` if it answers after that. A stuck one without a
+    recovered one was refused in the end, or the person left. Both carry `waited_ms`, `tries`, `tries_opened` (0:
+    nothing got through to the server, whose logs then show nothing either), `stage` (`connecting`, `joining`,
+    `between_tries`), `last_close_code`, `last_try_ms`, `guest`, `reconnect`, `visible` (a background tab runs its
+    timers late) and `canvas_id`. Nothing is sent while the browser knows it is offline.
   - `routePattern` (`shared/routePattern.ts`) reads a path against the routes `shared/api` defines and the list of
     the others in `shared/pathPattern.ts`, by position: a segment that is a fixed word at that place is kept,
     any other is `:id`, whatever it looks like (an agent or skill handle, a token or guideline name are ordinary
     words). A path that is on neither fails safe: only words the routes use are kept, so it reports its name as
     `:id`. A path without a definition, and a router mount, go in the list; `routePattern.fast.test.ts` reads the
     `/api/…` literals out of `src/` and the `.use('/…')` mounts out of `server/` and fails for one that is missing.
-  - Tests: `errorReports.test.ts`, `routePattern.fast.test.ts`, `apiFailures.test.ts`, the log and route cases in
-    `routeRejections.test.ts`.
+  - Tests: `errorReports.test.ts`, `routePattern.fast.test.ts`, `apiFailures.test.ts`, `editFailures.test.ts`,
+    `connectionWait.test.ts`, the log and route cases in `routeRejections.test.ts`.
 - Which client: web events carry posthog-js's `$os`; the desktop shell registers `desktop_app`,
   `desktop_app_platform` (`macos` / `windows` / `linux`) and `desktop_app_version` on every event
   (`src/lib/posthog.ts`); the iOS app sends its own through posthog-ios (`ios/Doop/Analytics.swift`,

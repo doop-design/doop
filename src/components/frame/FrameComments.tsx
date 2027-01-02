@@ -67,13 +67,12 @@ function FramePin({
 }) {
   const t = useT()
   const [root] = thread
-  /* ⇧C hides the pins (an open thread stays); the Comment tool shows them. A pin being dragged stays mounted: its
-     release listeners live on it */
-  const shown = useStore((s) => open || s.viewOptions.comments || s.tool === 'comment' || s.commentDrag?.id === root.id)
+  /* ⇧C hides the pins (an open thread stays). A pin being dragged stays mounted: its release listeners live on it */
+  const shown = useStore((s) => open || s.viewOptions.comments || s.commentDrag?.id === root.id)
   const selector = isElementComment(root) ? elementIdSelector(root.elementId) : null
   useEffect(() => (selector ? session.watch([selector]) : undefined), [session, selector])
   const box = useSessionState(session, (s) => (selector ? s.boxes[selector] : null))
-  const pos = selector ? elementCommentPosition(root, box?.rect) : root
+  const pos = selector ? elementCommentPosition(root, box && box.rect) : root
   if (!shown || pos?.x === undefined || pos.y === undefined) return null
   return (
     <CommentPin
@@ -89,7 +88,7 @@ function FramePin({
           api
             .replyComment(root.id, text, mentions)
             .then(() => posthog.capture('element_comment_replied'))
-            .catch((err) => {
+            .catch((err: unknown) => {
               /* the wall explains a hit limit; anything else
                            surfaces in the thread so the draft survives */
               if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
@@ -104,7 +103,7 @@ function FramePin({
           useStore.getState().setOpenCommentThread(null)
         }}
         onRetry={(id) =>
-          api.retryComment(id).catch((err) => {
+          api.retryComment(id).catch((err: unknown) => {
             if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
             else console.error(err)
           })
@@ -168,7 +167,7 @@ function ElementComposer({
               elementOrigin: { x: origin.x, y: origin.y },
             })
             .then(() => posthog.capture('element_comment_created'))
-            .catch((err) => {
+            .catch((err: unknown) => {
               /* an @mention past the free tier raises the wall */
               if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
               else useStore.getState().pushNotice(errorMessage(err, t('stage.commentFailed')))

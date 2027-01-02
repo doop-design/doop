@@ -9,7 +9,6 @@ import { MAX_ELEMENT_SELECTOR_CHARS, MAX_STAMPS_PER_WRITE } from '../../../share
 import { stampRequestOf, type FrameMetaOutcome } from '../../../shared/frameMetaCommands.ts'
 import type { Actor, Frame } from '../../../shared/types.ts'
 import { changeFrames } from '../frames/frameChange/change.ts'
-import { isLargeFrame } from '../frames/frameChange/size.ts'
 import { frameHoldsElement } from '../frames/frameElement.ts'
 import { loadedHtmlLength } from '../frames/frameHtml.ts'
 import { frameSnapshots } from '../frames/frameSnapshot.ts'
@@ -88,7 +87,7 @@ export async function ensureElementId(
     if (stamped && outcome.wrote) detached(() => tellFrame(stamped.frame, actor))
     return stamped
   }
-  if (streaming || !isLargeFrame(frame)) return run()
+  if (streaming) return run()
   return changeFrames<'stampElement', Promise<StampedFrame | undefined>>({
     canvasId,
     frameId,
@@ -142,8 +141,8 @@ export async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: str
       ? { x: Number(origin.x), y: Number(origin.y) }
       : undefined
   const placement = { ...(point ? { point } : {}), ...(elementOrigin ? { elementOrigin } : {}) }
-  const snippet = String(input.snippet ?? '').slice(0, 400)
-  const selector = String(input.selector ?? '').trim()
+  const snippet = typeof input.snippet === 'string' ? input.snippet.slice(0, 400) : ''
+  const selector = typeof input.selector === 'string' ? input.selector.trim() : ''
   const onElement = selector !== '' && selector !== FRAME_COMMENT_SELECTOR
   if (
     isElementId(input.elementId) &&
@@ -183,17 +182,7 @@ export function anchorFields(anchor: CommentAnchor): CommentPlace {
   return { snippet: '', pageId: anchor.pageId, x: anchor.x, y: anchor.y }
 }
 
-/** Comments anchored by a positional CSS path before element ids existed:
- *  stamp each element and keep the comment on it. Runs once after boot, frame
- *  by frame: every stamp for a frame is written and awaited before the
- *  comments naming those ids are, so a crash in between leaves selectors to
- *  retry, never a comment pointing at an id no frame carries. A path that no
- *  longer resolves spends its selector and leaves a lost anchor (frame and
- *  snippet, no pin): HTML only drifts further, so retrying it would not help.
- *  A malformed selector, a frame that will not parse or a failed write is
- *  logged and left for the next boot; one bad row never stops the others.
- *  The comments are displayed throughout; pins appear as the
- *  stamps land, with the frames broadcast to anyone already in the room. */
+/* Persist the stamped IDs before updating anchors so a crash leaves selectors that can be retried. */
 export async function backfillElementIds(
   legacy: persist.LegacyComment[],
 ): Promise<{ stamped: number; lost: number; failed: number }> {
@@ -288,7 +277,7 @@ export async function stampElementIds(
   const command = { type: 'stamp-element-ids' as const, frameId, selectors, ids, streaming }
   const how = { actor: resolveActor({ name: updatedBy, kind: 'user' }), kind: 'annotation' as const }
   const run = (stamps?: StampsMade) => runFrameDetails(canvasId, command, how, stamps)
-  if (streaming || !isLargeFrame(frame)) return run()
+  if (streaming) return run()
   return changeFrames<'stampElements', FrameMetaOutcome | undefined>({
     canvasId,
     frameId,

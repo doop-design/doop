@@ -6,6 +6,8 @@ export {
   createCanvasPage,
   setFlowStart,
   setPageBackground,
+  setSections,
+  saveSectionHandoff,
   setGuide,
   setPrintColors,
   deleteGuide,
@@ -24,15 +26,7 @@ export {
   markGuidelinesSeen,
   hasSeenGuidelines,
 } from './actions/guidelines.ts'
-export {
-  deleteDecision,
-  setDecisionCapture,
-  setDecisionSummary,
-  recordChatDecision,
-  addProposal,
-  resolveProposal,
-} from './actions/memory.ts'
-export { tasksInMemory, trimTaskLog, hydrateLogs, logsKeeper } from './actions/taskLog.ts'
+export { deleteDecision, setDecisionCapture, recordChatDecision } from './actions/memory.ts'
 export { pipelineOf, canvasRoster } from './actions/routing.ts'
 export {
   narrateAgent,
@@ -45,20 +39,9 @@ export {
   endAgentTasks,
 } from './actions/tasks.ts'
 export {
-  OWNER_FIRST_MS,
-  addTaskFeedback,
-  openFeedbackFor,
-  takeFeedbackFor,
-  takeResidentFeedbackFor,
-  failTaskFeedback,
-  completeTaskFeedback,
-  retryTaskFeedback,
-} from './actions/feedback.ts'
-export {
   MAX_CARD_CHARS,
   type RepoImportInput,
   isOutsideCard,
-  addQueuedCard,
   type CardSubmission,
   planSubmission,
   startSubmission,
@@ -71,10 +54,8 @@ export {
   handRepoCardsToDoop,
   takeQueuedCardsFor,
   advanceCard,
-  completeCard,
   failCard,
   stopCard,
-  retryCard,
 } from './actions/cards.ts'
 export { canvasesWithWaitingWork, type NextWork, workKey, pendingWorkAgents, nextWork } from './actions/work.ts'
 export {
@@ -135,7 +116,7 @@ export {
   carryLibraryTokens,
 } from './actions/components.ts'
 export { propagationPending, queuePropagation, propagateIntoFrame } from './actions/propagation.ts'
-export { adoptStreamWrite, settleStream, closeStream, appendFrameHtml } from './actions/streams.ts'
+export { adoptStreamWrite, closeStream } from './actions/streams.ts'
 export { adoptRestoredVersion, type RestoredFrame, restoreFrameVersion } from './actions/restore.ts'
 export { rerenderFromActor } from './actions/actorFrames.ts'
 export { createFrame, updateFrame } from './actions/frames.ts'

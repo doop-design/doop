@@ -1,3 +1,5 @@
+import { socketText } from '../server/lib/socketText.ts'
+import type { Frame } from '../shared/types'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { clientMessageSchema } from '../shared/roomSchemas.ts'
@@ -25,7 +27,7 @@ afterAll(() => server?.stop())
 type StoredFrame = { id: string; name: string; x: number; width: number; html: string; updatedAt: number }
 
 async function framesOnCanvas(): Promise<StoredFrame[]> {
-  return (await (await owner.get(`/api/canvases/${canvasId}`)).json()).frames
+  return (await (await owner.get(`/api/canvases/${canvasId}`)).json()).frames as Frame[]
 }
 
 describe('POST /api/canvases/:id/frames', () => {
@@ -156,7 +158,7 @@ class Room {
 
   private constructor(ws: WebSocket) {
     this.ws = ws
-    ws.on('message', (raw) => this.messages.push(JSON.parse(String(raw)) as RoomMessage))
+    ws.on('message', (raw) => this.messages.push(JSON.parse(socketText(raw)) as RoomMessage))
     ws.on('error', () => {})
   }
 

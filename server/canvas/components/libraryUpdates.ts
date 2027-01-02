@@ -7,32 +7,21 @@ import {
   libraryConsumers,
   requireLibraryPlan,
   requireLibraryPublisher,
+  waitingLibraryUpdates,
   type LibraryUpdateOptions,
 } from './componentActions.ts'
-import { isLibrary, LibraryAdoptError } from './componentLibrary.ts'
+import { isLibrary, LibraryAdoptError, originOf, snapshotClosure } from './componentLibrary.ts'
 import { detached, stand, transaction } from '../../db/writes/journal.ts'
+import { loadComponentFrames } from '../frames/frameOutlines.ts'
 import * as propagation from '../frames/propagation.ts'
 import { RetryLaterError } from '../../lib/retryLater.ts'
 import { store } from '../store.ts'
 import { WorkBudgetError } from '../workBudget.ts'
 
-/** Bring every canvas of the workspace that uses this library up to its latest
- *  publication, in one step. Publishing never does this: it is its own act, by someone
- *  who may edit each canvas it changes, and it reports canvas by canvas what it did.
- *  Each pull is the ordinary one (pullFromLibrary): history is filed, approved frames
- *  keep their sign-off and the canvas's room is told.
- *
- *  Each canvas's pull is a write of its own through the canvas write entry (`pull-library`),
- *  and an operation of its own, stored before the next begins, so a canvas that is done stays
- *  done. When a canvas's step (its load, its pull, the wait for its frames) is refused, runs out
- *  of work budget or is not stored after a pull was committed, the walk stops and the report says
- *  how far it got: that canvas as `failed`, the ones not reached that still use the library as
- *  `not_reached`. Before any pull was committed, or for anything that is not such a refusal
- *  (logged with its stack), the call fails as it always did.
- *
- *  Frame HTML is loaded per canvas (store.load), and a pull reads and rewrites the
- *  consumer's frames, so each consumer is loaded and held while it is worked on: one
- *  at a time, so a workspace of many canvases is never all in memory for this. */
+/**
+ * Pull one canvas at a time to bound memory and commit each before starting the next. A later refusal must
+ * preserve completed work and distinguish failed consumers from those never reached.
+ */
 export async function updateLibraryConsumers(
   libraryCanvasId: string,
   actor: Actor,
@@ -69,7 +58,8 @@ export async function updateLibraryConsumers(
   for (const [index, consumer] of waiting.entries()) {
     /* opened again before it is asked about: the walk can outlast the read that listed it, and
        the canvas leave memory meanwhile. Gone meanwhile: nothing to update */
-    if (!(await store.open(consumer.canvas_id))) continue
+    const openedCanvas = await store.open(consumer.canvas_id)
+    if (!openedCanvas) continue
     if (!(await options.canEdit(consumer.canvas_id))) {
       report.skipped.push(noEditAccess(consumer))
       continue
@@ -77,24 +67,19 @@ export async function updateLibraryConsumers(
     /* whether this canvas's own pull was committed before something failed */
     let landed = false
     try {
-      const canvas = await store.load(consumer.canvas_id)
+      const canvas = await loadConsumer(openedCanvas, library)
       /* deleted, or moved out of the workspace, while an earlier canvas was being read */
       if (!canvas) continue
       const release = store.hold(canvas.id)
       try {
-        /* an operation per canvas: the pull is stored and sent and its frames enter the queue
-           now, before the wait below (which would otherwise wait on a queue nothing has reached
-           yet), and a canvas that is done stays done if a later one fails */
+        /* Commit before advancing to the next consumer. */
         stand()
         const { update, refusal } = await detached(() =>
           transaction(() => runCanvasWrite(canvas.id, { type: 'pull-library', library: library.id, actor })),
         )
         committed = landed = true
         if (update) {
-          /* the pull only queued its frames (all of them: the canvas is loaded): wait here,
-             canvas held, for the ones it really changed. The wait blocks nothing (the queue
-             works a frame per tick), and keeps the canvases this walks through in memory one
-             at a time. */
+          /* Keep the canvas loaded until its queued work finishes. */
           const drained = (await propagation.whenCanvasIdle(canvas.id)).propagate
           report.canvases.push({
             ...update,
@@ -137,6 +122,33 @@ export async function updateLibraryConsumers(
     actions.broadcastLibrary(library, actor)
   }
   return report
+}
+
+// A pull follows published dependencies across library boundaries. A token from
+// any of them can restyle a frame that places none of their components.
+function pullTargets(canvas: Canvas, libraryId: string) {
+  const ids = new Set<string>()
+  for (const def of waitingLibraryUpdates(canvas)) {
+    if (def.source?.canvasId !== libraryId) continue
+    const origin = originOf(canvas, def)
+    if (!origin) return
+    for (const entry of snapshotClosure(origin)) {
+      if (store.tokensIfLoaded(entry.canvasId)?.length !== 0) return
+      ids.add(entry.id)
+    }
+  }
+  return ids
+}
+
+async function loadConsumer(canvas: Canvas, library: Canvas) {
+  const targets = store.canvasIfLoaded(canvas.id) === canvas && pullTargets(canvas, library.id)
+  if (targets) {
+    await loadComponentFrames(canvas, [...targets], 'write')
+    // The publication could have gained another dependency during the read.
+    const current = store.canvasIfLoaded(canvas.id) === canvas && pullTargets(canvas, library.id)
+    if (current && [...current].every((id) => targets.has(id))) return canvas
+  }
+  return store.load(canvas.id)
 }
 
 /** Why the walk stopped, in words fit for the person: a refusal's own message, a fixed one for

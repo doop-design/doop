@@ -1,15 +1,17 @@
+import { isRecord } from '../../shared/isRecord'
 import { editorSession } from './editorSession'
 import { trackSave } from './editorMutation'
 import type { Frame } from '../../shared/types'
 import { api } from './api'
 import { createFrameCopies, discardCopies, type FrameRequest } from './copiedFrames'
 import { useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 import { useCamera } from './camera'
 import { frameHtmlReady } from './pages'
 import { t } from './i18n'
 import { posthog } from './posthog'
 import { recordCreates, replaceFramesTracked } from './history'
-import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY as CLIP_KEY } from './clipboardKeys'
+import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY as CLIP_KEY, SECTION_CLIP_KEY } from './clipboardKeys'
 import { stageViewportSize } from './framePlacement'
 import { importSvgInBrowser, looksLikeSvg } from './svgImport'
 import { importPdf, isPdfFile } from './pdfImport'
@@ -45,6 +47,7 @@ export function copyFrames(frames: Frame[]): boolean {
   const clip = relativeFrames(frames)
   localStorage.setItem(CLIP_KEY, JSON.stringify(clip))
   localStorage.removeItem(ELEMENT_CLIP_KEY)
+  localStorage.removeItem(SECTION_CLIP_KEY)
   return true
 }
 
@@ -65,13 +68,28 @@ export function relativeFrames(frames: ClipFrame[]): FrameClip {
   }
 }
 
+export function isClipFrame(value: unknown): value is ClipFrame {
+  return (
+    isRecord(value) &&
+    typeof value.name === 'string' &&
+    typeof value.html === 'string' &&
+    [value.x, value.y, value.width, value.height].every(Number.isFinite) &&
+    (value.id === undefined || typeof value.id === 'string') &&
+    (value.rotation === undefined || Number.isFinite(value.rotation))
+  )
+}
+
 export function readFrameClip(): ClipFrame[] {
   const raw = localStorage.getItem(CLIP_KEY)
   if (!raw) return []
-  const parsed = JSON.parse(raw)
-  if (Array.isArray(parsed?.frames)) return parsed.frames
-  /* a clip written before multi-frame copy: one frame, no offset */
-  return parsed?.html === undefined ? [] : [{ ...parsed, x: 0, y: 0 }]
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isRecord(parsed)) return []
+    const frames: unknown[] = Array.isArray(parsed.frames) ? parsed.frames : [{ ...parsed, x: 0, y: 0 }]
+    return frames.every(isClipFrame) ? frames : []
+  } catch {
+    return []
+  }
 }
 
 export function hasFrameClip(): boolean {
@@ -317,6 +335,10 @@ export function hasIncoming({ images, vectors, pdfs, documents, markup }: Incomi
   return images.length > 0 || vectors.length > 0 || pdfs.length > 0 || !!documents?.length || !!markup
 }
 
+export function fileImportError(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : t('canvas.errImportFailed')
+}
+
 /** One frame to create, sized and named, with its markup ready. */
 type Prepared = { kind: 'image' | 'vector' | 'pdf' | 'document'; name: string; size: Slot; html: () => Promise<string> }
 
@@ -445,7 +467,7 @@ async function importIncoming(
     if (upload) throw upload.reason instanceof Error ? upload.reason : new Error(String(upload.reason))
     throw new Error('Couldn’t add the files.')
   }
-  if (error) useStore.getState().pushNotice(error)
+  if (error) tellEditFailed(error, { canvasId })
   return { landed, pdfPages, frameIds: created.map((frame) => frame.id) }
 }
 

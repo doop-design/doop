@@ -1,3 +1,4 @@
+import { expectText } from './support/expectText.ts'
 import { randomUUID, createHmac } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
@@ -22,7 +23,9 @@ import { onFeedback } from '../server/agents/resident.ts'
 import { pickModel } from '../server/models/agentModel.ts'
 import { consumeResidentTask } from '../server/workspaces/allowance.ts'
 import { isBanned } from '../server/accounts/auth.ts'
+import { finishCard } from './support/cards.ts'
 import type { z } from 'zod'
+import { addPeople } from './support/people.ts'
 
 vi.mock('../server/db/index.ts', async () => {
   // Real Postgres semantics, without starting a model or hitting Linear.
@@ -77,6 +80,7 @@ async function session() {
 }
 
 beforeAll(async () => {
+  await addPeople(userId, 'stranger')
   const app = express()
   app.use('/webhooks/linear', linearWebhookRouter())
   webhookServer = app.listen(0)
@@ -132,7 +136,9 @@ beforeEach(async () => {
           refresh_token: 'new-refresh-secret',
           expires_in: 86_400,
         })
-      const { query, variables } = JSON.parse(String(options?.body))
+      const { query, variables }: { query: string; variables: Record<string, unknown> } = JSON.parse(
+        expectText(options?.body),
+      )
       sent.push({
         query,
         variables,
@@ -222,7 +228,7 @@ describe('delegation jobs', () => {
     expect(sent.some((request) => request.query.includes('DoopSessionLink'))).toBe(true)
     expect((await session()).reported).toBe(false)
     const row = await session()
-    await actions.completeCard(row.canvasId!, row.taskId!)
+    await finishCard(row.canvasId!, row.taskId!)
     await leaveAlone(row.canvasId!)
     await tickLinear()
     expect((await session()).status).toBe('complete')
@@ -354,7 +360,7 @@ describe('delegation jobs', () => {
     await tickLinear()
     await tickLinear()
     const row = await session()
-    await actions.completeCard(row.canvasId!, row.taskId!)
+    await finishCard(row.canvasId!, row.taskId!)
     const fetcher = vi.mocked(fetch)
     const working = fetcher.getMockImplementation()!
     fetcher.mockImplementation(async () => Response.json({ errors: [{ message: 'unavailable' }] }, { status: 503 }))

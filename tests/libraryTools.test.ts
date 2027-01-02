@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 /* a workspace is its id here: creating a real one writes to the database. Its
@@ -20,9 +21,10 @@ vi.mock('../server/workspaces/workspaces.ts', async (original) => ({
 
 import { members } from './memoryAccess.ts'
 import { buildMcpServer } from '../server/agents/mcp.ts'
+import { duplicateCanvas } from '../server/canvas/canvasCopies.ts'
+import { setFolder, setWorkspace } from '../server/canvas/canvasSharing.ts'
 import { store } from '../server/canvas/store.ts'
 import { workspacesInUse } from '../server/canvas/heldWorkspaces.ts'
-import { unpublishLibrary } from '../server/canvas/components/componentLibrary.ts'
 
 /* The workspace library as an agent meets it: the same tools the resident
    agent runs (server/agents/componentTools.ts), over MCP. */
@@ -30,7 +32,7 @@ import { unpublishLibrary } from '../server/canvas/components/componentLibrary.t
 const OWNER = 'owner-1'
 
 /* as server/wiring.ts does: opening a canvas reads what it goes by of its workspace */
-store.keepPerCanvas(workspacesInUse)
+store.content.keepPerCanvas(workspacesInUse)
 const AGENT = { agent_name: 'Tester' }
 
 let client: Client
@@ -63,7 +65,7 @@ const createWorkspace = (_name: string, member: string) => {
 
 async function workspaceCanvas(name: string, workspaceId: string) {
   const canvas = store.createCanvas(name, OWNER)
-  await store.setWorkspace(canvas.id, workspaceId)
+  await setWorkspace(canvas.id, workspaceId)
   return canvas
 }
 
@@ -80,10 +82,7 @@ async function card(canvasId: string) {
 beforeEach(async () => {
   policy.adminsOnly = false
   policy.admin = ''
-  for (const c of [...store.canvases.values()]) {
-    unpublishLibrary(c.id)
-    store.canvases.delete(c.id)
-  }
+  store.canvases.clear()
   const server = buildMcpServer('Owner', OWNER)
   client = new Client({ name: 'library-test', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()
@@ -106,7 +105,7 @@ describe('workspace library tools', () => {
 
     const published = await call('publish_library', { canvas_id: library.id })
     expect(published.isError).toBe(false)
-    expect(published.data.published.map((entry: { name: string }) => entry.name)).toEqual(['Card'])
+    expect(published.data.published).toMatchObject([{ name: 'Card' }])
     expect(published.data.is_library).toBe(true)
     expect(published.data.still_unpublished).toEqual([])
 
@@ -145,7 +144,7 @@ describe('workspace library tools', () => {
     policy.admin = OWNER
     const published = await call('publish_library', { canvas_id: library.id })
     expect(published.isError).toBe(false)
-    expect(published.data.published.map((entry: { name: string }) => entry.name)).toEqual(['Card'])
+    expect(published.data.published).toMatchObject([{ name: 'Card' }])
     expect(published.data.is_library).toBe(true)
   })
 
@@ -234,7 +233,7 @@ describe('workspace library tools', () => {
     })
     expect(plan.isError).toBe(false)
     const published = await call('publish_library', { canvas_id: pricing.id })
-    expect(published.data.published.map((entry: { name: string }) => entry.name)).toEqual(['Plan'])
+    expect(published.data.published).toMatchObject([{ name: 'Plan' }])
 
     const imported = await call('import_component', {
       canvas_id: landing.id,
@@ -243,12 +242,8 @@ describe('workspace library tools', () => {
     })
     expect(imported.isError).toBe(false)
     const listed = await call('list_components', { canvas_id: landing.id })
-    const byName = Object.fromEntries(
-      listed.data.components.map((entry: { name: string; library: { canvas_id: string } }) => [
-        entry.name,
-        entry.library.canvas_id,
-      ]),
-    )
+    const components: { name: string; library: { canvas_id: string } }[] = listed.data.components
+    const byName = Object.fromEntries(components.map((entry) => [entry.name, entry.library.canvas_id]))
     expect(byName).toEqual({ Card: kit.id, Plan: pricing.id })
   })
 
@@ -260,8 +255,8 @@ describe('workspace library tools', () => {
     /* in the workspace, but nothing this account may open: filed in a folder it cannot reach (one
        that is not there gives nothing) */
     const theirs = store.createCanvas('Theirs', 'someone-else')
-    await store.setWorkspace(theirs.id, workspace.id)
-    await store.setFolder(theirs.id, 'a-folder-kept-from-them')
+    await setWorkspace(theirs.id, workspace.id)
+    await setFolder(theirs.id, 'a-folder-kept-from-them')
     await card(library.id)
     await call('publish_library', { canvas_id: library.id })
     const screen = '<!doctype html><html><head></head><body><doop-use component="Card"></doop-use></body></html>'
@@ -342,7 +337,7 @@ describe('workspace library tools', () => {
     const kit = await workspaceCanvas('Kit', workspace.id)
     await card(kit.id)
     /* a copied canvas keeps its component ids: two libraries now publish a "Card" under one id */
-    const copy = (await store.duplicateCanvas(kit.id, OWNER, 'Owner', { name: 'Kit copy', workspaceId: workspace.id }))!
+    const copy = (await duplicateCanvas(kit.id, OWNER, 'Owner', { name: 'Kit copy', workspaceId: workspace.id }))!
     await call('update_component', { canvas_id: copy.id, component: 'Card', find: 'Title', replace: 'Copied' })
     await call('publish_library', { canvas_id: kit.id })
     await call('publish_library', { canvas_id: copy.id })
@@ -369,7 +364,7 @@ describe('workspace library tools', () => {
     await card(kit.id)
     await call('publish_library', { canvas_id: kit.id })
     /* the consumer is a copy of the kit, so it has its own Card under the kit's id */
-    const consumer = (await store.duplicateCanvas(kit.id, OWNER, 'Owner', { name: 'Site', workspaceId: workspace.id }))!
+    const consumer = (await duplicateCanvas(kit.id, OWNER, 'Owner', { name: 'Site', workspaceId: workspace.id }))!
 
     const pricing = await workspaceCanvas('Pricing', workspace.id)
     await call('create_component', {

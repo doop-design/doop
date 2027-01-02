@@ -1,3 +1,4 @@
+import { recordOf } from '../../shared/isRecord'
 import { nanoid } from 'nanoid'
 import type { PropertyCommand } from '../../shared/componentPropertyCommand'
 import type { InstanceChange } from '../../shared/componentCommands'
@@ -40,7 +41,10 @@ import { isConflict } from './history/entries'
 import { getIdentity, tabId } from './identity'
 import { isLeaving, keptAlive, untilLeaving } from './leaving'
 import { editorSession } from './editorSession'
-import { saveInOrder } from './saveOrder'
+import { reserveFrameSave, saveInOrder } from './saveOrder'
+import type { SectionHandoffStatus } from '../../shared/sectionHandoff'
+import type { SectionFrameMove } from '../../shared/sectionMoves'
+import type { SectionChange } from '../../shared/sectionWrites'
 import { takeTurn, type Turn } from './saveTurns'
 import { watchTheirSaves } from './theirSaves'
 
@@ -67,12 +71,14 @@ export class ApiError extends Error {
   body: Record<string, unknown>
   /** seconds the server asked to wait before trying again (`Retry-After`), when it said */
   retryAfterS?: number
+  /** the request it answered, for a report: its method and its path, with `:id` for each value in it */
+  request?: string
   constructor(status: number, text: string, retryAfterS?: number) {
     super(`${status} ${text}`)
     this.status = status
     if (retryAfterS !== undefined) this.retryAfterS = retryAfterS
     try {
-      this.body = JSON.parse(text)
+      this.body = recordOf(JSON.parse(text))
     } catch {
       this.body = {}
     }
@@ -86,10 +92,6 @@ export function paywalledWorkspace(err: unknown): string | null {
   return typeof err.body.workspaceId === 'string' ? err.body.workspaceId : null
 }
 
-/** A new canvas made from an open one: in that canvas's workspace, or in the
- *  account's own space when the workspace is not theirs to add to (a canvas
- *  shared from a team they are not in), as a duplicate lands. A workspace
- *  without a plan still answers with its paywall. */
 export async function createCanvasBeside(workspaceId: string | undefined): Promise<ClientCanvas> {
   if (!workspaceId) return api.createCanvas('Untitled canvas')
   try {
@@ -101,8 +103,10 @@ export async function createCanvasBeside(workspaceId: string | undefined): Promi
 }
 
 export function errorMessage(err: unknown, fallback: string): string {
-  if (err instanceof ApiError) return String(err.body.error ?? err.body.message ?? fallback)
-  return fallback
+  if (!(err instanceof ApiError)) return fallback
+  const { error, message } = err.body
+  if (typeof error === 'string') return error
+  return typeof message === 'string' ? message : fallback
 }
 
 /** A `.catch` for a canvas action whose success shows itself (a broadcast, the list it changes):
@@ -119,20 +123,22 @@ export async function req<T>(url: string, init?: RequestInit, route?: string): P
     ...init,
   }
   const res = await reportedFetch(url, asked, route)
-  if (!res.ok) throw new ApiError(res.status, await res.text(), retryAfterOf(res))
-  return res.status === 204 ? (undefined as T) : res.json()
+  if (!res.ok) {
+    const error = new ApiError(res.status, await res.text(), retryAfterOf(res))
+    error.request = `${(asked.method ?? 'GET').toUpperCase()} ${route ?? routeOf(url)}`
+    throw error
+  }
+  const body: unknown = res.status === 204 ? undefined : await res.json()
+  return body as T
 }
 
 type CallInput<Key extends ApiRouteKey> = RouteInput<Key> & Pick<RequestInit, 'signal'>
+/** What `call` takes after the key: nothing is needed for a route that asks for nothing. */
+export type CallArgs<Key extends ApiRouteKey> =
+  object extends CallInput<Key> ? [input?: CallInput<Key>] : [input: CallInput<Key>]
 type Sent = { body?: unknown; file?: Blob; signal?: AbortSignal }
 
-/** Call a route by its key in shared/api, which types the path's parameters, the body, the query
- *  and the answer. Only types are imported from there: the schemas are the server's to check, and
- *  would bring zod into the bundle. */
-export function call<Key extends ApiRouteKey>(
-  key: Key,
-  ...[input]: object extends CallInput<Key> ? [input?: CallInput<Key>] : [input: CallInput<Key>]
-): Promise<RouteAnswer<Key>> {
+export function call<Key extends ApiRouteKey>(key: Key, ...[input]: CallArgs<Key>): Promise<RouteAnswer<Key>> {
   const { body, file, signal } = (input ?? {}) as Sent
   const [method, path] = key.split(' ') as [string, string]
   const init = { method, signal, ...(file ? fileBody(file) : body !== undefined && { body: JSON.stringify(body) }) }
@@ -168,9 +174,7 @@ async function patchFrame(id: string, body: RouteBody<'PATCH /api/frames/:id'>):
   }
 }
 
-/** `fetch` for the app's own API: a call the server failed (5xx) or that got no answer is
- *  reported to analytics (src/lib/apiFailures.ts) on its way to the caller, who sees the
- *  response or the rejection exactly as `fetch` gave it. */
+/** Report failures at the API boundary, including network errors without a response. */
 export async function reportedFetch(url: string, init: RequestInit, route?: string): Promise<Response> {
   let res: Response
   try {
@@ -296,7 +300,6 @@ export const api = {
   listCanvases: () => call('GET /api/canvases'),
   getCanvas: (id: string) => call('GET /api/canvases/:id', { id }),
   deleteCanvas: (id: string) => call('DELETE /api/canvases/:id', { id }),
-  homeActivity: () => call('GET /api/home/activity'),
   canvasActivity: (id: string) => call('GET /api/canvases/:id/activity', { id }),
   createCanvas: (name: string, workspaceId?: string, folderId?: string) =>
     call('POST /api/canvases', { body: { name, workspaceId, folderId } }),
@@ -326,7 +329,6 @@ export const api = {
     }),
   copyCommunityCanvas: (id: string) => call('POST /api/community/:id/copy', { id }),
   /* collaborators: the owner plus invited members */
-  listMembers: (canvasId: string) => call('GET /api/canvases/:id/members', { id: canvasId }),
   inviteMember: (canvasId: string, email: string, role: CanvasRole = 'edit') =>
     call('POST /api/canvases/:id/members', { id: canvasId, body: { email, role } }),
   setMemberRole: (canvasId: string, userId: string, role: CanvasRole) =>
@@ -341,7 +343,6 @@ export const api = {
     call('DELETE /api/canvases/:id/sync-keys/:keyId', { id: canvasId, keyId }),
   syncFlow: (canvasId: string) => call('GET /api/canvases/:id/sync-flow', { id: canvasId }),
   /* agent keys: bearer credentials for headless MCP clients */
-  listAgentKeys: () => call('GET /api/agent-keys'),
   createAgentKey: (name: string) => call('POST /api/agent-keys', { body: { name } }),
   deleteAgentKey: (keyId: string) => call('DELETE /api/agent-keys/:id', { id: keyId }),
   listMcpConnections: () => call('GET /api/mcp-connections'),
@@ -383,16 +384,51 @@ export const api = {
     call('PUT /api/canvases/:id/decision-capture', { id: canvasId, body: { enabled } }),
   deleteDecision: (canvasId: string, decisionId: string) =>
     call('DELETE /api/canvases/:id/decisions/:decisionId', { id: canvasId, decisionId }),
-  resolveProposal: (canvasId: string, pid: string, accept: boolean) =>
-    call('POST /api/canvases/:id/proposals/:pid', { id: canvasId, pid, body: { accept } }),
   /* raw image bytes -> permanent /a/ URL (plan limit and type checked server-side) */
   uploadAsset: (canvasId: string, file: Blob) =>
     call('POST /api/canvases/:id/assets', { id: canvasId, file }).catch((error: unknown) => {
       if (!(error instanceof ApiError)) throw error
       throw new Error(error.status === 413 ? 'image exceeds the 100 MB limit' : errorMessage(error, error.message))
     }),
-  setPages: (canvasId: string, pages: CanvasPageInfo[], expectedPages: CanvasPageInfo[]) =>
-    call('PUT /api/canvases/:id/pages', { id: canvasId, body: { pages, expectedPages } }),
+  setPages: (canvasId: string, pages: CanvasPageInfo[], expectedPages: CanvasPageInfo[]) => {
+    const current = new Set(expectedPages.map((page) => page.id))
+    const kept = new Set(pages.map((page) => page.id))
+    return call('PUT /api/canvases/:id/pages', {
+      id: canvasId,
+      body: {
+        pages: pages.map(({ id, name, sections }) => (current.has(id) ? { id, name } : { id, name, sections })),
+        expectedPages: expectedPages.map(({ id, name, sections }) =>
+          kept.has(id) ? { id, name } : { id, name, sections },
+        ),
+      },
+    })
+  },
+  setSectionHandoff: (
+    canvasId: string,
+    pageId: string,
+    sectionId: string,
+    status: SectionHandoffStatus | null,
+    expectedVersion: string,
+    note?: string,
+  ) =>
+    call('PUT /api/canvases/:id/pages/:pageId/sections/:sectionId/handoff', {
+      id: canvasId,
+      pageId,
+      sectionId,
+      body: { status, expectedVersion, note },
+    }),
+  setSections: (
+    canvasId: string,
+    pageId: string,
+    changes: readonly SectionChange[],
+    frames: SectionFrameMove[],
+    clientId: string,
+  ) =>
+    call('PUT /api/canvases/:id/pages/:pageId/sections', {
+      id: canvasId,
+      pageId,
+      body: { changes: [...changes], frames, actor: { clientId } },
+    }),
   setFlowStart: (canvasId: string, pageId: string, frameId: string | null) =>
     call('PUT /api/canvases/:id/pages/:pageId/flow-start', { id: canvasId, pageId, body: { frameId } }),
   setPageBackground: (canvasId: string, pageId: string, color: string | null) =>
@@ -443,14 +479,14 @@ export const api = {
     /* only ever a frame's source leaves this browser: on a canvas on an actor the edit
        is stored as sent, with no server pass to take composed blocks out again */
     const sent = patch.html === undefined ? patch : { ...patch, html: frameSource(patch.html) }
+    // An element fallback already owns its turn. A later document in the placement queue can be waiting on it.
+    const placement = made.turn ? undefined : reserveFrameSave(frameId, patch)
     const turn = made.turn ?? (patch.html === undefined ? undefined : takeTurn(frameId, true))
     const versions: number[] = []
     try {
       /* canvas-actors: on a canvas on an actor the edit goes straight there;
          if that fails, the app API below saves it the usual way */
-      /* `requestId`: an edit sent to the actor whose answer was lost; on a canvas the actor
-         writes, the server hands it to the actor under that id, which answers one it already
-         committed as committed rather than writing it twice */
+      /* Preserve the actor request ID on HTTP fallback. A lost reply can follow a successful commit. */
       const save = (fields: Partial<Frame>, against: number | undefined, requestId?: string) =>
         patchFrame(frameId, {
           ...fields,
@@ -461,6 +497,7 @@ export const api = {
       const { canvas, overtaken } = made
       if (after) await after
       if (turn?.ready) await turn.ready
+      if (placement?.ready) await placement.ready
       const against = () => expectedUpdatedAt ?? overtaken()
       /* a page that is left opens no socket any more, and its requests outlive it */
       if (canvas?.frameStore === 'actor' && actorTakes(sent) && !isLeaving()) {
@@ -475,9 +512,7 @@ export const api = {
           /* a frame moves or gets its name whatever others have changed in it since */
           sent.html === undefined ? () => expectedUpdatedAt : against,
         ).catch((error: unknown) => {
-          /* refused as the app API refuses a save the frame moved past: the same 409, with
-             the frame as it stands (left out when the actor could not read it whole), so every
-             caller handles it as it does that one */
+          /* Match HTTP conflict handling so callers can recover the same way. */
           if (error instanceof EditConflict) {
             const frame = error.frame?.html === undefined ? undefined : error.frame
             throw new ApiError(409, JSON.stringify({ error: error.message, ...(frame ? { frame } : {}) }))
@@ -489,9 +524,7 @@ export const api = {
         versions.push(edited.updatedAt)
         turn?.done('saved')
         if (edited.html !== undefined) return edited as Frame
-        /* the actor could not read the frame back: the HTML this browser sent, else the copy
-           it holds, else none (the frame stays unloaded); never an empty document. The room
-           brings the frame as stored */
+        /* The actor can commit a save without being able to read its HTML back. */
         const html = sent.html ?? useStore.getState().canvas?.frames.find((frame) => frame.id === frameId)?.html
         return (html === undefined ? edited : { ...edited, html }) as Frame
       }
@@ -510,6 +543,7 @@ export const api = {
       throw error
     } finally {
       turn?.done()
+      placement?.finish()
       finish()
       settled(...versions)
     }
@@ -555,7 +589,6 @@ export const api = {
     }),
   updateLibraryEverywhere: (canvasId: string) =>
     call('POST /api/canvases/:id/library/update-consumers', { id: canvasId }),
-  workspaceLibraries: (workspaceId: string) => call('GET /api/workspaces/:id/libraries', { id: workspaceId }),
   /** `stands`: is the element still where `element` says? */
   createComponent: (canvasId: string, body: RouteBody<'POST /api/canvases/:id/components'>, stands: () => boolean) =>
     sendWhileBusy(() => call('POST /api/canvases/:id/components', { id: canvasId, body }), stands),
@@ -573,8 +606,6 @@ export const api = {
     call('POST /api/canvases/:id/components/:componentId/restore', { id: canvasId, componentId, body: { rev } }),
   importComponent: (canvasId: string, sourceCanvasId: string, component: string) =>
     call('POST /api/canvases/:id/components/import', { id: canvasId, body: { sourceCanvasId, component } }),
-  componentRevisions: (canvasId: string, componentId: string) =>
-    call('GET /api/canvases/:id/components/:componentId/revisions', { id: canvasId, componentId }),
   syncComponent: (canvasId: string, componentId: string) =>
     call('POST /api/canvases/:id/components/:componentId/sync', { id: canvasId, componentId }),
   /** `stands`: is the target still where `target` says? */
@@ -612,8 +643,6 @@ export const api = {
     sendWhileBusy(() =>
       call('POST /api/frames/:id/versions/:versionId/restore', { id, versionId, body: { actor: actor() } }),
     ),
-  sendTaskFeedback: (taskId: string, text: string) =>
-    call('POST /api/tasks/:id/feedback', { id: taskId, body: { text } }),
   importPage: (canvasId: string, url: string) =>
     call('POST /api/canvases/:id/import', { id: canvasId, body: { url } }) as Promise<Frame>,
   discoverSitePages: (canvasId: string, url: string) =>
@@ -663,8 +692,6 @@ export const api = {
       id: canvasId,
       body: { title, agents, attachments, scope, runner, requestId: nanoid() },
     }),
-  completeCard: (canvasId: string, cardId: string) =>
-    call('POST /api/canvases/:canvasId/cards/:id/done', { canvasId, id: cardId }),
   retryCard: (canvasId: string, cardId: string) =>
     call('POST /api/canvases/:canvasId/cards/:id/retry', { canvasId, id: cardId, body: { requestId: nanoid() } }),
   stopCard: (canvasId: string, cardId: string) =>
@@ -689,7 +716,6 @@ export const api = {
   moveComment: (commentId: string, anchor: CommentAnchorInput, stands: () => boolean) =>
     sendWhileBusy(() => call('PATCH /api/comments/:id/anchor', { id: commentId, body: anchor }), stands),
   retryComment: (commentId: string) => call('POST /api/comments/:id/retry', { id: commentId }),
-  retryTaskFeedback: (feedbackId: string) => call('POST /api/feedback/:id/retry', { id: feedbackId }),
   /* automations: scheduled pulls and agent tasks */
   listAutomations: () => call('GET /api/automations'),
   getAutomation: (id: string) => call('GET /api/automations/:id', { id }),
@@ -700,20 +726,15 @@ export const api = {
   runAutomation: (id: string) => call('POST /api/automations/:id/run', { id }),
   listRuns: (id: string, before?: number) => call('GET /api/automations/:id/runs', { id, query: { before } }),
   /* workspaces: the shared, per-seat paid space for a team */
-  listWorkspaces: () => call('GET /api/workspaces'),
   createWorkspace: (name: string) => call('POST /api/workspaces', { body: { name } }),
-  getWorkspace: (id: string) => call('GET /api/workspaces/:id', { id }),
   updateWorkspace: (id: string, change: RouteBody<'PATCH /api/workspaces/:id'>) =>
     call('PATCH /api/workspaces/:id', { id, body: change }),
   /* the workspace's frame statuses; null goes back to the defaults */
   setWorkspaceFrameStatuses: (id: string, statuses: readonly FrameStatus[] | null) =>
     call('PUT /api/workspaces/:id/frame-statuses', { id, body: { statuses: statuses && [...statuses] } }),
   /* folders: where a workspace's canvases sit, and who sees them */
-  listFolders: (workspaceId: string) => call('GET /api/workspaces/:id/folders', { id: workspaceId }),
   createFolder: (workspaceId: string, name: string, parentId: string | null = null) =>
     call('POST /api/workspaces/:id/folders', { id: workspaceId, body: { name, parentId } }),
-  getFolder: (workspaceId: string, folderId: string) =>
-    call('GET /api/workspaces/:id/folders/:folderId', { id: workspaceId, folderId }),
   updateFolder: (
     workspaceId: string,
     folderId: string,
@@ -728,7 +749,6 @@ export const api = {
     grant: RouteBody<'PUT /api/workspaces/:id/folders/:folderId/grants'>,
   ) => call('PUT /api/workspaces/:id/folders/:folderId/grants', { id: workspaceId, folderId, body: grant }),
   /* user groups: named sets of a workspace's members that folders are shared with */
-  listGroups: (workspaceId: string) => call('GET /api/workspaces/:id/groups', { id: workspaceId }),
   createGroup: (workspaceId: string, name: string) =>
     call('POST /api/workspaces/:id/groups', { id: workspaceId, body: { name } }),
   renameGroup: (workspaceId: string, groupId: string, name: string) =>
@@ -751,7 +771,6 @@ export const api = {
   revokeWorkspaceInvite: (id: string, inviteId: string) =>
     call('DELETE /api/workspaces/:id/invites/:inviteId', { id, inviteId }),
   /* billing: the catalogue, and the hosted Stripe pages */
-  billingPlans: () => call('GET /api/billing/plans'),
   /** `seats` is how many to pay for; the bill never counts fewer than the members */
   workspaceCheckout: (id: string, interval: BillingInterval, seats?: number) =>
     call('POST /api/workspaces/:id/billing/checkout', { id, body: { interval, seats } }),

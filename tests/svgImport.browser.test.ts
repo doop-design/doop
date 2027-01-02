@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
+import { pageOpened } from './canvasPageFixture'
 import type { Frame } from '../shared/types'
 
 /* `window.drawingHarness` is declared by drawingPage.ts, whose fixture this shares */
@@ -30,7 +31,11 @@ describe.skipIf(!findBrowserPath())('importing SVG files', { timeout: 30_000 }, 
       const path = new URL(req.url()).pathname
       if (path.startsWith('/api/frames/') && req.method() === 'PATCH') {
         const id = path.split('/').at(-1)
-        const frame = { ...saved.find((f) => f.id === id), ...JSON.parse(req.postData()!), updatedAt: Date.now() }
+        const frame = {
+          ...saved.find((f) => f.id === id)!,
+          ...(JSON.parse(req.postData()!) as Partial<Frame>),
+          updatedAt: Date.now(),
+        }
         saved = saved.map((f) => (f.id === id ? frame : f))
         await req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(frame) })
       } else await req.continue()
@@ -73,6 +78,7 @@ describe.skipIf(!findBrowserPath())('importing SVG files', { timeout: 30_000 }, 
     )
     await page.waitForSelector('[aria-label="Canvas tools"]')
     await page.evaluate((viewport) => window.drawingHarness.viewport(viewport), VIEWPORT)
+    await pageOpened(page)
   }
 
   it('reads the paint the browser computes: class rules, currentColor and inherited fills', async () => {

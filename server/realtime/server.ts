@@ -1,3 +1,4 @@
+import { socketText } from '../lib/socketText.ts'
 import type http from 'node:http'
 import { WebSocketServer, WebSocket } from 'ws'
 import { store } from '../canvas/store.ts'
@@ -11,7 +12,8 @@ import { room, connRole, connectionFor, leaveConnection } from './rooms.ts'
 import { send, messagesHeld, discardMessages } from './delivery.ts'
 import { broadcast } from './broadcast.ts'
 import { shownPages, sendPage } from './pages.ts'
-import { roomSession, joinRoom } from './join.ts'
+import { readSession } from '../accounts/sessions.ts'
+import { joinRoom } from './join.ts'
 
 /** sockets already logged for a malformed message: one line per visit, however many follow.
  *  Node prints `console.debug` like `console.log`, and a client with a bad cursor sends one
@@ -24,7 +26,7 @@ const loggedMalformed = new WeakSet<WebSocket>()
 function clientMessage(ws: WebSocket, raw: WebSocket.RawData): ClientMessage | undefined {
   let data: unknown
   try {
-    data = JSON.parse(String(raw))
+    data = JSON.parse(socketText(raw))
   } catch {
     return undefined
   }
@@ -66,7 +68,9 @@ export function attachRealtime(server: http.Server): WebSocketServer {
   wss.on('headers', (headers) => headers.push('Doop-Room-Limits: 1'))
   wss.on('connection', (ws, upgradeReq) => {
     /* the session cookie rides the upgrade request; resolve it once */
-    const sessionPromise = roomSession(upgradeReq)
+    const sessionPromise = readSession(upgradeReq)
+    /* the join answers a failed lookup, and may come after it failed */
+    sessionPromise.catch(() => {})
 
     ws.on('message', async (raw) => {
       /* a socket on its way out (its access gone) is not listened to */
@@ -113,6 +117,8 @@ export function attachRealtime(server: http.Server): WebSocketServer {
       if (!roleAllows(role, roomMessageNeeds(msg))) return
 
       switch (msg.type) {
+        case 'room:limits':
+          return
         case 'cursor':
           presence.cursor = { x: msg.x, y: msg.y }
           broadcast(canvasId, { type: 'cursor', clientId: presence.clientId, x: msg.x, y: msg.y }, presence.clientId)

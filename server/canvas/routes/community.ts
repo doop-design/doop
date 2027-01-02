@@ -1,5 +1,7 @@
 import express from 'express'
 import { refuse, routesOn, signedIn } from '../../http/apiRoute.ts'
+import { duplicateCanvas } from '../canvasCopies.ts'
+import * as settings from '../canvasSettings.ts'
 import { store } from '../store.ts'
 import { getUserName } from '../../accounts/auth.ts'
 import { workspaceActive } from '../../workspaces/workspaceBilling.ts'
@@ -11,16 +13,7 @@ import { answeredCopies } from '../frames/frameCopies.ts'
 import { activeComponents, withWireComponents } from '../../../shared/components.ts'
 import { readPublishedCanvases, type PublishedRow } from '../canvasRows.ts'
 
-/**
- * The community gallery, mounted at /api/community (behind the session gate
- * in index.ts). Owners opt a canvas in from the share modal; everyone
- * signed in can browse the listings and copy one into their own account.
- *
- * Deliberately NOT a change to canAccessCanvas: a published canvas is still
- * private to its collaborators. The gallery hands out frame IDs for /i/,
- * component previews and fresh copies. It grants no access to the original
- * frames' HTML or to the canvas room.
- */
+/* Listing a canvas must never grant access to its room or source HTML. */
 export const communityRouter = express.Router()
 const on = routesOn(communityRouter, '/api/community')
 
@@ -83,7 +76,7 @@ on('GET /api/community', signedIn, async () => {
 export async function publishedCanvas(id: string) {
   /* Read this canvas alone. Opening it as an editor would also load its
      private imports and the rest of its workspace libraries. */
-  await store.loadOthers([id], { tolerant: false })
+  await store.content.loadOthers([id], { tolerant: false })
   const source = store.canvasIfLoaded(id)
   const allowed = await linkSharingAllowed(source?.workspaceId)
   return allowed && source?.publishedAt !== undefined ? source : undefined
@@ -118,12 +111,12 @@ on('POST /api/community/:id/copy', signedIn, async ({ user, params }) => {
     })
   const homeWorkspace = home ? await getWorkspace(home.workspaceId) : undefined
   if (homeWorkspace && !(await workspaceActive(homeWorkspace.id))) return planRequired(homeWorkspace)
-  const copy = await store.duplicateCanvas(source.id, user.id, user.name, {
+  const copy = await duplicateCanvas(source.id, user.id, user.name, {
     name: source.name,
     community: true,
     ...(homeWorkspace ? { workspaceId: homeWorkspace.id } : {}),
   })
   if (!copy) return notListed
-  store.recordCommunityCopy(source.id)
+  settings.recordCommunityCopy(source.id)
   return { ...withWireComponents(copy), frames: answeredCopies(copy.frames) }
 })
