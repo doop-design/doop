@@ -314,6 +314,7 @@ type DryRunCommand =
           by: string
           agent?: boolean
           replace?: boolean
+          requireIdle?: boolean
           ifUpdatedAt?: number
           inline?: InlineSurface
           keepInline?: boolean

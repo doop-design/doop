@@ -143,6 +143,7 @@ export type FrameHtmlCommand =
       agent?: boolean
       /** a deliberate whole-document write, which may replace a design another agent streams */
       replace?: boolean
+      requireIdle?: boolean
       ifUpdatedAt?: number
       inline?: Surface
       keepInline?: boolean
@@ -324,7 +325,8 @@ export function refusesUnclosed(
     by,
     inline,
     agent = inline !== undefined,
-  }: { frameId: string; by: string; agent?: boolean; inline?: Surface },
+    requireIdle,
+  }: { frameId: string; by: string; agent?: boolean; inline?: Surface; requireIdle?: boolean },
   now: number,
   replace = false,
 ): boolean {
@@ -333,9 +335,11 @@ export function refusesUnclosed(
   const stream = store.stream(frameId)
   if (!stream) return true
   const streamer = stream.actor.name
-  const refusal = `Refused, nothing was written: ${streamer} is streaming this frame. Wait for its stream to finish, or replace the whole design with set_frame_html.`
+  const refusal = requireIdle
+    ? 'A design is streaming. Wait for it to finish, then read the frame again.'
+    : `Refused, nothing was written: ${streamer} is streaming this frame. Wait for its stream to finish, or replace the whole design with set_frame_html.`
   if (isAbandoned(stream, now)) throw new WriteRefusedError(refusal, { frameId, lastActivity: stream.lastActivity })
-  if (streamer === by) return false
+  if (!requireIdle && streamer === by) return false
   throw new WriteRefusedError(refusal)
 }
 
@@ -480,6 +484,8 @@ export function checkFrameHtmlCommand(command: unknown): asserts command is Fram
       throw new InvalidCommandError('ifUpdatedAt is not a finite number')
     if (command.replace !== undefined && typeof command.replace !== 'boolean')
       throw new InvalidCommandError('replace is not a boolean')
+    if (command.requireIdle !== undefined && typeof command.requireIdle !== 'boolean')
+      throw new InvalidCommandError('requireIdle is not a boolean')
     return
   }
   if (command.type === 'edit-frame-html') {

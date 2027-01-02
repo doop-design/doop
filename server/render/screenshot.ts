@@ -247,9 +247,12 @@ async function loadFrameInto(
   frame: Frame,
   fitting = false,
   delayMs = DEFAULT_CAPTURE_DELAY_MS,
+  selfContained = false,
 ): Promise<void> {
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
+  if (selfContained) await page.setJavaScriptEnabled(false)
   await guardPublicPageRequests(page, {
+    selfContained,
     allowUrl: (url) =>
       (url.origin === assetOrigin && /^\/(?:a|icons|photos)\//.test(url.pathname)) ||
       /* where /a/ redirects to with ASSET_REDIRECTS: the same uploads, so no stranger's size limits */
@@ -952,6 +955,7 @@ function contentExtent(hug: boolean, rule: string): ContentExtent {
 }
 
 export interface RenderOptions extends PageOptions {
+  selfContained?: boolean
   delayMs?: number
   /** Agent checks show the end of one-shot animations. */
   finishAnimations?: boolean
@@ -973,13 +977,13 @@ export function renderFrame(
       'rendering the frame',
       RENDER_TIMEOUT_MS,
       async (page) => {
-        await loadFrameInto(page, frame, false, opts.delayMs)
+        await loadFrameInto(page, frame, false, opts.delayMs, opts.selfContained)
         return screenshotOn(page, frame, scale, opts)
       },
       { priority: opts.priority },
     )
   /* a layer's box is measured in the page, which the endpoint cannot do */
-  if (!quick || opts.layer || !quick.hasRoom()) return onSession()
+  if (opts.selfContained || !quick || opts.layer || !quick.hasRoom()) return onSession()
   const shot = quickShot(frame, scale, opts)
   if (!canCarrySettleMarker(shot.html)) return onSession()
   return quick.capture(shot).catch((error: unknown) => {

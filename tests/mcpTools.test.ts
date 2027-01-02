@@ -600,6 +600,7 @@ describe('MCP ChatGPT app contract', () => {
           'ui://doop/frame-preview-2.html',
           'ui://doop/frame-preview-3.html',
           'ui://doop/frame-preview-4.html',
+          'ui://doop/frame-preview-5.html',
         ]),
       )
       expect(html.text).toContain('class="retry"')

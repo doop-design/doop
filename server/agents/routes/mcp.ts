@@ -5,8 +5,8 @@ import { fromNodeHeaders } from 'better-auth/node'
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider'
 import { refuse, routesOn, signedIn } from '../../http/apiRoute.ts'
 import { auth } from '../../accounts/auth.ts'
-import { consentClient, MCP_SCOPES } from '../../accounts/mcpOAuth.ts'
-import { handleMcpRequest } from '../mcp.ts'
+import { CLAUDE_PATH, CLAUDE_SCOPES, consentClient, MCP_SCOPES } from '../../accounts/mcpOAuth.ts'
+import { handleClaudeMcpRequest, handleMcpRequest } from '../mcp.ts'
 
 export function mountAgentMcpRoutes(app: express.Express): void {
   app.all('/local-agent/mcp/:id', (req, res, next) => {
@@ -49,6 +49,7 @@ export function mountMcpRoutes(app: express.Express): void {
   /* MCP endpoint — point any MCP-capable AI at http://localhost:PORT/mcp.
      Protected by OAuth: unauthenticated calls get 401 + discovery pointers. */
   app.all('/mcp', handleMcpRequest)
+  app.all(CLAUDE_PATH, handleClaudeMcpRequest)
 
   /* OAuth discovery metadata at the root, where MCP clients look for it
      (better-auth serves these under /api/auth; we bridge the web-standard
@@ -79,19 +80,20 @@ export function mountMcpRoutes(app: express.Express): void {
      that differs from the URL they called, so it is `<origin>/mcp`, never the bare
      origin), while the authorization server stays on the canonical origin. In dev
      the app may be reached via :4300, :4301 (vite port bump) or :4400 — all must
-     validate, so the origin is echoed from the request. Both well-known paths
-     serve the same document, the shape Linear ships. */
-  function protectedResourceMetadata(req: express.Request, res: express.Response) {
+     validate, so the general endpoint echoes the request origin. Design consent
+     is bound to the canonical resource, even behind a proxy or an alias. */
+  function protectedResourceMetadata(req: express.Request, res: express.Response, path: string) {
+    const origin = path === CLAUDE_PATH ? env.BETTER_AUTH_URL : `${req.protocol}://${req.get('host')}`
     res.json({
-      resource: `${req.protocol}://${req.get('host')}/mcp`,
+      resource: origin + path,
       authorization_servers: [env.BETTER_AUTH_URL],
       jwks_uri: `${env.BETTER_AUTH_URL}/api/auth/jwks`,
-      scopes_supported: MCP_SCOPES,
+      scopes_supported: path === CLAUDE_PATH ? CLAUDE_SCOPES : MCP_SCOPES,
       bearer_methods_supported: ['header'],
       resource_signing_alg_values_supported: ['RS256'],
     })
   }
-  app.get('/.well-known/oauth-protected-resource', protectedResourceMetadata)
-  /* path-aware variant some clients probe for a resource at /mcp */
-  app.get('/.well-known/oauth-protected-resource/mcp', protectedResourceMetadata)
+  const metadata = '/.well-known/oauth-protected-resource'
+  app.get([metadata, metadata + '/mcp'], (req, res) => protectedResourceMetadata(req, res, '/mcp'))
+  app.get(metadata + CLAUDE_PATH, (req, res) => protectedResourceMetadata(req, res, CLAUDE_PATH))
 }

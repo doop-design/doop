@@ -21,6 +21,7 @@ const CALLBACK = 'http://127.0.0.1:9/cb'
 
 interface Registration {
   client_id: string
+  scope: string
   client_secret?: string
   token_endpoint_auth_method: string
 }
@@ -72,6 +73,7 @@ describe.each([
       response_types: ['code', 'token'],
       scope: 'openid mcp offline_access',
     })
+    expect(client.scope.split(' ')).not.toContain('doop:design')
     const verifier = randomBytes(32).toString('base64url')
     const code = await authorizationCode(person, prefix, {
       client_id: client.client_id,
@@ -79,7 +81,7 @@ describe.each([
       redirect_uri: CALLBACK,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
-      scope: 'openid offline_access',
+      scope: client.scope,
       state: 'st',
       resource: `${server.base}/mcp`,
     })

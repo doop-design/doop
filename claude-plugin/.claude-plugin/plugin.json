@@ -1,0 +1,19 @@
+{
+  "name": "doop",
+  "displayName": "Doop",
+  "version": "0.1.0",
+  "description": "Design a screen on a shared Doop canvas, preview it in Claude, and refine the same screen in the next message.",
+  "author": {
+    "name": "Doop",
+    "url": "https://doop.design"
+  },
+  "homepage": "https://doop.design",
+  "repository": "https://github.com/doop-design/doop",
+  "license": "AGPL-3.0-only",
+  "keywords": ["design", "canvas", "mockup", "landing page", "ui"],
+  "icon": "./assets/logo.png",
+  "documentationUrl": "https://doop.design/docs/get-started#claude-desktop",
+  "supportUrl": "https://github.com/doop-design/doop/issues",
+  "privacyPolicyUrl": "https://doop.design/privacy",
+  "termsOfServiceUrl": "https://doop.design/terms"
+}

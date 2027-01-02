@@ -33,6 +33,7 @@ export interface ImageRequest {
   preview: boolean
   /** An agent app's preview shares the finished screenshot, separate from downloads. */
   card?: boolean
+  selfContained?: boolean
   /** Only a public image redirect may reuse today's file after a memory miss. */
   reuseStored?: boolean
   /** a layer export: the CSS selector of the element to cut the render to */
@@ -57,7 +58,7 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
         req.ext,
         req.scale,
         req.ext === 'jpg' ? req.quality : '',
-        preview ? 'preview' : req.card ? 'card' : 'image',
+        preview ? 'preview' : req.selfContained ? 'static' : req.card ? 'card' : 'image',
         req.layer,
       )
   let pending = cachedImage(frame, key)
@@ -105,6 +106,7 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
             quality: req.quality,
             layer: req.layer,
             finishAnimations: req.card,
+            selfContained: req.selfContained,
           })
           if (!stampCurrent(frame, stamp)) {
             if (imgCache.get(key)?.stamp === stamp) imgCache.delete(key)
@@ -137,7 +139,7 @@ function imageKey(
   ext: 'png' | 'jpg',
   scale: number,
   quality: number | '',
-  variant: 'preview' | 'card' | 'image',
+  variant: 'preview' | 'card' | 'image' | 'static',
   layer = '',
   /** the height a taller frame was cut to, when the image is not the whole frame */
   crop: number | '' = '',
@@ -156,14 +158,22 @@ export async function frameScreenshot(
     maxHeight,
     delayMs,
     finishAnimations = delayMs === undefined,
-  }: { maxHeight?: number; finishAnimations?: boolean; delayMs?: number } = {},
+    selfContained,
+  }: { maxHeight?: number; finishAnimations?: boolean; delayMs?: number; selfContained?: boolean } = {},
 ): Promise<Buffer> {
   const crop = maxHeight !== undefined && maxHeight < frame.height ? maxHeight : ''
-  const key = imageKey(frame.id, 'jpg', scale, SCREENSHOT_QUALITY, 'card', '', crop)
+  const key = imageKey(frame.id, 'jpg', scale, SCREENSHOT_QUALITY, selfContained ? 'static' : 'card', '', crop)
   /* the frame object itself, not a copy: what marks a whole document goes by identity (frameCompose.ts) */
   const render = () =>
     loadScreenshot().then(({ renderFrame }) =>
-      renderFrame(frame, scale, { type: 'jpeg', quality: SCREENSHOT_QUALITY, maxHeight, finishAnimations, delayMs }),
+      renderFrame(frame, scale, {
+        type: 'jpeg',
+        quality: SCREENSHOT_QUALITY,
+        maxHeight,
+        finishAnimations,
+        delayMs,
+        selfContained,
+      }),
     )
   /* A natural capture is a fresh moment, never the card's cached still. */
   if (!finishAnimations || delayMs !== undefined) return render()

@@ -239,6 +239,7 @@ export async function guardPublicPageRequests(
     allowUrl?: (url: URL) => boolean
     fetchUrl?: typeof fetchPinnedPublicUrl
     offNetwork?: boolean
+    selfContained?: boolean
   } = {},
 ): Promise<void> {
   const fetchUrl = options.fetchUrl ?? fetchPinnedPublicUrl
@@ -252,6 +253,10 @@ export async function guardPublicPageRequests(
   page.on('request', (request) => {
     void (async () => {
       const raw = request.url()
+      if (options.selfContained && !/^(?:about|data):/i.test(raw)) {
+        await request.abort('blockedbyclient').catch(() => {})
+        return
+      }
       if (!/^https?:/i.test(raw)) {
         if (/^(?:about|blob|data):/i.test(raw)) await request.continue().catch(() => {})
         else await request.abort('blockedbyclient').catch(() => {})

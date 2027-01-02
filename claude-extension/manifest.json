@@ -2,13 +2,14 @@
   "manifest_version": "0.3",
   "name": "doop",
   "display_name": "Doop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Design with Claude on a shared canvas. Create, edit and review designs together in real time.",
   "author": { "name": "Doop", "url": "https://doop.design" },
   "homepage": "https://doop.design",
-  "documentation": "https://github.com/kgoedecke/doop/tree/main/claude-extension",
-  "support": "https://github.com/kgoedecke/doop/issues",
-  "repository": { "type": "git", "url": "https://github.com/kgoedecke/doop" },
+  "documentation": "https://github.com/doop-design/doop/tree/main/claude-extension",
+  "privacy_policies": ["https://doop.design/privacy"],
+  "support": "https://github.com/doop-design/doop/issues",
+  "repository": { "type": "git", "url": "https://github.com/doop-design/doop" },
   "license": "AGPL-3.0-only",
   "icon": "icon.png",
   "server": {
@@ -32,7 +33,7 @@
     "server_url": {
       "type": "string",
       "title": "Doop server URL",
-      "description": "Keep this for Doop Cloud. For self-hosting, use your Doop server's URL followed by /mcp. HTTPS is required except on localhost.",
+      "description": "The default connects to the general Doop Cloud tools. For self-hosting, enter your trusted server’s /mcp URL. Use HTTPS except on localhost.",
       "default": "https://doop.design/mcp",
       "required": true
     }

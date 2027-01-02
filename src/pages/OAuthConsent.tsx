@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { RouteAnswer } from '../../shared/api'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import { Button } from '../components/ui/button'
 import { Callout } from '../components/ui/callout'
@@ -19,7 +20,7 @@ export function OAuthConsent({ email }: { email: string }) {
   /* the authorize request, signed by the server, which opened this page with it as its
      query; the server reads the client from it and records the answer against it */
   const oauthQuery = location.search.replace(/^\?/, '')
-  const [client, setClient] = useState<{ name: string } | null>(null)
+  const [client, setClient] = useState<RouteAnswer<'GET /api/mcp-consent'> | null>(null)
   const [error, setError] = useState<Failure | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -49,7 +50,12 @@ export function OAuthConsent({ email }: { email: string }) {
     <AuthScreen>
       <AuthCard title={client ? t('auth.consentTitle', { name: client.name }) : t('auth.consentTitleGeneric')}>
         <AuthCardText className="break-all">{t('auth.consentSignedInAs', { email })}</AuthCardText>
-        <AuthCardText>{t('auth.consentScope')}</AuthCardText>
+        {client && (
+          <AuthCardText>{client.designOnly ? t('auth.consentDesignScope') : t('auth.consentScope')}</AuthCardText>
+        )}
+        {client?.redirectHost && (
+          <AuthCardText className="break-all">{t('auth.consentRedirect', { host: client.redirectHost })}</AuthCardText>
+        )}
         {error && <Callout tone="error">{'key' in error ? t(error.key) : error.text}</Callout>}
         <div className="flex justify-end gap-2">
           <Button disabled={!client || busy} onClick={() => void respond(false)}>

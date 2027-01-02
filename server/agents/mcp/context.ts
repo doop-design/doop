@@ -34,7 +34,12 @@ export function mcpAgentKey(ownerId: string | undefined, name: string): string {
 
 export type ToolContext = ReturnType<typeof createToolContext>
 
-export function createToolContext(owner?: string, ownerId?: string, clientName?: string) {
+export function createToolContext(
+  owner?: string,
+  ownerId?: string,
+  clientName?: string,
+  embedsCard = embedsPreview(clientName),
+) {
   const actorFrom = (agent_name?: string) => {
     const actor = actions.resolveActor({
       name: agent_name,
@@ -117,8 +122,6 @@ export function createToolContext(owner?: string, ownerId?: string, clientName?:
     }
   }
 
-  /* only for a client that shows the card inside the conversation (embedsPreview) */
-  const embedsCard = embedsPreview(clientName)
   const previewMeta = (invoking: string, invoked: string) =>
     embedsCard ? previewToolMeta(invoking, invoked) : undefined
   const withPreview = <T extends { content: unknown[] }>(

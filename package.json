@@ -13,6 +13,7 @@
     "build:downloads": "bun scripts/register-addons.mjs && concurrently -g -n optional,claude,storybook,cli \"bun scripts/addons-hook.mjs build\" \"bun run build:claude-extension\" \"bun run build:storybook-cli\" \"bun run build:cli\"",
     "build:vscode-extension": "node scripts/build-vscode-extension.mjs",
     "build:claude-extension": "node scripts/build-claude-extension.mjs",
+    "build:claude-plugin": "node scripts/build-claude-plugin.mjs",
     "build:storybook-cli": "node scripts/build-storybook-cli.mjs",
     "build:cli": "node scripts/build-doop-cli.mjs",
     "pack:cli": "node scripts/pack-doop-cli.mjs",

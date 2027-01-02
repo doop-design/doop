@@ -92,7 +92,7 @@ if (current && !process.argv.includes('--force')) {
   const zip = new JSZip()
   for (const [index, [, destination]] of files.entries()) {
     const { mode, data } = contents[index]
-    zip.file(destination, data, { date, unixPermissions: mode })
+    zip.file(destination, data, { date, unixPermissions: mode, createFolders: false })
   }
   await mkdir(dirname(output), { recursive: true })
   await writeFile(

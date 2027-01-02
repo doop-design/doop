@@ -5,14 +5,8 @@ import { framePreviewHtml, previewOf, type CanvasPreview } from '../server/agent
 import type { Frame } from '../shared/types.ts'
 import { pagePerTest } from './browser.ts'
 
-/*
- * The preview card an embedding MCP client (Claude, ChatGPT) shows beside a tool
- * result, run in Chromium on ChatGPT's dialect: the result on `window.openai.toolOutput`,
- * links opened through `openExternal`, which the test records. "Open in Doop" used to
- * open the bare canvas even when the card showed one frame.
- */
-
 const canvas = { id: 'cv1', name: 'Landing' }
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
 function frame(id: string, name: string): Frame {
   return { id, name, width: 1440, height: 900, updatedAt: 1, html: '<p>hi</p>' } as Frame
@@ -35,6 +29,149 @@ describe.skipIf(!findBrowserPath())('the frame preview card', () => {
 
   const opened = () => page.evaluate(() => window.opened)
   const hrefOf = (selector: string) => page.$eval(selector, (el) => el.getAttribute('data-href'))
+
+  async function showApp(result: object, imageStatus = 200) {
+    await page.setRequestInterception(true)
+    page.on('request', (req) => {
+      void req.respond({
+        status: imageStatus,
+        contentType: 'image/png',
+        body: imageStatus === 200 ? Buffer.from(PIXEL, 'base64') : '',
+      })
+    })
+    await page.evaluate(
+      (html, params) => {
+        window.opened = []
+        const app = document.createElement('iframe')
+        app.setAttribute('sandbox', 'allow-scripts')
+        app.width = '500'
+        app.height = '560'
+        function send(message: object) {
+          app.contentWindow?.postMessage({ jsonrpc: '2.0', ...message }, '*')
+        }
+        window.addEventListener('message', (event) => {
+          if (event.source !== app.contentWindow) return
+          const { method, id, params: request } = event.data
+          if (method === 'ui/initialize') send({ id, result: { hostContext: { theme: 'dark' } } })
+          if (method === 'ui/notifications/initialized') send({ method: 'ui/notifications/tool-result', params })
+          if (method === 'ui/open-link') {
+            window.opened.push(request.url)
+            send({ id, result: {} })
+          }
+        })
+        app.srcdoc = html
+        document.body.append(app)
+      },
+      framePreviewHtml(),
+      result,
+    )
+    const app = await (await page.waitForSelector('iframe'))!.contentFrame()
+    await app.waitForSelector('html[data-theme="dark"]')
+    return app
+  }
+
+  it('renders the text-only get_canvas result observed in Claude web and opens the right frame', async () => {
+    const data = {
+      ...canvas,
+      frames: [
+        {
+          id: 'f1',
+          name: 'Welcome',
+          width: 390,
+          height: 844,
+          htmlBytes: 1979,
+          image_url: 'https://doop.design/i/f1.png?scale=2',
+          updatedAt: '2026-12-29T11:18:00.576Z',
+        },
+      ],
+      pages: [{ id: 'page1', name: 'Page 1' }],
+    }
+    const app = await showApp({ content: [{ type: 'text', text: JSON.stringify(data) }] })
+    await app.waitForFunction(() => document.querySelector('img')?.naturalWidth === 1)
+    const expected = previewOf(canvas, [
+      { ...frame('f1', 'Welcome'), updatedAt: Date.parse(data.frames[0]!.updatedAt) },
+    ])
+    expect(await app.$eval('img', (img) => img.src)).toBe(expected.frames[0]!.image_url)
+    expect(await app.$eval('.meta', (el) => el.textContent)).toContain('390×844')
+    await app.click('.open')
+    await expect.poll(opened).toEqual([expected.frames[0]!.url])
+  })
+
+  it('keeps the restricted image URL when Claude sends the preview as text and ignores supplied links', async () => {
+    const data = previewOf(canvas, [frame('f1', 'Hero')])
+    const target = data.frames[0]!.url
+    data.frames[0]!.url = 'https://example.org'
+    data.frames[0]!.image_url += '&selfContained'
+    const app = await showApp({
+      content: [
+        { type: 'text', text: 'Done' },
+        { type: 'text', text: JSON.stringify(data) },
+      ],
+    })
+    await app.waitForSelector('.open')
+    expect(await app.$eval('.sub', (el) => el.textContent)).toContain('linked assets')
+    expect(await app.$eval('img', (img) => img.src)).toBe(data.frames[0]!.image_url)
+    expect(await app.$eval('.open', (el) => el.getAttribute('data-href'))).toBe(target)
+  })
+
+  it('prefers structured content to a second preview in text', async () => {
+    const app = await showApp({
+      structuredContent: previewOf(canvas, []),
+      content: [{ type: 'text', text: JSON.stringify({ ...canvas, name: 'Wrong', frames: [] }) }],
+    })
+    await app.waitForSelector('.open')
+    expect(await app.$eval('.title', (el) => el.textContent)).toBe(canvas.name)
+  })
+
+  it('shows the inline image if the screenshot has no frame metadata', async () => {
+    const app = await showApp({ content: [{ type: 'image', mimeType: 'image/png', data: PIXEL }] })
+    await app.waitForFunction(() => document.querySelector('img')?.naturalWidth === 1)
+    expect(await app.$eval('img', (img) => img.src)).toBe('data:image/png;base64,' + PIXEL)
+  })
+
+  it('falls back to the screenshot and keeps the frame link when the image host is unavailable', async () => {
+    const data = previewOf(canvas, [frame('f1', 'Hero')])
+    const app = await showApp(
+      {
+        structuredContent: data,
+        content: [{ type: 'image', mimeType: 'image/png', data: PIXEL }],
+      },
+      429,
+    )
+    await app.waitForFunction(() => document.querySelector('img')?.naturalWidth === 1)
+    expect(await app.$eval('img', (img) => img.src)).toBe('data:image/png;base64,' + PIXEL)
+    await app.click('.open')
+    await expect.poll(opened).toEqual([data.frames[0]!.url])
+  })
+
+  it('counts all frames on a paged overview', async () => {
+    const data = { ...previewOf(canvas, [frame('f25', 'Last screen')]), total_frames: 25 }
+    const app = await showApp({ structuredContent: data })
+    await app.waitForSelector('.card.more')
+    expect(await app.$eval('.sub', (el) => el.textContent)).toContain('25 frames')
+    expect(await app.$eval('.card.more', (el) => el.textContent)).toContain('+24 more')
+  })
+
+  it('replaces the waiting state on unusable input and accepts a later valid result', async () => {
+    const app = await showApp({ content: [{ type: 'text', text: '{"id":"../bad","frames":[]}' }] })
+    await app.waitForSelector('[role="status"]')
+    expect(await app.$eval('.empty', (el) => el.textContent)).toContain('Preview unavailable')
+    await page.evaluate(
+      (data) => {
+        document.querySelector('iframe')!.contentWindow!.postMessage(
+          {
+            jsonrpc: '2.0',
+            method: 'ui/notifications/tool-result',
+            params: { structuredContent: data },
+          },
+          '*',
+        )
+      },
+      previewOf(canvas, []),
+    )
+    await app.waitForSelector('.open')
+    expect(await app.$eval('.empty', (el) => el.textContent)).toContain('no frames')
+  })
 
   it('opens a natural capture’s frame without loading a second screenshot', async () => {
     const data = previewOf(canvas, [frame('f1', 'Hero')])

@@ -1,4 +1,5 @@
 import { room } from './realtime/rooms.ts'
+import { CLAUDE_PATH } from './accounts/mcpOAuth.ts'
 import { createSafetyRouter, requireAndroidTerms } from './accounts/routes/contentSafety.ts'
 import { localAgentRouter } from './models/routes/localAgent.ts'
 import express from 'express'
@@ -74,7 +75,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountAuthRoutes(app)
   mountWebhookRoutes(app)
 
-  app.all('/mcp', (req, res, next) => {
+  app.all(['/mcp', CLAUDE_PATH], (req, res, next) => {
     observeMcpRequest(req, res)
     next()
   })

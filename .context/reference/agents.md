@@ -145,6 +145,24 @@ page: [INDEX.md](INDEX.md).
   prompt like any other. The Stop button stops the actual card: a run hears of each card that ends meanwhile from the canvas's
   events (`watchCards` in `server/agents/resident.ts`), drops its model turn once all of its cards are over, and draws no repo card
   stopped before its turn. Tests: `residentChecks.test.ts`, `stopCard.test.ts`, `stopRepoCard.test.ts`.
+- The [Claude plugin](../../claude-plugin/README.md) uses the OAuth-only `/mcp/claude` endpoint.
+  `server/agents/mcp/claude.ts` registers only `list_canvases`, `create_canvas`, `get_canvas`, `get_frame`,
+  `get_frame_screenshot`, `create_frame` and `edit_frame_html`. Reads follow the user's canvas permissions.
+  A new canvas belongs to the user. A frame takes a complete static design up to 64,000 characters and
+  4,096 px on either side. An edit requires the `version` returned by `get_frame`, replaces one unique
+  substring, checks that version again on save and refuses shared components, typing or active streams.
+  The design connector cannot start streams. Its `write-frame` command sets `requireIdle` so the
+  writer holding a stream refuses the edit even when the streaming agent has the same name. The
+  normal idle settlement and version checks still apply. The general connector keeps its own
+  `edit-frame-html` behavior and explicit whole-frame replacements.
+  List and overview pages hold 24 entries. Previewable results repeat the
+  same data as text and structured JSON, including positions, page and version. When returning a JPEG
+  to a client outside the preview allowlist, the screenshot omits structured JSON to preserve the image
+  for clients such as Claude Code that prefer structured data to content. The inline JPEG may shrink
+  to fit 90,000 bytes. The result flags reductions and the card loads the full static render.
+  A screenshot `region` crops that render in frame pixels at original scale. Oversized crops
+  return guidance to request a smaller area. Tests cover the catalog, role checks and real
+  OAuth design loop in `claudeTools.test.ts` and `mcpConnections.server.test.ts`.
 - `server/agents/mcp/diagnostics.ts` follows a request from before JSON parsing to response finish or disconnect.
   `loadToolTargets` tracks each call in a batch separately and learns its canvas from the existing frame lookup.
   See [error reports](integrations-and-analytics.md) and `tests/mcpDiagnostics.test.ts`.

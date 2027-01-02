@@ -98,6 +98,7 @@ export function mountFrameImageRoutes(app: express.Express): void {
     const scale = layer || preview ? requested : fullFrameRenderScale(frame, requested)
     const download = req.query.download !== undefined
     const redirect = req.method === 'GET' && !download && req.query.card === undefined
+    const card = req.query.card !== undefined && !download && !layer && !preview && ext === 'jpg'
     let result: Awaited<ReturnType<typeof getImage>>
     try {
       result = await getImage(frame, {
@@ -106,7 +107,8 @@ export function mountFrameImageRoutes(app: express.Express): void {
         quality: Math.min(100, Math.max(1, Number(req.query.quality) || 90)),
         /* ?preview — the dashboard-card variant; see previews.ts */
         preview,
-        card: req.query.card !== undefined && !download && !layer && !preview && ext === 'jpg',
+        card,
+        selfContained: card && req.query.selfContained !== undefined,
         reuseStored: redirect,
         layer: layer ? layerSelector(layer) : undefined,
         ip: req.ip ?? 'unknown',

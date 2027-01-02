@@ -104,6 +104,7 @@ export type WriteFrameCommand = {
   uploaderId?: string
   /** Explicit whole-document replacements start a new history burst. */
   replace?: boolean
+  requireIdle?: boolean
   ifUpdatedAt?: number
   /** The writer checks for new inline data against its own copy. */
   inline?: Surface

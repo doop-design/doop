@@ -15,7 +15,7 @@ vi.mock('../server/db/persist.ts', async () => (await import('./support/persistS
 
 import { buildMcpServer } from '../server/agents/mcp.ts'
 import { previewOf } from '../server/agents/chatgptApp.ts'
-import { cachedCapture, getImage } from '../server/render/previews.ts'
+import { cachedCapture, frameScreenshot, getImage } from '../server/render/previews.ts'
 import { store } from '../server/canvas/store.ts'
 
 const ownerId = 'test-owner-id'
@@ -79,6 +79,19 @@ function cardRequest(ip: string) {
 }
 
 type ImageBlock = { type: string; mimeType?: string; data?: string }
+
+it('keeps network-free Claude images separate from general renders and shares them with the card', async () => {
+  mocks.renderFrame.mockResolvedValueOnce(Buffer.from('general')).mockResolvedValueOnce(Buffer.from('offline'))
+  await frameScreenshot(frame, 1)
+  expect(await frameScreenshot(frame, 1, { selfContained: true })).toEqual(Buffer.from('offline'))
+  expect(mocks.renderFrame).toHaveBeenLastCalledWith(frame, 1, expect.objectContaining({ selfContained: true }))
+  expect(await getImage(frame, { ...cardRequest('claude'), selfContained: true })).toEqual({
+    status: 'ok',
+    buf: Buffer.from('offline'),
+  })
+  expect(await frameScreenshot(frame, 1)).toEqual(Buffer.from('general'))
+  expect(mocks.renderFrame).toHaveBeenCalledTimes(2)
+})
 
 it('returns a JPEG, and the preview card’s load after it is a cached serve', async () => {
   mocks.renderFrame.mockResolvedValue(Buffer.from('first'))

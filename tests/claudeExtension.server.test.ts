@@ -13,12 +13,14 @@ import { Client, startServer, type Server } from './harness'
 let server: Server
 let directory: string
 let archive: JSZip
+let bundled: Buffer
 
 beforeAll(async () => {
   // The Docker build stage runs scripts under Bun; Claude runs the extracted
   // proxy under Node. Exercise that runtime boundary rather than Node-only.
   execFileSync('bun', ['scripts/build-claude-extension.mjs', '--force'])
-  archive = await JSZip.loadAsync(await readFile('public/claude-extension/doop.mcpb'))
+  bundled = await readFile('public/claude-extension/doop.mcpb')
+  archive = await JSZip.loadAsync(bundled)
   directory = await mkdtemp(join(tmpdir(), 'doop-claude-extension-'))
   for (const file of Object.values(archive.files)) {
     if (file.dir) continue
@@ -35,13 +37,10 @@ afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true })
 })
 
-it('packages the same installed dependencies under Bun and Node', async () => {
+it('packages the same archive under Bun and Node', async () => {
   execFileSync(process.execPath, ['scripts/build-claude-extension.mjs', '--force'])
-  const nodeArchive = await JSZip.loadAsync(await readFile('public/claude-extension/doop.mcpb'))
-  expect(Object.keys(archive.files).sort()).toEqual(Object.keys(nodeArchive.files).sort())
-  for (const name of Object.keys(archive.files).filter((name) => name.endsWith('/package.json'))) {
-    expect(await archive.file(name)!.async('string'), name).toBe(await nodeArchive.file(name)!.async('string'))
-  }
+  const nodeBundle = await readFile('public/claude-extension/doop.mcpb')
+  expect(bundled.equals(nodeBundle)).toBe(true)
   // mcp-remote needs undici 7; Doop itself uses 8. Keep the nested dependency.
   const undici = JSON.parse(
     await archive.file('node_modules/mcp-remote/node_modules/undici/package.json')!.async('string'),
@@ -55,6 +54,7 @@ it('ships an installable manifest and all runtime files without repository crede
   expect(archive.file(manifest.icon)).not.toBeNull()
   expect(archive.file('LICENSE')).not.toBeNull()
   expect(manifest.server.mcp_config.command).toBe('node')
+  expect(manifest.privacy_policies).toContain('https://doop.design/privacy')
   expect(manifest.user_config.server_url.default).toBe('https://doop.design/mcp')
   expect(Object.keys(archive.files).some((name) => /(^|\/)\.env($|\.)|\.mcp-auth/.test(name))).toBe(false)
   // open uses a sibling script on Linux; bundling JS alone silently loses it.
@@ -98,12 +98,16 @@ it('runs the extracted download and forwards real Doop tools, instructions and r
   }
 }, 30_000)
 
-it('completes OAuth with Doop and reuses the sign-in after restarting the extension', async () => {
-  const owner = await new Client(server).signUp('extension-oauth@test.dev', 'OAuth Owner')
-  const stranger = await new Client(server).signUp('extension-stranger@test.dev', 'Stranger')
+it.each(['/mcp', '/mcp/claude'])('signs in to %s and reconnects after a restart', verifyExtensionOAuth, 30_000)
+
+async function verifyExtensionOAuth(path: string) {
+  const designOnly = path === '/mcp/claude'
+  const prefix = designOnly ? 'design' : 'general'
+  const owner = await new Client(server).signUp(`${prefix}-oauth@test.dev`, 'OAuth Owner')
+  const stranger = await new Client(server).signUp(`${prefix}-stranger@test.dev`, 'Stranger')
   const manifest = JSON.parse(await archive.file('manifest.json')!.async('string'))
   const args = (manifest.server.mcp_config.args as string[]).map((arg) =>
-    arg.replace('${__dirname}', directory).replace('${user_config.server_url}', `${server.base}/mcp`),
+    arg.replace('${__dirname}', directory).replace('${user_config.server_url}', `${server.base}${path}`),
   )
   // Replace only the browser launcher in the temporary extraction. The real
   // proxy still performs discovery, registration, PKCE, exchange and caching.
@@ -138,7 +142,11 @@ it('completes OAuth with Doop and reuses the sign-in after restarting the extens
     expect(approval.pathname).toBe('/oauth/consent')
     const oauthQuery = approval.search.slice(1)
     const named = await owner.get(`/api/mcp-consent?oauth_query=${encodeURIComponent(oauthQuery)}`)
-    expect(await named.json()).toEqual({ name: 'Doop for Claude Desktop' })
+    const redirectHost = new URL(url.searchParams.get('redirect_uri')!).host
+    expect(await named.json()).toEqual({
+      name: 'Doop for Claude Desktop',
+      ...(designOnly && { designOnly, redirectHost }),
+    })
     const accepted = await owner.post('/api/mcp-consent', { accept: true, oauth_query: oauthQuery })
     expect(accepted.status).toBe(200)
     const { redirectURI } = (await accepted.json()) as { redirectURI: string }
@@ -181,7 +189,14 @@ it('completes OAuth with Doop and reuses the sign-in after restarting the extens
         await client.connect(transport)
         await authorization
         expect(browserError).toBeUndefined()
-        expect((await client.listTools()).tools.map((tool) => tool.name)).toContain('create_frame')
+        const tools = (await client.listTools()).tools.map((tool) => tool.name)
+        expect(tools).toContain('create_frame')
+        if (designOnly) {
+          expect(tools).toHaveLength(7)
+          expect(tools).not.toContain('get_guide')
+          const canvases = await client.callTool({ name: 'list_canvases', arguments: {} })
+          expect(canvases.isError).not.toBe(true)
+        }
         expect(launches).toBe(1)
       } catch (error) {
         throw new Error(`Extension OAuth failed: ${String(browserError ?? error)}\n${diagnostics}`, { cause: error })
@@ -193,4 +208,4 @@ it('completes OAuth with Doop and reuses the sign-in after restarting the extens
   } finally {
     await writeFile(opener, original)
   }
-}, 30_000)
+}
