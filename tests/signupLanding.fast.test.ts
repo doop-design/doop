@@ -7,11 +7,14 @@ describe('signupLanding', () => {
     expect(signupLanding('/c/abc', '?frame=f1&element=e1')).toBe('/c/abc?frame=f1&element=e1')
     expect(signupLanding('/c/abc/proto', '')).toBe('/c/abc/proto')
     expect(signupLanding('/w/team', '')).toBe('/w/team')
+    expect(signupLanding('/invite/tok123', '')).toBe('/invite/tok123')
   })
 
   it('tags a provider signup on a shared link with its method', () => {
     expect(signupLanding('/c/abc', '', 'google')).toBe('/c/abc?signup=google')
     expect(signupLanding('/c/abc', '?frame=f1', 'oidc')).toBe('/c/abc?frame=f1&signup=oidc')
+    expect(signupLanding('/invite/tok123', '', 'google')).toBe('/invite/tok123?signup=google')
+    expect(signupLanding('/invite/tok123', '?from=mail', 'google')).toBe('/invite/tok123?from=mail&signup=google')
   })
 
   it('sends every other signup to its first canvas', () => {

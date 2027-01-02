@@ -770,6 +770,14 @@ export const api = {
     call('DELETE /api/workspaces/:id/members/:userId', { id, userId }),
   revokeWorkspaceInvite: (id: string, inviteId: string) =>
     call('DELETE /api/workspaces/:id/invites/:inviteId', { id, inviteId }),
+  workspaceInviteLinks: (id: string) => call('GET /api/workspaces/:id/invite-links', { id }),
+  createWorkspaceInviteLink: (id: string, body: RouteBody<'POST /api/workspaces/:id/invite-links'>) =>
+    call('POST /api/workspaces/:id/invite-links', { id, body }),
+  revokeWorkspaceInviteLink: (id: string, inviteId: string) =>
+    call('DELETE /api/workspaces/:id/invite-links/:inviteId', { id, inviteId }),
+  getInviteLink: (token: string) => call('GET /api/invites/:token', { token }),
+  acceptInviteLink: (token: string, body: RouteBody<'POST /api/invites/:token/accept'> = {}) =>
+    call('POST /api/invites/:token/accept', { token, body }),
   /* billing: the catalogue, and the hosted Stripe pages */
   /** `seats` is how many to pay for; the bill never counts fewer than the members */
   workspaceCheckout: (id: string, interval: BillingInterval, seats?: number) =>
@@ -791,6 +799,7 @@ export const adminApi = {
   updateInstanceSettings: (patch: InstanceSettingsPatch) => call('PATCH /api/admin/instance-settings', { body: patch }),
   stats: () => call('GET /api/admin/stats'),
   users: () => call('GET /api/admin/users'),
+  createUser: (body: RouteBody<'POST /api/admin/users'>) => call('POST /api/admin/users', { body }),
   safetyReports: (after?: string) => call('GET /api/admin/safety-reports', { query: { after } }),
   resolveSafetyReport: (id: string) => call('POST /api/admin/safety-reports/:id/resolve', { id }),
   workspaces: () => call('GET /api/admin/workspaces'),

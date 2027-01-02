@@ -244,6 +244,26 @@ export const workspaceInvites = pgTable(
   ],
 )
 
+/** Single-use invite links for joining a workspace with or without email delivery. */
+export const workspaceInviteLinks = pgTable(
+  'workspace_invite_links',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    role: text('role').notNull(),
+    email: text('email'),
+    invitedBy: text('invited_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+    usedAt: bigint('used_at', { mode: 'number' }),
+    usedBy: text('used_by').references(() => user.id, { onDelete: 'set null' }),
+  },
+  (t) => [index('workspace_invite_links_workspace_idx').on(t.workspaceId)],
+)
+
 /** Direct invitations only. Workspace and link access are resolved separately. */
 export const canvasMembers = pgTable(
   'canvas_members',

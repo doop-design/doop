@@ -18,6 +18,7 @@ import { githubRoutes } from './github.ts'
 import { guidelineRoutes } from './guidelines.ts'
 import { importRoutes } from './imports.ts'
 import { integrationRoutes } from './integrations.ts'
+import { inviteRoutes } from './invites.ts'
 import { linearRoutes } from './linear.ts'
 import { liveActivityRoutes } from './liveActivities.ts'
 import { meRoutes } from './me.ts'
@@ -57,6 +58,7 @@ export const apiRoutes = {
   ...guidelineRoutes,
   ...importRoutes,
   ...integrationRoutes,
+  ...inviteRoutes,
   ...linearRoutes,
   ...liveActivityRoutes,
   ...meRoutes,

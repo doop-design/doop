@@ -14,6 +14,7 @@ import { automationsRouter } from './integrations/automations.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations/routes/integrations.ts'
 import * as workspaces from './workspaces/workspaces.ts'
 import { folderRouter } from './workspaces/routes/folders.ts'
+import { mountPublicInviteRoutes, workspaceInviteLinksRouter } from './workspaces/routes/inviteLinks.ts'
 import * as billing from './workspaces/billing.ts'
 import { mountAgentApi } from './agents/routes/agentApi.ts'
 import { observeMcpRequest } from './agents/mcp/diagnostics.ts'
@@ -86,6 +87,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountAgentApi(app)
   mountAgentMcpRoutes(app)
   mountPublicAccountRoutes(app)
+  mountPublicInviteRoutes(app)
   mountIngestRoutes(app)
 
   /* an OAuth redirect begun in the desktop app lands in the system browser,
@@ -125,6 +127,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   app.use('/api/integrations', integrationsRouter)
   app.use('/api/workspaces', workspaces.workspacesRouter)
   app.use('/api/workspaces', folderRouter)
+  app.use('/api/workspaces', workspaceInviteLinksRouter)
   app.use('/api/live-activities', liveActivitiesRouter)
   app.use('/api/billing', billing.billingRouter)
 

@@ -6,6 +6,7 @@ import { Settings } from './pages/Settings'
 import { CanvasPage } from './pages/CanvasPage'
 import { PrototypePage } from './pages/PrototypePage'
 import { AuthPage } from './pages/AuthPage'
+import { InvitePage } from './pages/InvitePage'
 import { DesktopHandoff } from './pages/DesktopHandoff'
 import { EditorConnect } from './pages/EditorConnect'
 import { EDITOR_CONNECT_PATH } from '../shared/editorConnect'
@@ -46,6 +47,14 @@ import { isDesktopShell } from './lib/shell'
 import { SIGNUP_PARAM, parseSignupMethod } from '../shared/firstCanvas'
 import { useT } from './lib/i18n'
 
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
 /* Remove the signup marker so reloads cannot count the same signup twice. */
 function reportProviderSignup() {
   const url = new URL(location.href)
@@ -78,6 +87,7 @@ export function App() {
   }, [])
 
   /* Keep the admin route out of an impersonated session, including on Back. */
+  const inviteToken = path.match(/^\/invite\/([^/]+)\/?$/)?.[1]
   const canvasId = path.match(/^\/c\/([^/]+)/)?.[1]
   const prototypeOf = path.match(/^\/c\/([^/]+)\/proto\/?$/)?.[1]
   useEffect(() => setSupportWidgetVisible(!canvasId), [canvasId])
@@ -153,6 +163,14 @@ export function App() {
       <>
         <ShellDragBar />
         <DesktopConnect />
+      </>
+    )
+
+  if (inviteToken)
+    return (
+      <>
+        <ShellDragBar />
+        <InvitePage token={decodePathSegment(inviteToken)} session={session} />
       </>
     )
 

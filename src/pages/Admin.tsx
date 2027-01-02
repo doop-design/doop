@@ -19,9 +19,11 @@ import {
   GridIcon,
   LockIcon,
   MessageSquareIcon,
+  PlusIcon,
   ShieldIcon,
   UsersIcon,
 } from '../components/ui/icons'
+import { CreateUserModal } from '../components/CreateUserModal'
 import { SafetyReportQueue } from '../components/SafetyReportQueue'
 import { SignInSettings } from '../components/SignInSettings'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
@@ -90,6 +92,7 @@ export function Admin() {
      window.confirm is a silent "cancel" in the desktop shell's webview */
   const [confirmBan, setConfirmBan] = useState<{ user: AdminUser; banned: boolean } | null>(null)
   const [addingToWorkspace, setAddingToWorkspace] = useState<AdminUser | null>(null)
+  const [creatingUser, setCreatingUser] = useState(false)
   const [accountError, setAccountError] = useState<PlainMessageKey | null>(null)
   const [q, setQ] = useState('')
   const [denied, setDenied] = useState(false)
@@ -244,7 +247,7 @@ export function Admin() {
         </DashHeader>
 
         <DashContent>
-          <div className="flex items-start gap-4 md:items-end">
+          <div className="flex items-start justify-between gap-4 md:items-end">
             <div>
               <DashTitle>
                 {t('admin.title')}
@@ -258,6 +261,12 @@ export function Admin() {
                   : '…'}
               </DashSubtitle>
             </div>
+            {tab === 'users' && (
+              <Button variant="primary" size="sm" onClick={() => setCreatingUser(true)}>
+                <PlusIcon size="rail" />
+                {t('admin.createUser')}
+              </Button>
+            )}
           </div>
 
           <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} className="mt-4 flex md:hidden">
@@ -393,6 +402,15 @@ export function Admin() {
         </DashContent>
       </DashMain>
       {addingToWorkspace && <AddToWorkspaceModal user={addingToWorkspace} onClose={() => setAddingToWorkspace(null)} />}
+      {creatingUser && (
+        <CreateUserModal
+          onClose={() => setCreatingUser(false)}
+          onCreated={(created) => {
+            setUsers((list) => (list ? [created, ...list] : [created]))
+            setStats((prev) => (prev ? { ...prev, users: prev.users + 1 } : prev))
+          }}
+        />
+      )}
       <ConfirmDialog
         open={!!confirmBan}
         onOpenChange={(open) => !open && setConfirmBan(null)}
