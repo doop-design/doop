@@ -176,14 +176,14 @@ export function mountPublicInviteRoutes(app: express.Express): void {
       return refuse(410, { error: 'This invite link has already been used.', code: 'INVITE_USED' })
     }
 
-    let created: Awaited<ReturnType<typeof createAccountWithoutSignupGate>> | undefined
+    let membershipCompleted = false
     try {
-      created = await createAccountWithoutSignupGate({
+      const created = await createAccountWithoutSignupGate({
         name: body.name,
         email: body.email,
         password: body.password,
         role: 'user',
-        emailVerified: !!invite.email,
+        emailVerified: false,
       })
       await completeInviteSignupMembership({
         inviteId: invite.id,
@@ -192,10 +192,11 @@ export function mountPublicInviteRoutes(app: express.Express): void {
         role: invite.role,
         addedBy: invite.invitedBy ?? created.id,
       })
+      membershipCompleted = true
       await issueSessionCookie(created.id, req, res)
       return { ok: true, workspaceId: invite.workspaceId }
     } catch (err) {
-      if (!created) await unclaimInviteLink(invite.id).catch(() => {})
+      if (!membershipCompleted) await unclaimInviteLink(invite.id).catch(() => {})
       if (err instanceof APIError) {
         const code = (err.body as { code?: string } | undefined)?.code
         if (code === 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL' || code === 'USER_ALREADY_EXISTS') {

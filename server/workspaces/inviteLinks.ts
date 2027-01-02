@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { and, desc, eq, gt, inArray, isNull } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { env } from '../env.ts'
 import { db } from '../db/index.ts'
@@ -10,13 +10,13 @@ import { messageOf } from '../http/http.ts'
 import { notifyUsers } from '../http/userEvents.ts'
 import { mailerConfigured, sendMail } from '../ops/mailer.ts'
 import { accessWrite } from './accessReads.ts'
-import { insertMember, notifyMemberAdded } from './workspaceMembers.ts'
+import { insertMember, notifyMemberAdded, upsertMemberRole } from './workspaceMembers.ts'
 import type { GivenRole } from '../../shared/api/workspaces.ts'
 import type { CreatedWorkspaceInviteLink, WorkspaceInviteLink } from '../../shared/api/invites.ts'
 import type { Locale } from '../../shared/locales.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const LIST_LIMIT = 100
+const HISTORY_LIMIT = 100
 
 const HTML_ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -264,21 +264,47 @@ export async function createWorkspaceInviteLink(opts: {
 }
 
 export async function listWorkspaceInviteLinks(workspaceId: string): Promise<WorkspaceInviteLink[]> {
-  const rows = await db
-    .select({
-      id: t.workspaceInviteLinks.id,
-      role: t.workspaceInviteLinks.role,
-      email: t.workspaceInviteLinks.email,
-      invitedBy: t.workspaceInviteLinks.invitedBy,
-      createdAt: t.workspaceInviteLinks.createdAt,
-      expiresAt: t.workspaceInviteLinks.expiresAt,
-      usedAt: t.workspaceInviteLinks.usedAt,
-      usedBy: t.workspaceInviteLinks.usedBy,
-    })
-    .from(t.workspaceInviteLinks)
-    .where(eq(t.workspaceInviteLinks.workspaceId, workspaceId))
-    .orderBy(desc(t.workspaceInviteLinks.createdAt))
-    .limit(LIST_LIMIT)
+  const now = Date.now()
+  const columns = {
+    id: t.workspaceInviteLinks.id,
+    role: t.workspaceInviteLinks.role,
+    email: t.workspaceInviteLinks.email,
+    invitedBy: t.workspaceInviteLinks.invitedBy,
+    createdAt: t.workspaceInviteLinks.createdAt,
+    expiresAt: t.workspaceInviteLinks.expiresAt,
+    usedAt: t.workspaceInviteLinks.usedAt,
+    usedBy: t.workspaceInviteLinks.usedBy,
+  }
+  const [activeRows, historyRows] = await Promise.all([
+    db
+      .select(columns)
+      .from(t.workspaceInviteLinks)
+      .where(
+        and(
+          eq(t.workspaceInviteLinks.workspaceId, workspaceId),
+          isNull(t.workspaceInviteLinks.usedAt),
+          gt(t.workspaceInviteLinks.expiresAt, now),
+        ),
+      )
+      .orderBy(desc(t.workspaceInviteLinks.createdAt)),
+    db
+      .select(columns)
+      .from(t.workspaceInviteLinks)
+      .where(
+        and(
+          eq(t.workspaceInviteLinks.workspaceId, workspaceId),
+          or(isNotNull(t.workspaceInviteLinks.usedAt), lte(t.workspaceInviteLinks.expiresAt, now)),
+        ),
+      )
+      .orderBy(desc(t.workspaceInviteLinks.createdAt))
+      .limit(HISTORY_LIMIT),
+  ])
+  const seen = new Set<string>()
+  const rows = [...activeRows, ...historyRows].filter((row) => {
+    if (seen.has(row.id)) return false
+    seen.add(row.id)
+    return true
+  })
 
   const userIds = [...new Set(rows.flatMap((row) => [row.invitedBy, row.usedBy]).filter((id): id is string => !!id))]
   const people = userIds.length
@@ -288,7 +314,6 @@ export async function listWorkspaceInviteLinks(workspaceId: string): Promise<Wor
         .where(inArray(authSchema.user.id, userIds))
     : []
   const names = new Map(people.map((person) => [person.id, person.name]))
-  const now = Date.now()
 
   return rows.map((row) => ({
     id: row.id,
@@ -382,7 +407,7 @@ export async function completeInviteSignupMembership(opts: {
 }): Promise<void> {
   const added = await accessWrite(
     db.transaction(async (tx) => {
-      const inserted = await insertMember(tx, {
+      const changed = await upsertMemberRole(tx, {
         workspaceId: opts.workspaceId,
         userId: opts.userId,
         role: opts.role,
@@ -392,7 +417,7 @@ export async function completeInviteSignupMembership(opts: {
         .update(t.workspaceInviteLinks)
         .set({ usedBy: opts.userId })
         .where(eq(t.workspaceInviteLinks.id, opts.inviteId))
-      return inserted
+      return changed
     }),
   )
   if (added) {

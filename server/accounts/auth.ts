@@ -302,14 +302,18 @@ async function linkVerifiedProviderEmail(profile: {
   return {}
 }
 
-const bypassSignupDomainCheck = new AsyncLocalStorage<boolean>()
+interface GateSignupOptions {
+  bypassDomainCheck: boolean
+  allowAutoPromote: boolean
+}
+const gateSignupContext = new AsyncLocalStorage<GateSignupOptions>()
 
 /**
  * Check at user creation so provider signups follow the same policy. OAuth callbacks need the error code to
  * relay the message to the sign-in page.
  */
 function assertSignupDomainAllowed(email: string): void {
-  if (bypassSignupDomainCheck.getStore()) return
+  if (gateSignupContext.getStore()?.bypassDomainCheck) return
   if (!SIGNUP_EMAIL_DOMAINS.length) return
   const lowered = email.toLowerCase()
   const domain = lowered.slice(lowered.lastIndexOf('@') + 1)
@@ -482,7 +486,8 @@ function buildAuth() {
               .createStoredCanvas(`${first}'s first canvas`, user.id)
               .catch((error: unknown) => console.error(`[auth] no first canvas for ${user.id}`, error))
             if (canvas) demo.markPending(canvas.id)
-            if (mayPromote(user)) await promote(user.id, user.email)
+            if (gateSignupContext.getStore()?.allowAutoPromote !== false && mayPromote(user))
+              await promote(user.id, user.email)
             /* Only development without a mailer can accept email invitations on an unverified address. */
             if (!mailerConfigured && !env.isProduction) await acceptInvites(user.id, user.email)
             /* With a mailer configured, unverified signups join the default workspace after verification. */
@@ -560,7 +565,7 @@ export async function createAccountWithoutSignupGate(opts: {
   if (opts.password.length < 8 || opts.password.length > 128) {
     throw new InputError('password must be between 8 and 128 characters')
   }
-  const created = await bypassSignupDomainCheck.run(true, () =>
+  const created = await gateSignupContext.run({ bypassDomainCheck: true, allowAutoPromote: false }, () =>
     auth.api.createUser({
       body: {
         name: opts.name,
@@ -573,6 +578,11 @@ export async function createAccountWithoutSignupGate(opts: {
     }),
   )
   const u = created.user
+  if (!opts.emailVerified && mailerConfigured) {
+    void auth.api
+      .sendVerificationEmail({ body: { email: u.email } })
+      .catch((err: unknown) => console.error('[auth] invite verification email failed', err))
+  }
   const createdAt = u.createdAt instanceof Date ? u.createdAt.getTime() : new Date(u.createdAt).getTime()
   return {
     id: u.id,

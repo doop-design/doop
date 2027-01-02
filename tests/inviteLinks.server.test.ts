@@ -39,7 +39,7 @@ async function createLink(
 beforeAll(async () => {
   /* Leave NODE_ENV unset so /test/sql can inspect DB state and expire links directly. */
   server = await startServer({
-    ADMIN_EMAILS: 'boss@allowed.test',
+    ADMIN_EMAILS: 'boss@allowed.test,unclaimed-admin@allowed.test',
     SIGNUP_EMAIL_DOMAINS: 'allowed.test',
   })
   boss = new Client(server)
@@ -197,7 +197,7 @@ describe('invite-only workspace invite links and admin user creation', () => {
     expect(afterMembers?.n).toBe(Number(beforeMembers?.n) + 1)
   })
 
-  it('enforces email binding case-insensitively without burning on mismatch and marks email verified', async () => {
+  it('enforces email binding case-insensitively without burning on mismatch and leaves email unverified', async () => {
     const created = await createLink(boss, workspaceId, {
       role: 'member',
       email: 'bound@other.test',
@@ -226,7 +226,92 @@ describe('invite-only workspace invite links and admin user creation', () => {
     expect(await accepted.json()).toEqual({ ok: true, workspaceId })
 
     const [userRow] = await server.sql(`select email_verified from "user" where lower(email) = 'bound@other.test'`)
-    expect(userRow?.email_verified).toBe(true)
+    expect(userRow?.email_verified).toBe(false)
+  })
+
+  it('never verifies or auto-promotes an ADMIN_EMAILS address redeemed via invite link', async () => {
+    const created = await createLink(boss, workspaceId, {
+      role: 'member',
+      email: 'unclaimed-admin@allowed.test',
+      expiresInDays: 7,
+    })
+    const attacker = new Client(server)
+    const accepted = await attacker.post(`/api/invites/${created.token}/accept`, {
+      name: 'Claimed Admin',
+      email: 'unclaimed-admin@allowed.test',
+      password: 'password12345',
+    })
+    expect(accepted.status).toBe(200)
+
+    const [userRow] = await server.sql(
+      `select email_verified, role from "user" where lower(email) = 'unclaimed-admin@allowed.test'`,
+    )
+    expect(userRow?.email_verified).toBe(false)
+    expect(userRow?.role).toBe('user')
+    expect((await attacker.get('/api/admin/users')).status).toBe(404)
+  })
+
+  it('preserves admin workspace role when inviting or creating into the default workspace', async () => {
+    const setDefault = await boss.patch('/api/admin/instance-settings', { defaultWorkspaceId: workspaceId })
+    expect(setDefault.status).toBe(200)
+    try {
+      const adminLink = await createLink(boss, workspaceId, { role: 'admin', expiresInDays: 7 })
+      const invitedAdmin = new Client(server)
+      const acceptRes = await invitedAdmin.post(`/api/invites/${adminLink.token}/accept`, {
+        name: 'Default Ws Admin',
+        email: 'default-ws-admin@other.test',
+        password: 'password12345',
+      })
+      expect(acceptRes.status).toBe(200)
+      expect(await (await invitedAdmin.get(`/api/workspaces/${workspaceId}`)).json()).toMatchObject({
+        id: workspaceId,
+        role: 'admin',
+      })
+
+      const createdRes = await boss.post('/api/admin/users', {
+        name: 'Admin Created Ws Admin',
+        email: 'created-default-ws-admin@other.test',
+        password: 'StrongPassword123!',
+        role: 'user',
+        workspaceId,
+        workspaceRole: 'admin',
+      })
+      expect(createdRes.status).toBe(200)
+      const createdClient = new Client(server)
+      const signIn = await createdClient.post('/api/auth/sign-in/email', {
+        email: 'created-default-ws-admin@other.test',
+        password: 'StrongPassword123!',
+      })
+      expect(signIn.status).toBe(200)
+      expect(await (await createdClient.get(`/api/workspaces/${workspaceId}`)).json()).toMatchObject({
+        id: workspaceId,
+        role: 'admin',
+      })
+    } finally {
+      await boss.patch('/api/admin/instance-settings', { defaultWorkspaceId: null })
+    }
+  })
+
+  it('keeps older active invite links listed and revocable past 100 history rows', async () => {
+    const olderActive = await createLink(boss, workspaceId, { role: 'member', expiresInDays: 7 })
+    const now = Date.now()
+    const values = Array.from({ length: 105 }, (_, i) => {
+      const id = `hist_${i.toString().padStart(3, '0')}`
+      const hash = sha256(`history-token-${i}`)
+      return `('${id}', '${workspaceId}', '${hash}', 'member', NULL, NULL, ${now + i + 10}, ${now + 86_400_000}, ${now + i + 10}, NULL)`
+    }).join(', ')
+    await server.sql(
+      `insert into workspace_invite_links (id, workspace_id, token_hash, role, email, invited_by, created_at, expires_at, used_at, used_by) values ${values}`,
+    )
+
+    const listRes = await boss.get(`/api/workspaces/${workspaceId}/invite-links`)
+    expect(listRes.status).toBe(200)
+    const listBody = (await listRes.json()) as RouteAnswer<'GET /api/workspaces/:id/invite-links'>
+    const found = listBody.links.find((row) => row.id === olderActive.invite.id)
+    expect(found).toMatchObject({ id: olderActive.invite.id, status: 'active' })
+
+    const delRes = await boss.delete(`/api/workspaces/${workspaceId}/invite-links/${olderActive.invite.id}`)
+    expect(delRes.status).toBe(200)
   })
 
   it('handles revoked and expired invite links', async () => {

@@ -155,6 +155,38 @@ export async function addMember(
   return added
 }
 
+/** Add a member or upgrade an existing lower role (never demotes an owner/admin). */
+export async function upsertMemberRole(tx: Transaction, member: NewMember): Promise<boolean> {
+  if (!(await holdWorkspaceRow(tx, member.workspaceId))) return false
+  const [existing] = await tx
+    .select({ role: t.workspaceMembers.role })
+    .from(t.workspaceMembers)
+    .where(membership(member.workspaceId, member.userId))
+  if (!existing) {
+    await tx.insert(t.workspaceMembers).values({ ...member, addedAt: Date.now() })
+    return true
+  }
+  const existingRole = isWorkspaceRole(existing.role) ? existing.role : undefined
+  if (existingRole && RANK[existingRole] < RANK[member.role]) {
+    await tx.update(t.workspaceMembers).set({ role: member.role }).where(membership(member.workspaceId, member.userId))
+    return true
+  }
+  return false
+}
+
+export async function addOrPromoteMember(
+  workspaceId: string,
+  userId: string,
+  role: WorkspaceRole,
+  addedBy: string,
+): Promise<boolean> {
+  const changed = await accessWrite(
+    db.transaction((tx) => upsertMemberRole(tx, { workspaceId, userId, role, addedBy })),
+  )
+  if (changed) notifyMemberAdded(workspaceId)
+  return changed
+}
+
 /** Invite an address without an account. Inviting it again changes the role it is offered. */
 export async function createInvite(workspaceId: string, email: string, role: WorkspaceRole, invitedBy: string) {
   const invite = { id: nanoid(12), workspaceId, email, role, invitedBy, createdAt: Date.now() }

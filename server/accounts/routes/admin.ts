@@ -12,7 +12,7 @@ import { listAgentFeedback } from '../../agents/agentFeedback.ts'
 import { agentFeedback } from '../../db/schema.ts'
 import { workspaceActive } from '../../workspaces/workspaceBilling.ts'
 import * as workspaces from '../../workspaces/workspaces.ts'
-import { addMember } from '../../workspaces/workspaceMembers.ts'
+import { addMember, addOrPromoteMember } from '../../workspaces/workspaceMembers.ts'
 import { createAccountWithoutSignupGate, loadOidcConfig, loginProvidersConfig } from '../auth.ts'
 import { getInstanceSettings, ssoAdminSignedIn, updateInstanceSettings } from '../instanceSettings.ts'
 import { isInstanceSettingsPatch } from '../../../shared/instanceSettings.ts'
@@ -123,7 +123,7 @@ on('POST /api/admin/users', signedIn, async ({ user: admin, req, body }) => {
     throw err
   }
   if (body.workspaceId) {
-    await addMember(body.workspaceId, created.id, body.workspaceRole, admin.id)
+    await addOrPromoteMember(body.workspaceId, created.id, body.workspaceRole, admin.id)
   }
   const owned = await countCanvasesByOwner()
   return {
