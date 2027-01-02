@@ -255,7 +255,7 @@ export const canvasMembers = pgTable(
     addedBy: text('added_by').notNull(),
     addedAt: bigint('added_at', { mode: 'number' }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.canvasId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.canvasId, t.userId] }), index('canvas_members_user_idx').on(t.userId)],
 )
 
 /** Subfolders inherit access and grants from their top-level folder. */

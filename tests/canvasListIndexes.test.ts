@@ -8,7 +8,7 @@ import { canvasIdsOpenToEdit, readCanvasesReaching, workspaceCanvasIds } from '.
  * The canvas lists find their rows through the `canvases` indexes on owner, workspace and link
  * access, never by reading every canvas: production ran these scans about once a second over the
  * whole table. Each list's own query is planned with sequential scans priced out, and must still
- * look its canvases up by an index condition.
+ * look its canvases up by an index condition. A person's invitations are found the same way.
  */
 
 const logged = vi.hoisted(() => [] as { sql: string; params: unknown[] }[])
@@ -23,12 +23,18 @@ vi.mock('../server/db/index.ts', async () => {
 
 const client = () => (db as unknown as { $client: PGlite }).$client
 
-/** The plan of the last query `run` sent that reads `canvases`, with sequential scans priced out. */
-async function planOf(run: () => Promise<unknown>): Promise<string> {
+/** The last query `run` sent that matches `sent`. */
+async function queryOf(run: () => Promise<unknown>, sent: RegExp) {
   logged.length = 0
   await run()
-  const query = logged.filter((q) => /from "canvases"/.test(q.sql)).at(-1)
-  if (!query) throw new Error('no query read the canvases table')
+  const query = logged.filter((q) => sent.test(q.sql)).at(-1)
+  if (!query) throw new Error(`no query matched ${sent}`)
+  return query
+}
+
+/** The plan of the last query `run` sent that matches `sent`, with sequential scans priced out. */
+async function planOf(run: () => Promise<unknown>, sent = /from "canvases"/): Promise<string> {
+  const query = await queryOf(run, sent)
   await client().exec('set enable_seqscan = off')
   try {
     const { rows } = await client().query<{ 'QUERY PLAN': string }>(`explain ${query.sql}`, query.params)
@@ -37,6 +43,25 @@ async function planOf(run: () => Promise<unknown>): Promise<string> {
     await client().exec('reset enable_seqscan')
   }
 }
+
+/** What the last query `run` sent that matches `sent` really does, the planner left to choose:
+ *  its plan, and how many 8 kB pages it reads. */
+async function costOf(run: () => Promise<unknown>, sent: RegExp) {
+  const query = await queryOf(run, sent)
+  const { rows } = await client().query<{ 'QUERY PLAN': [{ Plan: Record<string, unknown> }] }>(
+    `explain (analyze, buffers, format json) ${query.sql}`,
+    query.params,
+  )
+  const plan = rows[0]!['QUERY PLAN'][0].Plan
+  return {
+    plan: JSON.stringify(plan),
+    rows: Number(plan['Actual Rows']),
+    pages: Number(plan['Shared Hit Blocks']) + Number(plan['Shared Read Blocks']),
+  }
+}
+
+/** The lookup of the canvases a person is invited to. */
+const INVITED_LOOKUP = /from "canvas_members" where .*"user_id" = /
 
 const person = (userId: string, workspaceIds: string[] = []) => ({
   userId,
@@ -66,11 +91,16 @@ beforeAll(async () => {
     ])
   await db.insert(t.canvasMembers).values({ canvasId: 'invited', userId: 'ann', addedBy: 'bo', addedAt: 1 })
   /* the planner picks by the table's statistics: a few thousand other people's private canvases
-     make it look like production, where a person's canvases are a sliver of the table */
+     make it look like production, where a person's canvases are a sliver of the table, and so do
+     50,000 invitations, 20 to a guest, spread over the table */
   await client().exec(`
     insert into canvases (id, name, owner_id, created_at, updated_at)
       select 'other-' || n, 'Other', 'person-' || (n % 1000), 1, 1 from generate_series(1, 4000) n;
-    analyze canvases`)
+    insert into canvas_members (canvas_id, user_id, added_by, added_at)
+      select 'other-' || ((guest + 200 * nth) % 4000 + 1), 'guest-' || guest, 'bo', 1
+      from generate_series(0, 19) nth, generate_series(0, 2499) guest;
+    analyze canvases;
+    analyze canvas_members`)
 }, 30_000)
 
 describe('the canvas lists', () => {
@@ -88,6 +118,28 @@ describe('the canvas lists', () => {
     expect(plan).toMatch(/Index Cond: \(+owner_id = /)
     expect(plan).toMatch(/Index Cond: \(+workspace_id = /)
     expect(plan).not.toMatch(/Seq Scan on canvases/)
+  })
+
+  it("find a person's invitations by the user index", async () => {
+    const plan = await planOf(() => readCanvasesReaching(person('ann')), INVITED_LOOKUP)
+    /* named, because the primary key can answer a user_id condition too, by reading far more of itself */
+    expect(plan).toMatch(/canvas_members_user_idx/)
+    expect(plan).toMatch(/Index Cond: \(+user_id = /)
+  })
+
+  it("list all the canvases a person is invited to, and nobody else's", async () => {
+    const listed = await readCanvasesReaching(person('guest-7'))
+    const expected = Array.from({ length: 20 }, (_, nth) => `other-${8 + 200 * nth}`)
+    expect(listed.map((canvas) => canvas.access.id).sort()).toEqual(expected.sort())
+    expect(await readCanvasesReaching(person('nobody'))).toEqual([])
+  })
+
+  it("read a person's invitations, not everyone's, when the planner is free to choose", async () => {
+    const lookup = await costOf(() => readCanvasesReaching(person('guest-7')), INVITED_LOOKUP)
+    expect(lookup.rows).toBe(20)
+    expect(lookup.plan).toContain('canvas_members_user_idx')
+    /* at most a page for each of the 20 rows and a few of the index; the table has hundreds */
+    expect(lookup.pages).toBeLessThanOrEqual(25)
   })
 
   it('find the canvases an edit link or no owner opens by their indexes', async () => {

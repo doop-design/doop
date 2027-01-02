@@ -1,0 +1,1 @@
+CREATE INDEX "canvas_members_user_idx" ON "canvas_members" USING btree ("user_id");
