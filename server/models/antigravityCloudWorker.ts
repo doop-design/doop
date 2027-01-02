@@ -67,9 +67,33 @@ function defaultCommand(): CommandSpec {
   return { executable: process.env.AGY_BIN || 'agy', args: [] }
 }
 
+const FORWARDED_NET_ENV = [
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS',
+] as const
+
+function withLocalNoProxy(value: string | undefined): string {
+  const entries = (value ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  const seen = new Set(entries.map((item) => item.toLowerCase()))
+  for (const host of ['127.0.0.1', 'localhost']) {
+    if (!seen.has(host)) entries.push(host)
+  }
+  return entries.join(',')
+}
+
 function workerEnv(homeDir?: string): Record<string, string | undefined> {
   // Deliberate allowlist: never forward worker secrets, API keys, or app credentials into agy.
-  return {
+  const env: Record<string, string | undefined> = {
     // eslint-disable-next-line eslint-js/no-restricted-syntax
     PATH: process.env.PATH,
     // eslint-disable-next-line eslint-js/no-restricted-syntax
@@ -84,13 +108,35 @@ function workerEnv(homeDir?: string): Record<string, string | undefined> {
     LANG: 'C.UTF-8',
     NO_BROWSER: 'true',
   }
+  for (const key of FORWARDED_NET_ENV) {
+    // eslint-disable-next-line eslint-js/no-restricted-syntax
+    const value = process.env[key]
+    if (value !== undefined) env[key] = value
+  }
+  // Keep loopback MCP callbacks off any configured corporate/server proxy.
+  // eslint-disable-next-line eslint-js/no-restricted-syntax
+  env.NO_PROXY = withLocalNoProxy(process.env.NO_PROXY ?? process.env.no_proxy)
+  // eslint-disable-next-line eslint-js/no-restricted-syntax
+  env.no_proxy = withLocalNoProxy(process.env.no_proxy ?? process.env.NO_PROXY)
+  return env
 }
 
-const LOGIN_URL_RE = /https:\/\/accounts\.google\.com\/o\/oauth2\/auth\S+/
+const LOGIN_URL_RE = /(https:\/\/accounts\.google\.com\/o\/oauth2\/auth[^\s]+)\s/
+const LOGIN_DETAIL_LIMIT = 16_000
 const LOGIN_START_TIMEOUT_MS = 15_000
 const LOGIN_IDLE_TIMEOUT_MS = 10 * 60_000
 const LOGIN_COMPLETE_TIMEOUT_MS = 30_000
 const LOGOUT_TIMEOUT_MS = 5_000
+
+function appendLoginDetail(current: string, chunk: string): string {
+  return current.length >= LOGIN_DETAIL_LIMIT ? current : (current + chunk).slice(0, LOGIN_DETAIL_LIMIT)
+}
+
+function sanitizeLoginDetail(stderr: string, stdout: string, codeInput: string): string {
+  let raw = (stderr.trim() || stdout.trim()).replace(/https?:\/\/\S+/gi, '')
+  if (codeInput.length >= 8) raw = raw.replaceAll(codeInput, '[redacted]')
+  return raw.replace(/\s+/g, ' ').trim().slice(0, 240)
+}
 
 export interface PendingCliLogin {
   url: string
@@ -126,6 +172,8 @@ export async function startAntigravityCliLogin(homeDir: string, command = defaul
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   let output = ''
+  let diagOutput = ''
+  let stderrOutput = ''
   let closed = false
   let exitCode: number | null = null
   let finished = false
@@ -138,7 +186,10 @@ export async function startAntigravityCliLogin(homeDir: string, command = defaul
     for (const waiter of closeWaiters.splice(0)) waiter(code)
   }
 
-  child.stderr?.resume()
+  child.stderr?.setEncoding('utf8')
+  child.stderr?.on('data', (chunk: string) => {
+    stderrOutput = appendLoginDetail(stderrOutput, chunk)
+  })
   child.stdin?.on('error', () => {})
   child.on('error', () => resolveClosed(null))
   child.on('close', (code) => resolveClosed(code))
@@ -166,17 +217,24 @@ export async function startAntigravityCliLogin(homeDir: string, command = defaul
       LOGIN_START_TIMEOUT_MS,
     )
     const onData = (chunk: Buffer | string) => {
-      output += String(chunk)
+      const text = String(chunk)
+      if (settled) {
+        diagOutput = appendLoginDetail(diagOutput, text)
+        return
+      }
+      output += text
       if (output.length > 64_000) {
         fail(new Error('Antigravity CLI sign-in output exceeded limit.'))
         return
       }
       const match = LOGIN_URL_RE.exec(output)
-      if (match && !settled) {
+      const matchedUrl = match?.[1]
+      if (match && matchedUrl && !settled) {
         settled = true
         clearTimeout(startTimer)
-        child.stdout?.off('data', onData)
-        resolve(match[0])
+        const after = output.slice(match.index + match[0].length)
+        if (after) diagOutput = appendLoginDetail(diagOutput, after)
+        resolve(matchedUrl)
       }
     }
     child.stdout?.setEncoding('utf8')
@@ -224,7 +282,11 @@ export async function startAntigravityCliLogin(homeDir: string, command = defaul
       }
     })
     if (code !== 0) {
-      throw new Error('Google sign-in was rejected or expired. Try connecting again.')
+      const detail = sanitizeLoginDetail(stderrOutput, diagOutput, trimmed)
+      console.warn('[antigravity] login failed', { code, detail })
+      throw new Error(
+        detail ? `Google sign-in failed: ${detail}` : 'Google sign-in was rejected or expired. Try connecting again.',
+      )
     }
   }
 

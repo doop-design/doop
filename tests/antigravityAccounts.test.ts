@@ -43,7 +43,10 @@ if (args[0] === 'login' && args[1] === '--no-browser') {
   const rl = readline.createInterface({ input: process.stdin });
   rl.once('line', (line) => {
     const value = line.trim();
-    if (value === 'bad-code') process.exit(1);
+    if (value === 'bad-code') {
+      process.stderr.write('Error: token exchange failed: oauth2: "invalid_grant" https://accounts.google.com/secret?x=1\\n');
+      process.exit(1);
+    }
     const geminiDir = path.join(home, '.gemini');
     fs.mkdirSync(geminiDir, { recursive: true });
     fs.writeFileSync(path.join(geminiDir, 'token.json'), JSON.stringify({ code: value }));
@@ -117,11 +120,58 @@ describe('startAntigravityCliLogin', () => {
     expect(JSON.parse(readFileSync(join(home, '.gemini', 'token.json'), 'utf8'))).toEqual({ code: 'good-code' })
 
     const failing = await startAntigravityCliLogin(home, { executable: agy, args: [] })
-    await expect(failing.complete('bad-code')).rejects.toThrow(/rejected or expired/i)
+    await expect(failing.complete('bad-code')).rejects.toThrow(/Google sign-in failed:.*invalid_grant/i)
+    const retry = await startAntigravityCliLogin(home, { executable: agy, args: [] })
+    await expect(retry.complete('bad-code')).rejects.not.toThrow(/https:\/\//i)
 
     const cancelled = await startAntigravityCliLogin(home, { executable: agy, args: [] })
     cancelled.cancel()
     await expect(cancelled.complete('after-cancel')).rejects.toThrow(/expired/i)
+  })
+
+  it('forwards proxy env vars and keeps loopback addresses in NO_PROXY', async () => {
+    const root = makeTempDir('doop-agy-proxy-')
+    const script = join(root, 'fake-agy-env')
+    const home = join(root, 'user-home')
+    writeFileSync(
+      script,
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline');
+process.stdout.write('https://accounts.google.com/o/oauth2/auth?client_id=test&state=proxy\\n');
+const rl = readline.createInterface({ input: process.stdin });
+rl.once('line', () => {
+  fs.mkdirSync(process.env.HOME, { recursive: true });
+  fs.writeFileSync(
+    path.join(process.env.HOME, 'env.json'),
+    JSON.stringify({
+      HTTPS_PROXY: process.env.HTTPS_PROXY,
+      http_proxy: process.env.http_proxy,
+      NO_PROXY: process.env.NO_PROXY,
+      no_proxy: process.env.no_proxy,
+      NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
+    }),
+  );
+  process.exit(0);
+});
+`,
+    )
+    chmodSync(script, 0o755)
+    stubEnv('HTTPS_PROXY', 'http://proxy.internal:8443')
+    stubEnv('http_proxy', 'http://proxy.internal:8080')
+    stubEnv('NO_PROXY', 'internal.example')
+    stubEnv('no_proxy', undefined)
+    stubEnv('NODE_EXTRA_CA_CERTS', '/etc/ssl/custom-ca.pem')
+
+    const pending = await startAntigravityCliLogin(home, { executable: script, args: [] })
+    await pending.complete('ok-code')
+    const recorded = JSON.parse(readFileSync(join(home, 'env.json'), 'utf8')) as Record<string, string>
+    expect(recorded.HTTPS_PROXY).toBe('http://proxy.internal:8443')
+    expect(recorded.http_proxy).toBe('http://proxy.internal:8080')
+    expect(recorded.NODE_EXTRA_CA_CERTS).toBe('/etc/ssl/custom-ca.pem')
+    expect(recorded.NO_PROXY?.split(',')).toEqual(['internal.example', '127.0.0.1', 'localhost'])
+    expect(recorded.no_proxy?.split(',')).toEqual(['internal.example', '127.0.0.1', 'localhost'])
   })
 })
 

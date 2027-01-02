@@ -65,6 +65,8 @@ export function AntigravityRow({ page }: { page: AccountsPage }) {
       page.settle(next)
       posthog.capture('model_account_connected', { kind: 'antigravity-cloud' })
     } catch (err) {
+      setUrl('')
+      setCode('')
       setLocalError(errorMessage(err, t('models.failedRetry')))
     } finally {
       setWorking(false)
