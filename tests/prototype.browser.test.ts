@@ -1131,7 +1131,8 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
           'home',
           `<button id="drop" data-doop-on="click" data-doop-action="overlay:dropmenu" data-doop-overlay-position="anchor" data-doop-overlay-offset="0,64">Menu</button>
            <button id="sticky" data-doop-on="click" data-doop-action="overlay:dropmenu" data-doop-overlay-position="anchor" data-doop-overlay-offset="170,0" data-doop-overlay-close-outside="false">Sticky</button>
-           <button id="modal" data-doop-on="click" data-doop-action="overlay:dropmenu">Modal</button>`,
+           <button id="modal" data-doop-on="click" data-doop-action="overlay:dropmenu">Modal</button>
+           <button id="corner" data-doop-on="click" data-doop-action="overlay:dropmenu" data-doop-overlay-position="top-right" data-doop-overlay-offset="-10,8">Corner</button>`,
         ),
         sized(
           'dropmenu',
@@ -1189,6 +1190,16 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await page.waitForFunction(() => !document.querySelector('[data-proto-overlay]'))
       await sleep(300)
       expect(await overlays()).toEqual([])
+    })
+
+    it('opens a corner overlay in from the screen’s edges by its offset', async () => {
+      const home = await screen('home')
+      await clickUntil(home, '#corner', async () => !!(await page.$('[data-proto-overlay="dropmenu"]')))
+      await screen('dropmenu')
+      const base = await box('iframe[data-doop-proto-frame="home"]')
+      const menu = await box('[data-proto-overlay="dropmenu"]')
+      expect(menu.left + menu.width).toBeCloseTo(base.left + base.width - 10, 0)
+      expect(menu.top).toBeCloseTo(base.top + 8, 0)
     })
 
     it('keeps an overlay that does not close outside open on an outside click', async () => {

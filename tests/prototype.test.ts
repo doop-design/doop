@@ -213,7 +213,21 @@ describe('overlay settings', () => {
     })
     expect(a!.overlay).toEqual({ position: 'anchor', offset: { x: 4, y: 40 }, closeOutside: false, backdrop: false })
     expect(b).toMatchObject({ action: 'swap-overlay', target: 'n' })
-    expect(b!.overlay).toEqual({ position: 'top-center', offset: { x: 0, y: 0 }, closeOutside: true, backdrop: true })
+    expect(b!.overlay).toEqual({ position: 'top-center', offset: { x: 1, y: 1 }, closeOutside: true, backdrop: true })
+  })
+
+  it('keeps an offset at every edge and corner, and drops it when centred', () => {
+    for (const position of ['top-left', 'top-center', 'top-right', 'bottom-left', 'bottom-center', 'bottom-right']) {
+      const list = parseInteractions({ on: 'click', action: 'overlay:menu', position, offset: '-10,8' })
+      expect(list[0]!.overlay).toMatchObject({ position, offset: { x: -10, y: 8 }, backdrop: false })
+      expect(interactionAttributes(list)).toMatchObject({
+        'data-doop-overlay-position': position,
+        'data-doop-overlay-offset': '-10,8',
+      })
+    }
+    const centred = parseInteractions({ on: 'click', action: 'overlay:menu', position: 'center', offset: '-10,8' })
+    expect(centred[0]!.overlay!.offset).toEqual({ x: 0, y: 0 })
+    expect(interactionAttributes(centred)['data-doop-overlay-offset']).toBeNull()
   })
 
   it('writes only the settings that differ from the defaults, and round-trips', () => {
@@ -274,6 +288,20 @@ describe('overlay settings', () => {
     /* the anchor is in the base screen's design px, scaled with it */
     expect(overlayPlacement('anchor', base, 0.5, size, { x: 20, y: 600 })).toEqual({ left: 110, top: 350 })
     expect(overlayPlacement('anchor', base, 1, size, undefined)).toBeNull()
+  })
+
+  it('moves an edge or corner overlay by its offset, scaled with the screen', () => {
+    const base = { left: 100, top: 50, width: 400, height: 300 }
+    const size = { width: 100, height: 60 }
+    const offset = { x: -10, y: 8 }
+    expect(overlayPlacement('top-right', base, 1, size, undefined, offset)).toEqual({ left: 390, top: 58 })
+    expect(overlayPlacement('top-right', base, 0.5, size, undefined, offset)).toEqual({ left: 395, top: 54 })
+    expect(overlayPlacement('bottom-center', base, 1, size, undefined, { x: 0, y: -16 })).toEqual({
+      left: 250,
+      top: 274,
+    })
+    /* the anchor point already has the offset in it */
+    expect(overlayPlacement('anchor', base, 1, size, { x: 20, y: 30 }, offset)).toEqual({ left: 120, top: 80 })
   })
 })
 

@@ -29,12 +29,12 @@ tools; there is no interaction table or protocol message.
 Overlay settings, read only on an `overlay:` or `swap-overlay:` interaction (`OverlaySettings`,
 always resolved on `Interaction.overlay` for those actions):
 
-| attribute                         | JSON key       | values                                                                                                                               |
-| --------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `data-doop-overlay-position`      | `position`     | `center` (default), `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right`, `anchor` (to the trigger) |
-| `data-doop-overlay-offset`        | `offset`       | `x,y` design px from the trigger's top-left to the overlay's, `anchor` only; default `0,0`, clamped to ±10000, rounded               |
-| `data-doop-overlay-close-outside` | `closeOutside` | `true` (default) or `false`                                                                                                          |
-| `data-doop-overlay-backdrop`      | `backdrop`     | `true` or `false`; default `true` for `center`, `false` for every other position                                                     |
+| attribute                         | JSON key       | values                                                                                                                                                           |
+| --------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data-doop-overlay-position`      | `position`     | `center` (default), `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right`, `anchor` (to the trigger)                             |
+| `data-doop-overlay-offset`        | `offset`       | `x,y` design px right and down from where the position puts the overlay (negative: left and up), ignored for `center`; default `0,0`, clamped to ±10000, rounded |
+| `data-doop-overlay-close-outside` | `closeOutside` | `true` (default) or `false`                                                                                                                                      |
+| `data-doop-overlay-backdrop`      | `backdrop`     | `true` or `false`; default `true` for `center`, `false` for every other position                                                                                 |
 
 A flag also reads as on when the attribute is bare (`data-doop-overlay-backdrop`); the JSON form
 takes booleans, and `offset` as `"x,y"`, `[x, y]` or `{ "x": 0, "y": 40 }`. Close-outside has one
@@ -110,8 +110,8 @@ stopped. Back restores the scroll position of that visit; a new visit starts at 
   A navigation during a running animation snaps it to its end.
 - Overlays open where their position says. `center` is centred in the stage at the base screen's
   scale, shrunk to fit 94% of the stage. An edge or corner position sits against that edge of the
-  part of the base screen in view, at the base screen's scale (`overlayPlacement`). `anchor` puts
-  the overlay's top-left at the trigger's top-left plus the offset: the runtime sends the
+  part of the base screen in view, moved by the offset, at the base screen's scale
+  (`overlayPlacement`). `anchor` puts the overlay's top-left at the trigger's top-left plus the offset: the runtime sends the
   trigger's design-space rect with `doop:proto-action` (`rect`, re-checked by `sanitizeRect`),
   and the player maps it through the sending screen's iframe (the base screen or an overlay).
   The runtime reports position changes while the overlay is open, including while its screen is
@@ -186,11 +186,12 @@ have room for Comment only in the strip; Prototype mode toggles from the Canvas 
   Locked layers and frames are read-only; script-created elements, which have no markup, say so.
   The Flow row makes the frame its page's start.
 - **Overlay settings** (overlay and swap-overlay rows): a Position select, X / Y offset fields
-  (anchor only), and Close-when-clicking-outside and Darken-the-background checkboxes, each one
-  write and one undo step. A switch between overlay and swap keeps the settings. A backdrop still
+  (every position but center), and Close-when-clicking-outside and Darken-the-background
+  checkboxes, each one write and one undo step. A switch between overlay and swap keeps the settings. A backdrop still
   at its position's default follows the new position's when the position changes (so a centred
   modal turned into a dropdown loses its scrim), while one set by hand stays. Picking anchor
-  opens the overlay just below the trigger (offset `0,<trigger height>`).
+  opens the overlay just below the trigger (offset `0,<trigger height>`); any other change of
+  position clears the offset.
 - **Anchor preview** (`PrototypeAnchorPreview`, world space, beside `PrototypeOverlay`): when the
   picked element has an anchored overlay, a translucent dashed box the size of the overlay frame
   sits at the trigger's top-left plus the offset, labelled with

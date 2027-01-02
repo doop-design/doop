@@ -378,7 +378,7 @@ function InteractionRow({
           />
         </PropertyRow>
       )}
-      {settings?.position === 'anchor' && (
+      {settings && settings.position !== 'center' && (
         <PropertyRow label={t('inspector.rowOffset')}>
           <NumberField
             label={t('inspector.offsetXN', { n })}

@@ -210,6 +210,7 @@ export function PrototypePlayer({
                   baseScale,
                   size,
                   entry.anchor?.initialBasePoint,
+                  settings.offset,
                 )
               : null
             return (

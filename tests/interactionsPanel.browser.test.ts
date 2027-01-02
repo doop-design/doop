@@ -169,5 +169,18 @@ describe.skipIf(!findBrowserPath())('interactions panel', { timeout: 30_000 }, (
     await page.select('select[aria-label="Action 1"]', 'swap-overlay')
     await vi.waitFor(() => expect(saved.html).toContain('data-doop-action="swap-overlay:menu"'))
     expect(saved.html).toContain('data-doop-overlay-position="anchor"')
+
+    /* a corner starts flush against the screen and takes an offset of its own */
+    await page.select('select[aria-label="Overlay position 1"]', 'top-right')
+    await vi.waitFor(() => expect(saved.html).toContain('data-doop-overlay-position="top-right"'))
+    expect(saved.html).not.toContain('data-doop-overlay-offset')
+    await page.locator('input[aria-label="Offset X 1"]').fill('-10')
+    await page.keyboard.press('Enter')
+    await vi.waitFor(() => expect(saved.html).toContain('data-doop-overlay-offset="-10,0"'))
+
+    /* a centred overlay has none */
+    await page.select('select[aria-label="Overlay position 1"]', 'center')
+    await vi.waitFor(() => expect(saved.html).not.toContain('data-doop-overlay-'))
+    expect(await page.$('input[aria-label="Offset X 1"]')).toBeNull()
   })
 })

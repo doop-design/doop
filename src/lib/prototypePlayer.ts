@@ -113,9 +113,9 @@ export interface StageBox {
  * Where an overlay's top-left goes on the stage, or null for a centred one
  * (the stage centres it itself). `base` is the box of the screen under the
  * overlays and `size` the overlay's drawn size. An edge or corner position
- * sits against that screen's edges; an anchored one at `anchor`, the
- * trigger's top-left plus the offset in the base screen's design px,
- * which may run past the screen's edges.
+ * sits against that screen's edges, moved by `offset`; an anchored one at
+ * `anchor`, the trigger's top-left with the offset already added. Both are
+ * in the base screen's design px and may run past the screen's edges.
  */
 export function overlayPlacement(
   position: OverlayPosition,
@@ -123,6 +123,7 @@ export function overlayPlacement(
   baseScale: number,
   size: { width: number; height: number },
   anchor: { x: number; y: number } | undefined,
+  offset: { x: number; y: number } = { x: 0, y: 0 },
 ): { left: number; top: number } | null {
   if (position === 'center') return null
   if (position === 'anchor')
@@ -135,7 +136,7 @@ export function overlayPlacement(
         ? base.left + base.width - size.width
         : base.left + (base.width - size.width) / 2
   const top = v === 'top' ? base.top : base.top + base.height - size.height
-  return { left, top }
+  return { left: left + offset.x * baseScale, top: top + offset.y * baseScale }
 }
 
 /** The scale that fits a frame inside the viewport, letterboxed. */

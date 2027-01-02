@@ -169,9 +169,11 @@ only run in the player):
   are skipped. Use the supplied action verbatim because page IDs may require escaping.
 - Overlay settings, on an element whose action is overlay: or swap-overlay: (each optional):
   data-doop-overlay-position: center (default) | top-left | top-center | top-right | bottom-left |
-  bottom-center | bottom-right (against that edge of the screen) | anchor (next to the trigger:
-  the overlay's top-left at the trigger's top-left plus the offset, free to run past the screen).
-  data-doop-overlay-offset="x,y": design px from the trigger's top-left, anchor only (default 0,0).
+  bottom-center | bottom-right (against that edge of the screen, plus the offset) |
+  anchor (next to the trigger: the overlay's top-left at the trigger's top-left plus the offset,
+  free to run past the screen).
+  data-doop-overlay-offset="x,y": design px right and down from there, negative for left and up
+  (default 0,0; not for center). top-right with "-10,8" sits 10px in from the right, 8px down.
   data-doop-overlay-close-outside="false": a click outside no longer closes it (default true).
   data-doop-overlay-backdrop="true" | "false": the dimmed scrim behind it (default on for center,
   off for every other position). In data-doop-interactions the keys are position, offset ("x,y"),
