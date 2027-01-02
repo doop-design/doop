@@ -26,14 +26,16 @@ import { PersonRow } from '../components/ui/list'
 import { Skeleton } from '../components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { Toast } from '../components/ui/toast'
-import { ChevronRightIcon } from '../components/ui/icons'
+import { ChevronRightIcon, LinkIcon } from '../components/ui/icons'
 import { FontLibrary } from '../components/FontLibrary'
 import { CustomAgents } from '../components/CustomAgents'
 import { Skills } from '../components/Skills'
 import { WorkspaceLibraries } from '../components/WorkspaceLibraries'
 import { FrameStatusesCard } from '../components/FrameStatusesCard'
 import { WorkspaceGroups } from '../components/WorkspaceGroups'
+import { WorkspaceInviteLinks } from '../components/WorkspaceInviteLinks'
 import type { RouteBody } from '../../shared/api'
+import type { CreatedWorkspaceInviteLink } from '../../shared/api/invites'
 import type { GivenRole } from '../../shared/api/workspaces'
 import { DashContent, DashHeader, DashLayout, DashMain, DashSubtitle, DashTitle } from '../components/ui/dash'
 import { timeAgo } from '../lib/time'
@@ -266,7 +268,14 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
           {!ws ? (
             query.isPending && <Skeleton shape="card" className="mt-5 max-w-[1000px]" />
           ) : pane === 'members' ? (
-            <MembersPane ws={ws} meId={meId} admin={admin} change={change} />
+            <MembersPane
+              ws={ws}
+              meId={meId}
+              admin={admin}
+              change={change}
+              onToast={showToast}
+              onPaywall={() => setUpgrade(t('workspace.needsPlan', { name: ws.name }))}
+            />
           ) : pane === 'groups' ? (
             <WorkspaceGroups ws={ws} onToast={showToast} />
           ) : pane === 'fonts' ? (
@@ -311,31 +320,82 @@ function MembersPane({
   meId,
   admin,
   change,
+  onToast,
+  onPaywall,
 }: {
   ws: WorkspaceDetail
   meId?: string
   admin: boolean
   change: Changes
+  onToast: (message: string) => void
+  onPaywall: () => void
 }) {
   const t = useT()
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<GivenRole>('member')
   const [removing, setRemoving] = useState<{ userId: string; name: string } | null>(null)
-  const busy = change.isPending
+  const [missingAccount, setMissingAccount] = useState<{ email: string; role: GivenRole } | null>(null)
+  const [createdLink, setCreatedLink] = useState<CreatedWorkspaceInviteLink | null>(null)
+
+  const inviteMutation = useMutation({
+    mutationFn: async ({ clean, nextRole }: { clean: string; nextRole: GivenRole }) => ({
+      clean,
+      nextRole,
+      result: await api.inviteToWorkspace(ws.id, clean, nextRole),
+    }),
+    onSuccess: ({ clean, result }) => {
+      posthog.capture('workspace_member_invited', { pending: 'invite' in result })
+      setEmail('')
+      setMissingAccount(null)
+      if ('member' in result) onToast(t('workspace.invitedMember', { name: result.member.name }))
+      else onToast(t(result.emailed ? 'workspace.inviteEmailed' : 'workspace.invitePending', { email: clean }))
+    },
+    onError: (caught, { clean, nextRole }) => {
+      if (paywalledWorkspace(caught)) {
+        onPaywall()
+        return
+      }
+      if (caught instanceof ApiError && caught.status === 404) {
+        setMissingAccount({ email: clean, role: nextRole })
+        return
+      }
+      onToast(errorMessage(caught, t('workspace.inviteFailed')))
+    },
+  })
+
+  const quickLinkMutation = useMutation({
+    mutationFn: (target: { email: string; role: GivenRole }) =>
+      api.createWorkspaceInviteLink(ws.id, { email: target.email, role: target.role, expiresInDays: 7 }),
+    onSuccess: async (created) => {
+      setCreatedLink(created)
+      setMissingAccount(null)
+      setEmail('')
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(created.url)
+          onToast(t('workspace.inviteLinkCreatedCopied'))
+          return
+        } catch {
+          // clipboard permission denied — the banner below shows the URL for manual copy
+        }
+      }
+      onToast(t('workspace.inviteLinkCreated'))
+    },
+    onError: (caught) => {
+      if (paywalledWorkspace(caught)) {
+        onPaywall()
+        return
+      }
+      onToast(errorMessage(caught, t('workspace.inviteLinkCreateFailed')))
+    },
+  })
+
+  const busy = change.isPending || inviteMutation.isPending || quickLinkMutation.isPending
 
   function invite() {
     const clean = email.trim()
     if (!clean || busy) return
-    change.mutate({
-      failed: t('workspace.inviteFailed'),
-      write: async () => {
-        const result = await api.inviteToWorkspace(ws.id, clean, role)
-        posthog.capture('workspace_member_invited', { pending: 'invite' in result })
-        setEmail('')
-        if ('member' in result) return t('workspace.invitedMember', { name: result.member.name })
-        return t(result.emailed ? 'workspace.inviteEmailed' : 'workspace.invitePending', { email: clean })
-      },
-    })
+    inviteMutation.mutate({ clean, nextRole: role })
   }
 
   const changeRole = (userId: string, next: GivenRole) =>
@@ -360,132 +420,164 @@ function MembersPane({
     })
 
   return (
-    <SettingsCard>
-      <CardHeader>
-        <CardTitle>{t('workspace.people')}</CardTitle>
-        <CardDescription>
-          {t('workspace.peopleDescription')}
-          {ws.billing.enabled ? t('workspace.oneSeatEach') : ''}
-        </CardDescription>
-        {admin && (
-          <div className="mt-4 flex flex-col items-stretch gap-2 sm:flex-row">
-            <Input
-              variant="well"
-              className="flex-1"
-              placeholder={t('workspace.inviteByEmail')}
-              type="email"
-              value={email}
-              disabled={busy}
-              onChange={(event) => setEmail(event.target.value)}
-              onKeyDown={(event) => event.key === 'Enter' && invite()}
-              aria-label={t('workspace.emailToInvite')}
-            />
-            <Select value={role} disabled={busy} onValueChange={(value) => setRole(value as GivenRole)}>
-              <SelectTrigger aria-label={t('workspace.role')}>
-                <SelectValue />
-              </SelectTrigger>
-              <RoleOptions />
-            </Select>
-            <Button variant="primary" className="justify-center" disabled={busy || !email.trim()} onClick={invite}>
-              {t('workspace.invite')}
-            </Button>
-          </div>
-        )}
-      </CardHeader>
-      <div>
-        {ws.members.map((m) => {
-          const self = m.userId === meId
-          const isOwnerRow = m.role === 'owner'
-          return (
-            <CardRow
-              key={m.userId}
-              className="py-3"
-              action={
-                isOwnerRow ? (
-                  <Badge tone="accent">{t('workspace.roleOwner')}</Badge>
-                ) : admin ? (
-                  <>
-                    <Select
-                      value={m.role}
-                      disabled={busy}
-                      onValueChange={(value) => changeRole(m.userId, value as GivenRole)}
-                    >
-                      <SelectTrigger size="sm" aria-label={t('workspace.roleOf', { name: m.name })}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <RoleOptions />
-                    </Select>
-                    <Button
-                      variant="bare-danger"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setRemoving({ userId: m.userId, name: self ? 'yourself' : m.name })}
-                    >
-                      {self ? t('workspace.leave') : t('workspace.remove')}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Badge>{t(ROLE_LABEL[m.role])}</Badge>
-                    {self && (
+    <>
+      <SettingsCard>
+        <CardHeader>
+          <CardTitle>{t('workspace.people')}</CardTitle>
+          <CardDescription>
+            {t('workspace.peopleDescription')}
+            {ws.billing.enabled ? t('workspace.oneSeatEach') : ''}
+          </CardDescription>
+          {admin && (
+            <>
+              <div className="mt-4 flex flex-col items-stretch gap-2 sm:flex-row">
+                <Input
+                  variant="well"
+                  className="flex-1"
+                  placeholder={t('workspace.inviteByEmail')}
+                  type="email"
+                  value={email}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setEmail(event.target.value)
+                    if (missingAccount) setMissingAccount(null)
+                  }}
+                  onKeyDown={(event) => event.key === 'Enter' && invite()}
+                  aria-label={t('workspace.emailToInvite')}
+                />
+                <Select value={role} disabled={busy} onValueChange={(value) => setRole(value as GivenRole)}>
+                  <SelectTrigger aria-label={t('workspace.role')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <RoleOptions />
+                </Select>
+                <Button variant="primary" className="justify-center" disabled={busy || !email.trim()} onClick={invite}>
+                  {t('workspace.invite')}
+                </Button>
+              </div>
+              {missingAccount && (
+                <Callout className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                  <span className="flex-1 text-body">
+                    {t('workspace.noAccountInviteHint', { email: missingAccount.email })}
+                  </span>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => quickLinkMutation.mutate(missingAccount)}
+                  >
+                    <LinkIcon size="rail" />
+                    {t('workspace.createCopyInviteLink')}
+                  </Button>
+                </Callout>
+              )}
+            </>
+          )}
+        </CardHeader>
+        <div>
+          {ws.members.map((m) => {
+            const self = m.userId === meId
+            const isOwnerRow = m.role === 'owner'
+            return (
+              <CardRow
+                key={m.userId}
+                className="py-3"
+                action={
+                  isOwnerRow ? (
+                    <Badge tone="accent">{t('workspace.roleOwner')}</Badge>
+                  ) : admin ? (
+                    <>
+                      <Select
+                        value={m.role}
+                        disabled={busy}
+                        onValueChange={(value) => changeRole(m.userId, value as GivenRole)}
+                      >
+                        <SelectTrigger size="sm" aria-label={t('workspace.roleOf', { name: m.name })}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <RoleOptions />
+                      </Select>
                       <Button
                         variant="bare-danger"
                         size="sm"
                         disabled={busy}
-                        onClick={() => setRemoving({ userId: m.userId, name: 'yourself' })}
+                        onClick={() => setRemoving({ userId: m.userId, name: self ? 'yourself' : m.name })}
                       >
-                        {t('workspace.leave')}
+                        {self ? t('workspace.leave') : t('workspace.remove')}
                       </Button>
-                    )}
-                  </>
-                )
-              }
-            >
-              <PersonRow
-                className="flex-1"
-                avatar={<Avatar name={m.name} image={m.image} size={32} />}
-                name={self ? t('workspace.you', { name: m.name }) : m.name}
-                detail={t('workspace.emailJoined', { email: m.email, time: timeAgo(m.addedAt) })}
-              />
-            </CardRow>
-          )
-        })}
-        {ws.invites.length > 0 && (
-          <CardBody className="border-t border-line-soft bg-paper/60">
-            <span className="text-caption text-ink-faint">{t('workspace.waitingToSignUp')}</span>
-            {ws.invites.map((inv) => (
-              <div key={inv.id} className="mt-2 flex items-center gap-3 text-body">
-                <span className="min-w-0 flex-1 truncate">
-                  {inv.email}{' '}
-                  <span className="text-ink-faint">
-                    {t('workspace.invitedBy', { role: t(ROLE_LABEL[inv.role]), name: inv.invitedByName })}
+                    </>
+                  ) : (
+                    <>
+                      <Badge>{t(ROLE_LABEL[m.role])}</Badge>
+                      {self && (
+                        <Button
+                          variant="bare-danger"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setRemoving({ userId: m.userId, name: 'yourself' })}
+                        >
+                          {t('workspace.leave')}
+                        </Button>
+                      )}
+                    </>
+                  )
+                }
+              >
+                <PersonRow
+                  className="flex-1"
+                  avatar={<Avatar name={m.name} image={m.image} size={32} />}
+                  name={self ? t('workspace.you', { name: m.name }) : m.name}
+                  detail={t('workspace.emailJoined', { email: m.email, time: timeAgo(m.addedAt) })}
+                />
+              </CardRow>
+            )
+          })}
+          {ws.invites.length > 0 && (
+            <CardBody className="border-t border-line-soft bg-paper/60">
+              <span className="text-caption text-ink-faint">{t('workspace.waitingToSignUp')}</span>
+              {ws.invites.map((inv) => (
+                <div key={inv.id} className="mt-2 flex items-center gap-3 text-body">
+                  <span className="min-w-0 flex-1 truncate">
+                    {inv.email}{' '}
+                    <span className="text-ink-faint">
+                      {t('workspace.invitedBy', { role: t(ROLE_LABEL[inv.role]), name: inv.invitedByName })}
+                    </span>
                   </span>
-                </span>
-                <Button variant="bare" size="sm" disabled={busy} onClick={() => revoke(inv.id)}>
-                  {t('workspace.revoke')}
-                </Button>
-              </div>
-            ))}
-          </CardBody>
-        )}
-      </div>
-      <ConfirmDialog
-        open={!!removing}
-        onOpenChange={(open) => !open && setRemoving(null)}
-        title={
-          removing?.userId === meId
-            ? t('workspace.leaveTitle', { name: ws.name })
-            : t('workspace.removeTitle', { name: removing?.name ?? '' })
-        }
-        description={removing?.userId === meId ? t('workspace.leaveDescription') : t('workspace.removeDescription')}
-        confirmLabel={removing?.userId === meId ? t('workspace.leaveWorkspace') : t('workspace.remove')}
-        destructive
-        onConfirm={() => {
-          if (removing) remove(removing.userId)
-          setRemoving(null)
-        }}
-      />
-    </SettingsCard>
+                  <Button variant="bare" size="sm" disabled={busy} onClick={() => revoke(inv.id)}>
+                    {t('workspace.revoke')}
+                  </Button>
+                </div>
+              ))}
+            </CardBody>
+          )}
+        </div>
+        <ConfirmDialog
+          open={!!removing}
+          onOpenChange={(open) => !open && setRemoving(null)}
+          title={
+            removing?.userId === meId
+              ? t('workspace.leaveTitle', { name: ws.name })
+              : t('workspace.removeTitle', { name: removing?.name ?? '' })
+          }
+          description={removing?.userId === meId ? t('workspace.leaveDescription') : t('workspace.removeDescription')}
+          confirmLabel={removing?.userId === meId ? t('workspace.leaveWorkspace') : t('workspace.remove')}
+          destructive
+          onConfirm={() => {
+            if (removing) remove(removing.userId)
+            setRemoving(null)
+          }}
+        />
+      </SettingsCard>
+      {admin && (
+        <WorkspaceInviteLinks
+          workspaceId={ws.id}
+          onToast={onToast}
+          onPaywall={onPaywall}
+          externalCreated={createdLink}
+          onClearExternal={() => setCreatedLink(null)}
+        />
+      )}
+    </>
   )
 }
 

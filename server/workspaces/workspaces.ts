@@ -409,7 +409,7 @@ on('DELETE /api/workspaces/:id', workspace('owner'), async ({ workspace: ws }) =
   return { ok: true }
 })
 
-const canGrow = provided(
+export const canGrow = provided(
   workspace('admin'),
   async ({ workspace: ws }) => !(await workspaceActive(ws.id)) && planRequired(ws),
 )
@@ -431,7 +431,17 @@ on('POST /api/workspaces/:id/members', canGrow, async ({ workspace: ws, user, bo
     const { id: userId, name, image } = row
     return { member: { userId, name, email: row.email, image: avatarUrl(image), role, addedAt: Date.now() } }
   }
-  if (!unknownEmailInvitesAllowed()) return refuse(404, 'no doop account with that email — ask them to sign up first')
+  const [settings] = await db
+    .select({ emailPasswordSignup: t.instanceSettings.emailPasswordSignup })
+    .from(t.instanceSettings)
+    .where(eq(t.instanceSettings.id, 'instance'))
+  const emailPasswordSignup = settings?.emailPasswordSignup ?? true
+  if (!unknownEmailInvitesAllowed() || !emailPasswordSignup) {
+    return refuse(404, {
+      error: 'no doop account with that email — ask them to sign up first',
+      code: 'NO_ACCOUNT_USE_INVITE_LINK',
+    })
+  }
   const { id, createdAt } = await createInvite(ws.id, email, role, user.id)
   if (mailerConfigured) {
     sendMail({

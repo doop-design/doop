@@ -26,6 +26,7 @@ interface Mail {
   to: string
   subject: string
   text: string
+  html?: string
   replyTo?: string
 }
 
@@ -49,6 +50,7 @@ export async function sendMail(opts: Mail) {
     to: opts.to,
     subject: opts.subject,
     text: opts.text,
+    ...(opts.html ? { html: opts.html } : {}),
     replyTo: opts.replyTo,
   })
 }

@@ -1,7 +1,9 @@
 import { mountModerationRoutes } from './contentSafety.ts'
 import express from 'express'
+import { APIError } from 'better-auth/api'
+import { fromNodeHeaders } from 'better-auth/node'
 import { refuse, routesOn, signedIn } from '../../http/apiRoute.ts'
-import { eq, inArray, count } from 'drizzle-orm'
+import { eq, inArray, count, sql } from 'drizzle-orm'
 import { store } from '../../canvas/store.ts'
 import { isAdmin } from '../../workspaces/access.ts'
 import { db } from '../../db/index.ts'
@@ -11,7 +13,7 @@ import { agentFeedback } from '../../db/schema.ts'
 import { workspaceActive } from '../../workspaces/workspaceBilling.ts'
 import * as workspaces from '../../workspaces/workspaces.ts'
 import { addMember } from '../../workspaces/workspaceMembers.ts'
-import { loadOidcConfig, loginProvidersConfig } from '../auth.ts'
+import { createAccountWithoutSignupGate, loadOidcConfig, loginProvidersConfig } from '../auth.ts'
 import { getInstanceSettings, ssoAdminSignedIn, updateInstanceSettings } from '../instanceSettings.ts'
 import { isInstanceSettingsPatch } from '../../../shared/instanceSettings.ts'
 import { countCanvasesAndFrames, countCanvasesByOwner, readAllCanvases } from '../../canvas/canvasRows.ts'
@@ -83,6 +85,52 @@ on('GET /api/admin/users', signedIn, async () => {
   return rows
     .map((u) => ({ ...u, createdAt: u.createdAt.getTime(), canvasCount: owned.get(u.id) ?? 0 }))
     .sort((a, b) => b.createdAt - a.createdAt)
+})
+
+on('POST /api/admin/users', signedIn, async ({ user: admin, req, body }) => {
+  if (body.workspaceId) {
+    const ws = await workspaces.getWorkspace(body.workspaceId)
+    if (!ws) return refuse(404, 'workspace not found')
+    if (!(await workspaceActive(ws.id))) return workspaces.planRequired(ws)
+  }
+  const [existing] = await db
+    .select({ id: authSchema.user.id })
+    .from(authSchema.user)
+    .where(eq(sql`lower(${authSchema.user.email})`, body.email))
+  if (existing) {
+    return refuse(409, { error: 'An account with this email already exists', code: 'EMAIL_EXISTS' })
+  }
+  let created: Awaited<ReturnType<typeof createAccountWithoutSignupGate>>
+  try {
+    created = await createAccountWithoutSignupGate({
+      name: body.name,
+      email: body.email,
+      password: body.password,
+      role: body.role,
+      emailVerified: true,
+      adminHeaders: fromNodeHeaders(req.headers),
+    })
+  } catch (err) {
+    if (err instanceof APIError) {
+      const code = (err.body as { code?: string } | undefined)?.code
+      if (code === 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL' || code === 'USER_ALREADY_EXISTS') {
+        return refuse(409, { error: 'An account with this email already exists', code: 'EMAIL_EXISTS' })
+      }
+      if (code === 'INVALID_EMAIL' || code === 'PASSWORD_TOO_LONG' || code === 'PASSWORD_TOO_SHORT') {
+        return refuse(400, err.message || 'invalid account details')
+      }
+    }
+    throw err
+  }
+  if (body.workspaceId) {
+    await addMember(body.workspaceId, created.id, body.workspaceRole, admin.id)
+  }
+  const owned = await countCanvasesByOwner()
+  return {
+    ...created,
+    canvasCount: owned.get(created.id) ?? 0,
+    ...(body.workspaceId ? { workspaceId: body.workspaceId } : {}),
+  }
 })
 
 /** What agents sent through report_issue and share_feedback, with the account they ran for. */

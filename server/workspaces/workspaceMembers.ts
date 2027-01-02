@@ -137,7 +137,7 @@ export async function insertMember(tx: Transaction, member: NewMember): Promise<
   return added.length > 0
 }
 
-function memberAdded(workspaceId: string): void {
+export function notifyMemberAdded(workspaceId: string): void {
   reconcileSeats(workspaceId)
   /* someone already in one of its rooms (by a link, an invite) is decided again with the new role,
      and the members' dashboards (the new one's included) refetch */
@@ -151,7 +151,7 @@ export async function addMember(
   addedBy: string,
 ): Promise<boolean> {
   const added = await accessWrite(db.transaction((tx) => insertMember(tx, { workspaceId, userId, role, addedBy })))
-  if (added) memberAdded(workspaceId)
+  if (added) notifyMemberAdded(workspaceId)
   return added
 }
 
@@ -193,7 +193,7 @@ export async function acceptInvite(
       return inserted
     }),
   )
-  if (added) memberAdded(workspaceId)
+  if (added) notifyMemberAdded(workspaceId)
 }
 
 /** False when they are not in the workspace. */

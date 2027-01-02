@@ -1,8 +1,12 @@
 import { env } from '../env.ts'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { betterAuth } from 'better-auth'
 import { APIError, getIP } from 'better-auth/api'
 import { fromNodeHeaders } from 'better-auth/node'
+import { serializeSignedCookie } from 'better-call'
+import type { Request, Response } from 'express'
 import type { IncomingHttpHeaders } from 'node:http'
+import { InputError } from '../http/inputError.ts'
 import type { GithubProfile } from 'better-auth/social-providers'
 import { eq, inArray, or, isNull, ne, and, sql } from 'drizzle-orm'
 import { admin, genericOAuth, oneTimeToken } from 'better-auth/plugins'
@@ -298,11 +302,14 @@ async function linkVerifiedProviderEmail(profile: {
   return {}
 }
 
+const bypassSignupDomainCheck = new AsyncLocalStorage<boolean>()
+
 /**
  * Check at user creation so provider signups follow the same policy. OAuth callbacks need the error code to
  * relay the message to the sign-in page.
  */
 function assertSignupDomainAllowed(email: string): void {
+  if (bypassSignupDomainCheck.getStore()) return
   if (!SIGNUP_EMAIL_DOMAINS.length) return
   const lowered = email.toLowerCase()
   const domain = lowered.slice(lowered.lastIndexOf('@') + 1)
@@ -533,6 +540,61 @@ export let auth: ReturnType<typeof buildAuth>
 /** Must run after initDb() — the drizzle adapter captures the live db. */
 export function initAuth() {
   auth = buildAuth()
+}
+
+export async function createAccountWithoutSignupGate(opts: {
+  name: string
+  email: string
+  password: string
+  role: 'user' | 'admin'
+  emailVerified: boolean
+  adminHeaders?: Headers
+}): Promise<{
+  id: string
+  name: string
+  email: string
+  role: string | null
+  banned: boolean | null
+  createdAt: number
+}> {
+  if (opts.password.length < 8 || opts.password.length > 128) {
+    throw new InputError('password must be between 8 and 128 characters')
+  }
+  const created = await bypassSignupDomainCheck.run(true, () =>
+    auth.api.createUser({
+      body: {
+        name: opts.name,
+        email: opts.email.toLowerCase(),
+        password: opts.password,
+        role: opts.role,
+        data: { emailVerified: opts.emailVerified },
+      },
+      ...(opts.adminHeaders ? { headers: opts.adminHeaders } : {}),
+    }),
+  )
+  const u = created.user
+  const createdAt = u.createdAt instanceof Date ? u.createdAt.getTime() : new Date(u.createdAt).getTime()
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    role: u.role ?? null,
+    banned: (u as { banned?: boolean | null }).banned ?? null,
+    createdAt,
+  }
+}
+
+export async function issueSessionCookie(userId: string, req: Request, res: Response): Promise<void> {
+  const ctx = await auth.$context
+  const session = await ctx.internalAdapter.createSession(userId, false, {
+    ipAddress: clientAddress(req) ?? '',
+    userAgent: req.get('user-agent') ?? '',
+  })
+  const cookie = await serializeSignedCookie(ctx.authCookies.sessionToken.name, session.token, ctx.secret, {
+    ...ctx.authCookies.sessionToken.attributes,
+    maxAge: ctx.sessionConfig.expiresIn,
+  })
+  res.append('Set-Cookie', cookie)
 }
 
 /** Use the same address as the auth rate limiter. A reverse proxy can give every visitor the same req.ip. */

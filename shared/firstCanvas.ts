@@ -27,7 +27,7 @@ export function firstCanvasPathAfterSignup(method: SignupMethod): string {
 /* A share link opened signed out renders the sign-in form at the link's own
    URL (src/App.tsx), so the path a signup starts on is where the person was
    going: a canvas, its prototype or a workspace someone sent them. */
-const SHARED_LINK = /^\/(c|w)\/[^/]/
+const SHARED_LINK = /^\/(c|w|invite)\/[^/]/
 
 /** Where a new account lands from the page its signup started on: back on
  *  the shared link it opened, else FIRST_CANVAS_PATH. A provider signup's

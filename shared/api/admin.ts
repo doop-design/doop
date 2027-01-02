@@ -76,6 +76,20 @@ export const adminRoutes = {
   'GET /api/admin/canvases': { answer: json<{ total: number; canvases: AdminCanvas[] }>() },
   'GET /api/admin/stats': { answer: json<AdminStats>() },
   'GET /api/admin/users': { answer: json<AdminUser[]>() },
+  'POST /api/admin/users': {
+    body: z.object({
+      name: z.string('name required').trim().min(1, 'name required').max(120),
+      email: z.string('a valid email is required').trim().toLowerCase().includes('@', 'a valid email is required'),
+      password: z
+        .string('password must be 8 to 128 characters')
+        .min(8, 'password must be at least 8 characters')
+        .max(128, 'password must be at most 128 characters'),
+      role: z.enum(['user', 'admin']).default('user').catch('user'),
+      workspaceId: z.string().trim().min(1).optional(),
+      workspaceRole: z.enum(['member', 'admin']).default('member').catch('member'),
+    }),
+    answer: json<AdminUser & { workspaceId?: string }>(),
+  },
   /** newest first, a page at a time. `q` searches; `before` is the last report shown, `<at>:<id>` */
   'GET /api/admin/agent-feedback': {
     query: z.object({
