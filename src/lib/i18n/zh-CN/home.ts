@@ -188,4 +188,13 @@ export const home: Catalog['home'] = {
   moveCanvas: '移动画布',
   moveFailed: '无法移动画布',
   deleteFailed: '无法删除画布',
+  exportArchive: '导出备份 (.doop.zip)',
+  exportingArchive: '正在准备备份…',
+  archiveExported: '备份已下载',
+  archiveExportFailed: '无法导出备份',
+  exportWorkspace: '导出 (.doop.zip)',
+  exportingWorkspace: '正在导出…',
+  archiveCanvasImported: '已导入“{name}”',
+  archiveWorkspaceImported: '已导入工作区“{name}”',
+  archiveImportedWarnings: '{message}（{count} 个警告）',
 }

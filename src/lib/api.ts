@@ -649,6 +649,19 @@ export const api = {
     call('POST /api/canvases/:id/import/discover', { id: canvasId, body: { url } }),
   importSitePages: (canvasId: string, urls: string[]) =>
     call('POST /api/canvases/:id/import', { id: canvasId, body: { urls } }) as Promise<WebsiteImportResult>,
+  importDoopArchive: (
+    file: File,
+    options?: { workspaceId?: string; folderId?: string; name?: string; mergeWorkspace?: boolean },
+  ) =>
+    call('POST /api/import/doop', {
+      file,
+      query: {
+        workspaceId: options?.workspaceId,
+        folderId: options?.folderId,
+        name: options?.name,
+        mergeWorkspace: options?.mergeWorkspace ? '1' : undefined,
+      },
+    }),
   agentAllowance: () => call('GET /api/agent-allowance'),
   /** the connections the composer may send a task to */
   agentRunners: () => call('GET /api/agent-runners'),

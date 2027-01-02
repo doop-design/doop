@@ -13,7 +13,16 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
 import { IconButton } from '../ui/icon-button'
-import { EditIcon, FolderPlusIcon, GridIcon, ListIcon, MoreHorizontalIcon, ShareIcon, TrashIcon } from '../ui/icons'
+import {
+  DownloadIcon,
+  EditIcon,
+  FolderPlusIcon,
+  GridIcon,
+  ListIcon,
+  MoreHorizontalIcon,
+  ShareIcon,
+  TrashIcon,
+} from '../ui/icons'
 import { MenuButton } from '../ui/menu-button'
 import { SegmentedIconItem, SegmentedIcons } from '../ui/segmented'
 import { FolderPath } from './FolderPath'
@@ -32,6 +41,8 @@ export function HomeListHeader({
   setSort,
   view,
   setView,
+  exportingWorkspace,
+  onExportWorkspace,
   show,
 }: {
   workspace: WorkspaceSummary | undefined
@@ -42,6 +53,8 @@ export function HomeListHeader({
   setSort: (sort: Sort) => void
   view: HomeView
   setView: (view: HomeView) => void
+  exportingWorkspace?: boolean
+  onExportWorkspace?: () => void
   show: HomeDialogsState['show']
 }) {
   const t = useT()
@@ -69,6 +82,12 @@ export function HomeListHeader({
       {mayAddFolder && (
         <Button size="sm" onClick={() => show({ nameFolder: currentFolder ? { parent: currentFolder } : {} })}>
           <FolderPlusIcon width={14} height={14} className="text-ink-soft" /> {t('folders.newFolder')}
+        </Button>
+      )}
+      {currentWorkspace && !currentFolder && onExportWorkspace && (
+        <Button size="sm" disabled={exportingWorkspace} onClick={onExportWorkspace}>
+          <DownloadIcon width={14} height={14} className="text-ink-soft" />{' '}
+          {exportingWorkspace ? t('home.exportingWorkspace') : t('home.exportWorkspace')}
         </Button>
       )}
       {currentFolder && (

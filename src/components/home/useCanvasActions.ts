@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import type { CanvasMeta, WorkspaceSummary } from '../../../shared/types'
 import { api } from '../../lib/api'
+import { downloadCanvasArchive } from '../../lib/frameExport'
 import { useT } from '../../lib/i18n'
 import { posthog } from '../../lib/posthog'
 import type { CanvasActions } from './CanvasMenu'
@@ -44,10 +45,17 @@ export function useCanvasActions({
     }
   }
 
+  async function exportArchive(canvas: CanvasMeta) {
+    showToast(t('home.exportingArchive'))
+    const result = await downloadCanvasArchive(canvas.id, canvas.name)
+    showToast(result.ok ? t('home.archiveExported') : (result.message ?? t('home.archiveExportFailed')))
+  }
+
   return (canvas) => ({
     duplicating: duplicate.isPending && duplicate.variables.id === canvas.id,
     onShare: () => void share(canvas),
     onDuplicate: () => !duplicate.isPending && duplicate.mutate(canvas),
+    onExportArchive: () => void exportArchive(canvas),
     onRename: () => show({ rename: canvas }),
     onMove: workspaces.length && canManage(canvas) ? () => show({ move: canvas }) : undefined,
     onMoveToFolder: canvas.workspaceId && canManage(canvas) ? () => show({ moveToFolder: canvas }) : undefined,

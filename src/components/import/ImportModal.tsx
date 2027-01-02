@@ -20,7 +20,9 @@ import { Field } from '../ui/field'
 import { Checkbox, CheckboxCard } from '../ui/checkbox'
 import { Modal, ModalActions, ModalLede, ModalSource, ModalTitle } from '../ui/modal'
 import { useT } from '../../lib/i18n'
+import { navigate } from '../../lib/navigate'
 import { errorNoteCls, importNoteCls } from './notes'
+import { DoopArchiveSection } from './DoopArchiveSection'
 import { SyncKeysSection } from './SyncKeysSection'
 import { GithubSection } from './GithubSection'
 import { useChecklist } from '../../hooks/use-checklist'
@@ -478,6 +480,15 @@ export function ImportModal({
                   </Button>
                 </ImportStepFooter>
               </>
+            ) : source === 'doop-archive' ? (
+              <DoopArchiveSection
+                onBack={() => setSource(null)}
+                onImported={(result) => {
+                  onClose()
+                  if (result.kind === 'workspace' && result.workspace) navigate(`/?scope=ws:${result.workspace.id}`)
+                  else if (result.canvases[0]) navigate(`/c/${result.canvases[0].id}`)
+                }}
+              />
             ) : source === 'liveapp' ? (
               <SyncKeysSection canvasId={canvasId} onBack={() => setSource(null)} />
             ) : source === 'github' ? (

@@ -20,6 +20,12 @@ export function importSources(t: Translate = translate): ImportSource[] {
       blurb: t('panels.importWebsiteBlurb'),
       icon: <AppIcon brand="website" />,
     },
+    {
+      id: 'doop-archive',
+      title: t('panels.importArchive'),
+      blurb: t('panels.importArchiveBlurb'),
+      icon: <AppIcon brand="doop-archive" />,
+    },
     ...sources(),
     ...sources('file'),
     {

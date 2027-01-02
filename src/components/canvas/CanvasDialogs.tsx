@@ -34,6 +34,7 @@ export function CanvasDialogs({
 }) {
   const t = useT()
   const limitWall = useStore((s) => s.limitWall)
+  const canvasName = useStore((s) => (s.canvas?.id === canvasId ? s.canvas.name : ''))
   const select = useStore((s) => s.select)
 
   return (
@@ -80,6 +81,8 @@ export function CanvasDialogs({
       )}
       {open.exporting && (
         <ExportModal
+          canvasId={canvasId}
+          canvasName={canvasName || 'canvas'}
           readOnly={readOnly}
           frames={open.exporting.frames}
           initialSelection={open.exporting.selected}

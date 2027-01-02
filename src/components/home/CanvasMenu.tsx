@@ -8,12 +8,22 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
 import { IconButton } from '../ui/icon-button'
-import { BuildingIcon, CopyIcon, EditIcon, FolderIcon, MoreHorizontalIcon, ShareIcon, TrashIcon } from '../ui/icons'
+import {
+  BuildingIcon,
+  CopyIcon,
+  DownloadIcon,
+  EditIcon,
+  FolderIcon,
+  MoreHorizontalIcon,
+  ShareIcon,
+  TrashIcon,
+} from '../ui/icons'
 
 export interface CanvasActions {
   duplicating: boolean
   onShare: () => void
   onDuplicate: () => void
+  onExportArchive?: () => void
   onRename: () => void
   onMove?: () => void
   /** file it in a folder of its workspace */
@@ -28,6 +38,7 @@ export function CanvasMenu({
   duplicating,
   onShare,
   onDuplicate,
+  onExportArchive,
   onRename,
   onMove,
   onMoveToFolder,
@@ -61,6 +72,11 @@ export function CanvasMenu({
         <DropdownMenuItem disabled={duplicating} onSelect={onDuplicate}>
           <CopyIcon className="size-4" /> {duplicating ? t('home.duplicating') : t('home.duplicate')}
         </DropdownMenuItem>
+        {onExportArchive && (
+          <DropdownMenuItem onSelect={onExportArchive}>
+            <DownloadIcon className="size-4" /> {t('home.exportArchive')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={onRename}>
           <EditIcon className="size-4" /> {t('home.rename')}
         </DropdownMenuItem>

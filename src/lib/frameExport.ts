@@ -54,9 +54,17 @@ function frameExportUrl(frame: Frame, format: RasterFormat, scale = DEFAULT_EXPO
 const idsOf = (frames: readonly Frame[]) => frames.map((frame) => frame.id).join(',')
 
 /** The server names the file; fall back to `fallback` if the header is
- *  missing or unreadable. */
+ *  missing or unreadable. Supports RFC-5987 `filename*=UTF-8''...`. */
 function fileNameOf(res: Response, fallback: string): string {
   const header = res.headers.get('Content-Disposition') ?? ''
+  const utf8 = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)
+  if (utf8?.[1]) {
+    try {
+      return decodeURIComponent(utf8[1].trim())
+    } catch {
+      /* fall through to plain filename */
+    }
+  }
   const match = /filename="([^"]+)"/.exec(header)
   return match?.[1] ?? fallback
 }
@@ -425,6 +433,55 @@ export async function downloadFramesPrintPdf(
     },
   )
   report(outcome.text, outcome.warnings, outcome.downloads, 'print')
+}
+
+export interface ArchiveDownloadOptions {
+  comments?: boolean
+  versions?: boolean
+}
+
+async function downloadArchiveUrl(
+  url: string,
+  fallback: string,
+): Promise<{ ok: boolean; fileName?: string; message?: string }> {
+  const fetched = await fetchFile(url, '.doop.zip', fallback, 5 * 60_000)
+  if (!fetched.ok) return { ok: false, message: fetched.message }
+  if (!trySave(fetched.blob, fetched.fileName)) {
+    return { ok: false, message: t('panels.exportSaveFailed', { name: fetched.fileName }) }
+  }
+  return { ok: true, fileName: fetched.fileName }
+}
+
+/** Download a portable `.doop.zip` archive containing a whole canvas. */
+export function downloadCanvasArchive(
+  canvasId: string,
+  canvasName: string,
+  options: ArchiveDownloadOptions = {},
+): Promise<{ ok: boolean; fileName?: string; message?: string }> {
+  const url = urlOf('GET /api/canvases/:id/export.doop.zip', {
+    id: canvasId,
+    query: {
+      comments: options.comments === false ? '0' : '1',
+      versions: options.versions === false ? '0' : '1',
+    },
+  })
+  return downloadArchiveUrl(url, `${safeName(canvasName) || 'canvas'}.doop.zip`)
+}
+
+/** Download a portable `.doop.zip` archive containing a whole workspace. */
+export function downloadWorkspaceArchive(
+  workspaceId: string,
+  workspaceName: string,
+  options: ArchiveDownloadOptions = {},
+): Promise<{ ok: boolean; fileName?: string; message?: string }> {
+  const url = urlOf('GET /api/workspaces/:id/export.doop.zip', {
+    id: workspaceId,
+    query: {
+      comments: options.comments === false ? '0' : '1',
+      versions: options.versions === false ? '0' : '1',
+    },
+  })
+  return downloadArchiveUrl(url, `${safeName(workspaceName) || 'workspace'}-workspace.doop.zip`)
 }
 
 /* Bound retries so a persistent rate limit cannot stall the batch indefinitely. */

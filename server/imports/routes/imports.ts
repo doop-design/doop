@@ -1,25 +1,85 @@
 import type express from 'express'
 import { extensions } from '../../extensions.ts'
 import { createImportedWebpageFrame } from '../webpageImport.ts'
+import {
+  ArchiveAccessError,
+  ArchivePaywallError,
+  exportCanvasArchive,
+  exportWorkspaceArchive,
+  importDoopArchive,
+} from '../doopArchive.ts'
 import { landImportFrame } from '../../canvas/canvasWrites.ts'
 import { rateLimiter } from '../../http/rateLimit.ts'
 import type { WebsiteImportResult } from '../../../shared/api/imports.ts'
-import { refuse, routesOn } from '../../http/apiRoute.ts'
+import { refuse, routesOn, SENT, signedIn } from '../../http/apiRoute.ts'
+import { InputError } from '../../http/inputError.ts'
 import { messageOf } from '../../http/http.ts'
 import { requireCanvas } from '../../http/middleware/canvasAccess.ts'
 import { canvas } from '../../http/middleware/gates.ts'
 import { refuseImport, undoRequestWrites } from '../../http/middleware/errors.ts'
 import { loadWholeCanvas } from '../../http/middleware/canvasLoading.ts'
+import { planRequired, workspace } from '../../workspaces/workspaces.ts'
 
 /* Import one page immediately, or discover + import a user-reviewed set of
    same-site pages. Discovery and capture are separate requests on purpose:
    nothing gets added to the canvas until the user confirms the page list. */
 const imports = rateLimiter({ limit: 5, windowMs: 60_000 })
+const archiveExports = rateLimiter({ limit: 15, windowMs: 60_000 })
 export const takeImportSlot = (userId: string) => imports.take(userId)
 export const TOO_MANY_IMPORTS = refuse(429, 'too many imports — wait a minute')
+const TOO_MANY_EXPORTS = refuse(429, 'too many archive exports — wait a minute', { 'Retry-After': '60' })
+
+function sendArchive(res: express.Response, zip: Buffer, fileName: { ascii: string; utf8: string }) {
+  res.set('Content-Type', 'application/zip')
+  res.set(
+    'Content-Disposition',
+    `attachment; filename="${fileName.ascii}"; filename*=UTF-8''${encodeURIComponent(fileName.utf8)}`,
+  )
+  res.set('Cache-Control', 'no-store')
+  res.send(zip)
+}
 
 export function mountImportRoutes(app: express.Express): void {
   const on = routesOn(app)
+
+  on('GET /api/canvases/:id/export.doop.zip', canvas('view'), async ({ canvas, user, query, res }) => {
+    if (!archiveExports.take(user.id)) return TOO_MANY_EXPORTS
+    const made = await exportCanvasArchive(canvas.id, {
+      includeComments: query.comments !== '0',
+      includeVersions: query.versions !== '0',
+    })
+    if (!made) return refuse(404, 'canvas not found')
+    sendArchive(res, made.zip, made.fileName)
+    return SENT
+  })
+
+  on('GET /api/workspaces/:id/export.doop.zip', workspace(), async ({ workspace: ws, user, query, res }) => {
+    if (!archiveExports.take(user.id)) return TOO_MANY_EXPORTS
+    const made = await exportWorkspaceArchive(ws.id, user.id, {
+      includeComments: query.comments !== '0',
+      includeVersions: query.versions !== '0',
+    })
+    if (!made) return refuse(404, 'workspace not found')
+    sendArchive(res, made.zip, made.fileName)
+    return SENT
+  })
+
+  on('POST /api/import/doop', signedIn, async ({ user, query, file }) => {
+    if (!takeImportSlot(user.id)) return TOO_MANY_IMPORTS
+    try {
+      return await importDoopArchive(file, user, {
+        workspaceId: query.workspaceId,
+        folderId: query.folderId,
+        name: query.name,
+        mergeWorkspace: query.mergeWorkspace === '1',
+      })
+    } catch (error) {
+      if (error instanceof ArchivePaywallError) return planRequired(error.workspace)
+      if (error instanceof ArchiveAccessError) return refuse(403, error.message)
+      if (error instanceof InputError) return refuse(400, error.message)
+      throw error
+    }
+  })
 
   on('POST /api/canvases/:id/import/discover', canvas('edit'), async ({ user, body: { url } }) => {
     try {

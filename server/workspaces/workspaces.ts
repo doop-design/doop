@@ -212,6 +212,39 @@ async function createWorkspace(name: string, ownerId: string): Promise<Workspace
   return workspaceOf(row)
 }
 
+export async function createImportedWorkspace(
+  ownerId: string,
+  settings: Pick<
+    WorkspaceRecord,
+    'name' | 'libraryPublish' | 'linkSharing' | 'frameStatuses' | 'approvals' | 'personalCanvases'
+  >,
+): Promise<WorkspaceRecord> {
+  const now = Date.now()
+  const row = await accessWrite(
+    db.transaction(async (tx) => {
+      const [made] = await tx
+        .insert(t.workspaces)
+        .values({
+          id: nanoid(10),
+          name: settings.name.trim().slice(0, 80) || 'Imported workspace',
+          ownerId,
+          libraryPublish: settings.libraryPublish,
+          linkSharing: settings.linkSharing,
+          frameStatuses: settings.frameStatuses,
+          approvals: settings.approvals,
+          personalCanvases: settings.personalCanvases,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+      await insertMember(tx, { workspaceId: made!.id, userId: ownerId, role: 'owner', addedBy: ownerId })
+      return made!
+    }),
+  )
+  forgetPeopleAccess()
+  return workspaceOf(row)
+}
+
 type Settings = Pick<WorkspaceRecord, 'name' | 'libraryPublish' | 'personalCanvases' | 'frameStatuses'>
 
 /** Store settings that decide nothing about who may open what (those go through `accessWrite`). What is left out

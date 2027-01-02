@@ -5,6 +5,7 @@ import { billedSeats, formatUsd, TEAM_SEAT_PRICE, type WorkspaceStatus } from '.
 import { navigate } from '../lib/navigate'
 import { useUrlParam } from '../hooks/use-url-param'
 import { api, ApiError, errorMessage, paywalledWorkspace } from '../lib/api'
+import { downloadWorkspaceArchive } from '../lib/frameExport'
 import { authClient } from '../lib/auth'
 import { cancelLibraryResume, confirmLibraryResume } from '../lib/libraryResume'
 import { takeNameAfterCheckout } from '../lib/upgrade'
@@ -281,7 +282,7 @@ export function Workspace({ workspaceId }: { workspaceId: string }) {
           ) : pane === 'billing' ? (
             <BillingPane ws={ws} isOwner={isOwner} change={change} onUpgrade={() => setUpgrade('')} />
           ) : (
-            <GeneralPane ws={ws} admin={admin} isOwner={isOwner} change={change} />
+            <GeneralPane ws={ws} admin={admin} isOwner={isOwner} change={change} onToast={showToast} />
           )}
         </DashContent>
       </DashMain>
@@ -650,14 +651,17 @@ function GeneralPane({
   admin,
   isOwner,
   change,
+  onToast,
 }: {
   ws: WorkspaceDetail
   admin: boolean
   isOwner: boolean
   change: Changes
+  onToast: (message: string) => void
 }) {
   const t = useT()
   const [name, setName] = useState(ws.name)
+  const [exportingBackup, setExportingBackup] = useState(false)
   /* a rename from elsewhere (or fresh details over cached ones) updates the
      field unless it is being edited */
   const [seenName, setSeenName] = useState(ws.name)
@@ -841,6 +845,29 @@ function GeneralPane({
         )}
       </SettingsCard>
       <FrameStatusesCard ws={ws} admin={admin} change={change} />
+      <SettingsCard>
+        <CardHeader>
+          <CardTitle>{t('workspace.backupTitle')}</CardTitle>
+          <CardDescription>{t('workspace.backupDescription')}</CardDescription>
+        </CardHeader>
+        <CardBody>
+          <Button
+            disabled={busy || exportingBackup}
+            onClick={() => {
+              if (exportingBackup) return
+              setExportingBackup(true)
+              onToast(t('workspace.backupExporting'))
+              void downloadWorkspaceArchive(ws.id, ws.name)
+                .then((result) =>
+                  onToast(result.ok ? t('workspace.backupExported') : (result.message ?? t('workspace.backupFailed'))),
+                )
+                .finally(() => setExportingBackup(false))
+            }}
+          >
+            {exportingBackup ? t('workspace.backupExporting') : t('workspace.backupAction')}
+          </Button>
+        </CardBody>
+      </SettingsCard>
       {isOwner && (
         <SettingsCard tone="flat" className="border-accent-ink/30">
           <CardHeader>

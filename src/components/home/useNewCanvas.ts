@@ -101,8 +101,12 @@ export function useNewCanvas({
   }
 
   /** Import: the picker opens here; the chosen source lands on a fresh canvas,
-   *  which opens straight on that source's screen. */
+   *  which opens straight on that source's screen. Archives open directly. */
   function importInto(source: string) {
+    if (source === 'doop-archive') {
+      show({ import: false, importArchive: true })
+      return
+    }
     if (starting) return
     start.mutate({
       failed: t('home.startImportFailed'),

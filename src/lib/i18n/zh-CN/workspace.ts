@@ -198,4 +198,11 @@ export const workspace: Catalog['workspace'] = {
   cursorHelpBefore: '如果 Cursor 未自动打开，请打开其',
   cursorHelpMiddle: '面板并添加自定义 MCP 服务器。将此',
   cursorHelpAfter: '条目合并到你的 MCP 配置中，同时保留现有服务器。如果 Doop 已通过插件连接，请直接使用该连接。',
+  backupTitle: '备份与迁移',
+  backupDescription:
+    '将此工作区中的所有画布、文件夹、组件库、自定义字体和资源导出为可迁移的 .doop.zip 归档包，用于备份或迁移到其他 Doop 服务器。',
+  backupAction: '下载工作区 (.doop.zip)',
+  backupExporting: '正在准备工作区归档…',
+  backupExported: '工作区归档已下载',
+  backupFailed: '无法导出工作区',
 }
