@@ -1,9 +1,11 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { useCanvasDocumentTitle } from '../../lib/canvasDocumentTitle'
 import { clearCaptureStyles } from '../../lib/captureStyleAssets'
 import { loadCanvasFonts } from '../../lib/customFonts'
 import { ensureTab } from '../../lib/desktop'
+import { beginCanvasVisit, canvasCacheScope, getCachedCanvas, saveCachedCanvas } from '../../lib/canvasCache'
 import { openEditorSession } from '../../lib/editorSession'
+import { openingPageId } from '../../lib/pageLink'
 import { noteActiveDay } from '../../lib/githubStar'
 import { libraryResumeWaits } from '../../lib/libraryResume'
 import { useCanvasAppBanner } from '../../lib/nativeApp'
@@ -62,13 +64,70 @@ export function useCanvasVisit({ canvasId, userId, guest }: { canvasId: string; 
   /* a mouse's Back and Forward buttons do nothing on a canvas, as in Figma */
   useEffect(() => takeSideButtons(), [])
 
-  useEffect(() => {
-    const session = openEditorSession(canvasId, userId)
+  useLayoutEffect(() => {
+    beginCanvasVisit(canvasId)
+    const scope = canvasCacheScope(userId, guest)
+    const cached = getCachedCanvas(canvasId, scope)
+    const session = openEditorSession(
+      canvasId,
+      userId,
+      cached ? { references: cached.references, history: cached.history } : undefined,
+    )
+    if (cached) {
+      const search = typeof location === 'undefined' ? '' : location.search
+      const params = new URLSearchParams(search)
+      const hasExplicitTarget = ['page', 'frame', 'element', 'comment'].some((key) => params.has(key))
+      const activePageId = hasExplicitTarget ? openingPageId(cached.canvas, search) : cached.activePageId
+      useStore.setState({
+        canvas: cached.canvas,
+        activePageId,
+        stalePages: cached.stalePages,
+        pendingFrames: cached.pendingFrames,
+        tasks: cached.tasks,
+        comments: cached.comments,
+        decisions: cached.decisions,
+        selectedIds: cached.selectedIds,
+        selectedId: cached.selectedId,
+        selectedSectionId: cached.selectedSectionId,
+        selectedSectionIds: cached.selectedSectionIds,
+        tool: cached.tool,
+        canvasNotFound: false,
+        signInRequired: false,
+        presences: {},
+        cursors: {},
+        peerViewports: {},
+        flashes: {},
+        streams: {},
+        commentReplyDrafts: {},
+        openCommentThreadId: null,
+        flyTo: null,
+        find: null,
+        findQuery: '',
+      })
+    }
     connect(canvasId, guest)
     return () => {
       disconnect()
       clearCaptureStyles()
       const s = useStore.getState()
+      if (s.canvas?.id === canvasId && !s.canvasNotFound && !s.signInRequired) {
+        saveCachedCanvas(canvasId, scope, {
+          canvas: s.canvas,
+          activePageId: s.activePageId,
+          stalePages: s.stalePages,
+          pendingFrames: s.pendingFrames,
+          tasks: s.tasks,
+          comments: s.comments,
+          decisions: s.decisions,
+          selectedIds: s.selectedIds,
+          selectedId: s.selectedId,
+          selectedSectionId: s.selectedSectionId,
+          selectedSectionIds: s.selectedSectionIds,
+          tool: s.tool,
+          references: new Map(session.references),
+          history: { undo: [...session.history.undo], redo: [...session.history.redo] },
+        })
+      }
       s.setCanvas(null)
       s.setPresences([])
       s.setCanvasNotFound(false)
@@ -84,9 +143,9 @@ export function useCanvasVisit({ canvasId, userId, guest }: { canvasId: string; 
   useEffect(() => {
     /* a guest's frames carry their faces already; the library is for the Design panel */
     if (!loadedCanvasId || guest) return
-    loadCanvasFonts(loadedCanvasId)
+    loadCanvasFonts(loadedCanvasId, { scope: fontScope })
     const refresh = () => {
-      if (document.visibilityState === 'visible') loadCanvasFonts(loadedCanvasId)
+      if (document.visibilityState === 'visible') loadCanvasFonts(loadedCanvasId, { scope: fontScope, force: true })
     }
     document.addEventListener('visibilitychange', refresh)
     return () => document.removeEventListener('visibilitychange', refresh)

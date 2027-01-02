@@ -3,6 +3,8 @@ import { authClient } from '../lib/auth'
 import { navigate } from '../lib/navigate'
 import { posthog } from '../lib/posthog'
 import { offersUpgrade, useMe } from '../lib/me'
+import { clearCanvasCache } from '../lib/canvasCache'
+import { clearCanvasFonts } from '../lib/customFonts'
 import { isDesktopShell } from '../lib/shell'
 import { isTheme, useTheme } from '../lib/theme'
 import { useT } from '../lib/i18n'
@@ -206,6 +208,8 @@ export function AccountMenu({
           tone="danger"
           onSelect={() =>
             authClient.signOut().then(() => {
+              clearCanvasCache()
+              clearCanvasFonts()
               posthog.reset()
               /* the shell has no marketing site: a signed-out reload of /
                  would show the landing page, so it goes to the sign-in form
