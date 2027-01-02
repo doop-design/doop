@@ -118,4 +118,88 @@ describe.skipIf(!findBrowserPath())('dashboard navigation', () => {
     await page.goBack()
     await active(first)
   })
+
+  it('scrolls the workspace card tab bar inside a mobile viewport and keeps the selected last tab visible', async () => {
+    const measure = () =>
+      page.evaluate(() => {
+        const content = document.querySelector<HTMLElement>('[data-slot="dash-content"]')
+        const list = document.querySelector<HTMLElement>('[data-slot="tabs-list"][data-variant="card"]')
+        if (!content || !list) throw new Error('missing dashboard content or card tab list')
+        const triggers = Array.from(list.querySelectorAll<HTMLElement>('[data-slot="tabs-trigger"]'))
+        const last = triggers[triggers.length - 1]
+        if (!last) throw new Error('missing card tab triggers')
+        const activeIndex = triggers.findIndex((trigger) => trigger.getAttribute('data-state') === 'active')
+        const activeTrigger = triggers[activeIndex] ?? last
+        const listRect = list.getBoundingClientRect()
+        const lastRect = last.getBoundingClientRect()
+        const activeRect = activeTrigger.getBoundingClientRect()
+        return {
+          innerWidth: window.innerWidth,
+          docScrollWidth: document.documentElement.scrollWidth,
+          contentScrollWidth: content.scrollWidth,
+          contentClientWidth: content.clientWidth,
+          overflowX: getComputedStyle(list).overflowX,
+          listScrollWidth: list.scrollWidth,
+          listClientWidth: list.clientWidth,
+          listScrollLeft: list.scrollLeft,
+          listLeft: listRect.left,
+          listRight: listRect.right,
+          lastLeft: lastRect.left,
+          lastRight: lastRect.right,
+          count: triggers.length,
+          activeIndex,
+          activeLeft: activeRect.left,
+          activeRight: activeRect.right,
+        }
+      })
+
+    await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true })
+    await page.goto(web.origin + `/w/${workspaceId}`)
+    await page.waitForSelector('h1 ::-p-text(Studio)')
+    await page.waitForSelector('[data-slot="tabs-list"][data-variant="card"]', { visible: true })
+
+    const initial = await measure()
+    expect(initial.docScrollWidth).toBeLessThanOrEqual(initial.innerWidth)
+    expect(initial.contentScrollWidth).toBeLessThanOrEqual(initial.contentClientWidth)
+    expect(initial.listLeft).toBeGreaterThanOrEqual(0)
+    expect(initial.listRight).toBeLessThanOrEqual(initial.innerWidth)
+    expect(initial.overflowX).toBe('auto')
+    expect(initial.listScrollWidth).toBeGreaterThan(initial.listClientWidth)
+    expect(initial.lastRight).toBeGreaterThan(initial.listRight)
+
+    await page.evaluate(() => {
+      const list = document.querySelector<HTMLElement>('[data-slot="tabs-list"][data-variant="card"]')
+      if (!list) throw new Error('missing card tab list')
+      list.scrollLeft = list.scrollWidth
+    })
+
+    const scrolled = await measure()
+    expect(scrolled.listScrollLeft).toBeGreaterThan(0)
+    expect(scrolled.lastLeft).toBeGreaterThanOrEqual(scrolled.listLeft - 1)
+    expect(scrolled.lastRight).toBeLessThanOrEqual(scrolled.listRight + 1)
+
+    const lastSelector = '[data-slot="tabs-list"][data-variant="card"] [data-slot="tabs-trigger"]:last-of-type'
+    await page.click(lastSelector)
+    await page.waitForSelector(`${lastSelector}[data-state="active"]`)
+    expect(param('pane')).toBe('general')
+
+    await page.reload()
+    await page.waitForSelector('h1 ::-p-text(Studio)')
+    await page.waitForFunction(() => {
+      const list = document.querySelector<HTMLElement>('[data-slot="tabs-list"][data-variant="card"]')
+      if (!list || list.scrollLeft <= 0) return false
+      const triggers = list.querySelectorAll<HTMLElement>('[data-slot="tabs-trigger"]')
+      const last = triggers[triggers.length - 1]
+      return last?.getAttribute('data-state') === 'active'
+    })
+
+    const reloaded = await measure()
+    expect(reloaded.activeIndex).toBe(reloaded.count - 1)
+    expect(reloaded.listScrollLeft).toBeGreaterThan(0)
+    expect(reloaded.activeLeft).toBeGreaterThanOrEqual(reloaded.listLeft - 1)
+    expect(reloaded.activeRight).toBeLessThanOrEqual(reloaded.listRight + 1)
+    expect(reloaded.activeRight).toBeLessThanOrEqual(reloaded.innerWidth)
+    expect(reloaded.docScrollWidth).toBeLessThanOrEqual(reloaded.innerWidth)
+    expect(reloaded.contentScrollWidth).toBeLessThanOrEqual(reloaded.contentClientWidth)
+  })
 })
