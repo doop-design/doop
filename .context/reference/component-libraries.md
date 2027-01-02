@@ -17,8 +17,8 @@ from a canvas that is not a library, "Import from another canvas" in the panel) 
 **A library is a workspace canvas that has published.** The team keeps its mains on a canvas they
 already know how to edit; there is no second editor.
 
-- `library_components` (migration `0053_library_components`, mirrored in memory by
-  `server/canvas/components/componentLibrary.ts`): one snapshot per published component, keyed `canvasId` + `id`,
+- `library_components` (migration `0053_library_components`, read with the canvas and
+  gone from memory with it, `server/db/publication.ts`): one snapshot per published component, keyed `canvasId` + `id`,
   holding name, description, template, css, rawCss, head, props, slots, code, `nested` (which
   other library each nested component came from), a `rev`,
   `publishedAt`, `publishedBy`. `rev` is the publication's version: the library canvas's revision
@@ -44,11 +44,11 @@ already know how to edit; there is no second editor.
   Libraries pane lists it to the people who can open it.
 - `serves` is asked in the middle of a frame write, which cannot wait for Postgres, so a workspace's folders and plan
   are read with a canvas's content, and its frame statuses with them (`server/canvas/heldWorkspaces.ts`, through
-  `store.keepPerCanvas`). They are read again by the next opening once 10 s have passed or a change of access, billing
+  `store.content.keepPerCanvas`). They are read again by the next opening once 10 s have passed or a change of access, billing
   or statuses was stored. A library whose folder was not read serves nobody.
 - Opening a canvas has its workspace's libraries and the canvases its linked components come from in memory
-  (`contentReachOf`). A library that left memory is found by the workspace's canvas rows and read again
-  (`openWorkspaceLibraries`), and stays while a canvas reaching into it is in use.
+  (`contentReachOf`). Which canvases are its libraries is asked of Postgres
+  (`openWorkspaceLibraries`), the ones not in memory are read, and each stays while a canvas reaching into it is in use.
 
 ### Using one
 
@@ -196,8 +196,12 @@ restricts), `libraryPublish` on `WorkspaceSummary`, changed by an admin through
   canvas; answers with the report),
   `GET /api/canvases/:id/component-libraries` (libraries first, flagged `library`),
   `GET …/components/:componentId/preview?library=<canvas>` (a snapshot's preview),
-  `GET /api/workspaces/:id/libraries` (members only; `behind` is how many of `usedBy` are on an
-  older publication).
+  `GET /api/workspaces/:id/libraries` (members only, and only the libraries they can open; `behind` is how many of
+  `usedBy` are on an older publication). The answer is read from Postgres and loads no canvas
+  (`librariesOfWorkspace` in `server/canvas/components/workspaceLibraries.ts`): what is published from
+  `library_components`, who uses it from the `source` of the `components` rows, which an actor canvas has too
+  ([canvas-actors.md](canvas-actors.md), Content in the actor). `usedBy` counts every canvas with a component linked to the library,
+  a deleted one included; `behind` only canvases the library serves, by links still in use.
 
 ## Editor
 
@@ -273,7 +277,7 @@ there is no return address for anyone to tamper with.
    the note is for this workspace, `confirmLibraryResume` marks it `paid` and the page navigates
    to `/c/<canvas>` (the id is checked for shape and the path goes through `safeRelativeTarget`).
    `checkout=canceled` deletes the note.
-3. `CanvasPage` opens the Components tab when a note names its canvas. `useLibraryResume` in
+3. `useCanvasVisit` opens the Components tab when a note names its canvas. `useLibraryResume` in
    `ComponentsPanel` decides with `resumeStep` once the library status is known: open
    `PublishLibraryDialog` (with `only`) when the canvas is in that workspace, entitled and the
    viewer may publish; move the canvas into the workspace first when it is in none and the note
@@ -300,7 +304,7 @@ browser or device does not resume.
 `workspaceLibrary.server.test.ts` (the real server: publish, resolve on write, tokens, updates, access,
 the 402, the publish setting and its 403), `libraryUpdateEverywhere.server.test.ts` (the real server
 after a restart: who is behind, canvases loaded to be updated, a
-caller who may not edit), `libraryDeletedComponents.server.test.ts` (deleted dependencies),
+caller who may not edit), `actorComponentRows.test.ts` (the workspace's list over both kinds of canvas), `libraryDeletedComponents.server.test.ts` (deleted dependencies),
 `libraryTools.test.ts` (the agent tools over MCP; the publish setting
 with the role lookup mocked), `librarySection.test.tsx` (the panel, the card, its drag payload,
 the publish dialog, the update-everywhere notice, and no publishing where `canPublish` is false),

@@ -1,8 +1,9 @@
 import type { Canvas } from '../../shared/types.ts'
 import { canManageCanvas, hasDurableCanvasAccess, mayFileIn } from '../workspaces/access.ts'
 import { sharingClosed } from '../realtime/access.ts'
-import { store } from './store.ts'
+import { setWorkspace } from './canvasSharing.ts'
 import { holdWorkspace } from './heldWorkspaces.ts'
+import { holdFonts } from './heldFonts.ts'
 import * as workspaces from '../workspaces/workspaces.ts'
 import { isWorkspaceMember } from '../workspaces/workspaceMembers.ts'
 import { workspaceActive } from '../workspaces/workspaceBilling.ts'
@@ -75,14 +76,14 @@ export async function moveCanvasWorkspace(
     if (canvas.ownerId !== userId) return { status: 403, error: 'only the canvas owner can move it into a workspace' }
     const refusal = await workspaceRefusal(userId, target)
     if (refusal) return refusal
-    /* work under way on the canvas goes by its new workspace as soon as it has moved */
     await holdWorkspace(target)
   }
+  /* work under way on the canvas goes by its new workspace and fonts as soon as it has moved */
+  await holdFonts({ workspaceId: target ?? undefined, ownerId: canvas.ownerId })
   const closed =
     !(await workspaces.linkSharingAllowed(target ?? undefined)) &&
     (!!canvas.linkAccess || canvas.publishedAt !== undefined)
-  if (!(await store.setWorkspace(canvas.id, target ?? undefined, closed)))
-    return { status: 404, error: 'canvas not found' }
+  if (!(await setWorkspace(canvas.id, target ?? undefined, closed))) return { status: 404, error: 'canvas not found' }
   if (closed) void sharingClosed(canvas.id)
   return { sharingClosed: closed }
 }

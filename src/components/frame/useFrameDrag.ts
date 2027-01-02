@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { rotateVector, turnedDropRect } from '../../../shared/frameRotation'
+import { rotatedBounds, rotateVector, turnedDropRect } from '../../../shared/frameRotation'
 import type { Frame } from '../../../shared/types'
 import { readCanvasLayout } from '../../hooks/use-mobile'
 import { useCamera } from '../../lib/camera'
+import { canvasSnapTargets, spacingPeers } from '../../lib/canvasSnap'
 import { isCanvasElement } from '../../lib/drawing'
 import { drawingDropFrame, moveDrawing } from '../../lib/drawingMove'
 import type { ResizeHandle } from '../../lib/elementResize'
@@ -28,8 +29,10 @@ import { replayWithKeys, snapBypassHeld, swallowAltKeyupOnce } from '../../lib/k
 import { standaloneSelector } from '../../lib/layerEdits'
 import { framePageId } from '../../../shared/pages'
 import { currentPageCanvas } from '../../lib/pages'
+import { beginFrameSectionDrag } from '../../lib/sectionEdits'
 import { snapFrame } from '../../lib/snap'
 import { useStore } from '../../lib/store'
+import { tellEditFailed } from '../../lib/tellEditFailed'
 import { throttle } from '../../lib/throttle'
 import { sendWs } from '../../lib/ws'
 import { designOffset } from './coordinates'
@@ -57,11 +60,7 @@ export function useFrameDrag({
   selection: { clickAt, dismiss, dropPick },
 }: FrameDragOptions) {
   const [dragging, setDragging] = useState(false)
-  /* a pasted image being resized: the picture as each move leaves it, drawn
-     by a plain <img> over the frame while its document is hidden, so the
-     drag never waits on the document (rewritten on every move, it caught up a
-     beat late and stuttered). Its markup is written once, at the release, and
-     the stand-in stays until the document shows that markup (`until`). */
+  /* Keep the preview in sync with the frame until the final document is saved. */
   const [imageDrag, setImageDrag] = useState<{
     src: string
     box: ImageBox
@@ -114,18 +113,9 @@ export function useFrameDrag({
     const handle = probeOnClick || panelOnClick ? 'se' : origin
     e.stopPropagation()
     e.preventDefault()
-    /* ⌥-drag duplicates, read live through the gesture: while
-       ⌥ is held a copy of every dragged frame shows at its origin, and the
-       chord at release decides — held: the originals stay put and new frames
-       land where the drag ended; off: a plain move. Nothing is written or
-       broadcast for the copies before the release */
+    /* Read the modifier throughout the gesture so duplication can be cancelled mid-drag. */
     let altHeld = mode === 'move' && e.altKey
     let altSeen = altHeld
-    /* ⇧-click on the surface of the one selected frame adds the element
-       under the pointer to the picked set (or drops it) once the press
-       turns out to be a click; elsewhere plain ⇧-click adds the frame to
-       (or drops it from) the selection, and a dropped frame does not start
-       a drag */
     const togglesElement =
       mode === 'move' &&
       probeOnClick &&
@@ -160,10 +150,7 @@ export function useFrameDrag({
     const start = { x: e.clientX, y: e.clientY }
     const off = designOffset(e, frame.rotation)
     const orig = { x: frame.x, y: frame.y, width: frame.width, height: frame.height }
-    /* the drag's baseline: finger position and frame rect the deltas are
-       measured from. Starts at pointer-down, and re-anchors while a pinch
-       owns the finger so the drag resumes from where the finger is (and at
-       the zoom it is now) rather than jumping by the pinch's displacement */
+    /* Re-anchor after a pinch so the drag resumes without jumping. */
     let base = { x: start.x, y: start.y, rect: orig }
     let moved = false
     /* a pasted image resizes three ways: scaled with its box, cropped with ⌘
@@ -185,9 +172,8 @@ export function useFrameDrag({
        Layers-panel selection may hold one); a resize is this frame only */
     const frames = currentPageCanvas()?.frames ?? []
     const selectedIds = mode === 'move' ? useStore.getState().selectedIds : [frame.id]
-    const group = frames
-      .filter((f) => selectedIds.includes(f.id) && !f.locked)
-      .map((f) => ({ id: f.id, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
+    const moving = frames.filter((f) => selectedIds.includes(f.id) && !f.locked)
+    const group = moving.map((f) => ({ id: f.id, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
     const groupIds = new Set(group.map((g) => g.id))
     const world = stage?.querySelector('.world') ?? null
     /* a standalone element is one thing on the canvas: a drag of it alone
@@ -201,6 +187,8 @@ export function useFrameDrag({
     let target: Frame | null = null
     let cancelled = false
 
+    const sectionDrag = beginFrameSectionDrag(moving)
+    const previewSections = () => sectionDrag?.update(altHeld && moved ? 'copy' : target ? 'embed' : 'move')
     const copies = createDragCopies(frames, group, sendDrag)
     const setAlt = (held: boolean) => {
       if (held) altSeen = true
@@ -208,6 +196,7 @@ export function useFrameDrag({
       altHeld = held
       if (mode === 'move') setDuping(held)
       copies.sync(altHeld && moved)
+      if (moved) previewSections()
     }
     const { activePageId: pageId, canvas } = useStore.getState()
     const framePage = canvas && framePageId(canvas, frame)
@@ -223,6 +212,7 @@ export function useFrameDrag({
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
       unsubscribe()
+      sectionDrag?.clear()
       if (imageAtPress) setImageDrag(null)
       const current = useStore.getState().canvas
       for (const g of group) {
@@ -304,24 +294,24 @@ export function useFrameDrag({
           : ev.altKey
             ? resized
             : keepAnchorTurned(handle, from, resized, turn)
-      /* edges pull onto neighbouring frames' edges/centers and the page's
-         ruler guides; Ctrl (on a Mac too) held mid-drag drags
-         free — ⌥ is the duplicate chord on a move now, so the bypass
-         is no longer its — and a resize still answers to ⌥ as well. Frames
-         riding along in the group are not neighbours, and neither is a
-         hidden frame — there is nothing on the stage to line up with. */
-      const others = currentPageCanvas()?.frames.filter((f) => !f.hidden && !groupIds.has(f.id)) ?? []
-      /* a turned frame's edges lie along nothing: no snapping while resizing it */
-      const free = (mode === 'move' ? snapBypassHeld(ev) : ev.altKey || (!imageAtPress && snapBypassHeld(ev))) || !!turn
-      let snapped = free ? { ...raw, guides: [] } : snapFrame(mode, raw, others, zoom, visibleGuides(), handle)
+      const free =
+        !useStore.getState().viewOptions.canvasSnapping ||
+        (mode === 'move' ? snapBypassHeld(ev) : ev.altKey || (!imageAtPress && snapBypassHeld(ev))) ||
+        !!turn
+      const bounds = mode === 'move' && frame.rotation ? rotatedBounds(raw, frame.rotation) : raw
+      const targets = free ? null : canvasSnapTargets({ frames: groupIds, includeSections: moved })
+      let snapped = targets
+        ? snapFrame(mode, bounds, targets.all, zoom, visibleGuides(), handle, {
+            peers: moved && mode === 'move' && group.length === 1 ? spacingPeers(bounds, targets, 'frame') : undefined,
+          })
+        : { ...bounds, guides: [] }
       /* with Shift the ratio wins: the snapped axis leads, the other follows */
       if (mode === 'resize' && keepRatio && !free) snapped = keepRatioAfterSnap(handle, from, raw, snapped)
       /* the guides and every frame of the group change in one store update: each one
          has every subscriber on the canvas check again */
       if (mode === 'move') {
-        /* the snapped delta of the dragged frame moves the whole group */
-        const sdx = snapped.x - orig.x
-        const sdy = snapped.y - orig.y
+        const sdx = raw.x - orig.x + (snapped.x - bounds.x)
+        const sdy = raw.y - orig.y + (snapped.y - bounds.y)
         const patches = Object.fromEntries(group.map((g) => [g.id, { x: g.orig.x + sdx, y: g.orig.y + sdy }]))
         useStore.getState().patchFramesLocal(patches, snapped.guides)
       } else {
@@ -334,9 +324,7 @@ export function useFrameDrag({
             squishFrom,
           })
           imageNow = box
-          /* the stand-in's box is in percentages of the frame, so both land in
-             one render: the store renders its change at once and this state's
-             a render later, which drew a crop against the old size, a jitter */
+          /* Commit the frame and percentage-based preview together or the image flickers at the old scale. */
           flushSync(() => {
             setImageDrag({ src: imageSrc, box, style: imageStyle })
             useStore.getState().patchFramesLocal({ [frame.id]: { x, y, width, height } }, snapped.guides)
@@ -355,6 +343,7 @@ export function useFrameDrag({
           setDropTarget(next && world ? { frame: next, world } : null)
         }
       }
+      previewSections()
     }
     function onUp(ev?: PointerEvent) {
       if (cancelled || (ev && ev.pointerId !== e.pointerId)) return
@@ -364,6 +353,7 @@ export function useFrameDrag({
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
       unsubscribe()
+      sectionDrag?.clear()
       setDropTarget(null)
       setDragging(false)
       setShapeMoving(false)
@@ -371,9 +361,6 @@ export function useFrameDrag({
       useStore.getState().setSnapGuides([])
       if (altSeen) swallowAltKeyupOnce()
       const live = useStore.getState().canvas?.frames ?? []
-      /* a standalone element let go over a frame goes into that frame, as a
-         drawing dragged there does; its own position is not saved, the
-         transfer takes it from where it is now */
       if (standaloneMove && moved) {
         const into = drawingDropFrame(toWorld(last.x, last.y), frame.id)
         const current = live.find((x) => x.id === frame.id)
@@ -385,9 +372,7 @@ export function useFrameDrag({
              so undo puts it back there rather than where it was let go */
           useStore.getState().patchFrameLocal(frame.id, orig)
           const pressed = { ...current, ...orig }
-          /* a drawn shape's transform-aware geometry comes from its document,
-             so it keeps its rotation and scale inside the frame; a lifted
-             element has none and is placed by its box */
+          /* Read transformed shape geometry from the live document. */
           void requestFrame(frame.id, 'doop:drawing-hit', {
             /* probed at its centre: a rotated shape leaves its corners empty */
             x: current.width / 2,
@@ -400,7 +385,13 @@ export function useFrameDrag({
             })
             .catch((err: unknown) => {
               useStore.getState().patchFrameLocal(frame.id, orig)
-              useStore.getState().pushNotice(err instanceof Error ? err.message : translate('stage.moveElementFailed'))
+              const what = translate('stage.moveElementFailed')
+              tellEditFailed(what, {
+                error: err,
+                frameId: frame.id,
+                canvasId: frame.canvasId,
+                says: err instanceof Error ? err.message : what,
+              })
             })
           dropPick()
           return
@@ -426,9 +417,6 @@ export function useFrameDrag({
         before: typeof orig & { html?: string }
         after: typeof orig & { html?: string }
       }[] = []
-      /* a click leaves every frame where it was: nothing to save, and no
-         update for the room to announce. A drag under the click threshold
-         still changed the frame on every move, so what counts is the rect */
       for (const g of group) {
         const f = live.find((x) => x.id === g.id)
         if (!f) continue
@@ -455,15 +443,9 @@ export function useFrameDrag({
         if (selectedIds.length > 1 && !e.shiftKey && !e.altKey) s.select(frame.id)
         void clickAt(off, togglesElement ? 'toggle' : 'pick')
       }
-      /* a moved frame carries its picked element along, so the pick (and
-         the panel showing it) stays; a press on a layer that cannot move
-         lands here too, and must not close the panel it was meant for. A
-         resize reflows the document under the outline, so it lets go. */
+      /* Moving the frame alone must preserve its element selection. */
       else if (moved && mode === 'move') dismiss()
       else if (moved) dropPick()
-      /* a click (no drag) on the frame name opens the details panel, unless
-         the person closed it; a phone has no rail to reopen it from, so there
-         the name is the way back and opens the slot again */
       if (!moved && panelOnClick) {
         const s = useStore.getState()
         if (readCanvasLayout() === 'phone') s.openInspector()

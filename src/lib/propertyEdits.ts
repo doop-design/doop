@@ -20,6 +20,8 @@ import { hasLocalEdit } from './localEdits'
 import { frameHtmlReady } from './pages'
 import { loadFramePages } from './ws'
 import { canEditOpenCanvas, useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
+import { savedByOthersSince } from './theirSaves'
 
 type SetProperty = Extract<PropertyCommand, { type: 'set-component-property' }>
 type EditOverrides = Extract<PropertyCommand, { type: 'edit-component-overrides' }>
@@ -288,7 +290,7 @@ async function dispatch(
         (held.updatedAt < result.version || !actorHtmlCurrent(held))
       ) {
         noteRoomHtml(next)
-        useStore.getState().upsertFrame(next)
+        useStore.getState().upsertFrame(next, { theirs: savedByOthersSince(frameId, frame.updatedAt) })
       }
       return result.changed
     } catch (error) {
@@ -437,9 +439,9 @@ function saveFields(items: Pending[]) {
           targetRequestId: requestId,
         })
     } catch (error) {
-      if (session.disposed) return
-      mark(transient(error) ? 'retry' : 'conflict')
-      useStore.getState().pushNotice(t('components.changeFailed'))
+      if (!session.disposed) mark(transient(error) ? 'retry' : 'conflict')
+      const says = t('components.changeFailed')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown: !session.disposed })
     }
   })
 }
@@ -490,8 +492,9 @@ export function saveInstanceChange(
       const changed = await send(command, instanceId, current, part)
       if (changed && current())
         push({ type: 'property', canvasId, frameId, instanceId, part, targetRequestId: command.requestId })
-    } catch {
-      if (current()) useStore.getState().pushNotice(t('components.changeFailed'))
+    } catch (error) {
+      const says = t('components.changeFailed')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown: !!current() })
     }
   })
 }
@@ -513,9 +516,10 @@ export async function reverseProperty(entry: Command<'property'>): Promise<Comma
         others,
       )
     } catch (error) {
-      if (!current()) return
-      if (transient(error)) throw new Error(t('components.changeFailed'), { cause: error })
-      useStore.getState().pushNotice(t('components.propertyChanged'))
+      const shown = !!current()
+      if (shown && transient(error)) throw new Error(t('components.changeFailed'), { cause: error })
+      const says = t('components.propertyChanged')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown })
     }
   })
   return applied

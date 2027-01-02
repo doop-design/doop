@@ -3,9 +3,10 @@
    browser:
    - pixelGrid (⇧'): the hairline grid that fades in from 300%
    - cursors (⌘⌥\ / Ctrl+Alt+\): everyone else's pointer
-   - comments (⇧C): the comment pins; the Comment tool still shows them */
+   - comments (⇧C): the comment pins; the Comment tool switches them back on, and hiding them puts it away */
 
 export interface ViewOptions {
+  canvasSnapping: boolean
   printGuides: boolean
   pixelGrid: boolean
   cursors: boolean
@@ -14,7 +15,13 @@ export interface ViewOptions {
 
 export type ViewOption = keyof ViewOptions
 
-export const DEFAULT_VIEW_OPTIONS: ViewOptions = { pixelGrid: true, cursors: true, comments: true, printGuides: true }
+export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
+  canvasSnapping: true,
+  pixelGrid: true,
+  cursors: true,
+  comments: true,
+  printGuides: true,
+}
 
 const VIEW_OPTIONS_KEY = 'doop:view-options'
 

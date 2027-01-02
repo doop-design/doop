@@ -15,12 +15,16 @@ Who may open a canvas, share links, workspace membership, folders and approvers 
   provider (`AuthPage` starts the round trip on mount; never after a provider error, under
   `?manual=1`, or in the desktop shell), and a default workspace every new account joins as a member
   (`joinDefaultWorkspace`, in the user-create hook, or on verification when SMTP is on, like
-  invites). One row in `instance_settings` (migration 0050), read into memory at boot;
+  invites). One row in `instance_settings`, read each time it is asked for;
   `GET /api/oidc-config` adds the public half as `emailPasswordSignup` / `ssoAutoRedirect`;
   `GET`/`PATCH /api/admin/instance-settings` edit it (409 with a `refusal`). Auto-redirect is
   refused until an admin has signed in through SSO, so a provider nobody has proven cannot lock the
   instance out. Env keeps secrets and provider wiring only. Tests: `instanceSettings.server.test.ts`, the
   policy cases in `authForm.test.tsx`.
+- Sessions (`server/accounts/sessions.ts`) last seven days and are renewed at most once a day, the stored session and its
+  cookie together. The gate on `/api` renews and sends the new cookie with its answer (`readAndRenewSession`), which is
+  what keeps the web, desktop, iOS and Android apps signed in. Anything that cannot send one, the room above all, only
+  reads (`readSession`). Tests: `sessionRenewal.server.test.ts`.
 - SSO on better-auth 1.7 (`server/accounts/auth.ts`): SSO is a generic OAuth
   provider with id `oidc`, which 1.7 signs in like a social one (`signIn.social({ provider: 'oidc' })`,
   callback `/api/auth/callback/oidc`). Identity providers were given the 1.6 callback,
@@ -144,8 +148,11 @@ Who may open a canvas, share links, workspace membership, folders and approvers 
   (`persist.deleteCanvasRowOnlyFor`: one moved into a workspace or shared meanwhile stays; a row on an actor
   notes its actor's cleanup in the same transaction, the server holding the canvas or not), then every invite
   of theirs in one delete (`persist.deleteMemberships`); the server's copies follow (a canvas not in memory has none), and a deleted canvas's
-  viewers are told (`actions.dropCanvas`). Tests: `accountDeletion.test.ts`, `accessFromDatabase.server.test.ts` (rows the
-  server never loaded), `deleteAccount.test.tsx`.
+  viewers are told (`actions.dropCanvas`). What is the account's alone goes with its row in Postgres, by foreign keys
+  (`ownedBy` in `schema.ts`): agent keys, model accounts, integrations, webhooks, preferences. Automations are deleted
+  before it, which ends the cards they have on canvases that stay. A report an agent sent stays without the name. A
+  new column with an account's id gets such a key, or its reason in `accountRows.test.ts`. Tests: that one,
+  `accountDeletion.test.ts`, `accessFromDatabase.server.test.ts` (real deletions), `deleteAccount.test.tsx`.
 - Community safety (`shared/contentSafety.ts`, `server/accounts/routes/contentSafety.ts`, `server/workspaces/userBlocks.ts`): `/api/safety`,
   which the Android app calls. `GET /` answers the rules' version, whether the account accepted it and whom it
   blocked; `POST /terms` accepts a version (an older one is 409). A request with `X-Doop-Client: android` that writes
@@ -195,7 +202,7 @@ Who may open a canvas, share links, workspace membership, folders and approvers 
 - Onboarding questionnaire (`shared/onboarding.ts`, `server/accounts/routes/onboarding.ts`,
   `src/components/OnboardingSurvey.tsx`, `src/hooks/use-onboarding.ts`): two skippable questions
   an account is asked once, in a modal over whichever page it lands on first (sign-up opens the
-  first canvas, so `CanvasPage` mounts the hook as well as `Home`): who they are (`ONBOARDING_ROLES`: designer, engineer, vibe coder,
+  first canvas, so `CanvasPanels` mounts the hook as well as `Home`): who they are (`ONBOARDING_ROLES`: designer, engineer, vibe coder,
   founder or PM, marketer, exploring) and what they came to make first (`ONBOARDING_INTENTS`). Answers live in `onboarding_profiles` (one row per account, a skipped
   question null, migration `0045`) behind `GET` / `PUT /api/me/onboarding`; no row means Home
   asks, and closing the modal saves what is answered so nobody is asked twice. The server

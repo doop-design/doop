@@ -16,16 +16,6 @@ import { getInstanceSettings, ssoAdminSignedIn, updateInstanceSettings } from '.
 import { isInstanceSettingsPatch } from '../../../shared/instanceSettings.ts'
 import { countCanvasesAndFrames, countCanvasesByOwner, readAllCanvases } from '../../canvas/canvasRows.ts'
 
-/**
- * Instance-admin surface, mounted at /api/admin (so already behind the
- * session gate in index.ts). It lists what exists; its few writes are the
- * instance's own settings and support fixes that run the app's own write
- * paths (adding an account to a workspace). The way in to a specific canvas
- * is impersonation — better-auth's own
- * /api/auth/admin/impersonate-user — not a privileged read here. That keeps
- * canAccessCanvas the single answer to "may this user see this canvas",
- * which matters because MCP shares it.
- */
 export const adminRouter = express.Router()
 const on = routesOn(adminRouter, '/api/admin')
 
@@ -51,7 +41,7 @@ on('GET /api/admin/canvases', signedIn, async () => {
             name: held.name,
             updatedAt: held.updatedAt,
             frameCount: held.frames.length,
-            previewFrameId: store.previewFrameOf(held),
+            previewFrameId: store.previews.frameOf(held),
           }
         : row
     })
@@ -114,7 +104,7 @@ on('GET /api/admin/agent-feedback', signedIn, async ({ query: { kind, q, before 
  *  up (read-only here), the workspaces a newcomer could be put in, and
  *  whether an admin has come in through SSO (the auto-redirect guard). */
 async function instanceSettingsView() {
-  const { defaultWorkspaceId, ...settings } = getInstanceSettings()
+  const { defaultWorkspaceId, ...settings } = await getInstanceSettings()
   const all = await workspaces.listAll()
   /* a default workspace deleted since is none */
   const kept = all.some((ws) => ws.id === defaultWorkspaceId) ? defaultWorkspaceId : null

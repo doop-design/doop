@@ -12,7 +12,7 @@ import { isCanvasComment } from '../shared/comments.ts'
  */
 
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
-vi.mock('../server/canvas/distill.ts', () => ({ onDecision: () => {} }))
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 
 const actions = await import('../server/canvas/actions.ts')
 const persist = await import('../server/db/persist.ts')
@@ -61,9 +61,6 @@ beforeEach(async () => {
   forgetDecisions()
   seen.length = 0
   actions.wire(broadcast, () => {})
-  actions.hydrateLogs({
-    tasks: new Map(),
-  })
   storedComments.length = 0
   /* in memory, as the entry point that reached it opened it */
   store.init([CANVAS])

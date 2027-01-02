@@ -1,3 +1,5 @@
+import { socketText } from '../server/lib/socketText.ts'
+import type { RouteAnswer } from '../shared/api'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { avatarUrl } from '../shared/avatar.ts'
@@ -42,7 +44,7 @@ function roster(client: Client, canvasId: string): Promise<{ name: string; image
       ws.send(JSON.stringify({ type: 'join', canvasId, clientId: `r-${Math.random()}`, name: 't', kind: 'user' })),
     )
     ws.on('message', (d) => {
-      const msg = JSON.parse(String(d))
+      const msg = JSON.parse(socketText(d))
       if (msg.type !== 'init') return
       clearTimeout(timer)
       ws.close()
@@ -100,14 +102,16 @@ it('stores a photo and shows it on every face', async () => {
   ).json()
   expect(invited).toMatchObject({ name: 'Carol Avatar', image: carolImage })
   expect((await alice.delete(`/api/canvases/${canvas.id}/members/${invited.userId}`)).status).toBe(200)
-  const tiles = await (await bob.get('/api/canvases')).json()
-  const tile = tiles.find((c: { id: string }) => c.id === canvas.id)
-  expect(tile.people).toEqual([
+  const tiles: RouteAnswer<'GET /api/canvases'> = await (await bob.get('/api/canvases')).json()
+  const tile = tiles.find((c) => c.id === canvas.id)
+  expect(tile?.people).toEqual([
     { id: expect.any(String), name: 'Alice Avatar', image },
     { id: expect.any(String), name: 'Bob Avatar' },
   ])
-  const members = await (await bob.get(`/api/canvases/${canvas.id}/members`)).json()
-  expect(members.map((m: { name: string; image?: string }) => [m.name, m.image])).toEqual([
+  const members: RouteAnswer<'GET /api/canvases/:id/members'> = await (
+    await bob.get(`/api/canvases/${canvas.id}/members`)
+  ).json()
+  expect(members.map((m) => [m.name, m.image])).toEqual([
     ['Alice Avatar', image],
     ['Bob Avatar', undefined],
   ])
@@ -116,7 +120,9 @@ it('stores a photo and shows it on every face', async () => {
   const hold = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: alice.header() } })
   await new Promise<void>((resolve) => hold.on('open', resolve))
   hold.send(JSON.stringify({ type: 'join', canvasId: canvas.id, clientId: 'alice-tab', name: 't', kind: 'user' }))
-  await new Promise<void>((resolve) => hold.on('message', (d) => JSON.parse(String(d)).type === 'init' && resolve()))
+  await new Promise<void>((resolve) =>
+    hold.on('message', (d) => JSON.parse(socketText(d)).type === 'init' && resolve()),
+  )
   const seen = await roster(bob, canvas.id)
   expect(seen).toEqual([expect.objectContaining({ name: 'Alice Avatar', image })])
 
@@ -134,7 +140,7 @@ it('stores a photo and shows it on every face', async () => {
       ws.send(JSON.stringify({ type: 'join', canvasId: canvas.id, clientId: 'bob-tab', name: 't', kind: 'user' })),
     )
     ws.on('message', (d) => {
-      const msg = JSON.parse(String(d))
+      const msg = JSON.parse(socketText(d))
       if (msg.type === 'init') void upload(alice, PNG)
       if (msg.type === 'presence:join' && msg.presence.clientId === 'alice-tab') {
         ws.close()

@@ -141,7 +141,12 @@ export async function canvasOverview(
         const id = framePageId(c, frame)
         counts.set(id, (counts.get(id) ?? 0) + 1)
       }
-      const summaries = selected.map(({ id, name }) => ({ id, name, frameCount: counts.get(id) ?? 0 }))
+      const summaries = selected.map(({ id, name, sections }) => ({
+        id,
+        name,
+        frameCount: counts.get(id) ?? 0,
+        ...(sections?.length && { sectionCount: sections.length }),
+      }))
       return { ok: true, shown, data: { pages: summaries } }
     }
     const frames = shown.map((f) => ({
@@ -158,7 +163,7 @@ export async function canvasOverview(
   }
   const docs = store.getGuidelines(c.id)
   const library = fontsForCanvas(c)
-  const customAgents = customAgentsForCanvas(c)
+  const customAgents = await customAgentsForCanvas(c)
   const sharedLibraries = libraryCatalog(c)
   /* one pass over the canvas's frames answers for the catalog and for what was deleted */
   const placements = placementsOf(c)

@@ -7,6 +7,7 @@ import { nanoid } from 'nanoid'
 import { db } from '../db/index.ts'
 import { automationApprovals, automationRuns, automations, tasks } from '../db/schema.ts'
 import { detached } from '../db/writes/journal.ts'
+import * as persist from '../db/persist.ts'
 import { NO_PAGES, store } from '../canvas/store.ts'
 import * as actions from '../canvas/actions.ts'
 import * as allowance from '../workspaces/allowance.ts'
@@ -15,7 +16,7 @@ import { AutomationPullError } from './automationPullError.ts'
 import { extensions, type AutomationWatchReading } from '../extensions.ts'
 import { canvasesHeld } from '../workspaces/access.ts'
 import { getUserName, isBanned } from '../accounts/auth.ts'
-import { normalizePipeline, roleName } from '../../shared/agents.ts'
+import { normalizePipeline, roleName, type Roster } from '../../shared/agents.ts'
 import { rosterFor } from '../workspaces/customAgents.ts'
 import type { AgentTask } from '../../shared/types.ts'
 import { env } from '../env.ts'
@@ -36,10 +37,6 @@ import {
 import { POSTHOG_WATCH_INTERVAL_MS } from '../../shared/posthogAutomation.ts'
 import { frameStatusOf, isReopened } from '../../shared/frameStatuses.ts'
 
-/** Workflows share one durable runner for schedules and design approvals.
- * Approval receipts prevent duplicate dispatch after restarts or log pruning.
- * Agent steps wait for their board card; delivery steps receive source/result links. */
-
 type AutomationRow = typeof automations.$inferSelect
 type RunRow = typeof automationRuns.$inferSelect
 
@@ -47,9 +44,6 @@ const TICK_MS = 60_000
 const RUNS_PAGE = 20
 /** the number of runs kept per automation; older ones are pruned on write */
 const RUNS_KEEP = 100
-
-/* ------------------------------------------------------------------ */
-/* Rows                                                                */
 
 function toRun(row: RunRow): AutomationRun {
   return {
@@ -152,10 +146,7 @@ async function readWatch(row: Pick<AutomationRow, 'ownerId' | 'trigger'>): Promi
   }
 }
 
-/** Which of the canvases an automation names the owner durably reaches, read once (and before
- *  any transaction, which an access read must not wait inside). A canvas not named is not reached.
- *  The canvases it reaches are opened and held here too, for what reads them next, until the
- *  caller's `release`: never one it does not reach. */
+/** Resolve durable access before entering the transaction to avoid waiting on access reads under lock. */
 type Reach = (canvasId: string) => boolean
 
 async function reachOf(
@@ -200,6 +191,17 @@ function checkCanvases(reaches: Reach, steps: Step[]): string | undefined {
   return undefined
 }
 
+/** The fields with one agent for each step, of those its canvas has. A canvas the owner reaches is open
+ *  (`reachOf`); one they do not is refused by `withFields`. */
+async function withAgents(fields: AutomationFields): Promise<AutomationFields> {
+  const { steps } = fields
+  if (!steps) return fields
+  const rosters = new Map<string, Roster>()
+  for (const id of new Set(steps.map((step) => step.canvasId)))
+    rosters.set(id, await rosterFor(store.canvasIfLoaded(id)))
+  return { ...fields, steps: narrowStepRoles(steps, (id) => rosters.get(id)!) }
+}
+
 /** An automation with these fields set, over what it was. */
 function withFields(
   fields: AutomationFields,
@@ -209,9 +211,7 @@ function withFields(
   const trigger = fields.trigger ?? current?.trigger ?? { type: 'schedule' }
   if (trigger.type === 'approval' && trigger.canvasId && !reaches(trigger.canvasId))
     throw new InputError('the approval canvas is not yours')
-  /* a canvas the owner reaches is open (reachOf); one they do not is refused below */
-  const rosterOf = (canvasId: string) => rosterFor(store.canvasIfLoaded(canvasId))
-  const steps = fields.steps ? narrowStepRoles(fields.steps, rosterOf) : (current?.steps ?? [])
+  const steps = fields.steps ?? current?.steps ?? []
   const bad = checkCanvases(reaches, steps)
   if (bad) throw new InputError(bad)
   if (trigger.type === 'approval' && steps.some((s) => s.canvasId && s.canvasId !== trigger.canvasId))
@@ -229,7 +229,7 @@ export async function createAutomation(ownerId: string, fields: AutomationFields
   const { reaches, release } = await reachOf(ownerId, fields)
   let made: ReturnType<typeof withFields>
   try {
-    made = withFields(fields, reaches)
+    made = withFields(await withAgents(fields), reaches)
   } finally {
     release()
   }
@@ -250,18 +250,20 @@ export async function createAutomation(ownerId: string, fields: AutomationFields
 export async function updateAutomation(
   ownerId: string,
   id: string,
-  fields: AutomationFields,
+  asked: AutomationFields,
 ): Promise<Automation | undefined> {
-  /* read, merge and write under a row lock: the next run is derived from
-     the row as it is AFTER this request, never from a copy another request
-     may already have changed */
+  /* Derive the next run from the locked row so concurrent edits cannot overwrite scheduling changes. */
   /* the canvases the row names, read before the lock: one it names only after a change made
      meanwhile is not reached, and the update is refused */
   const [stored] = await db
     .select({ steps: automations.steps, trigger: automations.trigger })
     .from(automations)
     .where(and(eq(automations.id, id), eq(automations.ownerId, ownerId)))
-  const { reaches, release } = await reachOf(ownerId, fields, stored ?? {})
+  const { reaches, release } = await reachOf(ownerId, asked, stored ?? {})
+  const fields = await withAgents(asked).catch((error: unknown) => {
+    release()
+    throw error
+  })
   const out = await db
     .transaction(async (tx) => {
       const [current] = await tx
@@ -277,7 +279,6 @@ export async function updateAutomation(
       // Even two edits in the same millisecond must invalidate a pending watch reading.
       const patch: Partial<AutomationRow> = {
         ...fields,
-        ...(fields.steps && { steps: changed.steps }),
         updatedAt: Math.max(now, current.updatedAt + 1),
         nextRunAt: scheduleNext(changed, now),
       }
@@ -299,11 +300,12 @@ export async function updateAutomation(
 
 export async function deleteAutomation(ownerId: string, id: string): Promise<boolean> {
   const canceled = await db.transaction(async (tx) => {
-    const gone = await tx
-      .delete(automations)
+    const [owned] = await tx
+      .select({ id: automations.id })
+      .from(automations)
       .where(and(eq(automations.id, id), eq(automations.ownerId, ownerId)))
-      .returning({ id: automations.id })
-    if (!gone.length) return undefined
+      .for('update')
+    if (!owned) return undefined
     // This update serializes with queueAgent's task commit, so even a task
     // dispatched concurrently with deletion is included in cancellation.
     const active = await tx
@@ -311,8 +313,8 @@ export async function deleteAutomation(ownerId: string, id: string): Promise<boo
       .set({ status: 'failed', endedAt: Date.now() })
       .where(and(eq(automationRuns.automationId, id), eq(automationRuns.status, 'running')))
       .returning()
-    await tx.delete(automationRuns).where(eq(automationRuns.automationId, id))
-    await tx.delete(automationApprovals).where(eq(automationApprovals.automationId, id))
+    /* its runs and approval receipts go with it */
+    await tx.delete(automations).where(eq(automations.id, id))
     return active
   })
   if (!canceled) return false
@@ -322,6 +324,12 @@ export async function deleteAutomation(ownerId: string, id: string): Promise<boo
     await actions.failCard(step.canvasId, run.state.taskId, 'The automation was deleted')
   }
   return true
+}
+
+/** Those of an account being deleted, each with the card it has at work. */
+export async function deleteAutomationsOf(ownerId: string): Promise<void> {
+  const owned = await db.select({ id: automations.id }).from(automations).where(eq(automations.ownerId, ownerId))
+  for (const { id } of owned) await deleteAutomation(ownerId, id)
 }
 
 export async function listRuns(ownerId: string, id: string, before?: number): Promise<AutomationRun[] | undefined> {
@@ -339,9 +347,6 @@ export async function listRuns(ownerId: string, id: string, before?: number): Pr
     .limit(RUNS_PAGE)
   return rows.map(toRun)
 }
-
-/* ------------------------------------------------------------------ */
-/* Running                                                             */
 
 const running = new Set<string>()
 
@@ -466,7 +471,7 @@ async function queueAgent(
           ].join('\n')
         : ''
     /* a custom agent deleted since the step was saved hands it to the default */
-    const pipeline = normalizePipeline(step.roles, rosterFor(store.getCanvas(step.canvasId))).slice(0, 1)
+    const pipeline = normalizePipeline(step.roles, await rosterFor(store.getCanvas(step.canvasId))).slice(0, 1)
     const card: AgentTask = {
       id: nanoid(8),
       agentName: '',
@@ -493,21 +498,10 @@ async function queueAgent(
         )
         .returning({ id: automationRuns.id })
       if (!updated.length) throw new StepError('The automation was stopped')
-      await tx.insert(tasks).values({
-        id: card.id,
-        canvasId: step.canvasId,
-        agentName: card.agentName,
-        color: card.color,
-        status: card.status,
-        startedAt: card.startedAt,
-        queuedBy: card.queuedBy,
-        queuedByUserId: row.ownerId,
-        pipeline: pipeline.join(','),
-        stage: 0,
-      })
+      await persist.insertCardIn(tx, step.canvasId, card)
     })
     committed = true
-    await actions.publishQueuedCard(step.canvasId, card)
+    actions.publishQueuedCard(step.canvasId, card)
     const { onFeedback } = await import('../agents/resident.ts')
     onFeedback(step.canvasId)
   } finally {
@@ -584,7 +578,7 @@ export async function advanceRun(id: string): Promise<void> {
           return
         }
         state.summaries.push(
-          `Completed ${step.type === 'agent' ? step.title || roleName(step.roles[0], rosterFor(store.getCanvas(step.canvasId))) : 'design task'}`,
+          `Completed ${step.type === 'agent' ? step.title || roleName(step.roles[0], await rosterFor(store.getCanvas(step.canvasId))) : 'design task'}`,
         )
         for (const frameId of (task.frameIds ?? '').split(',').filter(Boolean)) {
           if (store.getFrame(frameId)?.canvasId === step.canvasId && state.links.length < 30)
@@ -771,7 +765,7 @@ function pumpWorkflows(): void {
     activeWorkflowJobs++
     void job
       .run()
-      .catch((error) => console.error('[automations] workflow job failed', job.id, error))
+      .catch((error: unknown) => console.error('[automations] workflow job failed', job.id, error))
       .finally(() => {
         activeWorkflowJobs--
         workflowJobs.delete(job.id)
@@ -836,14 +830,7 @@ async function pruneRuns(automationId: string): Promise<void> {
     )
 }
 
-/* ------------------------------------------------------------------ */
-/* Scheduler                                                           */
-
-/** Fire every automation whose time has come. The claim is one conditional
- *  update — move `next_run_at` forward only if it still holds the value we
- *  read — so with several server replicas on one database exactly one of
- *  them runs each occurrence, and a crash mid-run costs that occurrence
- *  rather than leaving a stuck row. */
+/** Claim by comparing the observed next run time so only one replica fires it. */
 export async function tick(now = Date.now()): Promise<number> {
   const due = await db
     .select()
@@ -860,20 +847,17 @@ export async function tick(now = Date.now()): Promise<number> {
     if (claimed.length === 0) continue
     fired++
     if (isWatch(row.trigger)) {
-      checkWatch(row, now).catch((err) => console.error('[automations] watch failed', row.id, err))
+      checkWatch(row, now).catch((err: unknown) => console.error('[automations] watch failed', row.id, err))
       continue
     }
-    runAutomation(row.id, { scheduled: true }).catch((err) => console.error('[automations] run failed', row.id, err))
+    runAutomation(row.id, { scheduled: true }).catch((err: unknown) =>
+      console.error('[automations] run failed', row.id, err),
+    )
   }
   return fired
 }
 
-/** One reading of a watch trigger. A reading above the line starts a run,
- *  at most once per window: a page that stays bad for a week gets one
- *  redesign, not one every quarter hour. The latest run, whoever started
- *  it, is the record of that: checked here before PostHog is asked, and
- *  again under the automation's lock when the run is created. A rejected
- *  connection stays visible until a reading succeeds. */
+/** A sustained breach should trigger at most one run per window. */
 async function checkWatch(row: AutomationRow, now: number): Promise<void> {
   if (!isWatch(row.trigger) || (await isBanned(row.ownerId))) return
   const windowMs = row.trigger.days * 86_400_000
@@ -933,18 +917,15 @@ let timer: NodeJS.Timeout | undefined
 export function startScheduler(): void {
   if (timer) return
   timer = setInterval(() => {
-    tick().catch((err) => console.error('[automations] tick failed', err))
+    tick().catch((err: unknown) => console.error('[automations] tick failed', err))
   }, TICK_MS)
   timer.unref()
-  void tickWorkflows().catch((err) => console.error('[automations] workflow tick failed', err))
+  void tickWorkflows().catch((err: unknown) => console.error('[automations] workflow tick failed', err))
   const workTimer = setInterval(() => {
-    void tickWorkflows().catch((err) => console.error('[automations] workflow tick failed', err))
+    void tickWorkflows().catch((err: unknown) => console.error('[automations] workflow tick failed', err))
   }, 5_000)
   workTimer.unref()
 }
-
-/* ------------------------------------------------------------------ */
-/* REST                                                                */
 
 export const automationsRouter = express.Router()
 const on = routesOn(automationsRouter, '/api/automations')

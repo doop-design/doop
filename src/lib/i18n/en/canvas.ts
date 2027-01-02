@@ -36,6 +36,8 @@ export const canvas = {
   export: 'Export',
   share: 'Share',
   presentFromFrame: 'Present from this frame',
+  presentFromSections: 'Present selected sections',
+  presentFromSection: 'Present from this section',
   presentPrototype: 'Present the prototype',
   addFrameToPresent: 'Add a frame to present',
   presentPrototypeLabel: 'Present prototype',
@@ -47,8 +49,6 @@ export const canvas = {
   pasteImageFailed: 'Couldn’t paste image — {error}',
   dropImageFailed: 'Couldn’t add the dropped image — {error}',
   uiHidden: 'UI hidden · {key}. to show',
-  memorySuggestionReview: 'Memory suggestion — review',
-  hideForNow: 'Hide for now',
   openMemory: 'Open Memory',
   savedToMemory: 'Saved to Memory',
   linkCopied: 'Canvas link copied',
@@ -102,7 +102,6 @@ export const canvas = {
   commentsOpen: 'Comments · {open} open',
   activity: 'Activity',
   memory: 'Memory',
-  memorySuggestion: 'Memory · suggestion to review',
 
   /* desktop tab strip */
   openCanvases: 'Open canvases',
@@ -120,6 +119,9 @@ export const canvas = {
   zoomToFit: 'Zoom to fit',
   zoomToSelection: 'Zoom to selection',
   zoomTo: 'Zoom to {percent}%',
+  enableSnapping: 'Enable snapping',
+  disableSnapping: 'Disable snapping',
+  snappingScope: 'Frames, sections and guides',
   showRulers: 'Show rulers',
   hideRulers: 'Hide rulers',
   showPixelGrid: 'Show pixel grid',
@@ -128,6 +130,8 @@ export const canvas = {
   hideCursors: 'Hide multiplayer cursors',
   showComments: 'Show comments',
   hideComments: 'Hide comments',
+  commentsVisible: 'Comments visible',
+  commentsHidden: 'Comments hidden',
 
   /* onboarding */
   gettingStarted: 'Getting started',
@@ -138,8 +142,7 @@ export const canvas = {
   copiedLower: 'copied',
   copyStarterPrompt: 'copy a starter prompt',
   stepTaskHint: "Paste it into your agent's chat and watch the frame stream in.",
-  loopDone:
-    "That's the loop. One more trick: hover a task in the panel and reply to it — your note becomes an open request any agent picks up mid-flight.",
+  loopDone: "That's the loop. One more trick: comment on any element and @mention Doop to ask for a change.",
   gotIt: 'Got it',
   dismiss: 'Dismiss',
   dismissChecklist: 'Dismiss checklist',
@@ -172,7 +175,7 @@ export const canvas = {
   repoTitle: 'Import the design system',
   repoFramework: 'A {framework} app.',
   repoLede:
-    "Doop distills the repo's design system into a style guide pinned to this canvas — every agent follows it from then on. Each component or page you pick becomes a card on the board: Doop sketches it from the source and lands it as a frame. Whole pages are optional.",
+    "Doop distills the repo's design system into a style guide pinned to this canvas — every agent follows it from then on. Doop then sketches each component or page you pick from its source and lands it as a frame. Whole pages are optional.",
   extractTitle: 'Extract the design system into a style guide',
   extractDescription:
     "Palette, type and spacing from the repo's theme — pinned to the canvas, followed by every agent.",
@@ -190,7 +193,7 @@ export const canvas = {
   repoPieceComponents: { one: '{count} component', other: '{count} components' },
   repoPieceScreens: { one: '{count} screen', other: '{count} screens' },
   errScreensGone: 'Those screens are no longer in the repository — re-run the scan',
-  errAlreadyOnBoard: 'Everything you picked is already on the board',
+  errAlreadyQueued: 'Everything you picked is already queued',
   errRepoImportFailed: 'repository import failed',
   repoGuideConnectTitle: 'Who should build this?',
   repoGuideConnectLede:

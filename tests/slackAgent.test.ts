@@ -1,3 +1,5 @@
+import { expectText } from './support/expectText.ts'
+import { requestUrl } from './support/requestUrl.ts'
 import { randomUUID, createHmac } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
@@ -12,12 +14,15 @@ import { slackWebhookRouter, validSignature } from '../server/integrations/slack
 import { buildPrompt, plainText, titleFor } from '../server/integrations/slack/prompt.ts'
 import { store } from '../server/canvas/store.ts'
 import * as actions from '../server/canvas/actions.ts'
+import { transaction } from '../server/db/writes/journal.ts'
 import * as persist from '../server/db/persist.ts'
 import { DEFAULT_ROLE_NAME } from '../shared/agents.ts'
 import { onFeedback } from '../server/agents/resident.ts'
 import { pickModel } from '../server/models/agentModel.ts'
 import { consumeResidentTask } from '../server/workspaces/allowance.ts'
 import { isBanned } from '../server/accounts/auth.ts'
+import { finishCard } from './support/cards.ts'
+import { addPeople } from './support/people.ts'
 
 vi.mock('../server/db/index.ts', async () => {
   // Real Postgres semantics, without starting a model or hitting Slack.
@@ -86,6 +91,7 @@ function eventBody(overrides: Record<string, unknown> = {}) {
 }
 
 beforeAll(async () => {
+  await addPeople(userId, 'stranger', 'other-owner')
   const app = express()
   app.use('/webhooks/slack', slackWebhookRouter())
   webhookServer = app.listen(0)
@@ -143,7 +149,7 @@ beforeEach(async () => {
           bot_user_id: botUserId,
           team: { id: teamId, name: 'Design workspace' },
         })
-      const body = JSON.parse(String(options?.body)) as Record<string, unknown>
+      const body = JSON.parse(expectText(options?.body)) as Record<string, unknown>
       const method = target.slice(target.lastIndexOf('/') + 1)
       sent.push({
         method,
@@ -271,9 +277,10 @@ describe('design jobs', () => {
     /* the agent that took the card designs one frame, a person another */
     await actions.takeQueuedCardsFor(row.canvasId!, DEFAULT_ROLE_NAME)
     const doop = actions.resolveActor({ name: DEFAULT_ROLE_NAME, kind: 'agent' })
-    const frame = actions.createFrame(row.canvasId!, { name: 'Checkout', html: '<h1>Hi</h1>' }, doop)!
+    const checkout = { name: 'Checkout', html: '<h1>Hi</h1>' }
+    const frame = (await transaction(async () => actions.createFrame(row.canvasId!, checkout, doop)))!
     const unrelated = store.createFrame(row.canvasId!, { name: 'Private notes', html: '<p>mine</p>' }, 'tester')!
-    await actions.completeCard(row.canvasId!, row.taskId!)
+    await finishCard(row.canvasId!, row.taskId!)
     await leaveAlone(row.canvasId!)
     await tickSlack()
     expect((await session()).status).toBe('complete')
@@ -292,7 +299,7 @@ describe('design jobs', () => {
     await tickSlack()
     const row = await session()
     store.createFrame(row.canvasId!, { name: 'Unrelated', html: '<p>mine</p>' }, 'tester')
-    await actions.completeCard(row.canvasId!, row.taskId!)
+    await finishCard(row.canvasId!, row.taskId!)
     await tickSlack()
     const result = sent.filter((request) => request.method === 'chat.postMessage').at(-1)!
     expect(JSON.stringify(result.body.blocks)).not.toContain('/i/')
@@ -304,7 +311,7 @@ describe('design jobs', () => {
     const fetcher = vi.mocked(fetch)
     const working = fetcher.getMockImplementation()!
     fetcher.mockImplementation(async (url, options) => {
-      if (String(url).endsWith('/chat.update')) return Response.json({ ok: false, error: 'message_not_found' })
+      if (requestUrl(url).endsWith('/chat.update')) return Response.json({ ok: false, error: 'message_not_found' })
       return working(url, options)
     })
     await tickSlack()
@@ -317,11 +324,11 @@ describe('design jobs', () => {
     await receiveRequest(mention({ threadTs: '1700000000.000200' }))
     await tickSlack()
     fetcher.mockImplementation(async (url, options) => {
-      if (String(url).endsWith('/chat.update')) return Response.json({ ok: false, error: 'fatal_error' })
+      if (requestUrl(url).endsWith('/chat.update')) return Response.json({ ok: false, error: 'fatal_error' })
       return working(url, options)
     })
     const second = await session()
-    await actions.completeCard(second.canvasId!, second.taskId!)
+    await finishCard(second.canvasId!, second.taskId!)
     await tickSlack()
     expect((await session()).status).toBe('complete')
     expect((await session()).reported).toBe(true)
@@ -374,7 +381,7 @@ describe('design jobs', () => {
     await receiveRequest(mention())
     await tickSlack()
     const first = await session()
-    await actions.completeCard(first.canvasId!, first.taskId!)
+    await finishCard(first.canvasId!, first.taskId!)
     await tickSlack()
     if (state === 'evicted') store.canvases.delete(first.canvasId!)
     const followUpId = 'EvFOLLOWUP1'
@@ -489,7 +496,7 @@ describe('design jobs', () => {
     const fetcher = vi.mocked(fetch)
     const working = fetcher.getMockImplementation()!
     fetcher.mockImplementation(async (url, options) => {
-      if (String(url).endsWith('/chat.postMessage')) return Response.json({ ok: false, error: 'not_in_channel' })
+      if (requestUrl(url).endsWith('/chat.postMessage')) return Response.json({ ok: false, error: 'not_in_channel' })
       return working(url, options)
     })
     await receiveRequest(
@@ -521,7 +528,7 @@ describe('design jobs', () => {
     await tickSlack()
     await tickSlack()
     const row = await session()
-    await actions.completeCard(row.canvasId!, row.taskId!)
+    await finishCard(row.canvasId!, row.taskId!)
     const fetcher = vi.mocked(fetch)
     const working = fetcher.getMockImplementation()!
     fetcher.mockImplementation(async () => Response.json({ ok: false, error: 'fatal_error' }, { status: 503 }))

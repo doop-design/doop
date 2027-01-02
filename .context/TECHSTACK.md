@@ -13,8 +13,9 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
 - **Server**: Express 5 (`server/`). A rejected async handler reaches the error handlers, and route paths use
   path-to-regexp 8 syntax: a named wildcard, `/{*splat}`; no `?`, `(` or regex in a path string. `ws` carries one
   realtime room per canvas.
-- **Frontend**: React 19 as a Vite SPA (`src/`, entry `index.html`), Zustand, Tailwind CSS 4, Radix primitives through
-  shadcn. Tokens, type and components: [DESIGN.md](DESIGN.md).
+- **Frontend**: React 19 as a Vite SPA (`src/`, entry `index.html`), Zustand for the open canvas, TanStack Query for what
+  other screens load (`src/lib/queries.ts`), Tailwind CSS 4, Radix primitives through shadcn.
+  Tokens, type and components: [DESIGN.md](DESIGN.md).
 - **Frame runtime** (`src/frame-runtime/`): the script every sandboxed frame iframe runs, bundled by esbuild into one
   IIFE and inlined in the frame's `srcdoc` ([reference/app-shell.md](reference/app-shell.md)).
 - **Data**: drizzle-orm over Postgres. The schema is in `server/db/schema.ts` and `server/db/authSchema.ts`;
@@ -45,8 +46,7 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
 One line each; the reference page has the detail.
 
 - New server code loads nothing per canvas at boot and keeps no process-wide copy of database data: Postgres (or a
-  canvas's actor) holds the truth, memory only open canvases, lists go through SQL, caches are bounded in bytes. The
-  older code is being moved over.
+  canvas's actor) holds the truth, memory only open canvases, lists go through SQL, caches are bounded in bytes.
 - Every write runs inside an operation, one transaction over the in-memory state (`server/db/writes/journal.ts`): its rows go to
   Postgres with the commit (`storeRow`) before anyone is answered, anything else that leaves the process waits for that
   (`afterCommit`), and a store write outside one throws in the test harness (`requireBoundary`).

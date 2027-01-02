@@ -1,10 +1,10 @@
 import { z } from 'zod'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS } from '../cardScope.ts'
-import type { AgentTask, TaskFeedback } from '../types.ts'
+import type { AgentTask } from '../types.ts'
 import { checkedByWrite, filled, orIgnored } from './fields.ts'
 import { json, type RouteTable } from './route.ts'
 
-/* Work asked of the agents: the cards on a canvas's board, and replies to what an agent did. */
+/* Work asked of the agents: a canvas's cards, and replies to what an agent did. */
 
 /** The card a request stands for, and what the request did: queued it, started it again, or found
  *  it there already. */
@@ -14,6 +14,10 @@ type SubmittedCard = AgentTask & { submission: 'queue' | 'retry' | 'existing' }
 const requestId = orIgnored(z.string().min(1).max(100))
 
 const target = z.object({ frameId: z.string(), selector: z.string().optional() })
+const scope = z.union([
+  target.extend({ additionalTargets: z.array(target).optional() }),
+  z.object({ pageId: z.string(), sectionId: z.string() }),
+])
 
 export const cardRoutes = {
   'POST /api/canvases/:id/cards': {
@@ -25,7 +29,7 @@ export const cardRoutes = {
       /** the ids of the image frames that came with the prompt */
       attachments: checkedByWrite(z.array(z.string()).optional()),
       /** what was selected when it was sent */
-      scope: checkedByWrite(target.extend({ additionalTargets: z.array(target).optional() }).optional()).refine(
+      scope: checkedByWrite(scope.optional()).refine(
         (scope) => !exceedsCardTargetLimit(scope),
         `Select up to ${MAX_CARD_TARGETS} targets per prompt`,
       ),
@@ -40,13 +44,5 @@ export const cardRoutes = {
     body: z.object({ requestId }),
     answer: json<SubmittedCard>(),
   },
-  'POST /api/canvases/:canvasId/cards/:id/done': { answer: json<AgentTask>() },
   'POST /api/canvases/:canvasId/cards/:id/stop': { answer: json<AgentTask>() },
-
-  /* a reply to an agent's finished work, for it to act on */
-  'POST /api/tasks/:id/feedback': {
-    body: z.object({ text: filled('empty text') }),
-    answer: json<TaskFeedback>(),
-  },
-  'POST /api/feedback/:id/retry': { answer: json<TaskFeedback>() },
 } satisfies RouteTable

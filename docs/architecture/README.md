@@ -95,7 +95,7 @@ Everything else is in a folder of its area:
 | `imports/`      | Website import and design sync                                                                    |
 | `assets/`       | Uploads and object storage, images, icons, fonts                                                  |
 | `realtime/`     | The WebSocket room: joining, presence, broadcasts                                                 |
-| `db/`           | Schema, migrations, and how writes reach Postgres (`writes/`, with the journal of each operation) |
+| `db/`           | Schema, migrations, what each area reads and stores (`persist/`), and how writes land (`writes/`) |
 | `http/`         | What every route shares: middleware, body validation, rate limits, static files                   |
 | `ops/`          | Error reports, analytics, mail, secrets at rest, watchdogs, health checks                         |
 | `lib/`          | Small helpers with no area of their own                                                           |
@@ -185,7 +185,7 @@ write instead and the server applies each commit to memory and the room the same
 | `ios/`, `android/`                                       | The native mobile apps                                                      |
 | `actors/`, `generated/`                                  | The canvas actor (code and SQLite schema), its generated client             |
 | `tests/`                                                 | The test suite: unit, integration and browser tests                         |
-| `scripts/`, `cli/`, `workers/`                           | Maintenance scripts, the doop and Storybook CLIs, a Gemini worker           |
+| `scripts/`, `cli/`                                       | Maintenance scripts, the doop and Storybook CLIs                            |
 | `claude-extension/`, `cursor-plugin/`, `chatgpt-plugin/` | Packages that connect agent clients to Doop                                 |
 | `chrome-extension/`                                      | Chrome extension                                                            |
 | `public/`                                                | Static files and built bundles                                              |

@@ -75,7 +75,8 @@ shapes they use, are in [DESIGN.md](DESIGN.md#components). Each primitive has a 
   `Disclosure` (`collapsible.tsx`) - the fold-away aside in place of a `<details>`: a label with a
   turning chevron, the body kept mounted while folded.
 - `ErrorBoundary` + `ErrorFallback` (`error-boundary.tsx`) - keeps a render error to its area: one quiet line
-  with the failure-red mark, "This couldn't be shown" and Retry. Every `Panel` and `PanelTabPanel` holds one.
+  with the failure-red mark, "This couldn't be shown" (or its `children`) and Retry. Every `Panel` and `PanelTabPanel`
+  holds one. `LoadFailed` (`src/components/LoadFailed.tsx`) is that line for a query that could not be loaded.
 - `AuthScreen` + `AuthCard` (`screen.tsx`) - every signed-out screen (sign-in, OAuth consent, the
   desktop hand-offs, a missing canvas): the wordmark and a `DashTitle` on one card, with
   `AuthCardText` for its prose and `align="center"` for a centred card. `InstallBlock` - an agent's
@@ -98,9 +99,10 @@ shapes they use, are in [DESIGN.md](DESIGN.md#components). Each primitive has a 
   exact pixel sizes until its pass. `Panel` has three surfaces: `floating` (an island over the
   board), `docked` (a flush column with a hairline on its canvas side, the Appearance setting's
   docked layout) and `inline` (filling a phone sheet).
-- `ColorPicker` edits a six-digit sRGB color with a spectrum and Hex, RGB or HSL fields.
+- `ColorPicker` edits colors with a spectrum, Hex, RGB, HSL, HSB or CSS fields and page swatches.
   Embed it in a fill panel or use `ColorSwatch` to open it from a button. `ColorField` pairs
-  the button with inline hex editing. The caller owns any separate opacity control.
+  the button with inline hex editing. Pass an alpha callback for the opacity slider and a color library
+  to browse, create and bind tokens.
 - Sizing a primitive: a named step (`text-body`) where the box height is fixed or a `leading-*` sits
   beside it; a step with a leading modifier (`text-body/4`) where the box came from padding plus the
   browser's default leading, so putting it on the scale did not grow it.

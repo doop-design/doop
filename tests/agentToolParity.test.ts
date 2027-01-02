@@ -26,8 +26,8 @@ const EQUIVALENT: Record<string, string[]> = {
 /** Already in every resident run's prompt, or meaningless for an agent that lives on one canvas. */
 const BY_CONTEXT = [
   'get_guide', // the system prompt carries the guide's sections
-  'get_feedback', // feedback, cards and comments arrive in the kickoff
-  'get_comments',
+  'get_feedback', // retired: always empty
+  'get_comments', // cards and comments arrive in the kickoff
   'list_canvases', // a resident run is scoped to its canvas
   'list_folders',
   'create_canvas',
@@ -89,6 +89,8 @@ const PARAM_DIFFERENCES: Record<string, { mcp?: string[]; resident?: string[] }>
   /* a run works on its own canvas and names one only to read another (READS_ELSEWHERE in
      server/agents/resident.ts); MCP names its canvas on every call */
   get_canvas: { resident: ['canvas_id'] },
+  list_sections: { resident: ['canvas_id'] },
+  get_section_handoff: { resident: ['canvas_id'] },
   get_tokens: { resident: ['canvas_id'] },
 }
 

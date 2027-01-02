@@ -9,7 +9,9 @@ import {
   parseInteractions,
   prototypeLinks,
   scanInteractions,
+  sectionAction,
   remapFrameTargets,
+  remapStoredTargets,
   type Interaction,
 } from '../shared/prototype'
 import {
@@ -32,6 +34,35 @@ const click = (action: string, extra: Partial<Interaction> = {}): Interaction =>
 })
 
 describe('parseInteractions', () => {
+  it('round-trips page-scoped section links, including a page ID with separators, through both attribute forms and the sandbox', () => {
+    const section = { pageId: "canvas:page / John's", sectionId: 'nested' }
+    const action = sectionAction(section)
+    expect(action).toBe('section:canvas:page%20%2F%20John%27s/nested')
+    const i = click(action)
+    expect(i).toMatchObject({ action: 'navigate', section })
+    expect(sanitizeInteraction(i)).toEqual(i)
+    const html = withElementInteractions('<button>go</button>', 'button', [i, click('navigate:abc')])!
+    expect(elementInteractions(html, 'button')).toEqual([i, click('navigate:abc')])
+    const copy = remapFrameTargets(html, new Map([['abc', 'xyz']]), {
+      fromPageId: section.pageId,
+      toPageId: 'new:page',
+      ids: new Map([['nested', 'copy']]),
+    })
+    expect(elementInteractions(copy, 'button')).toEqual([click('section:new:page/copy'), click('navigate:xyz')])
+    expect(sanitizeInteraction({ ...i, target: 'abc' })).toBeNull()
+    expect(sanitizeInteraction({ ...i, section: {} })).toBeNull()
+    expect(sanitizeInteraction({ ...i, action: 'overlay' })).toBeNull()
+    for (const bad of [
+      'section:p/nested/extra',
+      'section:p%/bad',
+      'section:/missing',
+      'section:p/',
+      'section:p/../x',
+    ]) {
+      expect(parseInteractions({ on: 'click', action: bad })).toEqual([])
+    }
+  })
+
   it('reads the single-attribute form with defaults', () => {
     expect(parseInteractions({ on: 'click', action: 'navigate:abc' })).toEqual([
       { trigger: 'click', action: 'navigate', target: 'abc', transition: 'instant', duration: 300 },
@@ -499,10 +530,23 @@ describe('player helpers', () => {
     })
   })
 
+  it('scrolls portrait desktop frames in Auto without enlarging them', () => {
+    const stage = { w: 1568, h: 772 }
+    for (const frame of [
+      { width: 1024, height: 1025 },
+      { width: 1440, height: 1800 },
+      { width: 1440, height: 3180 },
+    ]) {
+      expect(screenLayout(frame, stage, 'auto')).toEqual({ ...frame, scale: 1, scrolls: true })
+    }
+  })
+
   it('keeps ordinary screens whole in Auto even when the viewport gets shorter', () => {
     for (const frame of [
       { width: 390, height: 844 },
       { width: 360, height: 800 },
+      { width: 1023, height: 1800 },
+      { width: 1024, height: 1024 },
       { width: 1440, height: 1024 },
     ]) {
       for (const h of [512, 632, 633, 800]) {
@@ -535,6 +579,27 @@ describe('remapFrameTargets', () => {
     const html =
       '<p>Use navigate:old to link</p><a href="https://x.test/?q=overlay:old">x</a><a data-doop-action="navigate:old-two"></a>'
     expect(remapFrameTargets(html, ids)).toBe(html)
+  })
+})
+
+describe('remapStoredTargets', () => {
+  const ids = new Map([['old', 'new']])
+
+  it('rewrites the links an instance keeps in its props, overrides and slots, as a reference or written out', () => {
+    const json = JSON.stringify({ name: { html: '<a data-doop-action="navigate:old">Go > on</a>' } })
+    const kept = json.replaceAll('"', '&quot;')
+    for (const html of [
+      `<doop-use component="Card" goto="navigate:old" overrides="${kept}"></doop-use>`,
+      `<b data-doop-instance="c1" data-doop-props="${kept}" data-doop-overrides='${kept}'>x</b>`,
+      '<a data-doop-action="navigate:old">Go</a>',
+    ])
+      expect(remapStoredTargets(html, ids)).toBe(html.replaceAll(':old', ':new'))
+  })
+
+  it('leaves text, URLs and longer ids alone', () => {
+    const html =
+      '<p>Use navigate:old to link</p><a href="https://x.test/?q=overlay:old">x</a><doop-use component="Card" goto="navigate:old-two">overlay:old</doop-use>'
+    expect(remapStoredTargets(html, ids)).toBe(html)
   })
 })
 

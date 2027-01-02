@@ -1,27 +1,20 @@
-/* The runtime's trusted line to the editor. Keys and saves travel over a
-   MessagePort the parent hands this runtime once, so a design's own script,
-   which shares the window, has nothing to post a forged key or save
-   through: not the port (it lives in this module), not postMessage (the
-   parent takes keys from the port alone), and no synthetic event (only
-   trusted ones are relayed). Everything the channel touches is pinned when
-   this module is evaluated, before any design script runs: the port's send,
-   Reflect.apply (so no patched Function.prototype.call ever sees the port)
-   and the events' own getters (so a patched prototype cannot turn the key
-   the person pressed into another, or a forged message into the editor's). */
+/* Design scripts share this window and can patch its prototypes. Capture trusted methods and getters
+   before those scripts run and keep the editor port private. */
 
+import { captureMethod } from '../lib/captureMethod'
 import type { FrameMessage, RuntimePortMessage } from './protocol'
 
 type Getter = (this: unknown) => unknown
 
 export function getter(proto: object, name: string): Getter | undefined {
-  const d = Object.getOwnPropertyDescriptor(proto, name)
-  return d && (d.get as Getter | undefined)
+  const descriptor: { get?: Getter } | undefined = Object.getOwnPropertyDescriptor(proto, name)
+  return descriptor?.get
 }
 
 export const hasOwn = Object.hasOwn
 export const editorWindow = parent
 export const apply = Reflect.apply
-const portSend = MessagePort.prototype.postMessage as (this: MessagePort, message: unknown) => void
+const portSend = captureMethod(MessagePort.prototype, 'postMessage')
 export const readMessageSource = getter(MessageEvent.prototype, 'source')!
 export const readMessageData = getter(MessageEvent.prototype, 'data')!
 export const readType = getter(Event.prototype, 'type')!
@@ -31,7 +24,7 @@ export const readTarget = getter(Event.prototype, 'target')!
 const readTrusted = getter(Event.prototype, 'isTrusted')
 export const readNodeType = getter(Node.prototype, 'nodeType')!
 export const readEditable = getter(HTMLElement.prototype, 'isContentEditable')!
-export const elementMatches = Element.prototype.matches
+export const elementMatches = captureMethod(Element.prototype, 'matches')
 
 /** the key fields the relay reads, each through its pinned getter */
 export const KEY_FIELDS = ['key', 'code', 'ctrlKey', 'metaKey', 'shiftKey', 'altKey', 'repeat'] as const
@@ -50,7 +43,7 @@ export function adoptRuntimePort(port: MessagePort): void {
 
 /** a message down the port; callers check runtimePort first */
 export function sendToEditor(message: RuntimePortMessage): void {
-  apply(portSend, runtimePort, [message])
+  portSend(runtimePort!, message)
 }
 
 /** a reply or an event to the editor's window, where a design's own script

@@ -16,9 +16,9 @@ import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
  * comment/activity/decision logs back. */
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 vi.mock('../server/agents/resident.ts', () => ({ onFeedback: () => {} }))
-vi.mock('../server/canvas/distill.ts', () => ({ onDecision: () => {} }))
 
 const OWNER_ID = 'owner-1'
 
@@ -436,38 +436,6 @@ describe('element-comment write MCP tools', () => {
       await close()
     }
   })
-
-  it('delivers pending human feedback alongside the reply', async () => {
-    const root = comment({ id: 'm1' })
-    vi.spyOn(persist, 'readComment').mockResolvedValue(root)
-    vi.spyOn(actions, 'openThread').mockResolvedValue({ root, frame: FRAME })
-    vi.spyOn(actions, 'replyToComment').mockResolvedValue(comment({ id: 'm2', parentId: 'm1' }))
-    vi.spyOn(actions, 'takeFeedbackFor').mockResolvedValue([
-      {
-        id: 'fb1',
-        taskId: 't1',
-        canvasId: CANVAS.id,
-        agentName: 'Claude',
-        from: 'alice',
-        text: 'make the accent warmer',
-        at: 1,
-      },
-    ])
-    vi.spyOn(persist, 'readTasks').mockResolvedValue([])
-    const { client, close } = await connect()
-    try {
-      const { raw } = await call(client, 'reply_to_comment', {
-        canvas_id: CANVAS.id,
-        comment_id: 'm1',
-        text: 'done',
-        agent_name: 'Claude',
-      })
-      expect(raw).toContain('HUMAN FEEDBACK')
-      expect(raw).toContain('make the accent warmer')
-    } finally {
-      await close()
-    }
-  })
 })
 
 describe('MCP comment write tools over real action state', () => {
@@ -476,9 +444,6 @@ describe('MCP comment write tools over real action state', () => {
       () => {},
       () => {},
     )
-    actions.hydrateLogs({
-      tasks: new Map(),
-    })
     storedComments.length = 0
     forgetDecisions()
     vi.spyOn(store, 'getFrame').mockImplementation((id: string) => (id === FRAME.id ? FRAME : undefined))

@@ -4,6 +4,7 @@ import type { AgentTask } from '../shared/types.ts'
 import type { LocalHarnessRequest } from '../server/models/localAgentRuns.ts'
 import type { LocalAgentResult } from '../shared/localAgent.ts'
 import type { AgentTurnRequest } from '../server/models/agentModel.ts'
+import { storeTasks } from './support/persistStandIn.ts'
 
 /* What a resident run has to look at before it may finish (server/agents/changeChecks.ts), on the
    API path and on the Claude Plan's desktop harness, which learns it from tool results. */
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
 
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 vi.mock('../server/agents/agentFeedback.ts', () => ({ recordAgentFeedback: async () => ({ ok: true, id: 'report' }) }))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 vi.mock('../server/models/agentModel.ts', async (importOriginal) => ({
@@ -137,11 +139,14 @@ it('lets the resident request a fresh screenshot without finishing animations', 
 it('reads agent instance IDs and one binding, refusing a mixed property edit without detaching', async () => {
   const state = runState()
   const read = async (inspect_instances: object) =>
-    JSON.parse((await exec(state, 'get_frame_html', { frame_id: bookedId, inspect_instances })).split('\n')[0]!)
+    JSON.parse((await exec(state, 'get_frame_html', { frame_id: bookedId, inspect_instances })).split('\n')[0]!) as {
+      instances: { instance_id: string }[]
+      binding: unknown
+    }
   const { instances } = await read({})
   expect(instances).toHaveLength(2)
-  const instance_id = instances[1].instance_id
-  expect(instance_id).not.toBe(instances[0].instance_id)
+  const instance_id = instances[1]!.instance_id
+  expect(instance_id).not.toBe(instances[0]!.instance_id)
   const { binding } = await read({ instance_id, property: 'label' })
   expect(binding).toMatchObject({ instance_id, assignment: null, value: 'Book' })
   const mixed = call('update_instances', {
@@ -339,9 +344,7 @@ async function runCard(model: unknown, given: Partial<AgentTask> = {}, another =
     stage: 0,
     ...given,
   }
-  actions.hydrateLogs({
-    tasks: new Map([[canvasId, another ? [card, { ...card, id: 'also', status: 'Edit the notes' }] : [card]]]),
-  })
+  storeTasks(canvasId, another ? [card, { ...card, id: `${id}-also`, status: 'Edit the notes' }] : [card])
   mocks.pickModel.mockResolvedValue(model)
   resident.onFeedback(canvasId)
   const settled = async () => (await persist.readTasks(canvasId)).find((t) => t.id === id)
@@ -472,13 +475,13 @@ describe('a run on the Claude Plan', () => {
 
 describe('a run through the API', () => {
   it('explains how to get a frame ID after a truncated edit without duplicating existing frames', async () => {
-    const prompts: string[] = []
+    const prompts: (Anthropic.MessageParam['content'] | undefined)[] = []
     await runCard({
       provider: 'anthropic-key',
       label: 'Claude (sonnet)',
       userId: OWNER,
       run: async (req: AgentTurnRequest) => {
-        prompts.push(String(req.messages.at(-1)?.content))
+        prompts.push(req.messages.at(-1)?.content)
         if (prompts.length === 1) return { stop_reason: 'tool_use', content: [editNotes()] }
         if (prompts.length === 2) return { stop_reason: 'max_tokens', content: [] }
         if (prompts.length === 3) return { stop_reason: 'tool_use', content: [shot(notesId)] }
@@ -626,6 +629,23 @@ describe('finishing a card', () => {
     )
     expect(results.map((result) => !!result.is_error)).toEqual([false, false, false])
     expect(card.endedAt).toBeDefined()
+  })
+
+  it('targets the selected section, counts its edit as delivery and allows a read-only review', async () => {
+    const page = store.getCanvas(canvasId)!.pages![0]!
+    page.sections = [{ id: 'flow', name: 'Checkout', x: 0, y: 0, width: 600, height: 900 }]
+    const scope = { pageId: page.id, sectionId: 'flow' }
+    const update = call('update_section', { pageId: page.id, section_id: 'flow', name: 'Payment' })
+    const edit = await onApi([[update]], { status: 'Rename this to Payment', scope })
+    expect(edit.prompt).toContain(JSON.stringify({ section_id: scope.sectionId, pageId: page.id }))
+    expect(edit.card.endedAt).toBeDefined()
+    expect(edit.nudges).toEqual([])
+    const review = await onPlan([call('list_sections', {}), noChange('Payment')], {
+      status: 'What is its name?',
+      scope,
+    })
+    expect(review.prompt).toContain('Payment')
+    expect(review.card.reply).toBe('Payment')
   })
 
   it('accepts a scoped review after looking, with no push to edit', async () => {

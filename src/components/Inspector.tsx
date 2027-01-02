@@ -60,10 +60,10 @@ import { normalizeRotation } from '../../shared/frameRotation'
 import { MIN_FRAME_SIZE } from '../lib/frameResize'
 import { useT } from '../lib/i18n'
 import { trackExport, trackPngCopy } from '../lib/exportEvents'
-import { readFrameFill, styleElement, styleGesture, type FrameFill, type StylePatch } from '../lib/frameBridge'
+import { readFrameFill, styleGesture, type FrameFill, type StylePatch } from '../lib/frameBridge'
 import { isCanvasElement } from '../lib/drawing'
 import { SlotDraftRecovery } from './ComponentSection'
-import { FillSection } from './ElementPanel'
+import { FillSection } from './element/FillSection'
 
 /* the rail's filled buttons: a grey well, 28px, tall enough to hit on a phone */
 const fillBtn = 'h-7 rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep phone:min-h-10'
@@ -433,16 +433,15 @@ function FrameFillSection({ frame }: { frame: Frame }) {
   if (fill.locked) return null
   const { selector } = fill
 
-  function showAfter(edit: Promise<unknown>) {
-    edit
-      .then(read)
+  function showAfter(result: Promise<FrameFill | null>) {
+    result
       .then((next) => {
         if (next) setFill(next)
       })
       .catch(console.error)
   }
-  const apply = (styles: StylePatch) => showAfter(styleElement(frame.id, selector, styles))
-  const scrub = (phase: 'begin' | 'commit' | 'cancel') => showAfter(styleGesture(frame.id, selector, phase))
+  const apply = (styles: StylePatch) => showAfter(readFrameFill(frame.id, { selector, styles }))
+  const scrub = (phase: 'begin' | 'commit' | 'cancel') => showAfter(styleGesture(frame.id, selector, phase).then(read))
 
   return (
     <PropertyScrubContext.Provider

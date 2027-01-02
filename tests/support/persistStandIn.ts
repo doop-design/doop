@@ -1,26 +1,8 @@
 import { isAgentsTask } from '../../shared/agentIdentity.ts'
-import type {
-  ActivityItem,
-  AgentTask,
-  DesignDecision,
-  ElementComment,
-  FrameVersion,
-  TaskFeedback,
-} from '../../shared/types.ts'
-
-/*
- * server/db/persist.ts for a test that runs without a database: one that takes every write and
- * holds nothing to read. Activity lines, tasks, comments, feedback, decisions and frame versions are remembered, since the
- * server keeps none of them in memory: it lists them from here as it would from Postgres, and a test reads
- * them with `activityOf`, `storedComments`, `storedFeedback`, `decisionsOf` and `filedVersions`.
- *
- *   vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
- *
- * A test about one call replaces just that one, `persistStandIn({ saveTask: (_rows, _canvasId, task) => … })`,
- * or watches it with `vi.spyOn(persist, 'saveTask')`.
- */
+import type { ActivityItem, AgentTask, DesignDecision, ElementComment, FrameVersion } from '../../shared/types.ts'
 
 type Persist = typeof import('../../server/db/persist.ts')
+type ChangedWork = import('../../server/db/persist.ts').ChangedWork
 
 const activity: { canvasId: string; item: ActivityItem }[] = []
 
@@ -58,17 +40,6 @@ const COMMENT_IS: Record<string, (comment: ElementComment) => boolean> = {
 
 const commentsWhere = (is: (comment: ElementComment) => boolean) => structuredClone(storedComments.filter(is))
 
-/** Feedback as stored, oldest first, to be used as `storedComments`. */
-export const storedFeedback: TaskFeedback[] = []
-
-const FEEDBACK_IS: Record<string, (feedback: TaskFeedback) => boolean> = {
-  waiting: (f) => !f.deliveredAt && !f.failedAt,
-  failed: (f) => !!f.failedAt,
-  any: () => true,
-}
-
-const feedbackWhere = (is: (feedback: TaskFeedback) => boolean) => structuredClone(storedFeedback.filter(is))
-
 /** Tasks as last saved, oldest first. */
 const storedTasks: { canvasId: string; task: AgentTask }[] = []
 
@@ -77,29 +48,44 @@ const taskOn = (canvasId: string, id: string) =>
   structuredClone(storedTasks.find((entry) => entry.canvasId === canvasId && entry.task.id === id)?.task)
 
 /** A canvas's newest tasks as stored and its open cards, newest first. */
-const tasksOf = (canvasId: string) =>
+export const tasksOf = (canvasId: string) =>
   structuredClone(storedTasks.filter((entry) => entry.canvasId === canvasId).map((entry) => entry.task))
     .reverse()
     .sort((a, b) => b.startedAt - a.startedAt)
     .filter((task, at) => at < 100 || (task.queuedBy && !task.endedAt))
 
 function saveTask(canvasId: string, saved: AgentTask) {
-  const task = structuredClone(saved)
+  /* a field set to undefined is one the row no longer has */
+  const task = JSON.parse(JSON.stringify(saved)) as AgentTask
   const entry = storedTasks.find((stored) => stored.task.id === task.id)
   if (entry) entry.task = task
   else storedTasks.push({ canvasId, task })
 }
 
+/** Have a canvas hold exactly these tasks, given newest first as `readTasks` answers them. */
+export function storeTasks(canvasId: string, tasks: readonly AgentTask[]) {
+  const others = storedTasks.filter((entry) => entry.canvasId !== canvasId)
+  storedTasks.splice(0, Infinity, ...others)
+  for (const task of [...tasks].reverse()) saveTask(canvasId, task)
+}
+
+const openCardsOf = (canvasId: string) => tasksOf(canvasId).filter((task) => task.queuedBy && !task.endedAt)
+
 /** An agent's open tasks as stored, newest first, its cards among them. */
 const openTasksOf = (canvasId: string, agent: Parameters<Persist['hasAnnouncedTask']>[1]) =>
   tasksOf(canvasId).filter((task) => isAgentsTask(task, agent) && !task.endedAt)
 
-function changeWork(...[canvasId, of, decide]: Parameters<Persist['changeWork']>): AgentTask[] {
-  const work = of.id ? [taskOn(canvasId, of.id)].filter((task) => !!task) : openTasksOf(canvasId, of.agent!)
-  return decide(work.filter((task) => !task.queuedBy)).map((task) => {
+function workOf(canvasId: string, of: Parameters<Persist['changeWork']>[1]): AgentTask[] {
+  if (of === 'cards') return openCardsOf(canvasId)
+  return of.id ? [taskOn(canvasId, of.id)].filter((task) => !!task) : openTasksOf(canvasId, of.agent!)
+}
+
+function changeWork(...[canvasId, of, decide]: Parameters<Persist['changeWork']>): ChangedWork {
+  const stored = decide(workOf(canvasId, of)).map((task) => {
     saveTask(canvasId, task)
     return taskOn(canvasId, task.id)!
   })
+  return { stored, now: stored }
 }
 
 /** Change the stored records that are so; a field set to null is one the record no longer has. */
@@ -134,6 +120,9 @@ const standIn: Persist = {
   noteActorSettings: nothing,
   saveCanvas: nothing,
   insertCanvas: written,
+  insertCanvasIn: written,
+  insertCardIn: written,
+  failCardsIn: written,
   saveCanvasCopy: notFound,
   savePageCopy: written,
   claimCanvasRow: async () => true,
@@ -155,6 +144,7 @@ const standIn: Persist = {
   restFramesThrough: nothing,
   viewAssetsThrough: nothing,
   saveFrame: nothing,
+  saveFramePositions: nothing,
   saveFrameNow: written,
   saveFramePage: nothing,
   deleteFrame: nothing,
@@ -184,7 +174,9 @@ const standIn: Persist = {
   readComponentRevisions: async () => new Map(),
   saveLibraryComponent: nothing,
   deleteLibraryComponent: nothing,
-  loadLibraryComponents: none,
+  libraryCanvasIds: none,
+  readLibraryLinksIn: none,
+  readPublishedIn: none,
   saveToken: nothing,
   deleteToken: nothing,
   saveGuideline: nothing,
@@ -193,42 +185,30 @@ const standIn: Persist = {
   listGuidelineVersions: none,
   guidelineCounts: async () => new Map(),
   saveDecision: (_rows, canvasId, decision) => void decisions.push({ canvasId, decision }),
-  setDecisionSummary: notFound,
-  deleteDecision: notFound,
-  insertProposal: async () => true,
-  answerProposal: notFound,
+  deleteDecision: async () => false,
   readDecisions: async (canvasId) => decisionsOf(canvasId),
   hasDecision: async (canvasId, text) => decisionsOf(canvasId).some((decision) => decision.text === text),
-  readProposals: none,
 
-  /* tasks, feedback, comments and activity */
-  saveTask: (_rows, canvasId, task) => saveTask(canvasId, task),
+  /* tasks, comments and activity */
   changeWork: async (...change) => changeWork(...change),
   changeWorkWith: (_rows, canvasId, of, decide, changed) => changed(changeWork(canvasId, of, decide)),
   hasAnnouncedTask: async (canvasId, agent) => openTasksOf(canvasId, agent).some((task) => !task.auto),
   readTasks: async (canvasId) => tasksOf(canvasId),
   readTask: async (canvasId, id) => taskOn(canvasId, id),
+  readOpenCards: async (canvasId) => openCardsOf(canvasId),
   taskCanvasId: async (id) => storedTasks.find((entry) => entry.task.id === id)?.canvasId,
   readAgentWork: async () => new Map(),
   canvasesWithOpenTasks: async () => new Set(),
-  canvasesWithWaitingCards: async () => new Set(),
+  canvasesWithWaitingCards: async (ids) =>
+    new Set(
+      storedTasks
+        .filter(({ canvasId }) => !ids || ids.includes(canvasId))
+        .filter(({ task }) => task.queuedBy && !task.agentName && !task.failedAt && !task.endedAt)
+        .filter(({ task }) => !task.payload?.outside)
+        .map(({ canvasId }) => canvasId),
+    ),
   canvasesWithWaitingComments: async (ids) =>
     new Set(commentsWhere((c) => COMMENT_IS.waiting!(c) && ids.includes(c.canvasId)).map((c) => c.canvasId)),
-  canvasesWithWaitingFeedback: async (ids) =>
-    new Set(feedbackWhere((f) => FEEDBACK_IS.waiting!(f) && ids.includes(f.canvasId)).map((f) => f.canvasId)),
-  readFeedback: async (canvasId) => feedbackWhere((f) => f.canvasId === canvasId).reverse(),
-  readFeedbackEntry: async (id) => feedbackWhere((f) => f.id === id)[0],
-  readWaitingFeedback: async (canvasId) =>
-    feedbackWhere((f) => f.canvasId === canvasId && FEEDBACK_IS.waiting!(f)).map((f) => {
-      const agentKey = taskOn(canvasId, f.taskId)?.agentKey
-      return { ...f, ...(agentKey && { agentKey }) }
-    }),
-  insertFeedback: async (feedback) => {
-    storedFeedback.push(structuredClone(feedback))
-    return [structuredClone(feedback)]
-  },
-  changeFeedback: async (ids, state, set) =>
-    changeStored(storedFeedback, (f) => ids.includes(f.id) && FEEDBACK_IS[state]!(f), set),
   settleInterruptedWork: written,
   readComments: async (canvasId) => commentsWhere((c) => c.canvasId === canvasId).reverse(),
   readComment: async (id) => commentsWhere((c) => c.id === id)[0],
@@ -273,8 +253,8 @@ const standIn: Persist = {
   /* boot, shutdown and what is still on its way */
   hydrate: async () => ({ legacyComments: [] }),
   importLegacyJson: async () => null,
-  pendingWrites: () => ({ background: 0, awaited: 0, frames: 0, versions: 0, components: 0 }),
-  flush: async () => ({ background: 0, awaited: 0, frames: 0, versions: 0, components: 0 }),
+  pendingWrites: () => ({ background: 0, awaited: 0, frames: 0, framesBeingWritten: 0, components: 0 }),
+  flush: async () => ({ background: 0, awaited: 0, frames: 0, framesBeingWritten: 0, components: 0 }),
   settleWrites: written,
   writeFailureCounts: () => ({}),
 }

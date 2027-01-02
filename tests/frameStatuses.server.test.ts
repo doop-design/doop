@@ -1,3 +1,4 @@
+import { socketText } from '../server/lib/socketText.ts'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -41,7 +42,7 @@ describe('frame statuses (server)', () => {
     const lists: FrameStatus[][] = []
     let joined = false
     ws.on('message', (data) => {
-      const message = JSON.parse(String(data)) as ServerMessage
+      const message = JSON.parse(socketText(data)) as ServerMessage
       if (message.type === 'init') joined = true
       if (message.type === 'frame-statuses') lists.push(message.statuses)
     })
@@ -94,7 +95,7 @@ describe('frame statuses (server)', () => {
 
     const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
     const messages: ServerMessage[] = []
-    ws.on('message', (data) => messages.push(JSON.parse(String(data))))
+    ws.on('message', (data) => messages.push(JSON.parse(socketText(data))))
     try {
       await new Promise<void>((resolve) => ws.once('open', resolve))
       ws.send(JSON.stringify({ type: 'join', canvasId, clientId: 'statuses', name: 'Status Owner', kind: 'user' }))
@@ -120,7 +121,7 @@ describe('frame statuses (server)', () => {
     const path = `/api/workspaces/${workspaceId}/frame-statuses`
     const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
     const messages: ServerMessage[] = []
-    ws.on('message', (data) => messages.push(JSON.parse(String(data))))
+    ws.on('message', (data) => messages.push(JSON.parse(socketText(data))))
     try {
       await new Promise<void>((resolve) => ws.once('open', resolve))
       ws.send(JSON.stringify({ type: 'join', canvasId, clientId: 'failing', name: 'Status Owner', kind: 'user' }))
@@ -231,9 +232,9 @@ describe('frame statuses (server)', () => {
 
     const canvas = await callTool('get_canvas', { canvas_id: canvasId, agent_name: 'Claude', status: 'done' })
     expect(canvas.data.frameStatuses).toEqual(TEAM.map(({ id, name, category }) => ({ id, name, category })))
-    expect(canvas.data.frames.map((f: { id: string }) => f.id)).toEqual([frame.id])
+    expect(canvas.data.frames).toMatchObject([{ id: frame.id }])
     const byName = await callTool('get_canvas', { canvas_id: canvasId, agent_name: 'Claude', status: 'Implemented' })
-    expect(byName.data.frames.map((f: { id: string }) => f.id)).toEqual([frame.id])
+    expect(byName.data.frames).toMatchObject([{ id: frame.id }])
     expect((await callTool('get_canvas', { canvas_id: canvasId, status: 'Blocked' })).isError).toBe(true)
 
     /* a frame moved to a review status reads as needs_review to older agents, and the older filter finds it */

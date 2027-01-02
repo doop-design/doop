@@ -129,7 +129,14 @@ page: [INDEX.md](INDEX.md).
   `RENDERED_ANSWER_CHARS`, documents left out first, then frames, `omitted`) or a refused theme list
   (`refusal: themes`).
 
-  **Frame metadata commands.** The commands beyond a frame's HTML (`frame-meta`, `restack-frames`, `set-approval`,
+  **Section moves.** The actor saves the resulting section list, request ID and revision with the
+  frame positions. The server saves the applied revision alongside the page in Postgres. On recovery
+  and cold open, the server's index read requests only newer snapshots. A late move event triggers
+  the same recovery. Browser index reads omit these snapshots. Deploy the actor with `move-frames`
+  and the updated `copy-frames` before the server. Keep the section-aware page save handler
+  on rollback so renaming or reordering a page retains its sections.
+
+  **Frame metadata commands.** The commands beyond a frame's HTML (`frame-meta`, `move-frames`, `restack-frames`, `set-approval`,
   `agent-approval`, `delete-frame`, `restore-version`, `stamp-element-id`, `stamp-element-ids`) run by
   `runFrameMetaCommand` (`shared/frameMetaCommands.ts`) over `ActorCommandStore` and answer `kind: 'frames'`
   (`DryRunFramesAnswer`: the frames written, a deletion, the HTML of a restore or a stamp, mains a deletion
@@ -151,11 +158,12 @@ page: [INDEX.md](INDEX.md).
   `runComponentCommand` (`shared/componentCommands.ts`, the write half of `server/canvas/components/componentActions.ts` moved
   there; the server's local host runs the same functions over `componentStoreFor` in
   `server/canvas/components/componentCommandStore.ts`) over `ActorComponentStore` (`actors/actorComponentStore.ts`: every frame
-  written as a frame command writes one, `applyWrite` and `create-frame`; usage counted from the stored text,
-  instance markers and references (`instanceCounts`, `referenceCounts`), a frame rendered only where it holds a
-  component that nests this one (`componentsNesting`); a frame a deletion leaves using it stored again at rest;
-  `create-components`' refused entry undone by putting its rows back, `snapshotRows` / `restoreRows`, with no
-  savepoint) and answer `kind: 'components'` (`DryRunComponentsAnswer`: the entry's answer with definitions by
+  written as a frame command writes one, `applyWrite` and `create-frame`. SQLite stores direct template references in
+  `component_dependencies` and per-frame markers and placements in `frame_component_refs` in the same transaction.
+  Older frames get their rows on first usage lookup. `actorCounts` resolves names against the current definitions
+  and follows parents with `nestingOf`. Ambiguous counts still require rendering. Deleting a component freezes its
+  instances. `snapshotRows` and `restoreRows` undo a refused `create-components` entry without a savepoint) and
+  answer `kind: 'components'` (`DryRunComponentsAnswer`: the entry's answer with definitions by
   id, the frames written, their issues, a Components page added, the components the server would queue; a
   changed main writes no other frame there). Ids come in the command (`ids`: definitions, frames, a page, and a
   `seed` the server's entry mints for each command, from which both hosts draw element ids and part keys in
@@ -243,33 +251,41 @@ page: [INDEX.md](INDEX.md).
   the server hands over. Its actor is the only place an actor canvas's components, their revisions, its tokens
   and its token themes are kept, and its commands change them: a new canvas starts with none, a copy is seeded
   into its actor whole ([actor-writes.md](actor-writes.md), New actor canvases). So
-  `persist.saveComponent` / `deleteComponent` / `saveToken` / `deleteToken` keep no rows for it
-  (`canvases.token_themes` is written with the canvas row but not read; the actor's `tokenThemes` setting is), a read of the canvas loads none of them, and `canvas.components` / `canvas.tokens` are accessors that throw
+  `persist.saveToken` / `deleteToken` keep no rows for it, and a component's row has none of its content (below;
+  `canvases.token_themes` is written with the canvas row but not read; the actor's `tokenThemes` setting is), a read of the canvas loads none of them, and `canvas.components` / `canvas.tokens` are accessors that throw
   `CanvasContentNotLoadedError` until read (`server/canvas/canvasContent.ts`, as an unloaded frame's `html` does; not
   enumerable, so a spread leaves them out).
   `store.loadContent(canvasId)` reads an actor canvas's content (`loadActorContent` in `server/canvas/actor/actorContent.ts`: the index, then components and
   revisions in reads of at most 4M characters), shared by concurrent calls and kept until the canvas leaves memory, and fails
   when the canvas's own actor does not answer. With it come the canvases reading it reaches into
   (`contentReachOf`: the canvases its linked components came from and its workspace's libraries, not the
-  canvases using a library), through `store.loadOthers(ids, { tolerant })`, the one way other canvases'
+  canvases using a library), through `store.content.loadOthers(ids, { tolerant })`, the one way other canvases'
   content is brought into memory: tolerant, a canvas whose actor is away is logged, left asleep and left out
   (`store.componentsIfLoaded` / `tokensIfLoaded` answer nothing for it, which is how `librariesForCanvas`,
   `libraryConsumers`, `libraryOrigin` and `carryLibraryTokens` read another canvas), and asked again by the
   next call. A canvas loaded with its reach is remembered (`reachLoaded`), so `loadContent` works nothing out
-  for it until `store.reachChanged` (a component linked from another canvas, a publish or withdrawal, a
+  for it until `store.content.reachChanged` (a component linked from another canvas, a publish or withdrawal, a
   workspace move). `loadPages` awaits `loadContent` before any
   frame is woken, as do `loadForFrames` / `loadForPage`, `renderableFrame`, the REST middleware for every
   canvas, frame and comment route (the HTML-free ones load content alone) and the room join. What reads
   across canvases loads them where it is asked: an import its source (not tolerant: a 503), the list of
   importable components every readable canvas (one away is `unavailable`), and the answers about a library's
   consumers every canvas of its workspace, its ids listed from Postgres (`workspaceCanvases`, read by
-  `libraryConsumers`: `GET …/library` for a library, the workspace's libraries page, update-everywhere, and
+  `libraryConsumers`: `GET …/library` for a library, update-everywhere, and
   the tools `publish_library` and `update_component` on a library, before their write). Every definition in
   memory of an actor canvas came from its actor, so `atRest` may refer to any of them.
   `bun run flags move-back` (`server/canvas/canvasMoves.ts`) copies its frames, components, their revisions, tokens and
   themes from its actor back into their Postgres tables and clears `frame_store`, in one transaction, with a log
   line of what it moved. Tests: `canvasContent.fast.test.ts` (the accessors), `contentLoads.test.ts`
   (a library that cannot be read, the reach worked out once) and the content cases of `canvasActors.server.test.ts`.
+- An actor canvas has a `components` row per component without its content (template, CSS, head, props, slots and code
+  are empty; `actorComponentRow` in `server/db/contentRows.ts`), as its `frames` rows have no HTML. The rows are for what is
+  asked of many canvases at once, today the workspace's list of its libraries: which components there are, their
+  `source` and `status`. Nothing renders from them, and the canvas itself never reads them. They are written as the
+  server files the actor's commit, with a copy, and, for what it did not hear, when the canvas's content is next
+  read (`fileMissedComponents` in `server/canvas/actor/actorComponentRows.ts`). At boot `fillActorComponentRows` writes them,
+  one canvas at a time in the background, for the actor canvases that have none in workspaces that have a library.
+  Tests: `actorComponentRows.test.ts`.
 
 ## Loading and following an actor canvas
 
@@ -295,7 +311,7 @@ page: [INDEX.md](INDEX.md).
   named), falling back to the app API in the same per-frame
   queue. Boot reads no actor canvas, and an idle one leaves memory whole like any other canvas
   ([frame-storage.md](frame-storage.md), Canvases in memory), once its feeder is done. The actor checks a
-  socket's access version on open and on each command. Every access change (`store.setLinkAccess`, `removeMember`, `setWorkspace`, `deleteWorkspace`,
+  socket's access version on open and on each command. Every access change (`server/canvas/canvasSharing.ts`: `setLinkAccess`, `removeMember`, `setWorkspace`, `deleteWorkspace`,
   `workspaces.removeMember`, a ban or account deletion through the auth hooks) calls `revokeActorAccess` after
   commit, retried until the actor confirms, loaded or not (a socket can outlive its canvas's time in memory): a
   canvas not known in memory to be on an actor is looked up by its row (`frame_store`, one query for all the

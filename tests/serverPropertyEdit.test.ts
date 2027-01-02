@@ -32,6 +32,7 @@ const { frames } = await import('../server/db/schema.ts')
 const persist = await import('../server/db/persist.ts')
 const { RowBatch } = await import('../server/db/writes/rowBatch.ts')
 const { store } = await import('../server/canvas/store.ts')
+const settings = await import('../server/canvas/canvasSettings.ts')
 const actions = await import('../server/canvas/actions.ts')
 const { restOn, transaction } = await import('../server/db/writes/journal.ts')
 const { runPropertyWrite } = await import('../server/canvas/canvasWrites.ts')
@@ -134,7 +135,7 @@ function refuseNextRows() {
 it('stands when a change it was made on top of is refused', async () => {
   const { canvas, frame, relabel, stored, activity } = await placedButton()
   const refuse = refuseNextRows()
-  const renamed = transaction(async () => store.renameCanvas(canvas.id, 'Refused'))
+  const renamed = transaction(async () => settings.renameCanvas(canvas.id, 'Refused'))
   const edited = relabel('Order')
   await vi.waitUntil(() => frame.html.includes('>Order</button>'))
   refuse()
@@ -156,11 +157,12 @@ it('leaves a change of the frame taken back that is refused while the edit is st
   /* a save of the frame that was due already takes the new name with it */
   await persist.saveFrameNow(frame)
   committing.meanwhile = refuse
+  const keepFrame = store.keepFrame.bind(store)
   const kept = vi.spyOn(store, 'keepFrame')
   let nameThen: string | undefined
   kept.mockImplementationOnce((...args) => {
     nameThen = frame.name
-    return Object.getPrototypeOf(store).keepFrame.apply(store, args)
+    return keepFrame(...args)
   })
   expect(await relabel('Order')).toMatchObject({ kind: 'committed' })
   await renamed
