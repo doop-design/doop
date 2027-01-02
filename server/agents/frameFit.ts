@@ -2,6 +2,7 @@ import { MAX_EXPORT_SIDE } from '../../shared/exportScale.ts'
 import { isFrameSizeMode } from '../../shared/frameFields.ts'
 import type { Actor, Canvas, Frame, FrameSizeMode } from '../../shared/types.ts'
 import * as actions from '../canvas/actions.ts'
+import { htmlLoaded } from '../canvas/frames/frameHtml.ts'
 import { checkpoint } from '../db/writes/journal.ts'
 import { runCanvasWrite } from '../canvas/canvasWrites.ts'
 import { checkFrameMeta, type FrameMetaPatch, type PageToolResult } from '../canvas/pageTools.ts'
@@ -366,7 +367,8 @@ export async function updateFrameMetaWithFit(
     return size
   }
   const current = store.getFrame(frameId)
-  if (!current || current.canvasId !== canvas.id) return { ok: false, error: `frame ${frameId} not found` }
+  if (store.getCanvas(canvas.id) !== canvas || !current || current.canvasId !== canvas.id || !htmlLoaded(current))
+    return { ok: false, error: `frame ${frameId} not found` }
   if (
     current.html !== snapshot.html ||
     current.width !== snapshot.width ||
@@ -377,6 +379,10 @@ export async function updateFrameMetaWithFit(
       ok: false,
       error: 'the frame changed while it was measured: call update_frame with fit_to_content to fit what it is now',
     }
+  const widthChanged = fitsWidth(effectiveFit) && size.value.width !== current.width
+  const heightChanged = fitsHeight(effectiveFit) && size.value.height !== current.height
+  if (Object.keys(patch).length === 0 && !widthChanged && !heightChanged)
+    return { ok: true, value: { frame: current, note: fitNote(effectiveFit, size.value) } }
   /* only the sides measured: a fit at a size someone changes meanwhile is refused above */
   const fitted = {
     ...patch,
