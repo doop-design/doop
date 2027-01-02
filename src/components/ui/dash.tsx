@@ -312,7 +312,7 @@ function DashContent({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="dash-content"
       className={cn(
-        'flex-1 overflow-y-auto px-4 pb-[calc(40px+env(safe-area-inset-bottom))] pt-5 md:px-[26px] md:pb-10 md:pt-6',
+        'flex-1 overflow-x-hidden overflow-y-auto px-4 pb-[calc(40px+env(safe-area-inset-bottom))] pt-5 md:px-[26px] md:pb-10 md:pt-6',
         className,
       )}
       {...props}
