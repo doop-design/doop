@@ -13,6 +13,7 @@ import { accessWrite } from './accessReads.ts'
 import { insertMember, notifyMemberAdded } from './workspaceMembers.ts'
 import type { GivenRole } from '../../shared/api/workspaces.ts'
 import type { CreatedWorkspaceInviteLink, WorkspaceInviteLink } from '../../shared/api/invites.ts'
+import type { Locale } from '../../shared/locales.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const LIST_LIMIT = 100
@@ -37,55 +38,146 @@ function roleOf(role: string): GivenRole {
   return role === 'admin' ? 'admin' : 'member'
 }
 
-function inviteEmailContent(opts: {
+interface InviteEmailCopy {
+  htmlLang: Locale
+  dateLocale: string
+  roleAdmin: string
+  roleMember: string
+  subject: (inviter: string, workspace: string) => string
+  heading: (safeWorkspace: string) => string
+  bodyText: (inviter: string, workspace: string, roleLabel: string) => string
+  bodyHtml: (safeInviter: string, safeWorkspace: string, safeRole: string) => string
+  expiresText: (expires: string) => string
+  expiresHtml: (safeExpires: string) => string
+  cta: string
+  copyHint: string
+  ignore: string
+}
+
+const INVITE_EMAIL_COPY: Record<Locale, InviteEmailCopy> = {
+  en: {
+    htmlLang: 'en',
+    dateLocale: 'en-US',
+    roleAdmin: 'an admin',
+    roleMember: 'a member',
+    subject: (inviter, workspace) => `${inviter} invited you to "${workspace}" on doop`,
+    heading: (safeWorkspace) => `You're invited to ${safeWorkspace}`,
+    bodyText: (inviter, workspace, roleLabel) =>
+      `${inviter} invited you to join the "${workspace}" workspace on doop as ${roleLabel}.`,
+    bodyHtml: (safeInviter, safeWorkspace, safeRole) =>
+      `<strong>${safeInviter}</strong> invited you to join the <strong>${safeWorkspace}</strong> workspace on doop as ${safeRole}.`,
+    expiresText: (expires) => `Open this one-time link to accept your invitation (expires ${expires}):`,
+    expiresHtml: (safeExpires) => `This is a one-time invitation link and expires on ${safeExpires}.`,
+    cta: 'Accept invitation',
+    copyHint: 'Or copy and paste this link into your browser:',
+    ignore: "If you weren't expecting this invitation, you can safely ignore this email.",
+  },
+  ru: {
+    htmlLang: 'ru',
+    dateLocale: 'ru-RU',
+    roleAdmin: 'администратор',
+    roleMember: 'участник',
+    subject: (inviter, workspace) => `${inviter} приглашает вас в пространство «${workspace}»`,
+    heading: (safeWorkspace) => `Приглашение в пространство «${safeWorkspace}»`,
+    bodyText: (inviter, workspace, roleLabel) =>
+      `${inviter} приглашает вас присоединиться к пространству «${workspace}» с ролью «${roleLabel}».`,
+    bodyHtml: (safeInviter, safeWorkspace, safeRole) =>
+      `<strong>${safeInviter}</strong> приглашает вас присоединиться к пространству <strong>«${safeWorkspace}»</strong> с ролью <strong>${safeRole}</strong>.`,
+    expiresText: (expires) =>
+      `Перейдите по этой одноразовой ссылке, чтобы принять приглашение (действует до ${expires}):`,
+    expiresHtml: (safeExpires) => `Это одноразовая ссылка-приглашение. Она действует до ${safeExpires}.`,
+    cta: 'Принять приглашение',
+    copyHint: 'Или скопируйте и вставьте эту ссылку в адресную строку браузера:',
+    ignore: 'Если вы не ожидали это приглашение, просто проигнорируйте это письмо.',
+  },
+  'pt-BR': {
+    htmlLang: 'pt-BR',
+    dateLocale: 'pt-BR',
+    roleAdmin: 'administrador',
+    roleMember: 'membro',
+    subject: (inviter, workspace) => `${inviter} convidou você para "${workspace}" no doop`,
+    heading: (safeWorkspace) => `Você foi convidado para ${safeWorkspace}`,
+    bodyText: (inviter, workspace, roleLabel) =>
+      `${inviter} convidou você para entrar no espaço "${workspace}" no doop como ${roleLabel}.`,
+    bodyHtml: (safeInviter, safeWorkspace, safeRole) =>
+      `<strong>${safeInviter}</strong> convidou você para entrar no espaço <strong>${safeWorkspace}</strong> no doop como <strong>${safeRole}</strong>.`,
+    expiresText: (expires) => `Abra este link de uso único para aceitar seu convite (expira em ${expires}):`,
+    expiresHtml: (safeExpires) => `Este é um link de convite de uso único e expira em ${safeExpires}.`,
+    cta: 'Aceitar convite',
+    copyHint: 'Ou copie e cole este link no seu navegador:',
+    ignore: 'Se você não estava esperando este convite, pode ignorar este e-mail com segurança.',
+  },
+  'zh-CN': {
+    htmlLang: 'zh-CN',
+    dateLocale: 'zh-CN',
+    roleAdmin: '管理员',
+    roleMember: '成员',
+    subject: (inviter, workspace) => `${inviter} 邀请你加入 doop 上的「${workspace}」`,
+    heading: (safeWorkspace) => `你受邀加入「${safeWorkspace}」`,
+    bodyText: (inviter, workspace, roleLabel) =>
+      `${inviter} 邀请你以${roleLabel}身份加入 doop 上的「${workspace}」工作区。`,
+    bodyHtml: (safeInviter, safeWorkspace, safeRole) =>
+      `<strong>${safeInviter}</strong> 邀请你以<strong>${safeRole}</strong>身份加入 doop 上的<strong>「${safeWorkspace}」</strong>工作区。`,
+    expiresText: (expires) => `打开此一次性链接以接受邀请（有效期至 ${expires}）：`,
+    expiresHtml: (safeExpires) => `这是一次性邀请链接，有效期至 ${safeExpires}。`,
+    cta: '接受邀请',
+    copyHint: '或者将此链接复制并粘贴到浏览器中：',
+    ignore: '如果你并未预期收到此邀请，可以安全地忽略这封邮件。',
+  },
+}
+
+export function inviteEmailContent(opts: {
   invitedByName: string
   workspaceName: string
   role: GivenRole
   expiresAt: number
   url: string
+  locale?: Locale
 }): { subject: string; text: string; html: string } {
-  const { invitedByName, workspaceName, role, expiresAt, url } = opts
-  const roleLabel = role === 'admin' ? 'an admin' : 'a member'
-  const expiresLabel = `${new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' }).format(expiresAt)} UTC`
-  const subject = `${invitedByName} invited you to "${workspaceName}" on doop`
+  const { invitedByName, workspaceName, role, expiresAt, url, locale = env.DEFAULT_LOCALE } = opts
+  const copy = INVITE_EMAIL_COPY[locale]
+  const roleLabel = role === 'admin' ? copy.roleAdmin : copy.roleMember
+  const expiresLabel = `${new Intl.DateTimeFormat(copy.dateLocale, { dateStyle: 'long', timeZone: 'UTC' }).format(expiresAt)} UTC`
+  const subject = copy.subject(invitedByName, workspaceName)
   const text = [
-    `${invitedByName} invited you to join the "${workspaceName}" workspace on doop as ${roleLabel}.`,
+    copy.bodyText(invitedByName, workspaceName, roleLabel),
     '',
-    `Open this one-time link to accept your invitation (expires ${expiresLabel}):`,
+    copy.expiresText(expiresLabel),
     '',
     url,
     '',
-    "If you weren't expecting this invitation, you can safely ignore this email.",
+    copy.ignore,
   ].join('\n')
 
   const safeInviter = escapeHtml(invitedByName)
   const safeWorkspace = escapeHtml(workspaceName)
+  const safeRole = escapeHtml(roleLabel)
   const safeUrl = escapeHtml(url)
   const safeExpires = escapeHtml(expiresLabel)
   const html = `<!doctype html>
-<html lang="en">
+<html lang="${copy.htmlLang}">
   <body style="margin:0;padding:24px;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">
       <tr>
         <td style="padding:32px;">
-          <h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;font-weight:600;color:#111827;">You're invited to ${safeWorkspace}</h1>
+          <h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;font-weight:600;color:#111827;">${copy.heading(safeWorkspace)}</h1>
           <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#374151;">
-            <strong>${safeInviter}</strong> invited you to join the <strong>${safeWorkspace}</strong> workspace on doop as ${escapeHtml(roleLabel)}.
+            ${copy.bodyHtml(safeInviter, safeWorkspace, safeRole)}
           </p>
           <p style="margin:0 0 24px;font-size:14px;line-height:1.5;color:#4b5563;">
-            This is a one-time invitation link and expires on ${safeExpires}.
+            ${copy.expiresHtml(safeExpires)}
           </p>
           <p style="margin:0 0 24px;">
-            <a href="${safeUrl}" style="display:inline-block;padding:12px 20px;background:#111827;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;">Accept invitation</a>
+            <a href="${safeUrl}" style="display:inline-block;padding:12px 20px;background:#111827;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;">${escapeHtml(copy.cta)}</a>
           </p>
           <p style="margin:0 0 8px;font-size:13px;line-height:1.5;color:#6b7280;">
-            Or copy and paste this link into your browser:
+            ${escapeHtml(copy.copyHint)}
           </p>
           <p style="margin:0 0 24px;font-size:13px;line-height:1.5;word-break:break-all;">
             <a href="${safeUrl}" style="color:#111827;">${safeUrl}</a>
           </p>
           <p style="margin:0;font-size:12px;line-height:1.5;color:#9ca3af;">
-            If you weren't expecting this invitation, you can safely ignore this email.
+            ${escapeHtml(copy.ignore)}
           </p>
         </td>
       </tr>
